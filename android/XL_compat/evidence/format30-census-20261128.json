@@ -1,0 +1,635 @@
+{
+    "runtime": {
+        "headless_sha256": "491fc17465773b744bafc8156ca29778dddd2d2f42d4697f2534e945e35cbdb0",
+        "desktop_sha256": "7aa564c44d9bed39594f04596660eef2e584e4d7d7cfc2332a977fa6d17c0dcb"
+    },
+    "baseline_runtime": "560e6c1c3faba38b5dd137aa69cdd4052566e88d",
+    "candidate_runtime": "c23eb770cf4f33383212fb89c4fb7ef88c88451e",
+    "october_archive_sha256": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+    "counts": {
+        "october": {
+            "cases": 974,
+            "headless": {
+                "entry": {
+                    "before": 928,
+                    "after": 930
+                },
+                "survival": {
+                    "before": 926,
+                    "after": 928
+                }
+            },
+            "windowed": {
+                "entry": {
+                    "before": 928,
+                    "after": 930
+                },
+                "survival": {
+                    "before": 926,
+                    "after": 928
+                }
+            }
+        },
+        "pinned": {
+            "cases": 1111,
+            "headless": {
+                "entry": {
+                    "before": 1079,
+                    "after": 1079
+                },
+                "survival": {
+                    "before": 1077,
+                    "after": 1077
+                }
+            },
+            "windowed": {
+                "entry": {
+                    "before": 1079,
+                    "after": 1079
+                },
+                "survival": {
+                    "before": 1077,
+                    "after": 1077
+                }
+            }
+        },
+        "local": {
+            "cases": 543,
+            "headless": {
+                "entry": {
+                    "before": 541,
+                    "after": 541
+                },
+                "survival": {
+                    "before": 539,
+                    "after": 539
+                }
+            },
+            "windowed": {
+                "entry": {
+                    "before": 541,
+                    "after": 541
+                },
+                "survival": {
+                    "before": 539,
+                    "after": 539
+                }
+            }
+        }
+    },
+    "changes": [
+        {
+            "catalog": "october",
+            "descriptor": "missions/diedel/D3/playgdd3.mn2",
+            "ordinal": 1,
+            "archive_sha256": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+            "owner_hog_sha256": "6796b720d544598f52d36d17ff636d53f4b75e3e86375c0ae7290d749fab1ffe",
+            "descriptor_sha256": "1ff3215572e30ddf40f300cd5fbeeae809f5fc4a0f141dc7738021ec7732c1a9",
+            "member": "playgdxl.rl2",
+            "member_sha256": "aaa297f56b31a756f54057ca41565a2d8adb5abee3f159d39744a2b025df1f52",
+            "mode": "headless",
+            "changed": {
+                "entry": [false, true],
+                "survival": [false, true],
+                "frames": [null, 120],
+                "blocker": ["format_30_gameplay", null],
+                "opened": [null, "aaa297f56b31a756f54057ca41565a2d8adb5abee3f159d39744a2b025df1f52"]
+            }
+        },
+        {
+            "catalog": "october",
+            "descriptor": "missions/diedel/D3/playgdd3.mn2",
+            "ordinal": 1,
+            "archive_sha256": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+            "owner_hog_sha256": "6796b720d544598f52d36d17ff636d53f4b75e3e86375c0ae7290d749fab1ffe",
+            "descriptor_sha256": "1ff3215572e30ddf40f300cd5fbeeae809f5fc4a0f141dc7738021ec7732c1a9",
+            "member": "playgdxl.rl2",
+            "member_sha256": "aaa297f56b31a756f54057ca41565a2d8adb5abee3f159d39744a2b025df1f52",
+            "mode": "windowed",
+            "changed": {
+                "entry": [false, true],
+                "survival": [false, true],
+                "frames": [null, 120],
+                "blocker": ["format_30_gameplay", null],
+                "opened": [null, "aaa297f56b31a756f54057ca41565a2d8adb5abee3f159d39744a2b025df1f52"]
+            }
+        },
+        {
+            "catalog": "october",
+            "descriptor": "missions/diedel/D3/tombz-d3.mn2",
+            "ordinal": 1,
+            "archive_sha256": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+            "owner_hog_sha256": "fd579d045ba7880ae1ac673e2b4df15700de3e6541fbe74d430332d77a82251a",
+            "descriptor_sha256": "71b35b5732e1a794356097643db80b2048ce6a2cc84f97a4b5c5f9901250fbd1",
+            "member": "tombz-d3.rl2",
+            "member_sha256": "dc038a8e5344302d48c1d7bd3e5ecc24104676270e08d72b7cd21e2976ebc0ec",
+            "mode": "headless",
+            "changed": {
+                "entry": [false, true],
+                "survival": [false, true],
+                "frames": [null, 120],
+                "blocker": ["format_30_gameplay", null],
+                "opened": [null, "dc038a8e5344302d48c1d7bd3e5ecc24104676270e08d72b7cd21e2976ebc0ec"]
+            }
+        },
+        {
+            "catalog": "october",
+            "descriptor": "missions/diedel/D3/tombz-d3.mn2",
+            "ordinal": 1,
+            "archive_sha256": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+            "owner_hog_sha256": "fd579d045ba7880ae1ac673e2b4df15700de3e6541fbe74d430332d77a82251a",
+            "descriptor_sha256": "71b35b5732e1a794356097643db80b2048ce6a2cc84f97a4b5c5f9901250fbd1",
+            "member": "tombz-d3.rl2",
+            "member_sha256": "dc038a8e5344302d48c1d7bd3e5ecc24104676270e08d72b7cd21e2976ebc0ec",
+            "mode": "windowed",
+            "changed": {
+                "entry": [false, true],
+                "survival": [false, true],
+                "frames": [null, 120],
+                "blocker": ["format_30_gameplay", null],
+                "opened": [null, "dc038a8e5344302d48c1d7bd3e5ecc24104676270e08d72b7cd21e2976ebc0ec"]
+            }
+        }
+    ],
+    "predecessor_and_runtime_hosted_receipts": [
+        {
+            "pr": 805,
+            "sha": "8fbb12d9cf074bee5537c9f8d54715bc25ff076b",
+            "workflows": {
+                "Engine smoke": 46130770198,
+                "Extended test suite": 46130770246,
+                "Linux shareware gameplay, saves & replays": 46130770298,
+                "Public LAN smoke": 46130770295,
+                "Server Rust checks": 46130770285,
+                "XL asset smoke request": 46130770210,
+                "XL compatibility contracts": 46130770321,
+                "scripts and ci tests": 46130770286
+            },
+            "suite_leaves": 160,
+            "selected_jobs": 25,
+            "artifacts": {
+                "public-headless-replay-reports": {
+                    "artifact": 15259245540,
+                    "sha256": "8d49b3f5dc28db3155925eb7bf8910b4fe3e3351a3dae7dd787fa2e4752536c5",
+                    "observed_in_job": 140940413382,
+                    "run": 46130770298,
+                    "role": "upload"
+                },
+                "public-headed-replay-reports": {
+                    "artifact": 15259525979,
+                    "sha256": "0ed2337474d136053e70bb907d6b90c7fcb381dabcef488d2dfe85c18cbf1ef9",
+                    "observed_in_job": 140940413383,
+                    "run": 46130770298,
+                    "role": "upload"
+                },
+                "nightly-sweep-summary": {
+                    "artifact": 15258508032,
+                    "sha256": "80f95e5b72fdd3650bf758b83b21f65c10042f97950f6595e3a065a18609f046",
+                    "observed_in_job": 140941064074,
+                    "run": 46130770246,
+                    "role": "upload"
+                },
+                "nightly-results-host": {
+                    "artifact": 15258142064,
+                    "sha256": "fdc21947a665a8d91e17abc8229b4787ec37eab8f29d41daa14fd6652d894c9c",
+                    "observed_in_job": 140941064074,
+                    "run": 46130770246,
+                    "role": "download"
+                }
+            },
+            "trusted_run": 46130789351,
+            "host_artifact": 15257577881,
+            "host_status": "PASS",
+            "original_tests": 113,
+            "format_witnesses": 16,
+            "modern_source_levels": 3,
+            "lifecycles": {
+                "subzero": {
+                    "passed": true,
+                    "controls_complete": true,
+                    "inputs_unchanged": true,
+                    "elapsed_seconds": 38.035,
+                    "input_profile": "private-owner",
+                    "engine_sha256": "c51ea95a9428fdf8c5e4fbe5df83f208c5c335674df39a492f2eebebdbf3aa3e",
+                    "report_sha256": "2ac9b24f837a6fd427742f3ccfb60fbc1f965cfcda7920eff248facd090cf1d9"
+                },
+                "warp": {
+                    "passed": true,
+                    "controls_complete": true,
+                    "inputs_unchanged": true,
+                    "elapsed_seconds": 5.454,
+                    "input_profile": "original-warp",
+                    "engine_sha256": "c51ea95a9428fdf8c5e4fbe5df83f208c5c335674df39a492f2eebebdbf3aa3e",
+                    "report_sha256": "d537b019b1316878d1b32302b34e85d3cf05dac15270eb7a3669b7be784334ff",
+                    "input_tree_sha256": "5e3b524a6fbd839834d054c52fe417bab87e02288ca9b056a60282bce6daf59c"
+                }
+            },
+            "navigation_anchors_passed": 4,
+            "replays": {
+                "headless": {
+                    "job": 140940413382,
+                    "artifact": 15259245540,
+                    "zip_sha256": "8d49b3f5dc28db3155925eb7bf8910b4fe3e3351a3dae7dd787fa2e4752536c5",
+                    "replay_executions": 34,
+                    "frames": 7654,
+                    "negative_controls": 3,
+                    "report_status": "pass",
+                    "overall_qualification": "incomplete",
+                    "paired_status": "not_run"
+                },
+                "graphics": {
+                    "job": 140940413383,
+                    "artifact": 15259525979,
+                    "zip_sha256": "0ed2337474d136053e70bb907d6b90c7fcb381dabcef488d2dfe85c18cbf1ef9",
+                    "replay_executions": 34,
+                    "frames": 7654,
+                    "negative_controls": 3,
+                    "report_status": "pass",
+                    "overall_qualification": "incomplete",
+                    "paired_status": "pass",
+                    "scoped": "exact gameplay-state/SIM-RNG imported D1 flight parity",
+                    "required": [
+                        {
+                            "demo": "d1-public-flight.dximdemo",
+                            "checks": {
+                                "frames": {
+                                    "first_difference": null,
+                                    "frames_compared": 360,
+                                    "status": "pass"
+                                },
+                                "simulation_rng": {
+                                    "first_difference": null,
+                                    "first_value_difference": null,
+                                    "simulation_events_compared": 96,
+                                    "status": "pass"
+                                },
+                                "terminal_result": {
+                                    "first_difference": null,
+                                    "status": "pass"
+                                }
+                            },
+                            "original_relationship_status": "fail"
+                        }
+                    ],
+                    "unqualified_scenarios": [
+                        "d1-public-combat.dximdemo",
+                        "d1-public-door.dximdemo",
+                        "d1-public-loot.dximdemo",
+                        "d1-public-pickup.dximdemo"
+                    ],
+                    "unqualified_streams": ["frame.diag", "object_states", "world_states"],
+                    "excluded_imported": [
+                        "d1-public-door-lifecycle.dximdemo",
+                        "d1-public-secondary-release-first.dximdemo",
+                        "d1-public-secondary-mouse-first.dximdemo"
+                    ],
+                    "original_exit": 1
+                }
+            }
+        },
+        {
+            "pr": 806,
+            "sha": "c23eb770cf4f33383212fb89c4fb7ef88c88451e",
+            "workflows": {
+                "Engine smoke": 46179834961,
+                "Extended test suite": 46179834925,
+                "Linux shareware gameplay, saves & replays": 46179834926,
+                "Public LAN smoke": 46179834977,
+                "Server Rust checks": 46179834989,
+                "XL asset smoke request": 46179834914,
+                "XL compatibility contracts": 46179834962,
+                "scripts and ci tests": 46179834928
+            },
+            "suite_leaves": 160,
+            "selected_jobs": 25,
+            "artifacts": {
+                "public-headless-replay-reports": {
+                    "artifact": 15279250271,
+                    "sha256": "d9f042102aa1176fda0208032082711d8cb6aaa0900ac82cb86d861b01e0d4d2",
+                    "observed_in_job": 141093514612,
+                    "run": 46179834926,
+                    "role": "upload"
+                },
+                "public-headed-replay-reports": {
+                    "artifact": 15278763088,
+                    "sha256": "7648112398ce147d10af37c133790059b25195d6e18e05485b79649208e1d7f9",
+                    "observed_in_job": 141093514601,
+                    "run": 46179834926,
+                    "role": "upload"
+                },
+                "nightly-sweep-summary": {
+                    "artifact": 15278082354,
+                    "sha256": "06f15e98d4676c194e7a5c71c1458d5d4cc31f72a6cfddf055202b4a8b714091",
+                    "observed_in_job": 141092836560,
+                    "run": 46179834925,
+                    "role": "upload"
+                },
+                "nightly-results-host": {
+                    "artifact": 15277107080,
+                    "sha256": "1ab0d1886e953e406100eeafa1fb7d39ca7053f5fb79da5b771c5fee8157c5f5",
+                    "observed_in_job": 141092836560,
+                    "run": 46179834925,
+                    "role": "download"
+                }
+            },
+            "trusted_run": 46179849553,
+            "host_artifact": 15278205647,
+            "host_status": "PASS",
+            "original_tests": 113,
+            "format_witnesses": 16,
+            "modern_source_levels": 3,
+            "lifecycles": {
+                "subzero": {
+                    "passed": true,
+                    "controls_complete": true,
+                    "inputs_unchanged": true,
+                    "elapsed_seconds": 38.769,
+                    "input_profile": "private-owner",
+                    "engine_sha256": "9c4f12e473aa8a02cc3ce932c7620c33755f87ecdc812a63525a5c60765e2b33",
+                    "report_sha256": "2ac9b24f837a6fd427742f3ccfb60fbc1f965cfcda7920eff248facd090cf1d9"
+                },
+                "warp": {
+                    "passed": true,
+                    "controls_complete": true,
+                    "inputs_unchanged": true,
+                    "elapsed_seconds": 5.52,
+                    "input_profile": "original-warp",
+                    "engine_sha256": "9c4f12e473aa8a02cc3ce932c7620c33755f87ecdc812a63525a5c60765e2b33",
+                    "report_sha256": "d537b019b1316878d1b32302b34e85d3cf05dac15270eb7a3669b7be784334ff",
+                    "input_tree_sha256": "5e3b524a6fbd839834d054c52fe417bab87e02288ca9b056a60282bce6daf59c"
+                }
+            },
+            "navigation_anchors_passed": 4,
+            "replays": {
+                "headless": {
+                    "job": 141093514612,
+                    "artifact": 15279250271,
+                    "zip_sha256": "d9f042102aa1176fda0208032082711d8cb6aaa0900ac82cb86d861b01e0d4d2",
+                    "replay_executions": 34,
+                    "frames": 7654,
+                    "negative_controls": 3,
+                    "report_status": "pass",
+                    "overall_qualification": "incomplete",
+                    "paired_status": "not_run"
+                },
+                "graphics": {
+                    "job": 141093514601,
+                    "artifact": 15278763088,
+                    "zip_sha256": "7648112398ce147d10af37c133790059b25195d6e18e05485b79649208e1d7f9",
+                    "replay_executions": 34,
+                    "frames": 7654,
+                    "negative_controls": 3,
+                    "report_status": "pass",
+                    "overall_qualification": "incomplete",
+                    "paired_status": "pass",
+                    "scoped": "exact gameplay-state/SIM-RNG imported D1 flight parity",
+                    "required": [
+                        {
+                            "demo": "d1-public-flight.dximdemo",
+                            "checks": {
+                                "frames": {
+                                    "first_difference": null,
+                                    "frames_compared": 360,
+                                    "status": "pass"
+                                },
+                                "simulation_rng": {
+                                    "first_difference": null,
+                                    "first_value_difference": null,
+                                    "simulation_events_compared": 96,
+                                    "status": "pass"
+                                },
+                                "terminal_result": {
+                                    "first_difference": null,
+                                    "status": "pass"
+                                }
+                            },
+                            "original_relationship_status": "fail"
+                        }
+                    ],
+                    "unqualified_scenarios": [
+                        "d1-public-combat.dximdemo",
+                        "d1-public-door.dximdemo",
+                        "d1-public-loot.dximdemo",
+                        "d1-public-pickup.dximdemo"
+                    ],
+                    "unqualified_streams": ["frame.diag", "object_states", "world_states"],
+                    "excluded_imported": [
+                        "d1-public-door-lifecycle.dximdemo",
+                        "d1-public-secondary-release-first.dximdemo",
+                        "d1-public-secondary-mouse-first.dximdemo"
+                    ],
+                    "original_exit": 1
+                }
+            }
+        }
+    ],
+    "decision": {
+        "observed_utc": "2026-11-28T19:57:16.608369+00:00",
+        "runtime_sha": "c23eb770cf4f33383212fb89c4fb7ef88c88451e",
+        "forecast_per_backend": {
+            "additional_entries": 2,
+            "additional_survivors": 2
+        },
+        "falsifiers": [
+            "original owner or level hash mismatch",
+            "additional required resources or admission failures",
+            "switch fails to open both target sides",
+            "pilot dies before update 120",
+            "new loss on an independent owner"
+        ],
+        "targeted": [
+            {
+                "descriptor": "missions/diedel/D3/playgdd3.mn2",
+                "owner_hog": "missions/diedel/D3/playgdd3.hog",
+                "owner_hog_sha256": "6796b720d544598f52d36d17ff636d53f4b75e3e86375c0ae7290d749fab1ffe",
+                "ordinal": 1,
+                "member": "playgdxl.rl2",
+                "member_sha256": "aaa297f56b31a756f54057ca41565a2d8adb5abee3f159d39744a2b025df1f52",
+                "disposition": "Targeted gain. No wall actions. Fire and the empty WAV stem were unavailable in Redux.",
+                "headless": {
+                    "entry": true,
+                    "alive": true,
+                    "frames": 120
+                },
+                "windowed": {
+                    "entry": true,
+                    "alive": true,
+                    "frames": 120
+                }
+            },
+            {
+                "descriptor": "missions/diedel/D3/subspace.mn2",
+                "owner_hog": "missions/diedel/D3/subspace.hog",
+                "owner_hog_sha256": "2af855d79f5f34ede8f736bd45231029cbf81fc466e936bb4c202b504b81b048",
+                "ordinal": 1,
+                "member": "subspace.rl2",
+                "member_sha256": "6aaf65ad1d21e2c9418c734d7a5fb76fa0f8ce82dff1f1cae8a0b3aa044285bf",
+                "disposition": "Deferred. Ambient light, 252 sound actions, 20,466 rooms and 162 fuel/repair stations.",
+                "headless": {
+                    "entry": false,
+                    "alive": false,
+                    "frames": 0
+                },
+                "windowed": {
+                    "entry": false,
+                    "alive": false,
+                    "frames": 0
+                }
+            },
+            {
+                "descriptor": "missions/diedel/D3/tankboy.mn2",
+                "owner_hog": "missions/diedel/D3/tankboy.hog",
+                "owner_hog_sha256": "740f6a0f46a0efa6a44c3f7cf285224b2146210b181e95b7f24c35f8be011e11",
+                "ordinal": 1,
+                "member": "tankboy.rl2",
+                "member_sha256": "6834ce01c3eae1efb1123e71999c6da1fb45e306e3348ed9e1ac5f8be735224a",
+                "disposition": "Deferred. Teleport, speed boost, two camera object actions, lightning, goal rooms and water.",
+                "headless": {
+                    "entry": false,
+                    "alive": false,
+                    "frames": 0
+                },
+                "windowed": {
+                    "entry": false,
+                    "alive": false,
+                    "frames": 0
+                }
+            },
+            {
+                "descriptor": "missions/diedel/D3/thecave.mn2",
+                "owner_hog": "missions/diedel/D3/thecave.hog",
+                "owner_hog_sha256": "f063e027bcfa70dc0efa54b40c0c24f84e0d8592c90c7d6e4418301da167c416",
+                "ordinal": 1,
+                "member": "thecave.rl2",
+                "member_sha256": "4cda7f469efd5325376401d1be83588e01d0c71d0a7289c247b8a9cb76f07616",
+                "disposition": "Deferred. Ambient light, water, fog, 112 sound actions and 48 fuel/repair rooms.",
+                "headless": {
+                    "entry": false,
+                    "alive": false,
+                    "frames": 0
+                },
+                "windowed": {
+                    "entry": false,
+                    "alive": false,
+                    "frames": 0
+                }
+            },
+            {
+                "descriptor": "missions/diedel/D3/tombz-d3.mn2",
+                "owner_hog": "missions/diedel/D3/tombz-d3.hog",
+                "owner_hog_sha256": "fd579d045ba7880ae1ac673e2b4df15700de3e6541fbe74d430332d77a82251a",
+                "ordinal": 1,
+                "member": "tombz-d3.rl2",
+                "member_sha256": "dc038a8e5344302d48c1d7bd3e5ecc24104676270e08d72b7cd21e2976ebc0ec",
+                "disposition": "Targeted gain. The publisher and Redux both opened walls 41 and 42 through authored trigger 0.",
+                "headless": {
+                    "entry": true,
+                    "alive": true,
+                    "frames": 120
+                },
+                "windowed": {
+                    "entry": true,
+                    "alive": true,
+                    "frames": 120
+                }
+            },
+            {
+                "descriptor": "missions/single/backup/lor-xl.mn2",
+                "owner_hog": "missions/single/backup/lor-xl.hog",
+                "owner_hog_sha256": "b58aa26534ded685c6e74b272fc496017eff81ed537f55aa57fbda24073b8521",
+                "ordinal": 1,
+                "member": "lor-xl.rl2",
+                "member_sha256": "98283efdbcde18d9cb79e846f769a05ec457930724417e0263e146514e0820f7",
+                "disposition": "Deferred backup owner. Mixed ambient, 44 wall and four object actions, seven WAV names without owner matches.",
+                "headless": {
+                    "entry": false,
+                    "alive": false,
+                    "frames": 0
+                },
+                "windowed": {
+                    "entry": false,
+                    "alive": false,
+                    "frames": 0
+                }
+            },
+            {
+                "descriptor": "missions/single/boilpnt.mn2",
+                "owner_hog": "missions/single/boilpnt.hog",
+                "owner_hog_sha256": "641ba0d271702431138eca50e7fce0d1de0cc90ade3765e9e81f2127127dcb32",
+                "ordinal": 5,
+                "member": "boilpnt.rl2",
+                "member_sha256": "dd013d33ec6bccba2da571c071468f09255f6e669a1d708019e0182513452912",
+                "disposition": "Deferred ordinal 5. Two factories, seven equipment producers, three reactor targets, smoke actions and explicit geometry.",
+                "headless": {
+                    "entry": false,
+                    "alive": false,
+                    "frames": 0
+                },
+                "windowed": {
+                    "entry": false,
+                    "alive": false,
+                    "frames": 0
+                }
+            },
+            {
+                "descriptor": "missions/single/lor-xl20.mn2",
+                "owner_hog": "missions/single/lor-xl20.hog",
+                "owner_hog_sha256": "8f1bad8d01f5fc6f4c2323b2348cda4b71dbb04474d781c245d29bc6e47c84f0",
+                "ordinal": 1,
+                "member": "lor-xl20.rl2",
+                "member_sha256": "3a8472ec6d8d2bfb152ea509a964e1250f4eae04ad606699a731bd361b5e1e89",
+                "disposition": "Deferred 2.0 owner. Mixed ambient, 44 wall and four object actions, all 19 owned skins resolved in prior qualification.",
+                "headless": {
+                    "entry": false,
+                    "alive": false,
+                    "frames": 0
+                },
+                "windowed": {
+                    "entry": false,
+                    "alive": false,
+                    "frames": 0
+                }
+            },
+            {
+                "descriptor": "missions/single/pmines.mn2",
+                "owner_hog": "missions/single/pmines.hog",
+                "owner_hog_sha256": "ccd661325bd7fcfec4ede5f938a8a7a17625993754a07b8fb2a306d0e5b5d5d9",
+                "ordinal": 1,
+                "member": "pm-hub.rl2",
+                "member_sha256": "1536453975f1b9f93b9462e23b38b93d8006f51db9139d026e930b6e37a57076",
+                "disposition": "Deferred. Nine wall actions and three reactor targets, speed-boost and skybox rooms, combined property mask 60.",
+                "headless": {
+                    "entry": false,
+                    "alive": false,
+                    "frames": 0
+                },
+                "windowed": {
+                    "entry": false,
+                    "alive": false,
+                    "frames": 0
+                }
+            },
+            {
+                "descriptor": "missions/test/bottest.mn2",
+                "owner_hog": "missions/test/bottest.hog",
+                "owner_hog_sha256": "8d456721e688b51242e388fa4520abaa67e86285967e32b294916fb3df698039",
+                "ordinal": 1,
+                "member": "bottest.rl2",
+                "member_sha256": "2a5c9711b9a86ebeea137c51ed647da5349c9e59ce6532d7eb325e686fae3a5f",
+                "disposition": "Isolated object-lighting case. Fifty-nine robots, 151 full-white rooms, no gameplay blocker.",
+                "headless": {
+                    "entry": false,
+                    "alive": false,
+                    "frames": 0
+                },
+                "windowed": {
+                    "entry": false,
+                    "alive": false,
+                    "frames": 0
+                }
+            }
+        ],
+        "full_october_finished": 547,
+        "full_frozen_finished": 0
+    }
+}
