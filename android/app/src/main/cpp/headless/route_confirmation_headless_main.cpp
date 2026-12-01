@@ -262,13 +262,15 @@ int main(int argc, char *argv[])
 	const char *difficulty = find_arg_value(argc, argv, "-route-confirm-flight-difficulty");
 	const char *respawns = find_arg_value(argc, argv, "-route-confirm-flight-respawns");
 	const char *prefix_actions = find_arg_value(argc, argv, "-route-confirm-save-after-prerequisites");
-	bool player_flight = false, zero_thrust = false;
+	bool player_flight = false, zero_thrust = false, observe_advice = false, observe_progression = false;
 	bool boost = false, boost_control = false;
 	bool save_prerequisite = false;
 	bool native_transition = false;
 	for (int index = 1; index < argc; ++index) {
 		if (!strcmp(argv[index], "-route-confirm-native-transition")) native_transition = true;
 		if (!strcmp(argv[index], "-route-confirm-player-flight")) player_flight = true;
+		if (!strcmp(argv[index], "-route-confirm-observe-advice")) observe_advice = true;
+		if (!strcmp(argv[index], "-route-confirm-observe-progression")) observe_progression = true;
 		if (!strcmp(argv[index], "-route-confirm-zero-thrust")) zero_thrust = true;
 		if (!strcmp(argv[index], "-route-confirm-boost")) boost = true;
 		if (!strcmp(argv[index], "-route-confirm-boost-control")) boost_control = true;
@@ -297,6 +299,9 @@ int main(int argc, char *argv[])
 	    (player_flight && (segment_goal || key_goal || exit_goal || find_arg_value(argc, argv, "-route-confirm-speed-percent"))) ||
 	    ((save_prerequisite || prefix_actions) && (!player_flight || !destination || !checkpoint_out)) ||
 	    (save_prerequisite && prefix_actions) ||
+	    ((observe_advice || observe_progression) && (!player_flight || !destination)) ||
+	    (observe_advice && observe_progression) ||
+	    !route_confirmation_configure_advice_observer(observe_progression ? 2 : observe_advice) ||
 	    !route_confirmation_configure_player_prefix(save_prerequisite ? "1" : prefix_actions) ||
 	    (key_goal && exit_goal) || (segment_goal && (key_goal || exit_goal)) || (native_transition && !exit_goal) ||
 	    !route_confirmation_configure_player_flight(player_flight, zero_thrust, destination, difficulty, boost, boost_control, respawns) ||
@@ -316,7 +321,7 @@ int main(int argc, char *argv[])
 		        "[-route-confirm-save-first-prerequisite | -route-confirm-save-after-prerequisites <count|boost-release|reactor-first-hit|reactor-hit-count:N|timed-door-crossing|portal-crossing:ROOM:SIDE>] "
 		        "[-route-confirm-exit-trigger <number>] [-route-confirm-native-transition] "
 		        "[-route-confirm-player-flight [-route-confirm-zero-thrust] [-route-confirm-flight-difficulty <0..4>] "
-		        "[-route-confirm-flight-respawns <0..7>] "
+		        "[-route-confirm-flight-respawns <0..7>] [-route-confirm-observe-advice | -route-confirm-observe-progression] "
 		        "[-route-confirm-destination <ordinal> | -route-confirm-boost [-route-confirm-boost-control]]] "
 		        "[-route-confirm-speed-percent <100..200>]\n",
 		        argc > 0 ? argv[0] : "dxx-redux-d2-headless-route");

@@ -544,6 +544,8 @@ extern "C" int route_confirmation_desktop_maybe_start(void)
 	const char *output = argument_value("-route-confirm-json-out");
 	const char *readiness = argument_value("-xl-readiness-proof");
 	const bool player_flight = startup_find_cmd_arg("-route-confirm-player-flight") != 0;
+	const bool observe_advice = startup_find_cmd_arg("-route-confirm-observe-advice") != 0;
+	const bool observe_progression = startup_find_cmd_arg("-route-confirm-observe-progression") != 0;
 	const bool zero_thrust = startup_find_cmd_arg("-route-confirm-zero-thrust") != 0;
 	const bool boost = startup_find_cmd_arg("-route-confirm-boost") != 0;
 	const bool boost_control = startup_find_cmd_arg("-route-confirm-boost-control") != 0;
@@ -556,7 +558,7 @@ extern "C" int route_confirmation_desktop_maybe_start(void)
 	const char *checkpoint = argument_value("-route-confirm-checkpoint");
 	const char *checkpoint_out = argument_value("-route-confirm-checkpoint-out");
 	if (startup_find_cmd_arg("-xl-readiness-proof") && (!readiness || !output ||
-	                                                    player_flight || zero_thrust || boost || boost_control || destination || difficulty || save_prerequisite || counted_prefix ||
+	                                                    player_flight || observe_advice || observe_progression || zero_thrust || boost || boost_control || destination || difficulty || save_prerequisite || counted_prefix ||
 	                                                    startup_find_cmd_arg("-route-confirm-exit-trigger") || startup_find_cmd_arg("-route-confirm-speed-percent") ||
 	                                                    startup_find_cmd_arg("-route-confirm-timeout-seconds") || startup_find_cmd_arg("-route-confirm-capture") ||
 	                                                    startup_find_cmd_arg("-route-confirm-checkpoint") || startup_find_cmd_arg("-route-confirm-checkpoint-out") ||
@@ -637,6 +639,9 @@ extern "C" int route_confirmation_desktop_maybe_start(void)
 	    (startup_find_cmd_arg("-route-confirm-checkpoint-out") && (!player_flight || !checkpoint_out)) ||
 	    ((save_prerequisite || counted_prefix) && (!player_flight || !destination || !checkpoint_out)) ||
 	    (counted_prefix && (save_prerequisite || !prefix_actions)) ||
+	    ((observe_advice || observe_progression) && (!player_flight || !destination)) ||
+	    (observe_advice && observe_progression) ||
+	    !route_confirmation_configure_advice_observer(observe_progression ? 2 : observe_advice) ||
 	    !route_confirmation_configure_player_prefix(save_prerequisite ? "1" : prefix_actions) ||
 	    (startup_find_cmd_arg("-route-confirm-destination") && !destination) ||
 	    (startup_find_cmd_arg("-route-confirm-flight-difficulty") && !difficulty) ||
@@ -652,7 +657,7 @@ extern "C" int route_confirmation_desktop_maybe_start(void)
 		        "[-route-confirm-timeout-seconds <1..3600>] "
 		        "[-route-confirm-exit-trigger <number>] "
 		        "[-route-confirm-player-flight [-route-confirm-zero-thrust] [-route-confirm-flight-difficulty <0..4>] "
-		        "[-route-confirm-flight-respawns <0..7>] "
+		        "[-route-confirm-flight-respawns <0..7>] [-route-confirm-observe-advice | -route-confirm-observe-progression] "
 		        "[-route-confirm-destination <ordinal> | -route-confirm-boost [-route-confirm-boost-control]] "
 		        "[-route-confirm-checkpoint <mounted save path>] [-route-confirm-checkpoint-out <mounted save path>]] "
 		        "[-route-confirm-save-first-prerequisite | -route-confirm-save-after-prerequisites <count|boost-release|reactor-first-hit|reactor-hit-count:N|timed-door-crossing|portal-crossing:ROOM:SIDE>] "
