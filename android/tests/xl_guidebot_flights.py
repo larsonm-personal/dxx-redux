@@ -15,6 +15,10 @@ from xl_readiness import digest, extraction_identity, levels, stage_case, verify
 
 MINIMUM_FREE = 4 * 1024**3
 FLIGHT_SCHEMA = "dxx-guidebot-route-confirmation-v1"
+SWITCH_EXPECTATIONS = (
+    ("expected_guided_switches", "guided_switch_expectation_met", True),
+    ("expected_switches", "switch_expectation_met", False),
+)
 
 
 def read_json(path):
@@ -164,11 +168,11 @@ def inspect_receipt(receipt, case, mission, target, zero):
     return receipt.get("problem") or receipt.get("status") or "incomplete receipt"
 
 
-def matches_guided_switches(receipt, expected, zero):
+def matches_switches(receipt, expected, zero, guided):
     switches = [
         event
         for event in (receipt.get("prerequisites") or [])
-        if event.get("kind") == "shoot_switch" and event.get("guided_wall_effects")
+        if event.get("kind") == "shoot_switch" and bool(event.get("guided_wall_effects")) == guided
     ]
     if zero:
         return not switches and receipt.get("frames", 0) > 0 and receipt.get("status") in {"failed", "timeout"}
@@ -177,7 +181,8 @@ def matches_guided_switches(receipt, expected, zero):
     advice = receipt.get("guidebot_advice", [])
     return all(
         all(event.get(field) == value for field, value in witness.items())
-        and event.get("operating_shot", {}).get("weapon") == 37
+        and event.get("operating_shot", {}).get("frame", 0) == event["activation_frame"] > 0
+        and (not guided or event["operating_shot"]["weapon"] == 37)
         and any(
             item.get("step", {}).get("trigger") == event["trigger"]
             and item.get("step", {}).get("segment") == event["source_segment"]
@@ -260,12 +265,13 @@ def run_flight(args, case, extra, mission, target, area, engine_sha256):
             frame=receipt.get("frames"),
             outcome=problem or inspect_receipt(receipt, case, mission, target, args.zero),
         )
-        if expected := case.get("expected_guided_switches"):
-            outcome["guided_switch_expectation_met"] = (
-                not problem
-                and outcome["outcome"] not in {"invalid flight contract", "unexpected authored start or member"}
-                and matches_guided_switches(receipt, expected, args.zero)
-            )
+        for expectation, check, guided in SWITCH_EXPECTATIONS:
+            if expected := case.get(expectation):
+                outcome[check] = (
+                    not problem
+                    and outcome["outcome"] not in {"invalid flight contract", "unexpected authored start or member"}
+                    and matches_switches(receipt, expected, args.zero, guided)
+                )
     else:
         outcome["outcome"] = problem or "engine produced no flight receipt"
     return outcome
@@ -321,9 +327,10 @@ def main():
             outcome = {"case": case, "outcome": "case rejected", "reason": str(error)}
         write(area / "run.json", outcome)
         print(case["id"], outcome["outcome"], outcome.get("reason", ""), flush=True)
-        if case.get("expected_guided_switches") and not outcome.get("guided_switch_expectation_met"):
-            print(case["id"], "guided switch expectation failed", flush=True)
-            expectation_failed = True
+        for expectation, check, _ in SWITCH_EXPECTATIONS:
+            if case.get(expectation) and not outcome.get(check):
+                print(case["id"], expectation, "did not match the observed effects", flush=True)
+                expectation_failed = True
     if verify_resources(args.data) != resources or digest(args.engine) != engine_sha256:
         raise ValueError("Engine or runtime resources changed during the batch")
     if expectation_failed:
