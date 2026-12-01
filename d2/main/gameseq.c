@@ -1987,7 +1987,8 @@ void AdvanceLevel(int secret_flag)
 
 #if defined(DXX_XL_RUNTIME) && (defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER))
 		// The verification runner ends at the native commitment before interactive credits.
-		if (xl_progression && route_confirmation_native_mission_end(Next_level_num))
+		if (xl_level_extensions_active() &&
+		    route_confirmation_native_mission_end(xl_progression ? Next_level_num : Current_level_num + 1))
 			return;
 #endif
 		DoEndGame();

@@ -1631,6 +1631,10 @@ bool plan_independent_flight_action(object &player)
 			const route_edge_decision edge = evaluate_route_edge(snapshot, query, seg, side);
 			if (action.kind == xl_route_action_kind::boost && edge.progress_cost != LEVEL_METADATA_ROUTE_EDGE_PASSABLE)
 				continue;
+			if (action.kind == xl_route_action_kind::exit && !Control_center_destroyed &&
+			    snapshot.state.segments[seg].sides[side].control_center_link &&
+			    edge.progress_cost != LEVEL_METADATA_ROUTE_EDGE_PASSABLE)
+				continue;
 			const double distance = search.nodes[seg].distance;
 			if (selected_segment >= 0 && distance >= best)
 				continue;
@@ -2818,7 +2822,7 @@ bool start(route_confirmation_summary &summary, unsigned int time_limit_seconds)
 	summary.flight_zero_thrust = Configured_zero_thrust;
 	summary.flight_destination = Configured_flight_destination;
 #ifdef DXX_XL_RUNTIME
-	summary.flight_terminal_goal = summary.flight_destination > Last_level && xl_mission_progress_active();
+	summary.flight_terminal_goal = xl_route_terminal_destination(summary.flight_destination);
 #endif
 	summary.flight_boost = Configured_flight_boost;
 	summary.flight_boost_control = Configured_flight_boost_control;
@@ -3212,7 +3216,8 @@ extern "C" int route_confirmation_player_flight_difficulty(void)
 extern "C" int route_confirmation_native_mission_end(int destination)
 {
 #ifdef DXX_XL_RUNTIME
-	if (!Flight.summary || !Flight.summary->player_flight || Flight.summary->status != ROUTE_CONFIRMATION_RUNNING)
+	if (!Flight.summary || !Flight.summary->player_flight || Flight.summary->flight_destination <= 0 ||
+	    Flight.summary->status != ROUTE_CONFIRMATION_RUNNING)
 		return 0;
 	auto &summary = *Flight.summary;
 	if (!summary.flight_goal_crossing_frame && Flight.pending_exit_contact &&

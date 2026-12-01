@@ -18,6 +18,7 @@ struct xl_route_wall_action {
 };
 
 xl_route_wall_action xl_route_action_at(int segment, int side);
+bool xl_route_terminal_destination(int destination);
 
 enum class xl_route_gate_kind { pickup,
 	                            shoot,

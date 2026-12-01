@@ -255,6 +255,15 @@ extern "C" void xl_wall_trigger_bind_effect_targets(void)
 	}
 }
 
+bool xl_route_terminal_destination(int destination)
+{
+	if (!xl_level_extensions_active() || EMULATING_D1 || (Game_mode & GM_MULTI) || Current_level_num <= 0)
+		return false;
+	if (xl_mission_progress_active())
+		return destination > Last_level;
+	return Current_level_num == Last_level && destination == Last_level + 1;
+}
+
 xl_route_wall_action xl_route_action_at(int segment, int side)
 {
 	if (!xl_level_extensions_active() || segment < 0 || segment >= Num_segments || side < 0 || side >= 6)
@@ -270,7 +279,7 @@ xl_route_wall_action xl_route_action_at(int segment, int side)
 		return { xl_route_action_kind::none, index, -1, -1, action.value };
 	if (action.type == TT_EXIT && !EMULATING_D1 && Current_level_num > 0) {
 		const int destination = xl_compat::mission_exit_destination(false, xl_source_level_version(), Current_level_num, Entered_from_level, action.value, Next_level_num);
-		const bool terminal = destination > Last_level && xl_mission_progress_active();
+		const bool terminal = xl_route_terminal_destination(destination);
 		if (destination > 0 && (terminal || (destination <= Last_level && xl_mission_progress_state(destination) >= 0)))
 			return { xl_route_action_kind::exit, index, destination, -1, action.value };
 	}
