@@ -984,6 +984,8 @@ const char *escort_get_route_goal_instruction(void)
 			return "follow me, then fly through the marked opening";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER:
 			return "follow me, then pass through the marked trigger";
+		case LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT:
+			return "follow me, then fly through the marked teleporter";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR:
 			return "follow me, then open the marked hidden door";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_REACTOR:
@@ -1788,6 +1790,7 @@ static int escort_route_step_guidance_mode_from_activation(
 					return ESCORT_ROUTE_GUIDANCE_REACH_SWITCH_AREA;
 				case LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER:
 				case LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER:
+				case LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT:
 					return ESCORT_ROUTE_GUIDANCE_REACH_OBJECTIVE;
 				default:
 					return ESCORT_ROUTE_GUIDANCE_REACH_SWITCH_AREA;
@@ -1852,7 +1855,8 @@ static void escort_route_build_step_goal(
 	    escort_valid_segment(step->seg))
 		target_seg = step->seg;
 	else if ((step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER ||
-	     step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER) &&
+	          step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER ||
+	          step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT) &&
 	    escort_valid_segment(step->seg))
 		target_seg = step->seg;
 	escort_route_goal_initialize(goal);
@@ -1915,6 +1919,15 @@ int escort_route_build_goal_for_step(
 	return escort_route_goal_object_for_step(step);
 }
 
+static int escort_route_transport_goal(escort_route_goal *candidate)
+{
+	level_metadata_route_step transport;
+	if (Escort_route_target_mode != ESCORT_ROUTE_TARGET_END_OF_LEVEL ||
+	    !level_metadata_get_xl_transport_current(&transport))
+		return ESCORT_GOAL_UNSPECIFIED;
+	return candidate ? escort_route_build_goal_for_step(&transport, candidate) : ESCORT_GOAL_EXIT;
+}
+
 int escort_route_select_next_goal(
 	escort_route_goal *candidate,
 	int *selected_index)
@@ -1956,13 +1969,13 @@ int escort_route_select_next_goal(
 		return escort_route_goal_object_for_step(&exit_step);
 	}
 	if (!metadata || !level_metadata_get_live_route_plan_summary(&summary)) {
-		return ESCORT_GOAL_UNSPECIFIED;
+		return escort_route_transport_goal(candidate);
 	}
 	index = summary.first_pending_step;
 	if (index < 0 || index >= metadata->route_step_count ||
 	    index >= LEVEL_METADATA_MAX_ROUTE_STEPS) {
 		if (!escort_valid_segment(summary.partial_frontier_segment)) {
-			return ESCORT_GOAL_UNSPECIFIED;
+			return escort_route_transport_goal(candidate);
 		}
 		if (candidate)
 			escort_route_build_frontier_goal(

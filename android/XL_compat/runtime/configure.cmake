@@ -60,6 +60,7 @@ foreach(xl_target IN LISTS xl_targets)
                 "${xl_runtime_dir}/audio_geometry.cpp"
                 "${xl_runtime_dir}/cloak.cpp"
                 "${xl_runtime_dir}/teleport.cpp"
+                "${xl_runtime_dir}/route_transport.cpp"
                 "${xl_runtime_dir}/speed_boost.cpp"
                 "${xl_runtime_dir}/crossing_path.cpp"
                 "${xl_runtime_dir}/spawn_points.cpp"

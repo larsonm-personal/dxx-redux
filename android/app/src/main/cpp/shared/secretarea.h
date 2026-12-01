@@ -104,6 +104,7 @@ int level_metadata_get_exit_route_step_current(
     level_metadata_route_step *step,
     int *step_index,
     int *target_segment);
+int level_metadata_get_xl_transport_current(level_metadata_route_step *step);
 int level_metadata_guidebot_side_passable_current(int segment, int side);
 int level_metadata_guidebot_segment_has_player_openable_door_current(
     int segment);

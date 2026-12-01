@@ -1,0 +1,205 @@
+#include "route_transport.h"
+
+#include "blocked.h"
+#include "boss_profile.h"
+#include "preview.h"
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+
+extern "C" {
+#include "game.h"
+#include "inferno.h"
+#include "object.h"
+#include "player.h"
+#include "robot.h"
+#include "switch.h"
+}
+
+using namespace dxx_route;
+
+route_search_result xl_route_search_authored_gates(const route_snapshot &snapshot,
+                                                   const route_query &query, bool assume_reactor_destroyed)
+{
+	// This copy identifies prerequisites. Executable approaches use the live search.
+	auto topology_only = snapshot;
+	if (assume_reactor_destroyed)
+		topology_only.state.control_center_destroyed = true;
+	for (int wall = 0; wall < static_cast<int>(snapshot.topology.walls.size()); ++wall) {
+		const auto &location = snapshot.topology.walls[wall];
+		if (location.segment < 0 || location.side < 0 || xl_route_flight_gates(location.segment, location.side).empty())
+			continue;
+		auto &state = topology_only.state.walls[wall];
+		state.kind = route_wall_kind::open;
+		state.locked = false;
+		state.opened = true;
+		auto &side = topology_only.state.segments[location.segment].sides[location.side];
+		side.flyable = true;
+		side.hard_blocked = false;
+	}
+	return search_routes(topology_only, query, false);
+}
+
+int xl_route_countdown_target(const route_snapshot &snapshot)
+{
+	if (snapshot.state.control_center_destroyed)
+		return -1;
+	const auto targets = discover_route_targets(snapshot);
+	const auto valid = [](int slot) {
+		return slot >= 0 && slot <= Highest_object_index && Objects[slot].type != OBJ_NONE &&
+		       !(Objects[slot].flags & OF_SHOULD_BE_DEAD) && Objects[slot].shields >= 0;
+	};
+	const int reactor = targets.reactor.object;
+	if (valid(reactor) && Objects[reactor].type == OBJ_CNTRLCEN)
+		return reactor;
+	const auto boss = std::find_if(targets.bosses.begin(), targets.bosses.end(), [&](const route_target &target) {
+		if (!valid(target.object))
+			return false;
+		const auto &robot = Objects[target.object];
+		return robot.type == OBJ_ROBOT && robot.id < N_robot_types &&
+		       xl_compat::boss_ends_level(Robot_info[robot.id].boss_flag);
+	});
+	return boss == targets.bosses.end() ? -1 : boss->object;
+}
+
+namespace
+{
+enum class continuation_goal { none,
+	                           countdown,
+	                           exit };
+
+struct landing_continuation {
+	bool measured = false;
+	bool exit = false;
+	bool future_exit = false;
+	bool countdown = false;
+};
+} // namespace
+
+extern "C" int xl_route_transport_available(void)
+{
+	return xl_level_extensions_active() && !(Game_mode & GM_MULTI) &&
+	       std::any_of(Triggers, Triggers + Num_triggers, [](const trigger &action) {
+		       return !(action.flags & TF_DISABLED) && xl_wall_teleport_target_count(&action) > 0;
+	       });
+}
+
+xl_route_transport_frontier xl_route_find_transport(
+    const route_snapshot &snapshot, const route_query &query,
+    const route_search_result &search, int exit_segment, int countdown_segment)
+{
+	xl_route_transport_frontier result;
+	const int segment_count = static_cast<int>(snapshot.topology.segments.size());
+	if (exit_segment < 0 || exit_segment >= segment_count || !xl_route_transport_available())
+		return result;
+
+	auto potential = query;
+	potential.navigator.radius = 0;
+	if (countdown_segment >= segment_count ||
+	    (countdown_segment >= 0 && xl_route_search_authored_gates(snapshot, potential).nodes[countdown_segment].reachable))
+		countdown_segment = -1;
+	auto landing_snapshot = snapshot;
+	auto landing_query = query;
+	landing_query.start = {};
+	potential.start = {};
+	auto best_goal = continuation_goal::none;
+	double best_distance = 0;
+	std::vector<landing_continuation> landings(segment_count);
+	for (int segment = 0; segment < segment_count; ++segment) {
+		for (int side = 0; side < LEVEL_METADATA_MAX_SIDES; ++side) {
+			const int child = snapshot.topology.segments[segment].sides[side].child;
+			const auto &blocked = query.navigator.blocked_entry_sides;
+			if (child < 0 || child >= segment_count ||
+			    (segment < static_cast<int>(blocked.size()) && (blocked[segment] & (1u << side))))
+				continue;
+			auto action = xl_route_action_at(segment, side);
+			if (action.kind != xl_route_action_kind::teleport ||
+			    std::any_of(action.landings.begin(), action.landings.end(), [&](const auto &landing) {
+				    return landing.segment >= segment_count;
+			    }))
+				continue;
+			bool reaches_exit = true, reaches_future_exit = true, reaches_countdown = countdown_segment >= 0;
+			for (const auto &landing : action.landings) {
+				auto &continuation = landings[landing.segment];
+				if (!continuation.measured) {
+					landing_snapshot.state.start_segment = landing.segment;
+					landing_snapshot.state.start_position = snapshot.topology.segments[landing.segment].center;
+					const auto direct = search_routes(landing_snapshot, landing_query, false);
+					continuation.exit = direct.nodes[exit_segment].reachable;
+					continuation.future_exit = continuation.exit ||
+					                           xl_route_search_authored_gates(landing_snapshot, potential, true).nodes[exit_segment].reachable;
+					continuation.countdown = countdown_segment >= 0 &&
+					                         xl_route_search_authored_gates(landing_snapshot, potential).nodes[countdown_segment].reachable;
+					continuation.measured = true;
+				}
+				reaches_exit &= continuation.exit;
+				reaches_future_exit &= continuation.future_exit;
+				reaches_countdown &= continuation.countdown;
+			}
+			if (reaches_future_exit && !reaches_exit)
+				result.approaches_needing_progress.push_back(segment);
+			const auto goal = reaches_exit        ? continuation_goal::exit
+			                  : reaches_countdown ? continuation_goal::countdown
+			                                      : continuation_goal::none;
+			if (goal == continuation_goal::none)
+				continue;
+			result.approaches.push_back(segment);
+			const auto &node = search.nodes[segment];
+			if (node.reachable &&
+			    (goal > best_goal || (goal == best_goal && node.distance < best_distance)) &&
+			    evaluate_route_edge(snapshot, query, segment, side).progress_cost == LEVEL_METADATA_ROUTE_EDGE_PASSABLE) {
+				result.transport = { segment, side, std::move(action), goal == continuation_goal::countdown };
+				best_goal = goal;
+				best_distance = node.distance;
+			}
+		}
+	}
+	return result;
+}
+
+extern "C" int xl_route_transport_step_current(const level_metadata_scan_view *view,
+                                               level_metadata_route_step *step)
+{
+	if (!view || !step)
+		return 0;
+	route_snapshot snapshot;
+	if (!build_route_snapshot(*view, snapshot))
+		return 0;
+	route_query query;
+	query.progression.key_mask = snapshot.state.key_mask;
+	const int pilot = Players[Player_num].objnum;
+	query.navigator.radius = pilot >= 0 && pilot <= Highest_object_index ? Objects[pilot].size : view->navigator_radius;
+	query.navigator.opens_hidden_doors_by_contact = true;
+	query.navigator.traverses_open_locked_doors = true;
+	auto &blocked_sides = query.navigator.blocked_entry_sides;
+	blocked_sides.resize(snapshot.topology.segments.size());
+	for (int segment = 0; segment < static_cast<int>(blocked_sides.size()); ++segment)
+		for (int side = 0; side < LEVEL_METADATA_MAX_SIDES; ++side)
+			if (xl_blocked_entry(pilot, segment, side))
+				blocked_sides[segment] |= 1u << side;
+
+	const auto search = search_routes(snapshot, query, false);
+	const int countdown = xl_route_countdown_target(snapshot);
+	const int countdown_segment = countdown >= 0 ? Objects[countdown].segnum : -1;
+	for (const auto &exit : discover_route_targets(snapshot).exits) {
+		if (exit.side < 0 || search.nodes[exit.segment].reachable ||
+		    xl_route_action_at(exit.segment, exit.side).kind != xl_route_action_kind::exit)
+			continue;
+		const auto frontier = xl_route_find_transport(snapshot, query, search, exit.segment, countdown_segment);
+		const auto &transport = frontier.transport;
+		if (transport.segment < 0)
+			continue;
+		*step = {};
+		step->kind = LEVEL_METADATA_ROUTE_TRIGGER;
+		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT;
+		step->seg = step->path_terminal_segment = transport.segment;
+		step->side = transport.side;
+		step->wall_num = snapshot.topology.segments[transport.segment].sides[transport.side].wall;
+		step->trigger_num = transport.action.trigger;
+		step->trigger_type = snapshot.topology.triggers[step->trigger_num].raw_type;
+		step->key_carrier_objnum = step->key_index = -1;
+		snprintf(step->label, sizeof(step->label), "Teleporter");
+		return 1;
+	}
+	return 0;
+}

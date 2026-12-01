@@ -13,11 +13,10 @@
 #include "route_planner.h"
 #ifdef DXX_XL_RUNTIME
 #include "blocked.h"
-#include "boss_profile.h"
 #include "mission_progress.h"
 #include "preview.h"
 #include "resource_validation.h"
-#include "route_wall_action.h"
+#include "route_transport.h"
 #include "spawn_points.h"
 #include "speed_boost.h"
 #include "texture_pixels.h"
@@ -60,12 +59,6 @@ int HandleDeathInput(d_event *event);
 
 namespace
 {
-#ifdef DXX_XL_RUNTIME
-struct flight_teleport {
-	int segment = -1, side = -1;
-	xl_route_wall_action action;
-};
-#endif
 struct flight_weapon_launch {
 	int signature;
 	unsigned int frame;
@@ -90,7 +83,7 @@ struct player_flight_state {
 	int dodged_weapon_signature;
 	unsigned int flight_still_frames;
 	int unplanned_replans_since_action;
-	int advice_effect_count, advice_countdown, advice_executor_reactor;
+	int advice_effect_count, advice_countdown, advice_teleport_count, advice_executor_reactor;
 	std::vector<flight_weapon_launch> weapon_launches;
 	fix flight_best_distance;
 	vms_vector flight_portal, flight_bypass_staging_point;
@@ -103,7 +96,8 @@ struct player_flight_state {
 	std::vector<std::pair<int, int>> deferred_shields;
 	bool pending_exit_contact;
 	bool pending_teleport_contact;
-	flight_teleport planned_teleport;
+	bool transport_reached_countdown_component;
+	xl_route_transport_source planned_teleport;
 	uint64_t exit_generation_at_contact;
 	unsigned int gate_pickup_frame;
 	unsigned int gate_contact_frame;
@@ -649,9 +643,6 @@ bool advance_flight_gate(object &player)
 	return prepare_flight_step(player, Flight.gate_path_sides[Flight.gate_path_index]);
 }
 
-dxx_route::route_search_result search_authored_gate_topology(const dxx_route::route_snapshot &snapshot,
-                                                             const dxx_route::route_query &query, bool assume_reactor_destroyed = false);
-
 bool plan_flight_keys_toward(object &player, const dxx_route::route_snapshot &snapshot,
                              const dxx_route::route_query &query,
                              const dxx_route::route_search_result &search, const std::vector<int> &destinations,
@@ -694,7 +685,7 @@ bool plan_flight_gate(object &player, const xl_route_gate &gate,
 				return false;
 			auto alternative = query;
 			alternative.navigator.blocked_entry_sides[from] |= 1u << side;
-			const auto alternate_topology = search_authored_gate_topology(snapshot, alternative);
+			const auto alternate_topology = xl_route_search_authored_gates(snapshot, alternative);
 			return plan_flight_gate(player, gate, snapshot, alternative, search, alternate_topology, seen, depth, pending_keys, alternate_attempts - 1);
 		}
 		Flight.summary->flight_blocked_segment = from;
@@ -714,28 +705,6 @@ bool plan_flight_gate(object &player, const xl_route_gate &gate,
 	return false;
 }
 
-dxx_route::route_search_result search_authored_gate_topology(const dxx_route::route_snapshot &snapshot,
-                                                             const dxx_route::route_query &query, bool assume_reactor_destroyed)
-{
-	// This copy identifies prerequisites. Executable approaches use the live search.
-	auto topology_only = snapshot;
-	if (assume_reactor_destroyed)
-		topology_only.state.control_center_destroyed = true;
-	for (int wall = 0; wall < static_cast<int>(snapshot.topology.walls.size()); ++wall) {
-		const auto &location = snapshot.topology.walls[wall];
-		if (location.segment < 0 || location.side < 0 || xl_route_flight_gates(location.segment, location.side).empty())
-			continue;
-		auto &state = topology_only.state.walls[wall];
-		state.kind = dxx_route::route_wall_kind::open;
-		state.locked = false;
-		state.opened = true;
-		auto &side = topology_only.state.segments[location.segment].sides[location.side];
-		side.flyable = true;
-		side.hard_blocked = false;
-	}
-	return dxx_route::search_routes(topology_only, query, false);
-}
-
 bool plan_reactor_pickup_gate(object &player, int reactor_segment,
                               const dxx_route::route_snapshot &snapshot, const dxx_route::route_query &query,
                               const dxx_route::route_search_result &search)
@@ -746,7 +715,7 @@ bool plan_reactor_pickup_gate(object &player, int reactor_segment,
 			return true;
 	if (candidates.empty())
 		return false;
-	const auto relaxed = search_authored_gate_topology(snapshot, query);
+	const auto relaxed = xl_route_search_authored_gates(snapshot, query);
 	std::array<int, MAX_GATE_DEPENDENCY_DEPTH> seen = {};
 	for (const auto &gate : candidates) {
 		if (plan_flight_gate(player, gate, snapshot, query, search, relaxed, seen, 0))
@@ -1061,23 +1030,6 @@ bool plan_flight_dependency(object &player, const dxx_route::route_snapshot &sna
                             const dxx_route::route_query &query,
                             const dxx_route::route_search_result &search, int destination, bool allow_reactor_links);
 
-int find_flight_countdown_target(const dxx_route::route_snapshot &snapshot)
-{
-	using namespace dxx_route;
-	const auto targets = discover_route_targets(snapshot);
-	const int slot = targets.reactor.object;
-	if (valid_object(slot) && Objects[slot].type == OBJ_CNTRLCEN && Objects[slot].shields >= 0)
-		return slot;
-	const auto boss = std::find_if(targets.bosses.begin(), targets.bosses.end(), [](const route_target &target) {
-		if (!valid_object(target.object))
-			return false;
-		const auto &robot = Objects[target.object];
-		return robot.type == OBJ_ROBOT && robot.id < N_robot_types && robot.shields >= 0 &&
-		       xl_compat::boss_ends_level(Robot_info[robot.id].boss_flag);
-	});
-	return boss == targets.bosses.end() ? -1 : boss->object;
-}
-
 bool plan_flight_reactor(object &player, const dxx_route::route_snapshot &snapshot,
                          const dxx_route::route_query &query,
                          const dxx_route::route_search_result &search, int slot, bool require_firing_room = false)
@@ -1328,7 +1280,7 @@ bool plan_flight_key(object &player, const dxx_route::route_snapshot &snapshot,
 	if (nearest)
 		return prepare_flight_gate(player, gate_for(*nearest, xl_route_gate_kind::pickup), search, key_flags[key_index]);
 	if (!candidates.empty() && search_key_gates) {
-		const auto relaxed = search_authored_gate_topology(snapshot, *search_key_gates);
+		const auto relaxed = xl_route_search_authored_gates(snapshot, *search_key_gates);
 		pending_keys |= 1 << key_index;
 		for (const auto &gate : candidates) {
 			std::array<int, MAX_GATE_DEPENDENCY_DEPTH> seen = {};
@@ -1351,7 +1303,7 @@ bool plan_flight_wall_gate(object &player, const dxx_route::route_snapshot &snap
 	if (gates.empty())
 		return false;
 	const auto try_approaches = [&](const dxx_route::route_query &candidate_query, const dxx_route::route_search_result &candidate_search) {
-		const auto relaxed = search_authored_gate_topology(snapshot, candidate_query);
+		const auto relaxed = xl_route_search_authored_gates(snapshot, candidate_query);
 		std::array<int, MAX_GATE_DEPENDENCY_DEPTH> seen = { wall };
 		for (const auto &gate : gates)
 			if (plan_flight_gate(player, gate, snapshot, candidate_query, candidate_search, relaxed, seen, 1))
@@ -1403,7 +1355,7 @@ bool plan_flight_keys_toward(object &player, const dxx_route::route_snapshot &sn
 			if (search_key_gates) {
 				auto key_query = query;
 				key_query.progression.key_mask = test.key_mask;
-				if (reaches_destination(search_authored_gate_topology(snapshot, key_query)))
+				if (reaches_destination(xl_route_search_authored_gates(snapshot, key_query)))
 					enabling_trials |= 1u << mask;
 			}
 			continue;
@@ -1436,7 +1388,7 @@ bool plan_flight_dependency(object &player, const dxx_route::route_snapshot &sna
 	if (plan_flight_keys_toward(player, snapshot, query, search, { destination }))
 		return true;
 
-	const auto unlocked = search_authored_gate_topology(snapshot, query, allow_reactor_links);
+	const auto unlocked = xl_route_search_authored_gates(snapshot, query, allow_reactor_links);
 	const auto gate_path = build_route_path(unlocked, destination);
 	for (size_t i = 0; i < gate_path.sides.size(); ++i) {
 		const int segment = gate_path.segments[i];
@@ -1512,73 +1464,33 @@ bool plan_flight_dependency(object &player, const dxx_route::route_snapshot &sna
 }
 
 bool plan_flight_teleport(object &player, const dxx_route::route_snapshot &snapshot, const dxx_route::route_query &query,
-                          const dxx_route::route_search_result &search, const std::vector<flight_teleport> &candidates,
-                          int exit_segment)
+                          const dxx_route::route_search_result &search, int exit_segment, int countdown_target)
 {
 	using namespace dxx_route;
-	if (candidates.empty())
-		return false;
-	auto landing_snapshot = snapshot;
-	const flight_teleport *nearest = nullptr;
-	double best = 0;
-	std::vector<int> sources;
-	std::vector<int> future_sources;
-	int tested_landing = -1;
-	bool reaches_exit = false;
-	bool can_open_continuation = false;
-	for (const auto &candidate : candidates) {
-		const int landing = candidate.action.destination;
-		if (tested_landing != landing) {
-			tested_landing = landing;
-			landing_snapshot.state.start_segment = landing;
-			landing_snapshot.state.start_position = snapshot.topology.segments[landing].center;
-			const auto continuation = search_routes(landing_snapshot, query, false);
-			reaches_exit = continuation.nodes[exit_segment].reachable;
-			can_open_continuation = false;
-			if (!reaches_exit) {
-				auto potential = query;
-				potential.navigator.radius = 0;
-				const auto later = search_authored_gate_topology(landing_snapshot, potential, true);
-				can_open_continuation = later.nodes[exit_segment].reachable;
-			}
-		}
-		fprintf(stderr, "ROUTE-FLIGHT teleport source=%d:%d trigger=%d landing=%d reachable=%d continues=%d future=%d\n",
-		        candidate.segment, candidate.side, candidate.action.trigger, landing,
-		        search.nodes[candidate.segment].reachable, reaches_exit, can_open_continuation);
-		if (can_open_continuation)
-			future_sources.push_back(candidate.segment);
-		if (!reaches_exit)
-			continue;
-		sources.push_back(candidate.segment);
-		const auto &node = search.nodes[candidate.segment];
-		if (node.reachable && (!nearest || node.distance < best) &&
-		    evaluate_route_edge(snapshot, query, candidate.segment, candidate.side).progress_cost == LEVEL_METADATA_ROUTE_EDGE_PASSABLE) {
-			nearest = &candidate;
-			best = node.distance;
-		}
-	}
-	if (nearest) {
+	const int countdown_segment = countdown_target < 0 ? -1 : Objects[countdown_target].segnum;
+	auto frontier = xl_route_find_transport(snapshot, query, search, exit_segment, countdown_segment);
+	if (frontier.transport.segment >= 0) {
 		if (plan_flight_shield_pickup(player, search, -1, 15, 450.0))
 			return true;
-		Flight.planned_teleport = *nearest;
-		const auto path = build_route_path(search, nearest->segment);
-		return prepare_flight_step(player, path.sides.empty() ? nearest->side : path.sides.front());
+		Flight.planned_teleport = std::move(frontier.transport);
+		const auto &transport = Flight.planned_teleport;
+		const auto path = build_route_path(search, transport.segment);
+		return prepare_flight_step(player, path.sides.empty() ? transport.side : path.sides.front());
 	}
-	for (int source : sources)
+	for (int source : frontier.approaches)
 		if (plan_flight_dependency(player, snapshot, query, search, source, false))
 			return true;
-	if (!sources.empty() && plan_flight_keys_toward(player, snapshot, query, search, sources, true))
+	if (!frontier.approaches.empty() && plan_flight_keys_toward(player, snapshot, query, search, frontier.approaches, true))
 		return true;
-	if (future_sources.empty())
+	if (frontier.approaches_needing_progress.empty())
 		return false;
-	if (plan_flight_keys_toward(player, snapshot, query, search, future_sources, true))
+	if (plan_flight_keys_toward(player, snapshot, query, search, frontier.approaches_needing_progress, true))
 		return true;
 	const auto missing_keys = discover_route_targets(snapshot).required_key_mask & ~query.progression.key_mask;
 	const route_key_requirement keys[] = { route_key_requirement::blue, route_key_requirement::red, route_key_requirement::gold };
 	for (int index = 0; index < 3; ++index)
 		if ((missing_keys & (1 << index)) && plan_flight_key(player, snapshot, search, keys[index], &query))
 			return true;
-	const int countdown_target = Control_center_destroyed ? -1 : find_flight_countdown_target(snapshot);
 	if (countdown_target >= 0) {
 		fprintf(stderr, "ROUTE-FLIGHT teleport continuation needs native countdown target object=%d\n", countdown_target);
 		return plan_flight_reactor(player, snapshot, query, search, countdown_target);
@@ -1603,7 +1515,6 @@ bool plan_independent_flight_action(object &player)
 	summary.flight_blocked_segment = summary.flight_blocked_side = summary.flight_blocked_wall = -1;
 	int selected_segment = -1, selected_side = -1, selected_trigger = -1;
 	int matching_exit_segment = -1, matching_exit_side = -1, matching_exit_trigger = -1;
-	std::vector<flight_teleport> teleports;
 	double best = 0;
 	for (int seg = 0; seg < Num_segments; ++seg) {
 		if (seg >= static_cast<int>(search.nodes.size()))
@@ -1613,11 +1524,6 @@ bool plan_independent_flight_action(object &player)
 			if (child < 0 || child >= Num_segments || (query.navigator.blocked_entry_sides[seg] & (1u << side)))
 				continue;
 			const auto action = xl_route_action_at(seg, side);
-			if (summary.flight_destination > 0 && action.kind == xl_route_action_kind::teleport) {
-				if (action.landings.size() == 1)
-					teleports.push_back({ seg, side, action });
-				continue;
-			}
 			if (!(summary.flight_destination > 0
 			          ? action.kind == xl_route_action_kind::exit && action.destination == summary.flight_destination
 			          : action.kind == xl_route_action_kind::boost))
@@ -1650,10 +1556,10 @@ bool plan_independent_flight_action(object &player)
 			summary.flight_goal_segment = matching_exit_segment;
 			summary.flight_goal_side = matching_exit_side;
 			summary.flight_goal_trigger = matching_exit_trigger;
-			const int countdown_target = Control_center_destroyed ? -1 : find_flight_countdown_target(snapshot);
+			const int countdown_target = xl_route_countdown_target(snapshot);
 			if (countdown_target >= 0) {
 				const auto &exit_state = snapshot.state.segments[matching_exit_segment].sides[matching_exit_side];
-				if (exit_state.control_center_link)
+				if (exit_state.control_center_link || Flight.transport_reached_countdown_component)
 					return plan_flight_reactor(player, snapshot, query, search, countdown_target);
 				auto after_reactor = initial_route_progress_state(snapshot, query);
 				after_reactor.control_center_destroyed = true;
@@ -1661,7 +1567,7 @@ bool plan_independent_flight_action(object &player)
 				if (matching_exit_segment < static_cast<int>(escape.nodes.size()) && escape.nodes[matching_exit_segment].reachable)
 					return plan_flight_reactor(player, snapshot, query, search, countdown_target);
 			}
-			if (plan_flight_teleport(player, snapshot, query, search, teleports, matching_exit_segment))
+			if (plan_flight_teleport(player, snapshot, query, search, matching_exit_segment, countdown_target))
 				return true;
 			if (plan_flight_dependency(player, snapshot, query, search, matching_exit_segment, Control_center_destroyed || countdown_target >= 0))
 				return true;
@@ -1844,8 +1750,17 @@ void compare_advice_to_flight(route_confirmation_flight_advice &advice, bool pla
 		                         (advice.kind == LEVEL_METADATA_ROUTE_REACTOR || advice.kind == LEVEL_METADATA_ROUTE_BOSS);
 		return;
 	}
-	if (Flight.planned_teleport.segment >= 0)
+	if (Flight.planned_teleport.segment >= 0) {
+		const auto &transport = Flight.planned_teleport;
+		advice.executor_segment = transport.segment;
+		advice.executor_side = transport.side;
+		advice.executor_trigger = transport.action.trigger;
+		advice.executor_agrees = advice.status == ROUTE_ADVICE_READY &&
+		                         advice.activation == LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT &&
+		                         advice.segment == transport.segment && advice.side == transport.side &&
+		                         advice.trigger == transport.action.trigger;
 		return;
+	}
 	advice.executor_segment = summary.flight_goal_segment;
 	advice.executor_side = summary.flight_goal_side;
 	advice.executor_trigger = summary.flight_goal_trigger;
@@ -1862,11 +1777,14 @@ bool plan_flight_action(object &player)
 	Flight.advice_executor_reactor = -1;
 	if (Configured_advice_observer && summary.flight_destination > 0 &&
 	    (!summary.flight_advice_count || Flight.advice_effect_count != summary.flight_prerequisite_count ||
+	     Flight.advice_teleport_count != summary.flight_teleport_count ||
 	     Flight.advice_countdown != Control_center_destroyed)) {
 		const bool observed_effect = summary.flight_advice_count &&
 		                             (Flight.advice_effect_count != summary.flight_prerequisite_count ||
+		                              Flight.advice_teleport_count != summary.flight_teleport_count ||
 		                              Flight.advice_countdown != Control_center_destroyed);
 		Flight.advice_effect_count = summary.flight_prerequisite_count;
+		Flight.advice_teleport_count = summary.flight_teleport_count;
 		Flight.advice_countdown = Control_center_destroyed;
 		auto advice = request_flight_advice(player);
 		if (observed_effect && advice.status == ROUTE_ADVICE_READY) {
@@ -3258,15 +3176,6 @@ extern "C" void route_confirmation_note_player_crossing(const object *player, in
 			if (event.trigger >= 0 && xl_wall_trigger_state(event.trigger, &trigger) &&
 			    trigger.object == summary.flight_actor_object && trigger.signature == summary.flight_actor_signature && !trigger.shot)
 				event.trigger_operated_after = trigger.operated;
-			if (Flight.pending_teleport_contact && event.trigger_operated_after && player->segnum == Flight.planned_teleport.action.destination) {
-				++summary.flight_teleport_count;
-				summary.flight_teleport_frame = event.frame;
-				summary.flight_teleport_from_segment = from;
-				summary.flight_teleport_from_side = side;
-				summary.flight_teleport_trigger = event.trigger;
-				summary.flight_teleport_arrival_segment = player->segnum;
-				Flight.pending_teleport_contact = false;
-			}
 			event.boost_after = xl_speed_boost_active(summary.flight_actor_object);
 			event.boost_speed = xl_speed_boost_last_speed();
 			if (Flight.flight_pending_boost && event.boost_after > 0 && event.boost_before <= 0 && !summary.flight_activation.frame)
@@ -3346,6 +3255,36 @@ extern "C" void route_confirmation_note_player_crossing(const object *player, in
 		++summary.flight_crossings_omitted;
 	}
 }
+
+#ifdef DXX_XL_RUNTIME
+extern "C" void route_confirmation_note_player_teleport(const object *player, int trigger, int segment, int side)
+{
+	if (!Flight.pending_teleport_contact || !flight_player_matches(player) || Current_level_num != Flight.flight_level)
+		return;
+	auto &summary = *Flight.summary;
+	auto &event = summary.flight_last_crossing;
+	const auto &plan = Flight.planned_teleport;
+	if (summary.status != ROUTE_CONFIRMATION_RUNNING || event.frame != summary.frame_count + 1 ||
+	    event.from != plan.segment || event.side != plan.side || event.trigger != trigger || player->segnum != segment ||
+	    std::none_of(plan.action.landings.begin(), plan.action.landings.end(), [&](const auto &landing) {
+		    return landing.segment == segment && landing.side == side;
+	    }))
+		return;
+
+	Flight.pending_teleport_contact = false;
+	Flight.transport_reached_countdown_component |= plan.toward_countdown;
+	event.trigger_operated_after = 1;
+	event.target_segment = segment;
+	event.target_side = side;
+	++summary.flight_teleport_count;
+	summary.flight_teleport_frame = event.frame;
+	summary.flight_teleport_from_segment = event.from;
+	summary.flight_teleport_from_side = event.side;
+	summary.flight_teleport_trigger = trigger;
+	summary.flight_teleport_arrival_segment = segment;
+	summary.flight_teleport_arrival_side = side;
+}
+#endif
 
 extern "C" void route_confirmation_note_player_collision(const object *player, int fate, int segment, int side, int objnum)
 {

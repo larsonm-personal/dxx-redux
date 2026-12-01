@@ -1,5 +1,61 @@
 #include "geometry.h"
 #include "route_wall_action.h"
+#include "route_transport.h"
+
+static void teleport_route_controls(trigger &action, int source, int side)
+{
+	using namespace dxx_route;
+	const auto original = action;
+	int rooms[4];
+	for (int room = 0, found = 0; found < 4; ++room)
+		if (room != source)
+			rooms[found++] = room;
+	const int child = rooms[0], first = rooms[1], second = rooms[2], exit = rooms[3];
+
+	route_snapshot snapshot;
+	snapshot.state.start_segment = source;
+	snapshot.topology.segments.resize(Num_segments);
+	snapshot.state.segments.resize(Num_segments);
+	for (int room : { source, child, first, second, exit })
+		snapshot.topology.segments[room].center = { { room << 16, 0, 0 }, true };
+	snapshot.state.start_position = snapshot.topology.segments[source].center;
+	const auto connect = [&](int from, int out, int to, int in) {
+		auto &edge = snapshot.topology.segments[from].sides[out];
+		edge.child = to;
+		edge.reverse_side = in;
+		edge.center = snapshot.topology.segments[from].center;
+		snapshot.state.segments[from].sides[out].flyable = true;
+	};
+	connect(source, side, child, 0);
+	connect(child, 0, source, side);
+	connect(first, 0, exit, 0);
+	connect(exit, 0, first, 0);
+	connect(second, 0, exit, 1);
+	connect(exit, 1, second, 0);
+
+	action.seg[0] = first;
+	action.seg[1] = second;
+	route_query query;
+	const auto search = search_routes(snapshot, query, false);
+	unsigned int before, after;
+	d_rand_get_state(&before);
+	const auto open = xl_route_find_transport(snapshot, query, search, exit, -1);
+	require(open.transport.segment == source && open.transport.side == side &&
+	            open.transport.action.landings.size() == 2 && !open.transport.toward_countdown,
+	        "a passable source with two useful native landings must be planned");
+	d_rand_get_state(&after);
+	require(before == after, "route planning consumed simulation RNG before native contact");
+
+	query.navigator.blocked_entry_sides.resize(Num_segments);
+	query.navigator.blocked_entry_sides[source] = 1u << side;
+	require(xl_route_find_transport(snapshot, query, search, exit, -1).transport.segment < 0,
+	        "route planned a transport through a blocked source face");
+	query.navigator.blocked_entry_sides[source] = 0;
+	snapshot.topology.segments[second].sides[0] = {};
+	require(xl_route_find_transport(snapshot, query, search, exit, -1).transport.segment < 0,
+	        "route ignored a native landing without an onward path");
+	action = original;
+}
 // Dispatch controls on original geometry; source admission is tested separately
 static int teleport_test(int argc, char **argv)
 {
@@ -90,6 +146,7 @@ static int teleport_test(int argc, char **argv)
 		trigger.time = 100;
 		require(xl_route_action_at(segment, side).kind == xl_route_action_kind::none, "delayed teleport surfaced as immediate");
 		trigger.time = -1;
+		teleport_route_controls(trigger, segment, side);
 		int destinations = 0;
 		for (int i = 0; i < 64; ++i) {
 			require(xl_wall_trigger(0, player, 0) == 0, "repeat teleport was debounced");
