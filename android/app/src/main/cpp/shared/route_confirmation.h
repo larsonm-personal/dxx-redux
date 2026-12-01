@@ -123,7 +123,7 @@ typedef struct route_confirmation_flight_advice {
 	unsigned int frame;
 	int progression, companion, companion_command, actor, actor_segment, pilot_segment, status;
 	int kind, activation, segment, side, wall, trigger, object, key_flag, approach;
-	int executor_planned, executor_agrees;
+	int executor_planned, executor_agrees, executor_followed_advice;
 	int executor_segment, executor_side, executor_trigger, executor_object;
 	int executor_key_flag, repeated_after_effect;
 	unsigned int crossing_frame;
