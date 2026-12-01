@@ -1,8 +1,10 @@
 #include "route_confirmation.h"
+#include "route_confirmation_player_flight.h"
 #ifdef DXX_XL_RUNTIME
 #include "preview.h"
 #endif
 
+#include <algorithm>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,6 +97,16 @@ controller_state State = {};
 int Configured_key_goal = -1;
 int Configured_segment_goal = -1;
 int Configured_exit_goal = -1;
+int Configured_prefix_actions = 0;
+enum class player_prefix_event { none,
+	                             boost_release,
+	                             reactor_hits,
+	                             timed_door_crossing,
+	                             portal_crossing };
+player_prefix_event Configured_prefix_event = player_prefix_event::none;
+unsigned int Configured_prefix_projectile_hits = 1;
+int Configured_prefix_portal_from = -1;
+int Configured_prefix_portal_side = -1;
 unsigned int Configured_time_limit_seconds =
     ROUTE_CONFIRMATION_DEFAULT_TIME_LIMIT_SECONDS;
 
@@ -1937,6 +1949,11 @@ static int start_confirmation(int from_current_state)
 	State.target_objnum = -1;
 	State.flare_fallback_wall_num = -1;
 	State.best_distance = 0x7fffffff;
+	if (route_player_flight::configured()) {
+		capture_rng_boundary(&State.summary.rng_start);
+		State.summary.rng_end = State.summary.rng_start;
+		return route_player_flight::start(State.summary, State.time_limit_seconds);
+	}
 	d_srand_stream(D_RNG_SIM, ROUTE_CONFIRMATION_CANONICAL_SEED);
 	d_srand_stream(D_RNG_FX, ROUTE_CONFIRMATION_CANONICAL_SEED);
 	d_rand_reset_stream_call_count(D_RNG_SIM);
@@ -2028,6 +2045,8 @@ extern "C" int route_confirmation_start_from_current_state(void)
 
 extern "C" int route_confirmation_commit_player_position(void)
 {
+	if (State.summary.player_flight)
+		return State.summary.status == ROUTE_CONFIRMATION_CONFIRMED && route_player_flight::player_matches(ConsoleObject);
 	if (State.summary.status != ROUTE_CONFIRMATION_CONFIRMED ||
 	    !valid_object(State.actor_objnum) || !ConsoleObject)
 		return 0;
@@ -2073,6 +2092,10 @@ extern "C" void route_confirmation_before_frame(void)
 	if (State.summary.status != ROUTE_CONFIRMATION_RUNNING)
 		return;
 	memset(&Controls, 0, sizeof(Controls));
+	if (State.summary.player_flight) {
+		route_player_flight::before_frame();
+		return;
+	}
 	if (State.player_sandbox_active) {
 		Players[Player_num].flags |= PLAYER_FLAGS_INVULNERABLE;
 		Players[Player_num].invulnerable_time = GameTime64;
@@ -2124,6 +2147,12 @@ extern "C" void route_confirmation_after_frame(void)
 		return;
 	State.summary.frame_count++;
 	State.summary.elapsed_ticks += FrameTime;
+	if (State.summary.player_flight) {
+		route_player_flight::after_frame();
+		if (State.summary.status != ROUTE_CONFIRMATION_RUNNING)
+			capture_rng_boundary(&State.summary.rng_end);
+		return;
+	}
 	if (State.summary.frame_count >
 	    ROUTE_CONFIRMATION_FIXED_HZ * State.time_limit_seconds) {
 		snprintf(timeout_problem, sizeof(timeout_problem),
@@ -2367,6 +2396,110 @@ extern "C" int route_confirmation_is_terminal(void)
 	       State.summary.status != ROUTE_CONFIRMATION_RUNNING;
 }
 
+extern "C" int route_confirmation_configure_player_prefix(const char *count)
+{
+	Configured_prefix_event = player_prefix_event::none;
+	if (count && !strcmp(count, "boost-release"))
+		Configured_prefix_event = player_prefix_event::boost_release;
+	else if (count && !strcmp(count, "reactor-first-hit")) {
+		Configured_prefix_projectile_hits = 1;
+		Configured_prefix_event = player_prefix_event::reactor_hits;
+	} else if (count && !strncmp(count, "reactor-hit-count:", sizeof("reactor-hit-count:") - 1)) {
+		const char *hits = count + sizeof("reactor-hit-count:") - 1;
+		char *end = nullptr;
+		const unsigned long value = strtoul(hits, &end, 10);
+		if (*hits < '0' || *hits > '9' || *end || !value || value > 65535)
+			return 0;
+		Configured_prefix_projectile_hits = static_cast<unsigned int>(value);
+		Configured_prefix_event = player_prefix_event::reactor_hits;
+	} else if (count && !strcmp(count, "timed-door-crossing"))
+		Configured_prefix_event = player_prefix_event::timed_door_crossing;
+	else if (count && !strncmp(count, "portal-crossing:", sizeof("portal-crossing:") - 1)) {
+		const char *room = count + sizeof("portal-crossing:") - 1;
+		char *separator = nullptr;
+		const long from = strtol(room, &separator, 10);
+		if (*room < '0' || *room > '9' || from < 0 || from > 32767 || *separator != ':' ||
+		    separator[1] < '0' || separator[1] > '5' || separator[2])
+			return 0;
+		Configured_prefix_portal_from = static_cast<int>(from);
+		Configured_prefix_portal_side = separator[1] - '0';
+		Configured_prefix_event = player_prefix_event::portal_crossing;
+	}
+	if (Configured_prefix_event != player_prefix_event::none) {
+		Configured_prefix_actions = 0;
+		return 1;
+	}
+	char *end = nullptr;
+	const long value = count ? strtol(count, &end, 10) : 0;
+	if (count && (!*count || *end || value < 1 || value > ROUTE_CONFIRMATION_MAX_FLIGHT_PREREQUISITES))
+		return 0;
+	Configured_prefix_actions = static_cast<int>(value);
+	return 1;
+}
+
+extern "C" int route_confirmation_finish_player_prefix(void)
+{
+	const auto &summary = State.summary;
+	if ((!Configured_prefix_actions && Configured_prefix_event == player_prefix_event::none) ||
+	    !summary.player_flight || summary.flight_zero_thrust ||
+	    (summary.status != ROUTE_CONFIRMATION_RUNNING && summary.status != ROUTE_CONFIRMATION_UNSUPPORTED) ||
+	    !summary.flight_actor_controllable || !route_player_flight::player_matches(ConsoleObject))
+		return 0;
+	const bool prerequisite_earned = summary.flight_prerequisite_count > 0 &&
+	                                 summary.flight_prerequisites[summary.flight_prerequisite_count - 1].effect_frame == summary.frame_count;
+	const bool reactor_destroyed = summary.flight_reactor_destroyed_frame > 0 &&
+	                               summary.flight_reactor_destroyed_frame == summary.frame_count;
+	const bool teleported = summary.flight_teleport_count > 0 && summary.flight_teleport_frame == summary.frame_count;
+	const int actions = summary.flight_prerequisite_count + (summary.flight_reactor_destroyed_frame > 0) + summary.flight_teleport_count;
+	const bool boost_released = summary.flight_activation.frame > 0 &&
+	                            summary.flight_activation.frame < summary.flight_release.frame && summary.flight_release.frame == summary.frame_count &&
+	                            summary.flight_release.trigger >= 0 && summary.flight_release.boost_before && !summary.flight_release.boost_after;
+	const char *reason = "stopped after an earned flight prerequisite for checkpointing";
+	switch (Configured_prefix_event) {
+		case player_prefix_event::boost_release:
+			if (!boost_released)
+				return 0;
+			reason = "stopped after native boost release for checkpointing";
+			break;
+		case player_prefix_event::reactor_hits:
+			if (summary.flight_reactor_projectile_damage.damage_hits < Configured_prefix_projectile_hits ||
+			    summary.flight_reactor_projectile_damage.last_damage_frame != summary.frame_count ||
+			    summary.flight_reactor_final_shields >= summary.flight_reactor_shields)
+				return 0;
+			reason = Configured_prefix_projectile_hits == 1 ? "stopped after the first reactor hit from a projectile launched in this flight"
+			                                                : "stopped after the requested number of current-flight reactor damage events";
+			break;
+		case player_prefix_event::timed_door_crossing: {
+			const auto *end = summary.flight_prerequisites + summary.flight_prerequisite_count;
+			if (!summary.flight_timed_door_crossing_frame || summary.flight_timed_door_crossing_frame != summary.frame_count ||
+			    !std::any_of(summary.flight_prerequisites, end, [&](const auto &door) {
+				    return door.shot_frame > 0 && door.shot_frame <= door.effect_frame &&
+				           door.effect_frame <= door.crossing_frame && door.crossing_frame == summary.frame_count;
+			    }))
+				return 0;
+			reason = "stopped after the native timed door crossing for checkpointing";
+			break;
+		}
+		case player_prefix_event::portal_crossing: {
+			const auto &crossing = summary.flight_last_crossing;
+			if (!crossing.frame || crossing.frame != summary.frame_count || crossing.from != Configured_prefix_portal_from ||
+			    crossing.side != Configured_prefix_portal_side || crossing.to < 0 || crossing.to != summary.actor_segment)
+				return 0;
+			reason = "stopped after the requested native portal crossing for checkpointing";
+			break;
+		}
+		case player_prefix_event::none:
+			if (actions < Configured_prefix_actions || (!prerequisite_earned && !reactor_destroyed && !teleported))
+				return 0;
+			break;
+	}
+	if (summary.status == ROUTE_CONFIRMATION_UNSUPPORTED)
+		State.summary.status = ROUTE_CONFIRMATION_PARTIAL;
+	else
+		fail(ROUTE_CONFIRMATION_PARTIAL, reason);
+	return 1;
+}
+
 extern "C" int route_confirmation_controls_companion(const object *objp)
 {
 	return State.summary.status == ROUTE_CONFIRMATION_RUNNING &&
@@ -2491,6 +2624,8 @@ extern "C" int route_confirmation_handle_final_boss_endlevel(void)
 
 extern "C" const route_confirmation_summary *route_confirmation_get_summary(void)
 {
+	if (State.summary.player_flight)
+		return &State.summary;
 	State.summary.actor_segment = -1;
 	if (valid_object(State.actor_objnum)) {
 		const object *actor = &Objects[State.actor_objnum];
@@ -2518,6 +2653,10 @@ extern "C" int route_confirmation_run_exit_transition(void)
 }
 
 extern "C" int route_confirmation_start(void)
+{
+	return 0;
+}
+extern "C" int route_confirmation_finish_player_prefix(void)
 {
 	return 0;
 }

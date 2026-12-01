@@ -258,13 +258,13 @@ void apply_force_damage(object *obj,fix force,object *other_obj)
 
 			if (Robot_info[obj->id].attack_type == 1) {
 				if (other_obj->type == OBJ_WEAPON)
-					result = apply_damage_to_robot(obj,damage/4, other_obj->ctype.laser_info.parent_num);
+					result = apply_damage_to_robot_from_projectile(obj, damage/4, other_obj->ctype.laser_info.parent_num, other_obj);
 				else
 					result = apply_damage_to_robot(obj,damage/4, other_obj-Objects);
 			}
 			else {
 				if (other_obj->type == OBJ_WEAPON)
-					result = apply_damage_to_robot(obj,damage/2, other_obj->ctype.laser_info.parent_num);
+					result = apply_damage_to_robot_from_projectile(obj, damage/2, other_obj->ctype.laser_info.parent_num, other_obj);
 				else
 					result = apply_damage_to_robot(obj,damage/2, other_obj-Objects);
 			}
@@ -1019,6 +1019,9 @@ void collide_weapon_and_wall( object * weapon, fix hitspeed, short hitseg, short
 			playernum = -1;		//not a player (thus a robot)
 	}
 
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	route_confirmation_note_player_wall_shot(weapon, hitseg, hitwall, blew_up, hitpt);
+#endif
 	if (blew_up) {		//could be a wall switch
 		//for wall triggers, always say that the player shot it out.  This is
 		//because robots can shoot out wall triggers, and so the trigger better
@@ -1030,7 +1033,15 @@ void collide_weapon_and_wall( object * weapon, fix hitspeed, short hitseg, short
 	if (weapon->id == EARTHSHAKER_ID)
 		smega_rock_stuff_at(&weapon->pos);
 
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	const int blastable_wall = seg->sides[hitwall].wall_num;
+	const fix blastable_hp = blastable_wall >= 0 && blastable_wall < Num_walls && Walls[blastable_wall].type == WALL_BLASTABLE ? Walls[blastable_wall].hps : 0;
+#endif
 	wall_type = wall_hit_process( seg, hitwall, weapon->shields, playernum, weapon );
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	if (blastable_hp > 0 && Walls[blastable_wall].hps < blastable_hp)
+		route_confirmation_note_blastable_wall_damage(weapon, hitseg, hitwall, blastable_wall, blastable_hp, Walls[blastable_wall].hps);
+#endif
 	int overlay = seg->sides[hitwall].tmap_num2;
 #ifdef DXX_XL_RUNTIME
 	if (xl_level_extensions_active()) overlay &= 0x3fff;
@@ -1428,6 +1439,11 @@ void net_destroy_controlcen(object *controlcen)
 //	-----------------------------------------------------------------------------
 void apply_damage_to_controlcen(object *controlcen, fix damage, short who)
 {
+	apply_damage_to_controlcen_from_projectile(controlcen, damage, who, NULL);
+}
+
+void apply_damage_to_controlcen_from_projectile(object *controlcen, fix damage, short who, const object *projectile)
+{
 	int	whotype;
 	fix old_shields;
 
@@ -1462,6 +1478,9 @@ void apply_damage_to_controlcen(object *controlcen, fix damage, short who)
 	if ( controlcen->shields >= 0 )
 		controlcen->shields -= damage;
 
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	route_confirmation_note_reactor_damage(&Objects[who], controlcen, projectile, old_shields);
+#endif
 	if (Objects[who].id == Player_num)
 		input_demo_log_reactor_hit(controlcen, damage, old_shields);
 
@@ -1629,7 +1648,7 @@ void collide_weapon_and_controlcen( object * weapon, object *controlcen, vms_vec
 
 		damage = fixmul(damage, weapon->ctype.laser_info.multiplier);
 
-		apply_damage_to_controlcen(controlcen, damage, weapon->ctype.laser_info.parent_num);
+		apply_damage_to_controlcen_from_projectile(controlcen, damage, weapon->ctype.laser_info.parent_num, weapon);
 
 		maybe_kill_weapon(weapon,controlcen);
 	} else {	//	If robot weapon hits control center, blow it up, make it go away, but do no damage to control center.
@@ -1716,6 +1735,11 @@ void multi_send_finish_game ();
 //	Return 1 if robot died, else return 0
 int apply_damage_to_robot(object *robot, fix damage, int killer_objnum)
 {
+	return apply_damage_to_robot_from_projectile(robot, damage, killer_objnum, NULL);
+}
+
+int apply_damage_to_robot_from_projectile(object *robot, fix damage, int killer_objnum, const object *projectile)
+{
 #ifdef NETWORK
    char isthief;
 	char i,temp_stolen[MAX_STOLEN_ITEMS];
@@ -1767,6 +1791,9 @@ int apply_damage_to_robot(object *robot, fix damage, int killer_objnum)
 //		Boss_been_hit = 1;
 
 	robot->shields -= damage;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	route_confirmation_note_robot_damage(robot, killer_objnum, projectile, old_shields);
+#endif
 	newdemo_dump_note_robot_damage(robot, old_shields, damage);
 	input_demo_record_robot_damage_event(robot, damage, old_shields);
 	input_demo_log_replay_robot_damage(robot, damage, old_shields);
@@ -2306,7 +2333,7 @@ input_demo_debug_log_weapon_robot_reason_probe("accept", (void *)weapon, (void *
 			if (weapon->ctype.laser_info.parent_num == Players[Player_num].objnum)
 				input_demo_debug_log_weapon_robot_collision_pose("weapon_robot pre_damage", (void *)weapon, (void *)robot, (void *)collision_point, (int)damage, (int)robot_old_shields);
 
-			robot_died = apply_damage_to_robot(robot, damage, weapon->ctype.laser_info.parent_num);
+			robot_died = apply_damage_to_robot_from_projectile(robot, damage, weapon->ctype.laser_info.parent_num, weapon);
 #ifdef DXX_PUMO_CONTACT_DEVELOPER_PROBE
 			if (observe_damage) {
 				const int parent = damage_sample.parent_object;
@@ -2965,6 +2992,9 @@ void apply_damage_to_player(object *playerobj, object *killer, fix damage, ubyte
 		int killer_sig = killer ? killer->signature : -1;
 		int killer_seg = killer ? killer->segnum : -1;
 		Players[Player_num].shields -= damage;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		route_confirmation_note_player_damage(playerobj, killer, old_shields, Players[Player_num].shields);
+#endif
 #ifdef __ANDROID__
 		game_introspect_record_player_damage(damage, old_shields, killer);
 #endif
@@ -3390,6 +3420,11 @@ void collide_player_and_powerup( object * playerobj, object * powerup, vms_vecto
 		int powerup_used;
 		int energy_before = Players[Player_num].energy;
 		int shields_before = Players[Player_num].shields;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		int route_flags_before = Players[Player_num].flags;
+		int route_ammo_before = Players[Player_num].secondary_ammo[powerup->id == POW_SMARTBOMB_WEAPON ? SMART_INDEX : HOMING_INDEX];
+		int route_primary_flags_before = Players[Player_num].primary_weapon_flags;
+#endif
 #ifdef __ANDROID__
 		int duplicate_for_player = coop_powerup_duplication_eligible(powerup);
 
@@ -3424,6 +3459,9 @@ void collide_player_and_powerup( object * playerobj, object * powerup, vms_vecto
 			}
 #endif
 			powerup->flags |= OF_SHOULD_BE_DEAD;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+			route_confirmation_note_player_pickup(playerobj, powerup, shields_before, energy_before, route_flags_before, route_ammo_before, route_primary_flags_before);
+#endif
 			#ifdef NETWORK
 			if (Game_mode & GM_MULTI)
 				multi_send_remobj(powerup-Objects);

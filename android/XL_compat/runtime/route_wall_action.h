@@ -1,0 +1,40 @@
+#ifndef DXX_XL_ROUTE_WALL_ACTION_H
+#define DXX_XL_ROUTE_WALL_ACTION_H
+
+#include <vector>
+
+enum class xl_route_action_kind { none,
+	                              boost,
+	                              release,
+	                              exit,
+	                              teleport };
+
+struct xl_route_wall_action {
+	xl_route_action_kind kind = xl_route_action_kind::none;
+	int trigger = -1;
+	int destination = -1;
+	int target_side = -1;
+	int value = 0;
+};
+
+xl_route_wall_action xl_route_action_at(int segment, int side);
+
+enum class xl_route_gate_kind { pickup,
+	                            shoot,
+	                            contact,
+	                            open_door,
+	                            key_carrier };
+
+struct xl_route_gate {
+	xl_route_gate_kind kind;
+	int source_segment, source_side, source_object, source_signature;
+	int trigger, target_segment, target_side;
+	bool unlock_only;
+};
+
+std::vector<xl_route_gate> xl_route_pickup_gates(int target_segment);
+bool xl_route_pickup_gate_operated(const xl_route_gate &gate);
+std::vector<xl_route_gate> xl_route_wall_gates(int target_segment, int target_side);
+std::vector<xl_route_gate> xl_route_flight_gates(int segment, int side);
+
+#endif

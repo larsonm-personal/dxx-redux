@@ -50,6 +50,7 @@ extern void apply_damage_to_player(object *player, object *killer, fix damage, u
 
 // Returns 1 if robot died, else 0.
 extern int apply_damage_to_robot(object *robot, fix damage, int killer_objnum);
+extern int apply_damage_to_robot_from_projectile(object *robot, fix damage, int killer_objnum, const object *projectile);
 
 extern int Immaterial;
 
@@ -71,6 +72,7 @@ extern void net_destroy_controlcen(object *controlcen);
 extern void collide_player_and_powerup(object * player, object * powerup, vms_vector *collision_point);
 extern int check_effect_blowup(segment *seg,int side,vms_vector *pnt, object *blower, int force_blowup_flag);
 extern void apply_damage_to_controlcen(object *controlcen, fix damage, short who);
+extern void apply_damage_to_controlcen_from_projectile(object *controlcen, fix damage, short who, const object *projectile);
 extern void bump_one_object(object *obj0, vms_vector *hit_dir, fix damage);
 
 char* weapon_id_to_name(int weapon_id); 

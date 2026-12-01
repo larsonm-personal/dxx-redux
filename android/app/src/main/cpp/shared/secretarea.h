@@ -97,6 +97,7 @@ int level_metadata_route_audit_domain(
 int level_metadata_validate_live_route_certificate(
     int start_objnum, unsigned int *work_units);
 int level_metadata_prepare_guidebot_path_view(int start_objnum);
+const level_metadata_scan_view *level_metadata_route_view_current(int start_objnum);
 int level_metadata_prepare_route_step_current(int start_objnum, level_metadata_route_step *step);
 int level_metadata_get_exit_route_step_current(
     int start_objnum,

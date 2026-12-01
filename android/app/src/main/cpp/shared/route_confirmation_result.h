@@ -7,6 +7,9 @@
 extern "C" {
 #endif
 
+void route_confirmation_capture_start_member(void);
+void route_confirmation_record_score_advance(void);
+
 int route_confirmation_write_json(const char *path, const char *mission,
                                   int level, char *error,
                                   size_t error_size);

@@ -98,6 +98,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "d1_in_d2/d1_in_d2_weapons.h"
 #include "input_demo_hooks.h"
 #include "render_gameplay_view.h"
+#include "route_confirmation.h"
 #include "input_demo_energy_trace.h"
 #include "input_demo_recorder.h"
 #include "input_demo_replay.h"
@@ -2649,9 +2650,17 @@ void object_move_one( object * obj )
 			int	connect_side,i;
 			int	old_level = Current_level_num;
 			for (i=0;i<n_phys_segs-1;i++) {
-				connect_side = find_connect_side(&Segments[phys_seglist[i+1]], &Segments[phys_seglist[i]]);
-				if (connect_side != -1)
-					check_trigger(&Segments[phys_seglist[i]], connect_side, obj-Objects,0);
+				const int from = phys_seglist[i], to = phys_seglist[i+1];
+				connect_side = find_connect_side(&Segments[to], &Segments[from]);
+				if (connect_side != -1) {
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+					route_confirmation_note_player_crossing(obj, from, connect_side, to, 0);
+#endif
+					check_trigger(&Segments[from], connect_side, obj-Objects,0);
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+					route_confirmation_note_player_crossing(obj, from, connect_side, to, 1);
+#endif
+				}
 
 				//maybe we've gone on to the next level.  if so, bail!
 				if (Current_level_num != old_level) {

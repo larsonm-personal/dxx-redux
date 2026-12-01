@@ -109,6 +109,7 @@ set(D2X_MAIN_SOURCES
     ../../android/app/src/main/cpp/shared/route_analysis_cache.c
     ../../android/app/src/main/cpp/shared/guided_missile_route.cpp
     ../../android/app/src/main/cpp/shared/route_confirmation.cpp
+    ../../android/app/src/main/cpp/shared/route_confirmation_player_flight.cpp
     ../../android/app/src/main/cpp/shared/route_confirmation_result.cpp
     ../../android/app/src/main/cpp/shared/guidebot_route_decision.c
     ../../android/app/src/main/cpp/shared/guidebot_route_certifier.c

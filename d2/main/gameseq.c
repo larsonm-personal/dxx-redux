@@ -95,6 +95,12 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "gameseq.h"
 #include "gamefont.h"
 #include "newmenu.h"
+#ifdef DXX_GUIDEBOT_ROUTE_DESKTOP
+#include "route_confirmation_desktop.h"
+#endif
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+#include "route_confirmation.h"
+#endif
 #include "endlevel.h"
 #include "escort_owner_policy.h"
 #ifdef NETWORK
@@ -1279,6 +1285,17 @@ void StartNewGame(int start_level)
 	init_seismic_disturbances();
 }
 
+#ifdef DXX_GUIDEBOT_ROUTE_DESKTOP
+static int route_flight_score_menu(newmenu *menu, d_event *event, void *user)
+{
+	(void)menu;
+	(void)user;
+	if (event->type == EVENT_NEWMENU_DRAW)
+		route_confirmation_desktop_score_drawn();
+	return 0;
+}
+#endif
+
 //	-----------------------------------------------------------------------------
 //	Does the bonus scoring.
 //	Call with dead_flag = 1 if player died, but deserves some portion of bonus (only skill points), anyway.
@@ -1421,7 +1438,11 @@ void DoEndLevelScoreGlitz(int network)
 	else
 #endif
 		// NOTE LINK TO ABOVE!!!
+		#ifdef DXX_GUIDEBOT_ROUTE_DESKTOP
+		newmenu_do2(NULL, title, c, m, route_confirmation_desktop_is_active() ? route_flight_score_menu : NULL, NULL, 0, STARS_BACKGROUND);
+		#else
 		newmenu_do2(NULL, title, c, m, NULL, NULL, 0, STARS_BACKGROUND);
+		#endif
 #ifdef __ANDROID__
 	android_screen_advance_end(ANDROID_SCREEN_ADVANCE_LEVELCOMPLETE);
 #endif
@@ -1964,6 +1985,11 @@ void AdvanceLevel(int secret_flag)
 #endif
 	    Current_level_num == Last_level) {		//player has finished the game!
 
+#if defined(DXX_XL_RUNTIME) && (defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER))
+		// The verification runner ends at the native commitment before interactive credits.
+		if (xl_progression && route_confirmation_native_mission_end(Next_level_num))
+			return;
+#endif
 		DoEndGame();
 
 	} else {
