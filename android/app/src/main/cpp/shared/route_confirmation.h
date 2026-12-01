@@ -13,6 +13,7 @@ extern "C" {
 #define ROUTE_CONFIRMATION_MAX_FLIGHT_CROSSINGS       128
 #define ROUTE_CONFIRMATION_MAX_FLIGHT_PREREQUISITES   24
 #define ROUTE_CONFIRMATION_MAX_FLIGHT_DEATHS          8
+#define ROUTE_CONFIRMATION_MAX_GUIDED_WALLS           10
 #define ROUTE_CONFIRMATION_DEFAULT_TIME_LIMIT_SECONDS 180u
 
 struct object;
@@ -83,6 +84,10 @@ typedef struct route_confirmation_prerequisite {
 	int pickup_energy_before, pickup_energy_after;
 	route_confirmation_carried_key carried_key;
 	int pickup_primary_flags_before, pickup_primary_flags_after;
+	int guided_wall_count;
+	struct {
+		int segment, side, unlock_only;
+	} guided_walls[ROUTE_CONFIRMATION_MAX_GUIDED_WALLS];
 } route_confirmation_prerequisite;
 
 typedef struct route_confirmation_flight_death {

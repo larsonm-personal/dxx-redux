@@ -3422,7 +3422,9 @@ void collide_player_and_powerup( object * playerobj, object * powerup, vms_vecto
 		int shields_before = Players[Player_num].shields;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 		int route_flags_before = Players[Player_num].flags;
-		int route_ammo_before = Players[Player_num].secondary_ammo[powerup->id == POW_SMARTBOMB_WEAPON ? SMART_INDEX : HOMING_INDEX];
+		const int route_ammo_index = powerup->id == POW_GUIDED_MISSILE_1 || powerup->id == POW_GUIDED_MISSILE_4 ? GUIDED_INDEX
+		                            : powerup->id == POW_SMARTBOMB_WEAPON                                      ? SMART_INDEX : HOMING_INDEX;
+		int route_ammo_before = Players[Player_num].secondary_ammo[route_ammo_index];
 		int route_primary_flags_before = Players[Player_num].primary_weapon_flags;
 #endif
 #ifdef __ANDROID__

@@ -105,6 +105,13 @@ nlohmann::ordered_json flight_prerequisite(const route_confirmation_prerequisite
 		result["operating_shot"] = {
 			{ "frame", entry.shot_frame }, { "weapon", entry.shot_weapon }, { "aim_fixed", entry.shot_aim }, { "impact_fixed", entry.shot_impact }
 		};
+	if (entry.guided_wall_count) {
+		auto &walls = result["guided_wall_effects"] = nlohmann::ordered_json::array();
+		for (int i = 0; i < entry.guided_wall_count; ++i) {
+			const auto &wall = entry.guided_walls[i];
+			walls.push_back({ { "segment", wall.segment }, { "side", wall.side }, { "unlock_only", wall.unlock_only != 0 } });
+		}
+	}
 	if (entry.crossing_frame)
 		result["native_crossing"] = { { "frame", entry.crossing_frame }, { "to_segment", entry.crossing_destination } };
 	return result;
