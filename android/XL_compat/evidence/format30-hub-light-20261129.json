@@ -1,0 +1,2571 @@
+{
+    "runtime_pr": 808,
+    "runtime_sha": "e7e95e57b3568dd89caa028f46f07ada9c7b7890",
+    "baseline_pr": 806,
+    "baseline_sha": "c23eb770cf4f33383212fb89c4fb7ef88c88451e",
+    "indexes": {
+        "format30-october-20261128.jsonl": {
+            "sha256": "1cb3e2a13517cb25f0623cbdaf3d7a06b106cfac0b5185b59fa554e445a83919",
+            "rows": 974
+        },
+        "format30-frozen-20261128.jsonl": {
+            "sha256": "a6e12b1c2acb8fbbe7892de5244a1f74fd4b5b04759c00877f1abe47840f6625",
+            "rows": 1654
+        },
+        "format30-case-matrix-20261128.jsonl": {
+            "sha256": "5ea80a432cfef9d554e796f4e02a2f1cdd0db9e381aa43a6f5fee541079a750f",
+            "rows": 10
+        }
+    },
+    "calculated_collection": {
+        "october": {
+            "cases": 974,
+            "baseline": {
+                "headless": [930, 928],
+                "windowed": [930, 928]
+            },
+            "calculated": {
+                "headless": [931, 929],
+                "windowed": [931, 929]
+            }
+        },
+        "pinned": {
+            "cases": 1111,
+            "baseline": {
+                "headless": [1079, 1077],
+                "windowed": [1079, 1077]
+            },
+            "calculated": {
+                "headless": [1079, 1077],
+                "windowed": [1079, 1077]
+            }
+        },
+        "local": {
+            "cases": 543,
+            "baseline": {
+                "headless": [541, 539],
+                "windowed": [541, 539]
+            },
+            "calculated": {
+                "headless": [541, 539],
+                "windowed": [541, 539]
+            }
+        }
+    },
+    "hub": {
+        "editions": [
+            {
+                "edition": "local",
+                "descriptor": "missions/single/pmines.mn2",
+                "archive_sha256": "82c8cc4cfc740c8169f9d21a961c9ac5d2518342b3e27ac3ac438c91ca8f2ddf",
+                "descriptor_sha256": "45b4138e0a0d49ab8ee09334b7cfa97c0ec75ac6c6b6406b21eba28ddaa19cfd",
+                "owner_hog": "missions/single/pmines.hog",
+                "owner_hog_sha256": "6e3e723e549897188a8fdc19db8b04630de9d428d2b31f8e3f48af108915b043",
+                "ordinal": 1,
+                "member": "pm-hub.rl2",
+                "member_sha256": "3fd2d68b7104560764ea0cfeb122d5be9004fb039768e5b4eefca4efd531c621",
+                "archive": "pmines_v11.7z"
+            },
+            {
+                "edition": "october",
+                "descriptor": "missions/single/pmines.mn2",
+                "archive_sha256": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+                "descriptor_sha256": "45b4138e0a0d49ab8ee09334b7cfa97c0ec75ac6c6b6406b21eba28ddaa19cfd",
+                "owner_hog": "missions/single/pmines.hog",
+                "owner_hog_sha256": "ccd661325bd7fcfec4ede5f938a8a7a17625993754a07b8fb2a306d0e5b5d5d9",
+                "ordinal": 1,
+                "member": "pm-hub.rl2",
+                "member_sha256": "1536453975f1b9f93b9462e23b38b93d8006f51db9139d026e930b6e37a57076",
+                "archive": "publisher-complete-mission-pack-20261028.7z"
+            }
+        ],
+        "versions": [27, 30],
+        "rooms": {
+            "count": 439,
+            "all_slot_functions_and_properties_equal": true,
+            "distribution": [
+                {
+                    "function": 0,
+                    "properties": 0,
+                    "rooms": 117
+                },
+                {
+                    "function": 0,
+                    "properties": 4,
+                    "rooms": 12
+                },
+                {
+                    "function": 0,
+                    "properties": 32,
+                    "rooms": 6
+                },
+                {
+                    "function": 9,
+                    "properties": 0,
+                    "rooms": 9
+                },
+                {
+                    "function": 10,
+                    "properties": 0,
+                    "rooms": 294
+                },
+                {
+                    "function": 10,
+                    "properties": 60,
+                    "rooms": 1
+                }
+            ]
+        },
+        "wall_slots": 55,
+        "cloak_bytes_different": [
+            {
+                "slot": 0,
+                "local": 0,
+                "october": 15
+            },
+            {
+                "slot": 22,
+                "local": 0,
+                "october": 15
+            },
+            {
+                "slot": 24,
+                "local": 0,
+                "october": 15
+            },
+            {
+                "slot": 27,
+                "local": 0,
+                "october": 15
+            },
+            {
+                "slot": 28,
+                "local": 0,
+                "october": 15
+            },
+            {
+                "slot": 30,
+                "local": 0,
+                "october": 9
+            },
+            {
+                "slot": 32,
+                "local": 0,
+                "october": 15
+            },
+            {
+                "slot": 34,
+                "local": 0,
+                "october": 15
+            },
+            {
+                "slot": 36,
+                "local": 0,
+                "october": 15
+            },
+            {
+                "slot": 42,
+                "local": 0,
+                "october": 15
+            },
+            {
+                "slot": 43,
+                "local": 0,
+                "october": 15
+            },
+            {
+                "slot": 53,
+                "local": 0,
+                "october": 15
+            },
+            {
+                "slot": 54,
+                "local": 0,
+                "october": 15
+            }
+        ],
+        "wall_actions_equal": [
+            {
+                "type": 3,
+                "flags": 0,
+                "value": 131072,
+                "time": -1,
+                "targets": []
+            },
+            {
+                "type": 15,
+                "flags": 0,
+                "value": 10,
+                "time": -1,
+                "targets": [[55, 2]]
+            },
+            {
+                "type": 15,
+                "flags": 0,
+                "value": 10,
+                "time": -1,
+                "targets": [[76, 2]]
+            },
+            {
+                "type": 3,
+                "flags": 0,
+                "value": 720896,
+                "time": -1,
+                "targets": []
+            },
+            {
+                "type": 15,
+                "flags": 0,
+                "value": 10,
+                "time": -1,
+                "targets": [[97, 2]]
+            },
+            {
+                "type": 3,
+                "flags": 0,
+                "value": 1900544,
+                "time": -1,
+                "targets": []
+            },
+            {
+                "type": 10,
+                "flags": 0,
+                "value": 327680,
+                "time": -1,
+                "targets": [
+                    [44, 0],
+                    [65, 0],
+                    [86, 0]
+                ]
+            },
+            {
+                "type": 10,
+                "flags": 0,
+                "value": 327680,
+                "time": -1,
+                "targets": [
+                    [44, 0],
+                    [65, 0],
+                    [86, 0]
+                ]
+            },
+            {
+                "type": 10,
+                "flags": 0,
+                "value": 327680,
+                "time": -1,
+                "targets": [
+                    [44, 0],
+                    [65, 0],
+                    [86, 0]
+                ]
+            }
+        ],
+        "reactor_targets_equal": [
+            [55, 2],
+            [76, 2],
+            [97, 2]
+        ],
+        "sound_slots": {
+            "equal": false,
+            "local": [
+                [2, "ambient-steam", null],
+                [3, "ambient-energyfuture", null],
+                [4, "ambient-vent08", null],
+                [5, "ambient-vent08", null],
+                [6, "ambient-vent08", null],
+                [7, "ambient-vent08", null],
+                [8, "ambient-energybass", null],
+                [9, "ambient-energylow", null],
+                [10, "ambient-energylow", null],
+                [11, "ambient-energylow", null],
+                [12, "ambient-vent04", null],
+                [13, "ambient-monitor", null],
+                [14, "ambient-monitor", null],
+                [15, "ambient-monitor", null],
+                [16, "ambient-monitor", null],
+                [17, "ambient-monitor", null],
+                [18, "ambient-monitor", null]
+            ],
+            "october": [
+                [2, "ambient-steam", [0, 150, 50]],
+                [3, "ambient-energyfuture", [0, 150, 50]],
+                [4, "ambient-vent08", [0, 150, 50]],
+                [5, "ambient-vent08", [0, 150, 50]],
+                [6, "ambient-vent08", [0, 150, 50]],
+                [7, "ambient-vent08", [0, 150, 50]],
+                [8, "ambient-energybass", [0, 150, 50]],
+                [9, "ambient-energylow", [0, 150, 50]],
+                [10, "ambient-energylow", [0, 150, 50]],
+                [11, "ambient-energylow", [0, 150, 50]],
+                [12, "ambient-vent04", [0, 150, 50]],
+                [13, "ambient-monitor", [0, 150, 50]],
+                [14, "ambient-monitor", [0, 150, 50]],
+                [15, "ambient-monitor", [0, 150, 50]],
+                [16, "ambient-monitor", [0, 150, 50]],
+                [17, "ambient-monitor", [0, 150, 50]],
+                [18, "ambient-monitor", [0, 150, 50]]
+            ]
+        },
+        "owned_sounds": [
+            {
+                "name": "ambient-steam",
+                "interval": [0, 150, 50],
+                "count": 1,
+                "requested_wav": "ambient-steam.wav",
+                "owned_matches": [
+                    {
+                        "path": "mods/pmines/sounds/ambient-steam.wav",
+                        "sha256": "a07322aecf5b9d7604212bbf24257c952228a803f1d24d624a8c7126a9e44cec"
+                    }
+                ]
+            },
+            {
+                "name": "ambient-energyfuture",
+                "interval": [0, 150, 50],
+                "count": 1,
+                "requested_wav": "ambient-energyfuture.wav",
+                "owned_matches": [
+                    {
+                        "path": "mods/pmines/sounds/ambient-energyfuture.wav",
+                        "sha256": "e801b3d3c91b0b8f8c01f5b3c6313779575b1acb5ce5240d267ab3a2b824b1fb"
+                    }
+                ]
+            },
+            {
+                "name": "ambient-vent08",
+                "interval": [0, 150, 50],
+                "count": 4,
+                "requested_wav": "ambient-vent08.wav",
+                "owned_matches": [
+                    {
+                        "path": "mods/pmines/sounds/ambient-vent08.wav",
+                        "sha256": "6b19936f4469c192d0ea53c3ad6a8ed2062d15e88347ee0616f9656b5b45d50c"
+                    }
+                ]
+            },
+            {
+                "name": "ambient-energybass",
+                "interval": [0, 150, 50],
+                "count": 1,
+                "requested_wav": "ambient-energybass.wav",
+                "owned_matches": [
+                    {
+                        "path": "mods/pmines/sounds/ambient-energybass.wav",
+                        "sha256": "2dba994ef0fc6702ba56b5d6a8c8cfbe2a77130e5cd820c5a8ecc12993b18ef8"
+                    }
+                ]
+            },
+            {
+                "name": "ambient-energylow",
+                "interval": [0, 150, 50],
+                "count": 3,
+                "requested_wav": "ambient-energylow.wav",
+                "owned_matches": [
+                    {
+                        "path": "mods/pmines/sounds/ambient-energylow.wav",
+                        "sha256": "ea674bc6bcd17c056f171b2f5e2cba7a8fc76db886b6b5e4defed1c8364f6436"
+                    }
+                ]
+            },
+            {
+                "name": "ambient-vent04",
+                "interval": [0, 150, 50],
+                "count": 1,
+                "requested_wav": "ambient-vent04.wav",
+                "owned_matches": [
+                    {
+                        "path": "mods/pmines/sounds/ambient-vent04.wav",
+                        "sha256": "cfe2ee1056633d6b3c52b68d2b7b93f73e41260ad3557e841d59daed4fb5ca3d"
+                    }
+                ]
+            },
+            {
+                "name": "ambient-monitor",
+                "interval": [0, 150, 50],
+                "count": 6,
+                "requested_wav": "ambient-monitor.wav",
+                "owned_matches": [
+                    {
+                        "path": "mods/pmines/sounds/ambient-monitor.wav",
+                        "sha256": "5aa41f49015111050512a5c88383dff97f57fc432acceedc565b330561b9425f"
+                    }
+                ]
+            }
+        ],
+        "publisher": {
+            "method": "OperateTrigger on loaded original",
+            "decoded_after_load": [
+                {
+                    "room": 17,
+                    "function": 0,
+                    "properties": 32,
+                    "ambient_rgba": [0, 255, 255, 255]
+                },
+                {
+                    "room": 49,
+                    "function": 0,
+                    "properties": 0,
+                    "ambient_rgba": [0, 255, 255, 255]
+                },
+                {
+                    "room": 50,
+                    "function": 9,
+                    "properties": 0,
+                    "ambient_rgba": [0, 255, 255, 255]
+                },
+                {
+                    "room": 51,
+                    "function": 0,
+                    "properties": 4,
+                    "ambient_rgba": [0, 255, 255, 255]
+                },
+                {
+                    "room": 154,
+                    "function": 10,
+                    "properties": 60,
+                    "ambient_rgba": [0, 255, 255, 255]
+                }
+            ],
+            "actions": [
+                {
+                    "boost": [49, 2, 2],
+                    "velocity_before": [0.0, 0.0, 0.0],
+                    "velocity_after": [-229.99880981445312, 0.0, -398.3724060058594],
+                    "close": [50, 2, 40],
+                    "wall_types_before": [4, 4, 5],
+                    "wall_types_after": [5, 5, 5]
+                },
+                {
+                    "boost": [70, 2, 8],
+                    "velocity_before": [-229.99880981445312, 0.0, -398.3724060058594],
+                    "velocity_after": [-230.0023651123047, 0.0, 398.3703308105469],
+                    "close": [71, 2, 39],
+                    "wall_types_before": [5, 5, 5],
+                    "wall_types_after": [5, 5, 5]
+                },
+                {
+                    "boost": [91, 2, 14],
+                    "velocity_before": [-230.0023651123047, 0.0, 398.3703308105469],
+                    "velocity_after": [460.0, 0.0, 0.0],
+                    "close": [92, 2, 41],
+                    "wall_types_before": [5, 5, 5],
+                    "wall_types_after": [5, 5, 5]
+                }
+            ],
+            "receipt": {
+                "sha256": "0321b0dca4706004fefd9980116f0853aee7b5fba743577c1b16fa7ded09cb43",
+                "observed_utc": "2026-11-29T09:02:36+00:00"
+            }
+        },
+        "redux_trigger_probe": {
+            "controlled_activation": true,
+            "proof": {
+                "schema": "dxx-xl-load-tick-v1",
+                "phase": "loaded_ticked",
+                "mission": "pmines",
+                "level": 1,
+                "level_file": "pm-hub.rl2",
+                "segments": 439,
+                "level_source_sha256": "1536453975f1b9f93b9462e23b38b93d8006f51db9139d026e930b6e37a57076",
+                "xl_active": true,
+                "level_version": 30,
+                "frames": 120,
+                "difficulty": 2,
+                "fixed_hz": 60,
+                "seed": 1,
+                "velocity_before": [0, 1825, 0],
+                "velocity_after": [-15072820, 0, -26107300],
+                "walls_before": [4, 4, 5],
+                "walls_after": [5, 5, 5]
+            },
+            "receipt": {
+                "sha256": "5f8b59a42979634f2ff9f807b8fff5bdab079f43af6bc53ac3516ae3c40ec687",
+                "observed_utc": "2026-11-29T08:50:24+00:00"
+            }
+        },
+        "baseline": {
+            "descriptor": "missions/single/pmines.mn2",
+            "descriptor_sha256": "45b4138e0a0d49ab8ee09334b7cfa97c0ec75ac6c6b6406b21eba28ddaa19cfd",
+            "ordinal": 1,
+            "member": "pm-hub.rl2",
+            "owner_hog_sha256": "ccd661325bd7fcfec4ede5f938a8a7a17625993754a07b8fb2a306d0e5b5d5d9",
+            "owned_level_hashes": ["1536453975f1b9f93b9462e23b38b93d8006f51db9139d026e930b6e37a57076"],
+            "headless": {
+                "entry": false,
+                "survival": false,
+                "frames": null,
+                "opened": null,
+                "blocker": "format_30_gameplay",
+                "receipt_sha256": "61df3a7f777b97b494998533256c5c29e8935aed7f7da9fbf3a05ce6f778840f",
+                "log_sha256": "32642849a8ac44d8a2c4a1163ec0cc550f364715bc285717b2c13d281271876b"
+            },
+            "windowed": {
+                "entry": false,
+                "survival": false,
+                "frames": null,
+                "opened": null,
+                "blocker": "format_30_gameplay",
+                "receipt_sha256": "27ddced64e0b6d0651cdbb16e20dde3f0202e66b6ea2ab6af94f0809abdfd787",
+                "log_sha256": "9810eb33031eba11ba8e4f2b4f6e77deea4c2ca40c585918e7009f382680e274"
+            }
+        },
+        "final_pair": {
+            "workers": 1,
+            "inputs": "idle",
+            "binaries": {
+                "headless_sha256": "e2ffc1d59ee1bf76afbdb062c80ad2d69bc4ada4055eeacb837d07f9671f2f9b",
+                "desktop_sha256": "688ce4981bb6b2658fc201aa0af4c863377605249d86d7a07552a53ee0fd53ff"
+            },
+            "outcomes": {
+                "headless": {
+                    "entry": true,
+                    "survival": true,
+                    "entry_delta": 1,
+                    "survival_delta": 1,
+                    "receipt_sha256": "384ac163b99839f84c753aa7a74e168acba55deedc3a2c2737e4c9b78fda500e",
+                    "log_sha256": "2c4462589b5875e10eb68c9d73ca50a128d5f1c68110c5e5bf4a2dc914321fb9",
+                    "proof": {
+                        "phase": "loaded_ticked",
+                        "frames": 120,
+                        "level": 1,
+                        "level_source_sha256": "1536453975f1b9f93b9462e23b38b93d8006f51db9139d026e930b6e37a57076",
+                        "difficulty": 2,
+                        "seed": 1,
+                        "fixed_hz": 60,
+                        "assisted": false
+                    }
+                },
+                "windowed": {
+                    "entry": true,
+                    "survival": true,
+                    "entry_delta": 1,
+                    "survival_delta": 1,
+                    "receipt_sha256": "318e6ec9acc4ba49b90024923a40e4a5a83ae9f6d252f5318a67900a8ca974d8",
+                    "log_sha256": "59c8359f3aae6fbcd29559eb7aa444218aa4be636e603c78b1c6150777b3d851",
+                    "proof": {
+                        "phase": "loaded_ticked",
+                        "frames": 120,
+                        "level": 1,
+                        "level_source_sha256": "1536453975f1b9f93b9462e23b38b93d8006f51db9139d026e930b6e37a57076",
+                        "difficulty": 2,
+                        "seed": 1,
+                        "fixed_hz": 60,
+                        "assisted": false,
+                        "rendered_frames": 120
+                    }
+                }
+            }
+        }
+    },
+    "android": {
+        "edition": "pmines",
+        "archive_sha256": "7add8a9d4a9f72e00c41aa3cc770ea65cc7402f9949e7de2ebae0c24cb3588c5",
+        "apk_sha256": "2253a919ce09d2be3381981ecb707e5b66d8b7f7fff49f1e85ca454eaf42b8d4",
+        "owner": "mod/pmines-hub-publisher.zip",
+        "steps": 27,
+        "ordinary": {
+            "result": "PASS",
+            "run_id": "e0d39eaf46094cdc846795c3c61753e8",
+            "steps_completed": 27,
+            "total_steps": 27,
+            "elapsed_ms": 24861
+        },
+        "launcher_log_sha256": "56b127ef890df91d69647247d15b8e9c60245d7dd0ea14101cab709575823092",
+        "owner_identity": {
+            "archive": "publisher-complete-mission-pack-20261028.7z",
+            "archive_sha256": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+            "descriptor": "missions/single/pmines.mn2",
+            "descriptor_sha256": "45b4138e0a0d49ab8ee09334b7cfa97c0ec75ac6c6b6406b21eba28ddaa19cfd",
+            "owner_hog": "missions/single/pmines.hog",
+            "owner_hog_sha256": "ccd661325bd7fcfec4ede5f938a8a7a17625993754a07b8fb2a306d0e5b5d5d9",
+            "ordinal": 1,
+            "member": "pm-hub.rl2",
+            "member_sha256": "1536453975f1b9f93b9462e23b38b93d8006f51db9139d026e930b6e37a57076"
+        },
+        "source_level_version": 30,
+        "state": {
+            "current_level_num": 1,
+            "current_level_name": "Temporal Hub",
+            "in_game": true,
+            "player_dead": false,
+            "difficulty": 2,
+            "mission_asset_owner": "mod/pmines-hub-publisher.zip"
+        },
+        "audio": {
+            "files": [
+                "mods/pmines/sounds/ambient-steam.wav",
+                "mods/pmines/sounds/ambient-energyfuture.wav",
+                "mods/pmines/sounds/ambient-vent08.wav",
+                "mods/pmines/sounds/ambient-energybass.wav",
+                "mods/pmines/sounds/ambient-energylow.wav",
+                "mods/pmines/sounds/ambient-vent04.wav",
+                "mods/pmines/sounds/ambient-monitor.wav"
+            ],
+            "failed_starts": 0,
+            "starts": 16,
+            "unavailable_ambient_output": []
+        },
+        "voices_at_sample": 15,
+        "files_in_scoped_zip": 2266,
+        "preliminary_menu_run": {
+            "result": "FAIL",
+            "run_id": "238928b5dcf14c368e1b166f07f1d0b2",
+            "steps_completed": 19,
+            "total_steps": 25,
+            "reason": "TIMEOUT waiting for expectations: \"menu_subtitle\" == \"Difficulty Level\" (got \"New Game\n\nSelect starting level\") (after 15000 ms)",
+            "elapsed_ms": 21674
+        },
+        "full_scope": {
+            "zip_sha256": "7bb2f3fc839e394c560968db41767a733d6b35db83358d21812d24dbd951b34f",
+            "files": 4821,
+            "result": {
+                "result": "FAIL",
+                "run_id": "f3ae05d036a84f279cfb6b14f3e60556",
+                "steps_completed": 2,
+                "total_steps": 25,
+                "elapsed_ms": 2092,
+                "reason": "uncaught exception: IOException: Archive exceeds 4096 entries"
+            }
+        },
+        "controlled_switches": {
+            "ordinary_launch_then_controlled_activations": true,
+            "result": {
+                "result": "PASS",
+                "run_id": "cbe75ee0afa14b36afdae419c1cc448a",
+                "steps_completed": 34,
+                "total_steps": 34,
+                "elapsed_ms": 24269
+            },
+            "checked": {
+                "edition": "pmines",
+                "archive_sha256": "7add8a9d4a9f72e00c41aa3cc770ea65cc7402f9949e7de2ebae0c24cb3588c5",
+                "apk_sha256": "2253a919ce09d2be3381981ecb707e5b66d8b7f7fff49f1e85ca454eaf42b8d4",
+                "owner": "mod/pmines-hub-publisher.zip",
+                "steps": 34
+            },
+            "owner": "mod/pmines-hub-publisher.zip",
+            "boost_last_speed": 10,
+            "triggers": {
+                "1": {
+                    "activated_since_load": true,
+                    "actor": 0,
+                    "actor_signature": 0,
+                    "attached_context": false,
+                    "cooldown_active": false,
+                    "cooldown_age_ms": 0,
+                    "delay_ms": -1,
+                    "elapsed_ticks": 144900,
+                    "flags": 0,
+                    "object_destination": 0,
+                    "operated": true,
+                    "shot": 1,
+                    "time": -1,
+                    "type": 15,
+                    "value": 10
+                },
+                "6": {
+                    "activated_since_load": true,
+                    "actor": 0,
+                    "actor_signature": 0,
+                    "attached_context": false,
+                    "cooldown_active": true,
+                    "cooldown_age_ms": 750,
+                    "delay_ms": -1,
+                    "elapsed_ticks": 108200,
+                    "flags": 0,
+                    "object_destination": 0,
+                    "operated": true,
+                    "shot": 1,
+                    "time": -1,
+                    "type": 10,
+                    "value": 327680
+                }
+            },
+            "target_wall_types": {
+                "38": 5,
+                "50": 5,
+                "47": 5
+            },
+            "player_dead": false,
+            "launcher_sha256": "78acc7966a92da869671041d053ad2040c9d87ff4e8dbecea4a6ee8628dde3d0",
+            "scenario_sha256": "145874f76255257679f270aa678d3dc10ff87a1422cd4b93a94067bc3ed17603"
+        },
+        "definition_bank": {
+            "mods/pmines/pmines.ham": "e9417db1200c35d3379bc374ebb2cf0df96b5c6c825e853b95d313fb960bba31",
+            "mods/pmines/pmines.hxm": "ffa46e2b408a71bcf0a0e9db7136f666f7fd6939dc9a2d81f69fd58e97538431",
+            "mods/pmines/pmines.vham": "a623c7a909e6a7b546816f5082e57d33a19fc4b59f84bb3f8493df3ac86b6b05"
+        },
+        "desktop_definition_counts": {
+            "robots": 78,
+            "models": 178
+        }
+    },
+    "bot_test": {
+        "original": {
+            "archive": "publisher-complete-mission-pack-20261028.7z",
+            "archive_sha256": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+            "descriptor": "missions/test/bottest.mn2",
+            "descriptor_sha256": "bed9a1dc99dec47e0100f88f35cfbab11f58a3629d4274f8257e2fab8a396f8c",
+            "owner_hog": "missions/test/bottest.hog",
+            "owner_hog_sha256": "8d456721e688b51242e388fa4520abaa67e86285967e32b294916fb3df698039",
+            "ordinal": 1,
+            "member": "bottest.rl2",
+            "member_sha256": "2a5c9711b9a86ebeea137c51ed647da5349c9e59ce6532d7eb325e686fae3a5f"
+        },
+        "authored_intensity_rgb": [
+            {
+                "intensity_rgb": [100, 255, 255, 255],
+                "count": 151
+            }
+        ],
+        "zero_intensity_controls": {
+            "source_head": "3ab7fdeeb4399b02b30b6ff8d391bd0556d7e17c",
+            "headless_sha256": "4d28b26ef952eba045023a7ec65f6345f53be6c78db724e729a9be460912021e",
+            "desktop_sha256": "1b8d66fcc8ca2e48cc37b7f39fc832a2b8672844ec30421dae896f62c07460fd",
+            "cases": [
+                {
+                    "edition": "bottest",
+                    "ordinal": 1,
+                    "entered": false,
+                    "live_120": false,
+                    "frames": null,
+                    "rooms": null,
+                    "opened_sha256": null,
+                    "headless_phase": "level_load",
+                    "headless_log_sha256": "16bc97cb35d8e63956cc27da1ad791e180f2fa9f49aa54ff5c5335b8f75a4431"
+                },
+                {
+                    "edition": "bottest-neutral",
+                    "ordinal": 1,
+                    "entered": true,
+                    "live_120": true,
+                    "frames": 120,
+                    "rooms": 151,
+                    "opened_sha256": "b909d05f7a809c0700c569774a6a7c1a061a532297ea46deed462e17f30317cd",
+                    "headless_phase": "loaded_ticked",
+                    "headless_log_sha256": "393cc64e681468fde3e294c570d6f4de9349df3bb9e034932a998d1884ca2753"
+                }
+            ]
+        },
+        "passing_controls": [
+            {
+                "descriptor": "missions/test/rngtest1.mn2",
+                "descriptor_sha256": "008a079b7ec74235f6b6a0c733bf0544434458016c25ad6f66180ee1119151ad",
+                "ordinal": 1,
+                "member": "rngtest1.rl2",
+                "owner_hog_sha256": "e08f7a572f02a995c25483e298e0ac1300360d95ded9611595fbc34fb0152ad4",
+                "owned_level_hashes": ["e0f4a9210f1c2185bdade98696adbf94d4a6e5dd91dc929fcba8533097a06394"],
+                "previously_flown": false,
+                "headless_outcome": "loaded_ticked",
+                "headless_entry": true,
+                "headless_frames": 120,
+                "headless_opened": "e0f4a9210f1c2185bdade98696adbf94d4a6e5dd91dc929fcba8533097a06394",
+                "windowed_entry": true,
+                "windowed_survived": true,
+                "windowed_frames": 120,
+                "windowed_opened": "e0f4a9210f1c2185bdade98696adbf94d4a6e5dd91dc929fcba8533097a06394",
+                "owner_verified": true,
+                "headless_receipt_sha256": "ff83d7adb13a1552a8400009f276c83827161bc0aa60f2a85fc5f8a797a018b8",
+                "windowed_receipt_sha256": "7d20dcb38a25116144dbcb0d9ea95ca1bf9b5eb7c4ed213c23ca01fd5cc0bb2a",
+                "archive": "publisher-complete-mission-pack-20261028.7z",
+                "archive_sha256": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+                "owner_hog": "missions/test/rngtest1.hog"
+            },
+            {
+                "descriptor": "missions/test/textures.mn2",
+                "descriptor_sha256": "e0571690e79de186871fae5239187cd689fbf5cabef254db850519fbbdb58441",
+                "ordinal": 1,
+                "member": "bottest.rl2",
+                "owner_hog_sha256": "f68d2783163df3c8b01082d31c94b7b217e06ee18fecae0280b74699c93062fb",
+                "owned_level_hashes": ["0019fa6a2d0f2bf7ff4f92693ac9daa038900033c0fa98634dcf5a7c4669ec5a"],
+                "previously_flown": false,
+                "headless_outcome": "loaded_ticked",
+                "headless_entry": true,
+                "headless_frames": 120,
+                "headless_opened": "0019fa6a2d0f2bf7ff4f92693ac9daa038900033c0fa98634dcf5a7c4669ec5a",
+                "windowed_entry": true,
+                "windowed_survived": true,
+                "windowed_frames": 120,
+                "windowed_opened": "0019fa6a2d0f2bf7ff4f92693ac9daa038900033c0fa98634dcf5a7c4669ec5a",
+                "owner_verified": true,
+                "headless_receipt_sha256": "efc23977b443c59adec4756dbfecada57c0524499f7bc92d2a1254a4ce979630",
+                "windowed_receipt_sha256": "1ba2fcf65e8a1cfd3d7f4cfd1499df504c0e5190427c44b113d273d693dd2981",
+                "archive": "publisher-complete-mission-pack-20261028.7z",
+                "archive_sha256": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+                "owner_hog": "missions/test/textures.hog"
+            }
+        ],
+        "placement_edits": "Only the player start room and position differed from the indicated source or zero-intensity control.",
+        "surface": {
+            "room": 120,
+            "side": 4,
+            "base_texture": 206,
+            "overlay": 0,
+            "authored_corner_lights": [0, 0, 0, 0]
+        },
+        "native_capture": "Private admission and camera witnesses. zero uses current shading, floor adds a full-white floor to ordinary robot faces, both adds a post-shade wall floor.",
+        "placements": [
+            {
+                "identity": {
+                    "archive": "publisher-complete-mission-pack-20261028.7z",
+                    "original_owner_hog": "missions/test/bottest.hog",
+                    "derived_owner_hog": "botcam.hog",
+                    "tag": "botcam",
+                    "original_descriptor": "missions/test/bottest.mn2",
+                    "original_archive": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+                    "source_hog": "8d456721e688b51242e388fa4520abaa67e86285967e32b294916fb3df698039",
+                    "source_member": "2a5c9711b9a86ebeea137c51ed647da5349c9e59ce6532d7eb325e686fae3a5f",
+                    "derived_hog": "35bf30f1b19f36a0b6221c0b7b5f0c5b55712368f6b8badbe433f25825b1ce70",
+                    "derived_member": "424b2a6e6d32e8873b960f3145ad74643b73b5ab926e61f12586bccf0459a540",
+                    "descriptor": "bed9a1dc99dec47e0100f88f35cfbab11f58a3629d4274f8257e2fab8a396f8c",
+                    "ordinal": 1,
+                    "member": "bottest.rl2"
+                },
+                "robot_slot": 1,
+                "simulation_updates": 0,
+                "simulation_calls_skipped": 16,
+                "publisher_observer": {
+                    "sha256": "1a4111133465f6e2ce836fdfcaa0ad1aaa153142769bf13c9a62f8110bd0d7a0",
+                    "observed_utc": "2026-11-29T08:58:18+00:00"
+                },
+                "publisher_model": {
+                    "tick": 0,
+                    "robot": {
+                        "type": 2,
+                        "id": 3,
+                        "room": 73,
+                        "position": [80.0, 80.0, 0.0],
+                        "orientation": [
+                            [1.0, 3.0517578125e-5, 1.52587890625e-5],
+                            [-3.0517578125e-5, 1.0, -1.52587890625e-5],
+                            [-1.52587890625e-5, 0.0, 1.0]
+                        ]
+                    },
+                    "camera": {
+                        "type": 4,
+                        "id": 0,
+                        "room": 73,
+                        "position": [80.0, 80.0, -15.0],
+                        "orientation": [
+                            [1.0, 3.0517810955643654e-5, 1.52587890625e-5],
+                            [-3.0517810955643654e-5, 1.0, -4.656648400214181e-10],
+                            [-1.52587890625e-5, 0.0, 1.0]
+                        ]
+                    },
+                    "present": 0,
+                    "model_light": 0.0
+                },
+                "publisher": {
+                    "3": {
+                        "dimensions": [1280, 800],
+                        "sha256": "5f27c90c5f9c85f204fe36544b1ec8de2f15f8cb154e6c0359f9b1f8859260eb",
+                        "measurements": {
+                            "robot": {
+                                "box": [625, 368, 650, 380],
+                                "mean_rgb": [169.26, 107.54, 28.58]
+                            },
+                            "wall": {
+                                "box": [800, 256, 820, 270],
+                                "mean_rgb": [161.44, 165.81, 163.59]
+                            }
+                        }
+                    },
+                    "6": {
+                        "dimensions": [1280, 800],
+                        "sha256": "8ac59abf3c1081829cd3657e16bd6e8127e69d9c00301679bd515e6b16f8e997",
+                        "measurements": {
+                            "robot": {
+                                "box": [625, 368, 650, 380],
+                                "mean_rgb": [169.26, 107.54, 28.58]
+                            },
+                            "wall": {
+                                "box": [800, 256, 820, 270],
+                                "mean_rgb": [161.44, 165.81, 163.59]
+                            }
+                        }
+                    },
+                    "10": {
+                        "dimensions": [1280, 800],
+                        "sha256": "a78d2ebf6013c868da069c32dfbf61a868055a3d9512e275b811d5e7a80ad402",
+                        "measurements": {
+                            "robot": {
+                                "box": [625, 368, 650, 380],
+                                "mean_rgb": [169.26, 107.54, 28.58]
+                            },
+                            "wall": {
+                                "box": [800, 256, 820, 270],
+                                "mean_rgb": [161.44, 165.81, 163.59]
+                            }
+                        }
+                    },
+                    "15": {
+                        "dimensions": [1280, 800],
+                        "sha256": "ea146495a83df427d849b037c2f99064ba9786efe060557d8d992bf558ba9620",
+                        "measurements": {
+                            "robot": {
+                                "box": [625, 368, 650, 380],
+                                "mean_rgb": [169.26, 107.54, 28.58]
+                            },
+                            "wall": {
+                                "box": [800, 256, 820, 270],
+                                "mean_rgb": [161.44, 165.81, 163.59]
+                            }
+                        }
+                    }
+                },
+                "redux_first_render": {
+                    "zero": {
+                        "dimensions": [640, 480],
+                        "sha256": "b643d7a3250e09f6c1625e1543e907d23f1d328304af1352e7c309a49ba7e838",
+                        "measurements": {
+                            "robot": {
+                                "box": [300, 145, 311, 150],
+                                "mean_rgb": [7.76, 4.36, 0.75]
+                            }
+                        }
+                    }
+                }
+            },
+            {
+                "identity": {
+                    "archive": "publisher-complete-mission-pack-20261028.7z",
+                    "original_owner_hog": "missions/test/bottest.hog",
+                    "derived_owner_hog": "botcam0.hog",
+                    "tag": "botcam0",
+                    "original_descriptor": "missions/test/bottest.mn2",
+                    "original_archive": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+                    "source_hog": "55b748b2baa8655a89fe0b00c399c45198ee4361888cb01bb8519aa89267c0fb",
+                    "source_member": "b909d05f7a809c0700c569774a6a7c1a061a532297ea46deed462e17f30317cd",
+                    "derived_hog": "2b74e8033cbce414dd9735802951d3e10ac66965116267f6ec2871ca6b8ba23b",
+                    "derived_member": "903890ba2b6f7a9ba3807c93b1798e7e95fa43379438a0aea0d8d1db9b75f95c",
+                    "descriptor": "bed9a1dc99dec47e0100f88f35cfbab11f58a3629d4274f8257e2fab8a396f8c",
+                    "ordinal": 1,
+                    "member": "bottest.rl2"
+                },
+                "robot_slot": 1,
+                "simulation_updates": 0,
+                "simulation_calls_skipped": 16,
+                "publisher_observer": {
+                    "sha256": "7455e2687afa0f3431af843351fd47aaa417209d985f1b8479b82b1895fdb266",
+                    "observed_utc": "2026-11-29T08:59:07+00:00"
+                },
+                "publisher_model": {
+                    "tick": 0,
+                    "robot": {
+                        "type": 2,
+                        "id": 3,
+                        "room": 73,
+                        "position": [80.0, 80.0, 0.0],
+                        "orientation": [
+                            [1.0, 3.0517578125e-5, 1.52587890625e-5],
+                            [-3.0517578125e-5, 1.0, -1.52587890625e-5],
+                            [-1.52587890625e-5, 0.0, 1.0]
+                        ]
+                    },
+                    "camera": {
+                        "type": 4,
+                        "id": 0,
+                        "room": 73,
+                        "position": [80.0, 80.0, -15.0],
+                        "orientation": [
+                            [1.0, 3.0517810955643654e-5, 1.52587890625e-5],
+                            [-3.0517810955643654e-5, 1.0, -4.656648400214181e-10],
+                            [-1.52587890625e-5, 0.0, 1.0]
+                        ]
+                    },
+                    "present": 0,
+                    "model_light": 0.0
+                },
+                "publisher": {
+                    "3": {
+                        "dimensions": [1280, 800],
+                        "sha256": "563443915f811cd6de1a4fcdb321352866bbbaeaa5e18655459ae7cf2c89d6ec",
+                        "measurements": {
+                            "robot": {
+                                "box": [625, 368, 650, 380],
+                                "mean_rgb": [50.94, 32.33, 8.59]
+                            },
+                            "wall": {
+                                "box": [800, 256, 820, 270],
+                                "mean_rgb": [0.17, 0.17, 0.17]
+                            }
+                        }
+                    },
+                    "6": {
+                        "dimensions": [1280, 800],
+                        "sha256": "4b350b77e8c641664a06291f5d41efb00dff1b450c3987af982c414ef4777751",
+                        "measurements": {
+                            "robot": {
+                                "box": [625, 368, 650, 380],
+                                "mean_rgb": [50.94, 32.33, 8.59]
+                            },
+                            "wall": {
+                                "box": [800, 256, 820, 270],
+                                "mean_rgb": [0.17, 0.17, 0.17]
+                            }
+                        }
+                    },
+                    "10": {
+                        "dimensions": [1280, 800],
+                        "sha256": "a557487d9a51c17aacc6025430b2342f82d002d8728a89d9afefb29ebd4a6ff7",
+                        "measurements": {
+                            "robot": {
+                                "box": [625, 368, 650, 380],
+                                "mean_rgb": [50.94, 32.33, 8.59]
+                            },
+                            "wall": {
+                                "box": [800, 256, 820, 270],
+                                "mean_rgb": [0.17, 0.17, 0.17]
+                            }
+                        }
+                    },
+                    "15": {
+                        "dimensions": [1280, 800],
+                        "sha256": "722c2d3c9b600bdbebd887778a5ea0ccb4718a8f1500dd6b3396ac30504ec0b8",
+                        "measurements": {
+                            "robot": {
+                                "box": [625, 368, 650, 380],
+                                "mean_rgb": [50.94, 32.33, 8.59]
+                            },
+                            "wall": {
+                                "box": [800, 256, 820, 270],
+                                "mean_rgb": [0.17, 0.17, 0.17]
+                            }
+                        }
+                    }
+                },
+                "redux_first_render": {
+                    "zero": {
+                        "dimensions": [640, 480],
+                        "sha256": "8e0cf26beb6a1ecb58dc194922d0301c4bb397b27681f705406f2c9a151e5cda",
+                        "measurements": {
+                            "robot": {
+                                "box": [300, 145, 311, 150],
+                                "mean_rgb": [7.76, 4.36, 0.75]
+                            }
+                        }
+                    }
+                }
+            },
+            {
+                "identity": {
+                    "archive": "publisher-complete-mission-pack-20261028.7z",
+                    "original_owner_hog": "missions/test/bottest.hog",
+                    "derived_owner_hog": "botedge.hog",
+                    "tag": "botedge",
+                    "original_descriptor": "missions/test/bottest.mn2",
+                    "original_archive": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+                    "source_hog": "8d456721e688b51242e388fa4520abaa67e86285967e32b294916fb3df698039",
+                    "source_member": "2a5c9711b9a86ebeea137c51ed647da5349c9e59ce6532d7eb325e686fae3a5f",
+                    "derived_hog": "12bfb5b2593c00ee282830ae543d753285cfac833dcdd040c5b63591247fc7a9",
+                    "derived_member": "aafc4d81a36f8d0033cfb8ac4294620c42e8f45046a8590264ddb1522e8d06b3",
+                    "descriptor": "bed9a1dc99dec47e0100f88f35cfbab11f58a3629d4274f8257e2fab8a396f8c",
+                    "ordinal": 1,
+                    "member": "bottest.rl2"
+                },
+                "robot_slot": 33,
+                "simulation_updates": 0,
+                "simulation_calls_skipped": 16,
+                "publisher_observer": {
+                    "sha256": "3892898448ff77cbf0eba275f71ef07d3f470cdc4c0540b342f3f9950c4c1aa4",
+                    "observed_utc": "2026-11-29T09:00:08+00:00"
+                },
+                "publisher_model": {
+                    "tick": 0,
+                    "robot": {
+                        "type": 2,
+                        "id": 0,
+                        "room": 120,
+                        "position": [160.0, 120.0, 200.0],
+                        "orientation": [
+                            [1.0, 3.0517578125e-5, 1.52587890625e-5],
+                            [-3.0517578125e-5, 1.0, -1.52587890625e-5],
+                            [-1.52587890625e-5, 0.0, 1.0]
+                        ]
+                    },
+                    "camera": {
+                        "type": 4,
+                        "id": 0,
+                        "room": 120,
+                        "position": [160.0, 120.0, 185.0],
+                        "orientation": [
+                            [1.0, 3.0517810955643654e-5, 1.52587890625e-5],
+                            [-3.0517810955643654e-5, 1.0, -4.656648400214181e-10],
+                            [-1.52587890625e-5, 0.0, 1.0]
+                        ]
+                    },
+                    "present": 0,
+                    "model_light": 0.0
+                },
+                "publisher": {
+                    "3": {
+                        "dimensions": [1280, 800],
+                        "sha256": "891f5953fed23a90a401ee7fc036643d0a6dd77e0d956a1e7cf8b15efeb3a372",
+                        "measurements": {
+                            "robot": {
+                                "box": [631, 252, 649, 268],
+                                "mean_rgb": [69.08, 54.53, 35.6]
+                            },
+                            "wall": {
+                                "box": [930, 233, 959, 248],
+                                "mean_rgb": [158.61, 160.33, 159.46]
+                            }
+                        }
+                    },
+                    "6": {
+                        "dimensions": [1280, 800],
+                        "sha256": "23be33434cb8d3a552c8957eea48eda0d153583a6f0f46837049aa1c2fcdadd1",
+                        "measurements": {
+                            "robot": {
+                                "box": [631, 252, 649, 268],
+                                "mean_rgb": [69.08, 54.53, 35.6]
+                            },
+                            "wall": {
+                                "box": [930, 233, 959, 248],
+                                "mean_rgb": [158.61, 160.33, 159.46]
+                            }
+                        }
+                    },
+                    "10": {
+                        "dimensions": [1280, 800],
+                        "sha256": "03d9e2f0abc234a8740cd77b2a311a46f5b7541e807d2e815708c1e0725b4be5",
+                        "measurements": {
+                            "robot": {
+                                "box": [631, 252, 649, 268],
+                                "mean_rgb": [69.08, 54.53, 35.6]
+                            },
+                            "wall": {
+                                "box": [930, 233, 959, 248],
+                                "mean_rgb": [158.61, 160.33, 159.46]
+                            }
+                        }
+                    },
+                    "15": {
+                        "dimensions": [1280, 800],
+                        "sha256": "31b522c9bd6f16452d5e6f903282137ecb858e1188c190b4c0ca6795e818ff49",
+                        "measurements": {
+                            "robot": {
+                                "box": [631, 252, 649, 268],
+                                "mean_rgb": [69.08, 54.53, 35.6]
+                            },
+                            "wall": {
+                                "box": [930, 233, 959, 248],
+                                "mean_rgb": [158.61, 160.33, 159.46]
+                            }
+                        }
+                    }
+                },
+                "redux_first_render": {
+                    "zero": {
+                        "dimensions": [640, 480],
+                        "sha256": "131cc3aed5fbad9872b7bcf8248447348b7cf42e518dfa166ec1ace921b49088",
+                        "measurements": {
+                            "upper_panel": {
+                                "box": [316, 99, 325, 106],
+                                "mean_rgb": [5.63, 4.63, 3.4]
+                            },
+                            "robot": {
+                                "box": [282, 110, 296, 119],
+                                "mean_rgb": [6.72, 5.71, 4.6]
+                            },
+                            "wall": {
+                                "box": [430, 100, 446, 108],
+                                "mean_rgb": [8.38, 8.38, 8.38]
+                            }
+                        }
+                    },
+                    "floor": {
+                        "dimensions": [640, 480],
+                        "sha256": "fc6e6b907e3af0d82ec1bda53efda352749307e8eb59e36a3d12d5f77699f1b8",
+                        "measurements": {
+                            "upper_panel": {
+                                "box": [316, 99, 325, 106],
+                                "mean_rgb": [84.38, 72.7, 52.19]
+                            },
+                            "robot": {
+                                "box": [282, 110, 296, 119],
+                                "mean_rgb": [103.4, 91.9, 71.11]
+                            },
+                            "wall": {
+                                "box": [430, 100, 446, 108],
+                                "mean_rgb": [8.38, 8.38, 8.38]
+                            }
+                        }
+                    },
+                    "both": {
+                        "dimensions": [640, 480],
+                        "sha256": "e54b74720d72238aa3ea2419538d9ae294b5bded8d24bbb9ac0bb0f92941f3c4",
+                        "measurements": {
+                            "upper_panel": {
+                                "box": [316, 99, 325, 106],
+                                "mean_rgb": [84.38, 72.7, 52.19]
+                            },
+                            "robot": {
+                                "box": [282, 110, 296, 119],
+                                "mean_rgb": [103.4, 91.9, 71.11]
+                            },
+                            "wall": {
+                                "box": [430, 100, 446, 108],
+                                "mean_rgb": [154.0, 154.0, 154.0]
+                            }
+                        }
+                    }
+                }
+            },
+            {
+                "identity": {
+                    "archive": "publisher-complete-mission-pack-20261028.7z",
+                    "original_owner_hog": "missions/test/bottest.hog",
+                    "derived_owner_hog": "botedge0.hog",
+                    "tag": "botedge0",
+                    "original_descriptor": "missions/test/bottest.mn2",
+                    "original_archive": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+                    "source_hog": "55b748b2baa8655a89fe0b00c399c45198ee4361888cb01bb8519aa89267c0fb",
+                    "source_member": "b909d05f7a809c0700c569774a6a7c1a061a532297ea46deed462e17f30317cd",
+                    "derived_hog": "d4dcdd2feb77a6b28b49688b2f75822471c66c67b04279ec2786024a38db91b3",
+                    "derived_member": "5886b3b572cf261e4dcdd767345907f4f042484b61d49598f03e80e034bad4ca",
+                    "descriptor": "bed9a1dc99dec47e0100f88f35cfbab11f58a3629d4274f8257e2fab8a396f8c",
+                    "ordinal": 1,
+                    "member": "bottest.rl2"
+                },
+                "robot_slot": 33,
+                "simulation_updates": 0,
+                "simulation_calls_skipped": 16,
+                "publisher_observer": {
+                    "sha256": "4a3d1c38263602de89b333d1cf6e772c14702c28be90571963406ba6c1f48e07",
+                    "observed_utc": "2026-11-29T09:00:59+00:00"
+                },
+                "publisher_model": {
+                    "tick": 0,
+                    "robot": {
+                        "type": 2,
+                        "id": 0,
+                        "room": 120,
+                        "position": [160.0, 120.0, 200.0],
+                        "orientation": [
+                            [1.0, 3.0517578125e-5, 1.52587890625e-5],
+                            [-3.0517578125e-5, 1.0, -1.52587890625e-5],
+                            [-1.52587890625e-5, 0.0, 1.0]
+                        ]
+                    },
+                    "camera": {
+                        "type": 4,
+                        "id": 0,
+                        "room": 120,
+                        "position": [160.0, 120.0, 185.0],
+                        "orientation": [
+                            [1.0, 3.0517810955643654e-5, 1.52587890625e-5],
+                            [-3.0517810955643654e-5, 1.0, -4.656648400214181e-10],
+                            [-1.52587890625e-5, 0.0, 1.0]
+                        ]
+                    },
+                    "present": 0,
+                    "model_light": 0.0
+                },
+                "publisher": {
+                    "3": {
+                        "dimensions": [1280, 800],
+                        "sha256": "1084f20ad2de10c12b944d25108a002e541bfce8020895f881bac5c74b8aa84e",
+                        "measurements": {
+                            "robot": {
+                                "box": [631, 252, 649, 268],
+                                "mean_rgb": [20.98, 16.49, 10.66]
+                            },
+                            "wall": {
+                                "box": [930, 233, 959, 248],
+                                "mean_rgb": [0.0, 0.0, 0.0]
+                            }
+                        }
+                    },
+                    "6": {
+                        "dimensions": [1280, 800],
+                        "sha256": "b8aa0d90677e8b3c598fd1f18783068da55bd7cc13dce675938632d435cf9e8e",
+                        "measurements": {
+                            "robot": {
+                                "box": [631, 252, 649, 268],
+                                "mean_rgb": [20.98, 16.49, 10.66]
+                            },
+                            "wall": {
+                                "box": [930, 233, 959, 248],
+                                "mean_rgb": [0.0, 0.0, 0.0]
+                            }
+                        }
+                    },
+                    "10": {
+                        "dimensions": [1280, 800],
+                        "sha256": "eb1223bc727ac467041c08d76019c0270e8ee87f46c92296ba08f8e322082de6",
+                        "measurements": {
+                            "robot": {
+                                "box": [631, 252, 649, 268],
+                                "mean_rgb": [20.98, 16.49, 10.66]
+                            },
+                            "wall": {
+                                "box": [930, 233, 959, 248],
+                                "mean_rgb": [0.0, 0.0, 0.0]
+                            }
+                        }
+                    },
+                    "15": {
+                        "dimensions": [1280, 800],
+                        "sha256": "011cc2eaa4a21acdca35410aee34cb3989e053aaf1d7b8486998e44fde028e52",
+                        "measurements": {
+                            "robot": {
+                                "box": [631, 252, 649, 268],
+                                "mean_rgb": [20.98, 16.49, 10.66]
+                            },
+                            "wall": {
+                                "box": [930, 233, 959, 248],
+                                "mean_rgb": [0.0, 0.0, 0.0]
+                            }
+                        }
+                    }
+                },
+                "redux_first_render": {
+                    "zero": {
+                        "dimensions": [640, 480],
+                        "sha256": "475098e043f4523e55608f7b8222ae16bd5657d571df234dda6fc055d337da82",
+                        "measurements": {
+                            "upper_panel": {
+                                "box": [316, 99, 325, 106],
+                                "mean_rgb": [5.63, 4.63, 3.4]
+                            },
+                            "robot": {
+                                "box": [282, 110, 296, 119],
+                                "mean_rgb": [6.72, 5.71, 4.6]
+                            },
+                            "wall": {
+                                "box": [430, 100, 446, 108],
+                                "mean_rgb": [0.0, 0.0, 0.0]
+                            }
+                        }
+                    },
+                    "both": {
+                        "dimensions": [640, 480],
+                        "sha256": "475098e043f4523e55608f7b8222ae16bd5657d571df234dda6fc055d337da82",
+                        "measurements": {
+                            "upper_panel": {
+                                "box": [316, 99, 325, 106],
+                                "mean_rgb": [5.63, 4.63, 3.4]
+                            },
+                            "robot": {
+                                "box": [282, 110, 296, 119],
+                                "mean_rgb": [6.72, 5.71, 4.6]
+                            },
+                            "wall": {
+                                "box": [430, 100, 446, 108],
+                                "mean_rgb": [0.0, 0.0, 0.0]
+                            }
+                        }
+                    }
+                }
+            }
+        ],
+        "additional_room120_controls": [
+            {
+                "identity": {
+                    "tag": "edgegrn",
+                    "descriptor": "edgegrn.mn2",
+                    "descriptor_sha256": "bed9a1dc99dec47e0100f88f35cfbab11f58a3629d4274f8257e2fab8a396f8c",
+                    "owner_hog": "edgegrn.hog",
+                    "owner_hog_sha256": "d7f05b2df8333b5402bf8718281d600d5b4fe7d7128a5a4de808339647dfa332",
+                    "ordinal": 1,
+                    "member": "bottest.rl2",
+                    "member_sha256": "cc850e3969b8d268599f0c8bf8cfb6d173ca7de56637d0ec70820199aa00c9f8",
+                    "modified_room": 120,
+                    "ambient": [100, 0, 255, 0],
+                    "all_other_room_intensities": 0,
+                    "derived_from": "botedge0"
+                },
+                "source": {
+                    "archive": "publisher-complete-mission-pack-20261028.7z",
+                    "archive_sha256": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+                    "descriptor": "missions/test/bottest.mn2",
+                    "descriptor_sha256": "bed9a1dc99dec47e0100f88f35cfbab11f58a3629d4274f8257e2fab8a396f8c",
+                    "owner_hog": "missions/test/bottest.hog",
+                    "owner_hog_sha256": "8d456721e688b51242e388fa4520abaa67e86285967e32b294916fb3df698039",
+                    "ordinal": 1,
+                    "member": "bottest.rl2",
+                    "member_sha256": "2a5c9711b9a86ebeea137c51ed647da5349c9e59ce6532d7eb325e686fae3a5f"
+                },
+                "derived_initial_pose": "botedge0",
+                "draw_coordinates": {
+                    "tick": 0,
+                    "robot": {
+                        "type": 2,
+                        "id": 0,
+                        "room": 120,
+                        "position": [160.0, 120.0, 200.0],
+                        "orientation": [
+                            [1.0, 3.0517578125e-5, 1.52587890625e-5],
+                            [-3.0517578125e-5, 1.0, -1.52587890625e-5],
+                            [-1.52587890625e-5, 0.0, 1.0]
+                        ]
+                    },
+                    "camera": {
+                        "type": 4,
+                        "id": 0,
+                        "room": 120,
+                        "position": [160.0, 120.0, 185.0],
+                        "orientation": [
+                            [1.0, 3.0517810955643654e-5, 1.52587890625e-5],
+                            [-3.0517810955643654e-5, 1.0, -4.656648400214181e-10],
+                            [-1.52587890625e-5, 0.0, 1.0]
+                        ]
+                    },
+                    "present": 0,
+                    "model_light": 0.0
+                },
+                "publisher": {
+                    "3": {
+                        "dimensions": [1280, 800],
+                        "sha256": "0d40184a7d8b7d4be93a064bd8bd7673ab870d2ca882cfb1a41a2c49faafc786",
+                        "measurements": {
+                            "upper_panel": {
+                                "box": [631, 252, 649, 268],
+                                "mean_rgb": [0.0, 54.53, 0.0]
+                            },
+                            "wall": {
+                                "box": [930, 233, 959, 248],
+                                "mean_rgb": [0.0, 160.33, 0.0]
+                            }
+                        }
+                    },
+                    "6": {
+                        "dimensions": [1280, 800],
+                        "sha256": "a0456272ac73679853adf12b0b9d8860d1a71fb5739af724ca197044488034d2",
+                        "measurements": {
+                            "upper_panel": {
+                                "box": [631, 252, 649, 268],
+                                "mean_rgb": [0.0, 54.53, 0.0]
+                            },
+                            "wall": {
+                                "box": [930, 233, 959, 248],
+                                "mean_rgb": [0.0, 160.33, 0.0]
+                            }
+                        }
+                    },
+                    "10": {
+                        "dimensions": [1280, 800],
+                        "sha256": "d6f6e96dea6e3041fc5320a48e1a9d1ff881ecc2cc2bd838ba34a2bab000a8c2",
+                        "measurements": {
+                            "upper_panel": {
+                                "box": [631, 252, 649, 268],
+                                "mean_rgb": [0.0, 54.53, 0.0]
+                            },
+                            "wall": {
+                                "box": [930, 233, 959, 248],
+                                "mean_rgb": [0.0, 160.33, 0.0]
+                            }
+                        }
+                    },
+                    "15": {
+                        "dimensions": [1280, 800],
+                        "sha256": "3d7e60845f2736ea8e989d3e5285e4af66cb7d68826c959d94f9c4f7e95e66b0",
+                        "measurements": {
+                            "upper_panel": {
+                                "box": [631, 252, 649, 268],
+                                "mean_rgb": [0.0, 54.53, 0.0]
+                            },
+                            "wall": {
+                                "box": [930, 233, 959, 248],
+                                "mean_rgb": [0.0, 160.33, 0.0]
+                            }
+                        }
+                    }
+                },
+                "redux_zero": {
+                    "dimensions": [640, 480],
+                    "sha256": "7dc788776bbed61c2b9753953e76dd353401de29e1cdae0b9d91a4586ba1102e",
+                    "measurements": {
+                        "upper_panel": {
+                            "box": [316, 99, 325, 106],
+                            "mean_rgb": [5.63, 4.63, 3.4]
+                        },
+                        "wall": {
+                            "box": [430, 100, 446, 108],
+                            "mean_rgb": [0.0, 8.38, 0.0]
+                        }
+                    }
+                },
+                "publisher_observer_sha256": "fc49ca1cf8245751098db60964d19e7617abbf3087f9ab99a846c15cf79cd0ba",
+                "native_draw_sha256": "fad5e4a7369847feb8d7eb4f3c3a6263988b75bdf852b4c9dbfad4fc8014134a"
+            },
+            {
+                "identity": {
+                    "tag": "edgeqtr",
+                    "descriptor": "edgeqtr.mn2",
+                    "descriptor_sha256": "bed9a1dc99dec47e0100f88f35cfbab11f58a3629d4274f8257e2fab8a396f8c",
+                    "owner_hog": "edgeqtr.hog",
+                    "owner_hog_sha256": "b1fcf7b8095211a9c0a5549974581efde441bfbb7dc0dd2cc6e9b94846f1be31",
+                    "ordinal": 1,
+                    "member": "bottest.rl2",
+                    "member_sha256": "8abf3035330160b03ca50c7be3160d7682f76f16802d5e7ca36e5131d26d3ca1",
+                    "modified_room": 120,
+                    "ambient": [25, 255, 255, 255],
+                    "all_other_room_intensities": 0,
+                    "derived_from": "botedge0"
+                },
+                "source": {
+                    "archive": "publisher-complete-mission-pack-20261028.7z",
+                    "archive_sha256": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+                    "descriptor": "missions/test/bottest.mn2",
+                    "descriptor_sha256": "bed9a1dc99dec47e0100f88f35cfbab11f58a3629d4274f8257e2fab8a396f8c",
+                    "owner_hog": "missions/test/bottest.hog",
+                    "owner_hog_sha256": "8d456721e688b51242e388fa4520abaa67e86285967e32b294916fb3df698039",
+                    "ordinal": 1,
+                    "member": "bottest.rl2",
+                    "member_sha256": "2a5c9711b9a86ebeea137c51ed647da5349c9e59ce6532d7eb325e686fae3a5f"
+                },
+                "derived_initial_pose": "botedge0",
+                "draw_coordinates": {
+                    "tick": 0,
+                    "robot": {
+                        "type": 2,
+                        "id": 0,
+                        "room": 120,
+                        "position": [160.0, 120.0, 200.0],
+                        "orientation": [
+                            [1.0, 3.0517578125e-5, 1.52587890625e-5],
+                            [-3.0517578125e-5, 1.0, -1.52587890625e-5],
+                            [-1.52587890625e-5, 0.0, 1.0]
+                        ]
+                    },
+                    "camera": {
+                        "type": 4,
+                        "id": 0,
+                        "room": 120,
+                        "position": [160.0, 120.0, 185.0],
+                        "orientation": [
+                            [1.0, 3.0517810955643654e-5, 1.52587890625e-5],
+                            [-3.0517810955643654e-5, 1.0, -4.656648400214181e-10],
+                            [-1.52587890625e-5, 0.0, 1.0]
+                        ]
+                    },
+                    "present": 0,
+                    "model_light": 0.0
+                },
+                "publisher": {
+                    "3": {
+                        "dimensions": [1280, 800],
+                        "sha256": "040e7bc862d410110db77078d308e236413b21005d0b12726d9e3a4e5c710d18",
+                        "measurements": {
+                            "upper_panel": {
+                                "box": [631, 252, 649, 268],
+                                "mean_rgb": [20.98, 16.49, 10.66]
+                            },
+                            "wall": {
+                                "box": [930, 233, 959, 248],
+                                "mean_rgb": [39.71, 40.16, 39.94]
+                            }
+                        }
+                    },
+                    "6": {
+                        "dimensions": [1280, 800],
+                        "sha256": "164f5a519d52eac70676d96611ab243e91cfbff6caf5eaaa70db99f97b2ee0d7",
+                        "measurements": {
+                            "upper_panel": {
+                                "box": [631, 252, 649, 268],
+                                "mean_rgb": [20.98, 16.49, 10.66]
+                            },
+                            "wall": {
+                                "box": [930, 233, 959, 248],
+                                "mean_rgb": [39.71, 40.16, 39.94]
+                            }
+                        }
+                    },
+                    "10": {
+                        "dimensions": [1280, 800],
+                        "sha256": "6bd4b6efb10ce12fe0f72e81719d7ca9fa8f92b36772d7ccc4b40b0f12f5a10f",
+                        "measurements": {
+                            "upper_panel": {
+                                "box": [631, 252, 649, 268],
+                                "mean_rgb": [20.98, 16.49, 10.66]
+                            },
+                            "wall": {
+                                "box": [930, 233, 959, 248],
+                                "mean_rgb": [39.71, 40.16, 39.94]
+                            }
+                        }
+                    },
+                    "15": {
+                        "dimensions": [1280, 800],
+                        "sha256": "826e5ccd9eba7c2e10bce107eea17d36bc6d09f59395572108a4a10094544cf1",
+                        "measurements": {
+                            "upper_panel": {
+                                "box": [631, 252, 649, 268],
+                                "mean_rgb": [20.98, 16.49, 10.66]
+                            },
+                            "wall": {
+                                "box": [930, 233, 959, 248],
+                                "mean_rgb": [39.71, 40.16, 39.94]
+                            }
+                        }
+                    }
+                },
+                "redux_zero": {
+                    "dimensions": [640, 480],
+                    "sha256": "d49be4bfec91469f56e28986b529b5ea7b42296de5dab18c5a95ce11d3881d68",
+                    "measurements": {
+                        "upper_panel": {
+                            "box": [316, 99, 325, 106],
+                            "mean_rgb": [5.63, 4.63, 3.4]
+                        },
+                        "wall": {
+                            "box": [430, 100, 446, 108],
+                            "mean_rgb": [8.38, 8.38, 8.38]
+                        }
+                    }
+                },
+                "publisher_observer_sha256": "5d0c8ba4d04ea336e4537ff77ed39f7ff91edb633afb983b8a3590f005c0fd43",
+                "native_draw_sha256": "fad5e4a7369847feb8d7eb4f3c3a6263988b75bdf852b4c9dbfad4fc8014134a"
+            }
+        ],
+        "observers": {
+            "bot-static.py": "4065ba70505ce1df1f7cc091d5a0f341f97c96661fc5f3c0ae960b5fbb30770b",
+            "edge-static.py": "3a6ee9c2754898b7c530e4d5a6d15eee0597f39caf7d138f9c0ca1b35268c11b",
+            "edge-test.exe": "bf8f9d50f3a3c3c5ceb0785752909f9ba162d1f2fbd84f9cd5856c9866b90340",
+            "two-floor.exe": "c27dcc5e6d04f2bb070726956f274f387ff43b5cd9b372c2b6f6be4f714dd10c"
+        },
+        "publisher_executable_sha256": "0fdda54359e73e6f5517095fb0f37cac5bca383f00ccd71ba21439030ca6ea50"
+    },
+    "untouched_dffusion": [
+        {
+            "catalog": "pinned",
+            "case": "levelpack.7z/missions/danwentz/dffusion.mn2:1",
+            "archive_sha256": "b4b519dc5755b795fd49cc3786a0421b96cd099dcc8f002925ddfd7c038b2719",
+            "descriptor": "missions/danwentz/dffusion.mn2",
+            "descriptor_sha256": "ded9dd69da60c88796c9ed5076f5a05a3248a6038d0caf0856f881a3455e09b1",
+            "ordinal": 1,
+            "member": "dffusion.rl2",
+            "headless": {
+                "entry": false,
+                "survival": false,
+                "ordinal": 1,
+                "frames": null,
+                "opened": null,
+                "blocker": "advertised member missing",
+                "log_sha256": "b067ccdf8a2261f26801ea01e33463ba5047a003eb86bd0367bcf35ce3a0cf3c",
+                "receipt_sha256": "61df3a7f777b97b494998533256c5c29e8935aed7f7da9fbf3a05ce6f778840f"
+            },
+            "windowed": {
+                "entry": false,
+                "survival": false,
+                "ordinal": 1,
+                "frames": null,
+                "opened": null,
+                "blocker": "advertised member missing",
+                "log_sha256": "f2b2013ae38520b5cc2ff3d0d94a3bf80b9ed839b5f36330827343d84bcb598d",
+                "receipt_sha256": "27ddced64e0b6d0651cdbb16e20dde3f0202e66b6ea2ab6af94f0809abdfd787"
+            },
+            "archive": "missions/d2xxl_downloads/levelpack.7z",
+            "owner_hog": null,
+            "owner_hog_sha256": null,
+            "member_sha256": null
+        },
+        {
+            "catalog": "pinned",
+            "case": "levelpack.7z/missions/darkhorse/dffusion.mn2:1",
+            "archive_sha256": "b4b519dc5755b795fd49cc3786a0421b96cd099dcc8f002925ddfd7c038b2719",
+            "descriptor": "missions/darkhorse/dffusion.mn2",
+            "descriptor_sha256": "ded9dd69da60c88796c9ed5076f5a05a3248a6038d0caf0856f881a3455e09b1",
+            "ordinal": 1,
+            "member": "dffusion.rl2",
+            "headless": {
+                "entry": true,
+                "survival": true,
+                "ordinal": 1,
+                "frames": 120,
+                "opened": "14f8bec7d08e83eddecd2c41389f9fea3c21076adb7305418d735545a50453db",
+                "blocker": null,
+                "log_sha256": "e01541a392f520d71a2fa1f12539fb5f6ae1959511925ce6e694131ab1e34b93",
+                "receipt_sha256": "7a8a3bef078158e02aece25b07569062ada0b763695141c1ece0fb5e0593fe43"
+            },
+            "windowed": {
+                "entry": true,
+                "survival": true,
+                "ordinal": 1,
+                "frames": 120,
+                "opened": "14f8bec7d08e83eddecd2c41389f9fea3c21076adb7305418d735545a50453db",
+                "blocker": null,
+                "log_sha256": "e31b2ea285fe1edf1abc79eb990c7baa416eb4cdfcea96ba984987c7f2e30e35",
+                "receipt_sha256": "ffc7c4db7ed0cb60f3d86c02435f9efe8ee0f0818be9387468421132dd075615"
+            },
+            "archive": "missions/d2xxl_downloads/levelpack.7z",
+            "owner_hog": "missions/darkhorse/dffusion.hog",
+            "owner_hog_sha256": "a4b0c8fc91514d597d96a085937b2c7c100eafe3fd21b37948d7ffa1a09888e8",
+            "member_sha256": "14f8bec7d08e83eddecd2c41389f9fea3c21076adb7305418d735545a50453db"
+        },
+        {
+            "catalog": "local",
+            "case": "levels_multiplayer/dffusion.zip/DFFUSION.MN2:1",
+            "archive_sha256": "e480cae4a5666436f470051d8fa17d18ce555cc5ea6c3a7018dcb41cb9dccf5f",
+            "descriptor": "DFFUSION.MN2",
+            "descriptor_sha256": "ded9dd69da60c88796c9ed5076f5a05a3248a6038d0caf0856f881a3455e09b1",
+            "ordinal": 1,
+            "member": "dffusion.rl2",
+            "headless": {
+                "entry": true,
+                "survival": true,
+                "ordinal": 1,
+                "frames": 120,
+                "opened": "fb80847ff9b3d299eb82397040a080b89f6e13f6192a426e278476a88347b065",
+                "blocker": null,
+                "log_sha256": "e01541a392f520d71a2fa1f12539fb5f6ae1959511925ce6e694131ab1e34b93",
+                "receipt_sha256": "594f1f1f5ae057b421dee7d4d0d2ca3c254165119f373c0c6fe8b12aeeb815f4"
+            },
+            "windowed": {
+                "entry": true,
+                "survival": true,
+                "ordinal": 1,
+                "frames": 120,
+                "opened": "fb80847ff9b3d299eb82397040a080b89f6e13f6192a426e278476a88347b065",
+                "blocker": null,
+                "log_sha256": "e31b2ea285fe1edf1abc79eb990c7baa416eb4cdfcea96ba984987c7f2e30e35",
+                "receipt_sha256": "b37b3c68e6f104312715a05d215431c70998104cacf241726b706015d1015c5f"
+            },
+            "archive": "levels_multiplayer/dffusion.zip",
+            "owner_hog": "dfFusion.hog",
+            "owner_hog_sha256": "c939c91289215942d41ee3d1b83c15e59f013907f1162ea696e72b2cde05b213",
+            "member_sha256": "fb80847ff9b3d299eb82397040a080b89f6e13f6192a426e278476a88347b065"
+        },
+        {
+            "descriptor": "missions/danwentz/dffusion.mn2",
+            "descriptor_sha256": "ded9dd69da60c88796c9ed5076f5a05a3248a6038d0caf0856f881a3455e09b1",
+            "ordinal": 1,
+            "member": "dffusion.rl2",
+            "owner_hog_sha256": null,
+            "owned_level_hashes": [],
+            "headless": {
+                "entry": false,
+                "survival": false,
+                "frames": null,
+                "opened": null,
+                "blocker": "advertised member missing",
+                "receipt_sha256": "61df3a7f777b97b494998533256c5c29e8935aed7f7da9fbf3a05ce6f778840f",
+                "log_sha256": "b067ccdf8a2261f26801ea01e33463ba5047a003eb86bd0367bcf35ce3a0cf3c"
+            },
+            "windowed": {
+                "entry": false,
+                "survival": false,
+                "frames": null,
+                "opened": null,
+                "blocker": "advertised member missing",
+                "receipt_sha256": "27ddced64e0b6d0651cdbb16e20dde3f0202e66b6ea2ab6af94f0809abdfd787",
+                "log_sha256": "f2b2013ae38520b5cc2ff3d0d94a3bf80b9ed839b5f36330827343d84bcb598d"
+            },
+            "archive": "publisher-complete-mission-pack-20261028.7z",
+            "archive_sha256": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+            "catalog": "october",
+            "owner_hog": null,
+            "member_sha256": null
+        },
+        {
+            "descriptor": "missions/darkhorse/dffusion.mn2",
+            "descriptor_sha256": "ded9dd69da60c88796c9ed5076f5a05a3248a6038d0caf0856f881a3455e09b1",
+            "ordinal": 1,
+            "member": "dffusion.rl2",
+            "owner_hog_sha256": "a4b0c8fc91514d597d96a085937b2c7c100eafe3fd21b37948d7ffa1a09888e8",
+            "owned_level_hashes": ["14f8bec7d08e83eddecd2c41389f9fea3c21076adb7305418d735545a50453db"],
+            "headless": {
+                "entry": true,
+                "survival": true,
+                "frames": 120,
+                "opened": "14f8bec7d08e83eddecd2c41389f9fea3c21076adb7305418d735545a50453db",
+                "blocker": null,
+                "receipt_sha256": "7a8a3bef078158e02aece25b07569062ada0b763695141c1ece0fb5e0593fe43",
+                "log_sha256": "e01541a392f520d71a2fa1f12539fb5f6ae1959511925ce6e694131ab1e34b93"
+            },
+            "windowed": {
+                "entry": true,
+                "survival": true,
+                "frames": 120,
+                "opened": "14f8bec7d08e83eddecd2c41389f9fea3c21076adb7305418d735545a50453db",
+                "blocker": null,
+                "receipt_sha256": "ffc7c4db7ed0cb60f3d86c02435f9efe8ee0f0818be9387468421132dd075615",
+                "log_sha256": "e31b2ea285fe1edf1abc79eb990c7baa416eb4cdfcea96ba984987c7f2e30e35"
+            },
+            "archive": "publisher-complete-mission-pack-20261028.7z",
+            "archive_sha256": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+            "catalog": "october",
+            "owner_hog": "missions/darkhorse/dffusion.hog",
+            "member_sha256": "14f8bec7d08e83eddecd2c41389f9fea3c21076adb7305418d735545a50453db"
+        }
+    ],
+    "lor_owners": [
+        {
+            "archive": "publisher-complete-mission-pack-20261028.7z",
+            "archive_sha256": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+            "descriptor": "missions/single/backup/lor-xl.mn2",
+            "descriptor_sha256": "400fb2442c8b21f4d1c00c6d880b0ad29e7a3ae95ced25fb166b8ddea4b0a13f",
+            "owner_hog": "missions/single/backup/lor-xl.hog",
+            "owner_hog_sha256": "b58aa26534ded685c6e74b272fc496017eff81ed537f55aa57fbda24073b8521",
+            "ordinal": 1,
+            "member": "lor-xl.rl2",
+            "member_sha256": "98283efdbcde18d9cb79e846f769a05ec457930724417e0263e146514e0820f7"
+        },
+        {
+            "archive": "publisher-complete-mission-pack-20261028.7z",
+            "archive_sha256": "0ae3a473c887daa934b7d262ed86afa68b2f0cec104fe8edaf5670741f614193",
+            "descriptor": "missions/single/lor-xl20.mn2",
+            "descriptor_sha256": "7be9961e11a1c3c2937fcf5405e93f57ffce7990e4216b00a7a044c92367f571",
+            "owner_hog": "missions/single/lor-xl20.hog",
+            "owner_hog_sha256": "8f1bad8d01f5fc6f4c2323b2348cda4b71dbb04474d781c245d29bc6e47c84f0",
+            "ordinal": 1,
+            "member": "lor-xl20.rl2",
+            "member_sha256": "3a8472ec6d8d2bfb152ea509a964e1250f4eae04ad606699a731bd361b5e1e89"
+        }
+    ],
+    "independent_ffyl_source": "level-loading-followthrough-20261127.json#independent_ffyl_and_wfc_flights",
+    "timing": {
+        "kickoff_utc": "2026-11-29T08:38:48Z",
+        "first_pair": {
+            "sha256": "56efd51e37cd7a9d4b8997753226d67937eac08d40a45d8548e5120cbcdd8517",
+            "observed_utc": "2026-11-29T08:43:21+00:00"
+        },
+        "production_pair": {
+            "sha256": "56efd51e37cd7a9d4b8997753226d67937eac08d40a45d8548e5120cbcdd8517",
+            "observed_utc": "2026-11-29T08:53:16+00:00"
+        },
+        "first_publisher_switch": {
+            "sha256": "be9ffe085cd8515d43fb4ecc57b7dc9f654a704a6db2406c3e5a320a843f84bb",
+            "observed_utc": "2026-11-29T08:40:58+00:00"
+        },
+        "android_success": {
+            "sha256": "7be2d7b4b3e6e231512344fbb163e7565fc1ffac43e3b0f69efe296f4b79d09f",
+            "observed_utc": "2026-11-29T08:56:42+00:00"
+        },
+        "one_hour": {
+            "observed_utc": "2026-11-29T09:38:48+00:00",
+            "elapsed_minutes": 60.0,
+            "selected_owner": "missions/single/pmines.mn2",
+            "ordinal": 1,
+            "forecast_per_backend": {
+                "october": {
+                    "additional_entries": 1,
+                    "additional_live_120": 1
+                },
+                "pinned": {
+                    "additional_entries": 0,
+                    "additional_live_120": 0
+                },
+                "local": {
+                    "additional_entries": 0,
+                    "additional_live_120": 0
+                }
+            },
+            "basis": "Production targeted receipts on both backends. No qualified Bot Test or other additional gain."
+        }
+    },
+    "archival_ffyl": {
+        "archive": "archival-FFYL.rar",
+        "descriptor": "ffyl.MN2",
+        "owner_hog": "ffyl.HOG",
+        "cases": [
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:1",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 1,
+                "member": "pdl8.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "000eaf41f7b4082a796138c050ecb4edaf5ed5f2f6c13655c6d076be3c4d2517",
+                "rooms": 491,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "460976dfb7cacbee74ba23822d1a4e607f8bba742d29fa545a188b02a8f7b6a6",
+                "windowed_load_sha256": "7aca18dda34a7529cb834fc70dc527027146ebb611ab4c32d7d1cbbf74d7d7a7",
+                "windowed_case_sha256": "951fad355beb6a4003af464969fa075dc9dfb278ec6e22b2b808f8f914de95ea",
+                "headless_result_sha256": "780c91172ba10abd64ce362a77ddf0211fa7027a4c257ba24f21d70f7cc0db0d"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:2",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 2,
+                "member": "pdl9.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "771708fc79c42497b0b78297cb084bef2f532527591717e52d91528c71e6d1ad",
+                "rooms": 576,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "dd22ea327f89b213c677d231c5321369cdc2b5e567e4f917aaac2f98d8fc5128",
+                "windowed_load_sha256": "d98a7236a2493dd9de346c26a3a6a573911f77dbc92cc8836974d4f9184c4a56",
+                "windowed_case_sha256": "2a32867b124e320202d2b834899c5cb48fea564c8d2fbeb3c1ed223ac530f8eb",
+                "headless_result_sha256": "26b8049e6ced47f163fead5b4096cb776da363fcaf4f11f2d6fdab012669ae58"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:3",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 3,
+                "member": "pdl10.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "0c581f6efa86cba2e6b425141b68b45a3f1471de1cf93b9a1d8c8f8ceaf853db",
+                "rooms": 140,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "d9b45687a9cc1b2c1f5126c56d21066ee1857de331f60dc4d3dd86f1218f4be3",
+                "windowed_load_sha256": "a358eade4af66daf672ddbc30be9cb42fb09d0a499eb6d0fd759a5d245b471fe",
+                "windowed_case_sha256": "513367adce94d803421aea6d2848da966569157a80a77b04f93543120a5fde57",
+                "headless_result_sha256": "e9dbae574e9cea5370f1ebde987eeae6cf14d32e2032e6088e31d242fea30074"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:4",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 4,
+                "member": "pdl11.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "2d82b698a968233715042efeb82c2b81f1481cf0da019cda274c8afc008cd210",
+                "rooms": 442,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "2957fe72ae01c0695768e13fa3b360ded77de0e830964d020acfea49d0e38f61",
+                "windowed_load_sha256": "2e9e55547815a668c0e9015230c9dc3fa34df60cd6155028209fdbb1e99432bf",
+                "windowed_case_sha256": "cee8530e37d886b7760e0eb54f6ca8de667d6ed7455cf211cec47175392c5653",
+                "headless_result_sha256": "68e874f67b28abc571a890c0715e1703e836122765eb8cdf6f1bb15ad9eb87c9"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:5",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 5,
+                "member": "pdl12.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "a57d53c28be127898e46b96466755cf0d8934b0e27913710837a6a5f19fd742d",
+                "rooms": 518,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "f10c9f5fb983b68a00749d19c570d94b276c6f3b2a770757e2992a5ec69cc441",
+                "windowed_load_sha256": "0a1f72542eccd1701eb89ab128538a7f8136204d63ad8d6a611e7166acd2f596",
+                "windowed_case_sha256": "4875c56786aca41a537a3efc336c8c1c53352340f509820ae6e18598bdd6d3ed",
+                "headless_result_sha256": "68240a8dd997bab4f600d387cf0ac9d5565346516aab7925e379e8bdf5f50b1d"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:6",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 6,
+                "member": "pdl13.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "0c5fa40dc72ae9c6ff2cf585187ccd0c2608c9c23e4ae2029e47367c44b06db1",
+                "rooms": 367,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "5fd55decf025936aadb2009077d22a8cb554b654385f69c93f62a1ce31f72c03",
+                "windowed_load_sha256": "b8bb66e87df52afb99eb7367d614b32361de3fe188078d2f8a6cc84f77eb9441",
+                "windowed_case_sha256": "ddacc732c8816571372a2294ce76f04e7cd3bea9db435d18c5d3f65a62278089",
+                "headless_result_sha256": "71b03978491806104e7707cdefc1374fa45e1730297c2cb8462558c338eb1e5b"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:7",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 7,
+                "member": "pdl14.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "7cb157e99a129858826a4f45581b0a82b2206b7455e04e25c851e39acf092204",
+                "rooms": 791,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "8c883871b1f2f55411a726c6a75235d64fe1789c36c88cb64398d5f62ca4934d",
+                "windowed_load_sha256": "55d09d992fdd42fc94f843a79db2e3e4667b31e108c2c99d01153e99732116a0",
+                "windowed_case_sha256": "4b0df4527e62955a6bae752421cbb735fbce18215148c69c94c553dacbb6bcd1",
+                "headless_result_sha256": "d428c6ca1d568a3f3e34059c97a21187e9f53759677c614a88a50d9dcc737980"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:8",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 8,
+                "member": "pdl15.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "f1163a4ea518bc66d551bb1c1fefa9e4c6222ce205f4a44948c9648edbc2519b",
+                "rooms": 611,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "898aea9f5961bbdc6e8932042e45664ce00e5d81fad184de69a04ffbbc3b352f",
+                "windowed_load_sha256": "57180dffe3a2fa9f766cdeec3796b03b2f38603371a0efceac672aa48aa789a9",
+                "windowed_case_sha256": "9ed164be6f23a3961af24ef58b8c171dc3729c87656d13580e9f5758b882a9a2",
+                "headless_result_sha256": "796f4c1e1517af3bf7951dee2c266871866225bb64845758096ef1fa91335fb9"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:9",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 9,
+                "member": "pdl16.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "dacfb244d2edd3581169fb0435e580098692ec600b26b0cc1f8a7c1088a4c2ed",
+                "rooms": 503,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "7c61897e2f1d6fb5388b548629441a38a532ce672f60c822c2f31aa0c7a8827e",
+                "windowed_load_sha256": "6d8141df77613851672a14c10201816725d5816f2c87fe891fcdb32b0e630f5f",
+                "windowed_case_sha256": "28303368b05f2d51c6def4dabd042ea8b09fb9f5cec8b94e2d1aa025282a6a3c",
+                "headless_result_sha256": "cacd7a2104b96c9fb93f59e24c5e9492f50d75c8e831508a31c673c35aef1310"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:10",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 10,
+                "member": "pdl17.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "4074f3cc9aa04f1875f5b0992a91372ac59ae9187dd6ae49b3d58f7e247a11e5",
+                "rooms": 502,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "115595beeb0b793dcbfb37faff8f1a972169f1a3ecb830b73e7e67df9919ba54",
+                "windowed_load_sha256": "f9da1d29c73417cda4ca16368697066d3b5c3f0fa8731f2488ef41e36e8df56a",
+                "windowed_case_sha256": "8a881534527464812d692d6bd9c381e42da2a4cccc541931bed0a323da85d7b6",
+                "headless_result_sha256": "0f315fd2a51b2c86c13c8c5b6b2b8320c8e5a25a7774a4aa8f841f5e5893a429"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:11",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 11,
+                "member": "pdl18.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "704229459f9567ca109af6a3342c15121de672393b24af94b00942f1d9abb076",
+                "rooms": 152,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "4b382749546edcf2c3a77fd9ecc07380fc9ed49fa0f0df1f94bfe5ec5b7c2ba9",
+                "windowed_load_sha256": "d22e60b0fe73231c22b9b67999870790a5ba37e53b01da1367c1fb94fc79a796",
+                "windowed_case_sha256": "4675ac69cb266bf757f8247617a5bd1d70d9c21dc44a05eed026a83ffaede710",
+                "headless_result_sha256": "6d31941d7f3ed74c6ff274925c149adf06758fcbfdbc5d706307cfbf3629dd9b"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:12",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 12,
+                "member": "pdl19.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "e53cc451d119f33ccaa2eda4d78dcb24a22aea2c5f9e36d5959e73a3eaebdf80",
+                "rooms": 124,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "a92ba60064bc9e0cc2275987ac481e9792e6337256f0ea7740cf4947a505a1e0",
+                "windowed_load_sha256": "240a829ea00ba8d187499dd7fd47640d4496ae8260ada08f72ae2471b9e9b5dc",
+                "windowed_case_sha256": "a8b75601c1c92a62d8eb88376fa2c2f8f14c0891f399d8f30ad850ea787ad894",
+                "headless_result_sha256": "a4a27943065a7a906c4adb330b4cabb19c5ecb608e7c6d4f826775feabd279c9"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:13",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 13,
+                "member": "pdl20.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "fe9e74a626c6b404c3f72b0761915cb189d758b677cf5feee6158343f1547f3f",
+                "rooms": 199,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "18dd4ef54d6b17d01e5a2345d421fa312566e06160867f2e84ae302a6e99de15",
+                "windowed_load_sha256": "e1b41d89c6acd2e67b1ab28a60df1974ea66c462bca4a7486268af4a48cdd3e9",
+                "windowed_case_sha256": "acc98f5a7c598b1312e3bcb253337a3b0b16d651089a85f3c2fd5432b36a4488",
+                "headless_result_sha256": "4c793c844d7fbb88d07c8c6e22e45250fbfb2e65b6994de6718417d5afb37e66"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:14",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 14,
+                "member": "pdl21.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "4cb67a363fc84d875c0e5c4e2252ab2686c487b34e30fccc6ea1c6daa475b660",
+                "rooms": 388,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "dc93dfac7bd22d7ead54e5c3d73cc5a798242d1f8e816d2794883a94c551f5df",
+                "windowed_load_sha256": "be2bf4b5d848bd4534f45c2b1254ad7a738ad9a98082b05000a818f61fb2d203",
+                "windowed_case_sha256": "33e73892fd0a05d3308c4bb841b21453ab1c3c9331b71a03f92278ffa81b8351",
+                "headless_result_sha256": "d055433894eba80426977ae2e070bceff6f5c7b30e97448f2d466afb8a199095"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:15",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 15,
+                "member": "pdl22.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "396926caee6bcd73824ab4996278bd2032cdeeb48f86b4cb82edd3a50c695492",
+                "rooms": 594,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "02da4785989b188e399e9a1900a17b75740a31c609874940baec60add8be1931",
+                "windowed_load_sha256": "1f395e28fe5235afdf461cc948f313accee7ec2776a0e6e83cbaee114199b811",
+                "windowed_case_sha256": "ce56f2f2cda9491bb0727214f2bda36d995abce997d7be224cc35237e83bcd40",
+                "headless_result_sha256": "d0eae0924cde14230ff525f2b61057d9648819309644c6cb4bb7a59e2f46bef1"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:16",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 16,
+                "member": "pdl23.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "cd42fac76f786c388213dffaf1966620e793aa2533b7dfa42c41ad04cff10eb3",
+                "rooms": 673,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "7237a7d22edb2ea1cac9746d8d05031813c5f9bf8f85b4c2f2ccd917049d7b20",
+                "windowed_load_sha256": "1fa7970690a930037990f14c9b594b0ef402a464a576fcc746dc0107e9eb7228",
+                "windowed_case_sha256": "1fe2461c10dc345ec036125620621dfe9ea1ef1309a38d76a68363e621074565",
+                "headless_result_sha256": "1add5676f6c75c2581c9c9f2471f72bb000a53020c93ae387526c24283ac0f7e"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:17",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 17,
+                "member": "pdl24.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "2d3b5dfdb3cb9c40b22971a793f7ac33209550e5e413e3a905a9ead2a9262d85",
+                "rooms": 824,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "4dcc3fc4b3583f4a112cc05faf0613c5d7250fdd229107827a8cde57354b2e5b",
+                "windowed_load_sha256": "94c73d45d4698a29f232c54719426c5c9e933a3d7d77cc298f0b2bec34ed1ac5",
+                "windowed_case_sha256": "9063f2f3683a6759c4112e8cd019e408a3a88690ba053981504dac7bdf5728dc",
+                "headless_result_sha256": "8f07d40e6d8ad34a7dd9c69cb1040d43d9b0b68fe22ddda1e45db5c0dc8e2b9d"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:18",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 18,
+                "member": "aquaphnx.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "c3da159e71e0d082571febf82cdeba1782ea7920946f638df1876ce703d550ba",
+                "rooms": 257,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "6de9efb8ae8eb66c9cf0a5d0aa429f79f1d924f7f7f37a93b5c64a474c1a4870",
+                "windowed_load_sha256": "a6fd4e7bf5bcb5285fb0d8ade5bae0ae988974ed2e659d749df3b1f67e377871",
+                "windowed_case_sha256": "7e495f744d21cecd0ae1bd0dfb049e8b4648c879c0f92315600ede5c28963ff4",
+                "headless_result_sha256": "a2bd28fe6e6a452b41a90fe70559a5d20784846d324ef81b14fd41c2eaffd074"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:19",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 19,
+                "member": "pdl25-1.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "60897cc6ebbadca198dd28ca96af4877362a6100e6077d7148a2c110841fbbc5",
+                "rooms": 900,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "80102fae87f60f5305fb3c31a18efcb2cfadc8009559523523ef071b0dad335a",
+                "windowed_load_sha256": "539ce3ed750dd7b71528b2cb2087b7f937854b1ee1820d4bea8e5a7ed3cdab24",
+                "windowed_case_sha256": "5fcf4964d2ccbad9b8fb8a5b7a494dae9893835a89a8c1103a918dec2e537393",
+                "headless_result_sha256": "1fa4d36508281011583674a2337a8e757fac03290a9057e36da619b8a1672fc4"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:20",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 20,
+                "member": "pdl25-2.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "c6301b0615e67ec8a91d4fe64befaa3562eba82f93cf38e9f45b199347605eed",
+                "rooms": 831,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "47f311c15cf8934cf191169a2cdd68de795b782b2d3b80df79e10cf5a801e10e",
+                "windowed_load_sha256": "ab6bae146a9e1b695debb7a438b3d1d803d5f676c854171eaece1b206a558ec5",
+                "windowed_case_sha256": "476655ab1f09974cd7dc4cbee871a87b7ffda42548a84d724504ae9d23ce6969",
+                "headless_result_sha256": "81a95c2daccfe869bf58cf20beb22659a5302b758743a24750fbff015b6b61bd"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:21",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 21,
+                "member": "pdl26.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "123fbd4fd674e26dc13ffb76a9857cb8c4cebd754aff1ae111a7ed8e95acd563",
+                "rooms": 126,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "6b0f7db3a5a831540c674f9dd217bbbf20dafb507befea04dbb48feafaf0d0d1",
+                "windowed_load_sha256": "71210c1f4916630714877eeace6d62c4927843edaafd87d610df6a6876f30998",
+                "windowed_case_sha256": "360d2ff93157538bf58de85a61f3a556031cf03ba6b40595c9e182c74cf4b7cd",
+                "headless_result_sha256": "83a3a2d793f3a30e72e2b58cf5e66776d1d9ca74d1a9f191096db6197eefd402"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:22",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 22,
+                "member": "pdl27.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "23fd05297b9e2906b881c8b269df4b4087db78f5adc0736831a776fbbd2cce24",
+                "rooms": 607,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "c937bf57552e9d30efe5b358fefa8a641b671f084e2d5b1b8deb0099c5af76f0",
+                "windowed_load_sha256": "4960c057896a731c4cc7fa3905803fe4eb13c1e3d756fe3c5942ed794e9de1da",
+                "windowed_case_sha256": "940c2f6e4ceb3e77bb8622622b790a75050379a25adc8348103d0733ec6ccc85",
+                "headless_result_sha256": "b44539a99a10bdd63fa8c092b84cf065663abcc261c07bf941375975e01a3069"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:23",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 23,
+                "member": "pdl28.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "1772b2c67e4703ce633800a66dfa7ff07229611f21286410d12edb8e75738e57",
+                "rooms": 517,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "0fc089db013dc0f63ba4b8049641122ad9e7ed7a0d44b533de0820884ca7166a",
+                "windowed_load_sha256": "81c459d706964fee884c229445ac0633072d64e25d8cc40874fa8aae191312c4",
+                "windowed_case_sha256": "18a80788ee5182b517b0fbb9d1ac4f058e9fc5548fa1dd91acf6b68ade323e4f",
+                "headless_result_sha256": "0d412260e4c7719c147e3e193a7a17f83e6032b281b465de9c3d85e0081e0470"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:24",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 24,
+                "member": "pdl29.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "9769b6f2de2aa3949d98b8c267a3999288980f559e0734145d092ebf79ff652c",
+                "rooms": 582,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "c80cd4880a62b66a6d876eaafb61731bec1366f17d213dca806f7b16747a8cfc",
+                "windowed_load_sha256": "680c55207c2e6ae8bb24019734a942b28443893a678c24d1cc28c2137a166491",
+                "windowed_case_sha256": "d8dac175bb3ec3d144cadbceb54bee0b9a2c65fa5ae3534493a61118e722e875",
+                "headless_result_sha256": "31ac09a07b77ac788b77a3e41b7b4f3aaeedd7a23606c3b048745687076ef84d"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:25",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 25,
+                "member": "pdl30.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "42a380c7f4f9e5ebfceb1c4894fb00415e17a130a67c5766f7345f7f55352003",
+                "rooms": 633,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "c9a6b5443a0b42737028d312cdc3df861333ac87bd8f719f8a08e2d476a4ad4b",
+                "windowed_load_sha256": "762a6db2276bd9917c97d8881a4b112d5c1b4c6418eb4d26256cd6decc902128",
+                "windowed_case_sha256": "99c50a21514051fd1aad6fdf401a6a58ace671d103ce57e6f98f823c3551e10c",
+                "headless_result_sha256": "b49f6b4bb1c748436a0c9400c56d32daab541eccb773182acc94e58b78e6f9c5"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:26",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 26,
+                "member": "pdl31.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "25679504a870bfe0169fc6d3d472baa29889d9446cb2c881b9e88896563fd0ac",
+                "rooms": 299,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "afd165ffb00822b55708e1913ed53e11b4c4036bc86768160ae4a58eacf6c356",
+                "windowed_load_sha256": "90bb9c239aca10acfb85e77bac9b496ccecc732fdeca839ad0ac758c1670fa1c",
+                "windowed_case_sha256": "fde8a7f6076fc274d136a90e4d02ba2ecf33cb58e3cb03b4dd9a94f3fef7e1ee",
+                "headless_result_sha256": "7d5a2d69b3615408912914cc9864c0b69393b9f99acf4720a9f6879dcedea13f"
+            },
+            {
+                "id": "archival-FFYL.rar/ffyl.MN2:27",
+                "archive_sha256": "6c16ae53cc9cd3a462bdb98e948121c0a133610fccf77adf4dc542735757ffa7",
+                "descriptor_sha256": "879b3b10f6f0d31d764cefac8e5bafaf9bbf688bc94f579b6489254fa9204926",
+                "ordinal": 27,
+                "member": "pdl32.rl2",
+                "owned_hog_sha256": "44f52773639eb12f3dfda14be32c16f5e6ff976690ac74492f49c6d2f8abdef6",
+                "opened_sha256": "a43aa4606906942ae72ec2b2e06b6d9eb4ea3bd01f7345f213d7ba6f2bd1d37f",
+                "rooms": 681,
+                "headless_frames": 120,
+                "windowed_frames": 120,
+                "headless_load_sha256": "59d83821f7ac40864a276f6bb1d92dd75d7ff893c98d2cba6f31bdf5d282b52e",
+                "windowed_load_sha256": "fb9d53f2985c890b125a09a74316f909057991c0f131ffcf9f3dc88bb7603782",
+                "windowed_case_sha256": "8b65d8a5f5ee5c79e730867e042b9185cc80cfc592881d866a2768c419ba546a",
+                "headless_result_sha256": "a2259c4a0d6f5694dbeba44c43ff175d8a2d3bf67ca2a6242e24346b0bc308b1"
+            }
+        ]
+    },
+    "selected_hosted_verification": {
+        "807": {
+            "pr": 807,
+            "sha": "7e4fdd359929ee7cc98109a503616f1d2ccd29aa",
+            "workflows": {
+                "Engine smoke": 46203408430,
+                "Extended test suite": 46203408392,
+                "Linux shareware gameplay, saves & replays": 46203408482,
+                "Public LAN smoke": 46203408446,
+                "Server Rust checks": 46203408538,
+                "XL asset smoke request": 46203408353,
+                "XL compatibility contracts": 46203408510,
+                "scripts and ci tests": 46203408443
+            },
+            "suite_leaves": 160,
+            "selected_jobs": 25,
+            "artifacts": {
+                "public-headless-replay-reports": {
+                    "artifact": 15287961445,
+                    "sha256": "6349fca208240679504ba2af88d3592df349f492c7d76e07553ffa251ebfb3a6",
+                    "observed_in_job": 141165646540,
+                    "run": 46203408482,
+                    "role": "upload"
+                },
+                "public-headed-replay-reports": {
+                    "artifact": 15288316616,
+                    "sha256": "8a9dea8ddd8573b883cd29a4712520bd66e0cfecf2b3d7e8d87b706a74689aeb",
+                    "observed_in_job": 141165646528,
+                    "run": 46203408482,
+                    "role": "upload"
+                },
+                "nightly-sweep-summary": {
+                    "artifact": 15286658955,
+                    "sha256": "42cba5a0bad6707eb96727919f3888343f1de34fd4e6939944bf04251aa6c091",
+                    "observed_in_job": 141165861039,
+                    "run": 46203408392,
+                    "role": "upload"
+                },
+                "nightly-results-host": {
+                    "artifact": 15286339962,
+                    "sha256": "b6d3375f945a5baff918ef3079663bac0094216650e38eb60dbcb40f8215271a",
+                    "observed_in_job": 141165861039,
+                    "run": 46203408392,
+                    "role": "download"
+                }
+            },
+            "trusted_run": 46203423257,
+            "host_artifact": 15287028309,
+            "host_status": "PASS",
+            "original_tests": 113,
+            "format_witnesses": 16,
+            "modern_source_levels": 3,
+            "lifecycles": {
+                "subzero": {
+                    "passed": true,
+                    "controls_complete": true,
+                    "inputs_unchanged": true,
+                    "elapsed_seconds": 38.658,
+                    "input_profile": "private-owner",
+                    "engine_sha256": "106c3ffe98152b4053092c05c717fb51346a67ae6d8f8f0d783d6c3c08aada19",
+                    "report_sha256": "2ac9b24f837a6fd427742f3ccfb60fbc1f965cfcda7920eff248facd090cf1d9"
+                },
+                "warp": {
+                    "passed": true,
+                    "controls_complete": true,
+                    "inputs_unchanged": true,
+                    "elapsed_seconds": 5.561,
+                    "input_profile": "original-warp",
+                    "engine_sha256": "106c3ffe98152b4053092c05c717fb51346a67ae6d8f8f0d783d6c3c08aada19",
+                    "report_sha256": "d537b019b1316878d1b32302b34e85d3cf05dac15270eb7a3669b7be784334ff",
+                    "input_tree_sha256": "5e3b524a6fbd839834d054c52fe417bab87e02288ca9b056a60282bce6daf59c"
+                }
+            },
+            "navigation_anchors_passed": 4,
+            "replays": {
+                "headless": {
+                    "job": 141165646540,
+                    "artifact": 15287961445,
+                    "zip_sha256": "6349fca208240679504ba2af88d3592df349f492c7d76e07553ffa251ebfb3a6",
+                    "replay_executions": 34,
+                    "frames": 7654,
+                    "negative_controls": 3,
+                    "report_status": "pass",
+                    "overall_qualification": "incomplete",
+                    "paired_status": "not_run"
+                },
+                "graphics": {
+                    "job": 141165646528,
+                    "artifact": 15288316616,
+                    "zip_sha256": "8a9dea8ddd8573b883cd29a4712520bd66e0cfecf2b3d7e8d87b706a74689aeb",
+                    "replay_executions": 34,
+                    "frames": 7654,
+                    "negative_controls": 3,
+                    "report_status": "pass",
+                    "overall_qualification": "incomplete",
+                    "paired_status": "pass",
+                    "scoped": "exact gameplay-state/SIM-RNG imported D1 flight parity",
+                    "required": [
+                        {
+                            "demo": "d1-public-flight.dximdemo",
+                            "checks": {
+                                "frames": {
+                                    "first_difference": null,
+                                    "frames_compared": 360,
+                                    "status": "pass"
+                                },
+                                "simulation_rng": {
+                                    "first_difference": null,
+                                    "first_value_difference": null,
+                                    "simulation_events_compared": 96,
+                                    "status": "pass"
+                                },
+                                "terminal_result": {
+                                    "first_difference": null,
+                                    "status": "pass"
+                                }
+                            },
+                            "original_relationship_status": "fail"
+                        }
+                    ],
+                    "unqualified_scenarios": [
+                        "d1-public-combat.dximdemo",
+                        "d1-public-door.dximdemo",
+                        "d1-public-loot.dximdemo",
+                        "d1-public-pickup.dximdemo"
+                    ],
+                    "unqualified_streams": ["frame.diag", "object_states", "world_states"],
+                    "excluded_imported": [
+                        "d1-public-door-lifecycle.dximdemo",
+                        "d1-public-secondary-release-first.dximdemo",
+                        "d1-public-secondary-mouse-first.dximdemo"
+                    ],
+                    "original_exit": 1
+                }
+            }
+        },
+        "808": {
+            "pr": 808,
+            "sha": "e7e95e57b3568dd89caa028f46f07ada9c7b7890",
+            "workflows": {
+                "Engine smoke": 46245848905,
+                "Extended test suite": 46245848883,
+                "Linux shareware gameplay, saves & replays": 46245848943,
+                "Public LAN smoke": 46245849018,
+                "Server Rust checks": 46245848921,
+                "XL asset smoke request": 46245848870,
+                "XL compatibility contracts": 46245848853,
+                "scripts and ci tests": 46245848866
+            },
+            "suite_leaves": 160,
+            "selected_jobs": 25,
+            "artifacts": {
+                "public-headless-replay-reports": {
+                    "artifact": 15304879733,
+                    "sha256": "37308a0241c7bad27c0787d14778e87493c09cb2b0a0de057b98d362869d00c8",
+                    "observed_in_job": 141302344791,
+                    "run": 46245848943,
+                    "role": "upload"
+                },
+                "public-headed-replay-reports": {
+                    "artifact": 15306162630,
+                    "sha256": "71b6baed8ef17e83da2514278567c5df580df91bf31bf5e555f11d46e42464ca",
+                    "observed_in_job": 141302344802,
+                    "run": 46245848943,
+                    "role": "upload"
+                },
+                "nightly-sweep-summary": {
+                    "artifact": 15304917163,
+                    "sha256": "fa025286c377bdba1ee32d87ce1225d5f477182da85158f0779e1d91adba887f",
+                    "observed_in_job": 141298706392,
+                    "run": 46245848883,
+                    "role": "upload"
+                },
+                "nightly-results-host": {
+                    "artifact": 15304161770,
+                    "sha256": "8e22601944f870f907b7cc61f1e1736d1e67082d2af16734d8dcdc9aefd592a2",
+                    "observed_in_job": 141298706392,
+                    "run": 46245848883,
+                    "role": "download"
+                }
+            },
+            "trusted_run": 46245865189,
+            "host_artifact": 15304427155,
+            "host_status": "PASS",
+            "original_tests": 113,
+            "format_witnesses": 16,
+            "modern_source_levels": 3,
+            "lifecycles": {
+                "subzero": {
+                    "passed": true,
+                    "controls_complete": true,
+                    "inputs_unchanged": true,
+                    "elapsed_seconds": 38.193,
+                    "input_profile": "private-owner",
+                    "engine_sha256": "5e12a37208f11588a8514f31fb268ca6d6627505b0a8977db1f2e17e75f73aa5",
+                    "report_sha256": "2ac9b24f837a6fd427742f3ccfb60fbc1f965cfcda7920eff248facd090cf1d9"
+                },
+                "warp": {
+                    "passed": true,
+                    "controls_complete": true,
+                    "inputs_unchanged": true,
+                    "elapsed_seconds": 5.452,
+                    "input_profile": "original-warp",
+                    "engine_sha256": "5e12a37208f11588a8514f31fb268ca6d6627505b0a8977db1f2e17e75f73aa5",
+                    "report_sha256": "d537b019b1316878d1b32302b34e85d3cf05dac15270eb7a3669b7be784334ff",
+                    "input_tree_sha256": "5e3b524a6fbd839834d054c52fe417bab87e02288ca9b056a60282bce6daf59c"
+                }
+            },
+            "navigation_anchors_passed": 4,
+            "replays": {
+                "headless": {
+                    "job": 141302344791,
+                    "artifact": 15304879733,
+                    "zip_sha256": "37308a0241c7bad27c0787d14778e87493c09cb2b0a0de057b98d362869d00c8",
+                    "replay_executions": 34,
+                    "frames": 7654,
+                    "negative_controls": 3,
+                    "report_status": "pass",
+                    "overall_qualification": "incomplete",
+                    "paired_status": "not_run"
+                },
+                "graphics": {
+                    "job": 141302344802,
+                    "artifact": 15306162630,
+                    "zip_sha256": "71b6baed8ef17e83da2514278567c5df580df91bf31bf5e555f11d46e42464ca",
+                    "replay_executions": 34,
+                    "frames": 7654,
+                    "negative_controls": 3,
+                    "report_status": "pass",
+                    "overall_qualification": "incomplete",
+                    "paired_status": "pass",
+                    "scoped": "exact gameplay-state/SIM-RNG imported D1 flight parity",
+                    "required": [
+                        {
+                            "demo": "d1-public-flight.dximdemo",
+                            "checks": {
+                                "frames": {
+                                    "first_difference": null,
+                                    "frames_compared": 360,
+                                    "status": "pass"
+                                },
+                                "simulation_rng": {
+                                    "first_difference": null,
+                                    "first_value_difference": null,
+                                    "simulation_events_compared": 96,
+                                    "status": "pass"
+                                },
+                                "terminal_result": {
+                                    "first_difference": null,
+                                    "status": "pass"
+                                }
+                            },
+                            "original_relationship_status": "fail"
+                        }
+                    ],
+                    "unqualified_scenarios": [
+                        "d1-public-combat.dximdemo",
+                        "d1-public-door.dximdemo",
+                        "d1-public-loot.dximdemo",
+                        "d1-public-pickup.dximdemo"
+                    ],
+                    "unqualified_streams": ["frame.diag", "object_states", "world_states"],
+                    "excluded_imported": [
+                        "d1-public-door-lifecycle.dximdemo",
+                        "d1-public-secondary-release-first.dximdemo",
+                        "d1-public-secondary-mouse-first.dximdemo"
+                    ],
+                    "original_exit": 1
+                }
+            }
+        }
+    }
+}
