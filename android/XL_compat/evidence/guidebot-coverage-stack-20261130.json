@@ -1,0 +1,2581 @@
+{
+  "current_runtime_layers": [
+    {
+      "artifact_sha256": {
+        "suite_summary_sha256": "7fda4f673c1994336b1755b3c899562ce20adef6117c6e85db28ad650c12d452",
+        "trusted_host_sha256": "6050d42d7c159ea8d2b0584a7f9d5883c4fe0ff7d4ab58d134905dc2456d5caf"
+      },
+      "base": "xl-hub-light-report-20261129",
+      "branch": "xl-guidebot-owner-flight-20261130",
+      "checkout_mentions": [
+        "3255c929fd110b990c55b02373e0c218ad78aecb",
+        "761c53de63d453601cbd50716fe8412a9052d45d"
+      ],
+      "head": "3255c929fd110b990c55b02373e0c218ad78aecb",
+      "layer": "Owner-aware launcher and native flight hooks",
+      "local_checks": [
+        "Windows headless and windowed CMake targets",
+        "Exact original starts in D2-XL, Boiling and Warp",
+        "Wrong same-named owner and wrong branch",
+        "Counterstrike 1",
+        "Pumo Hub and Mercury",
+        "Automation catalogs"
+      ],
+      "native_stack": {
+        "base": {
+          "ref": "cmake",
+          "sha": "2fe3b82ab4358bf80f2cf7cfd7e62aad099b90cd"
+        },
+        "id": 4085146,
+        "number": 766,
+        "position": 46,
+        "size": 46
+      },
+      "parent_pr": 809,
+      "pr": 810,
+      "public_replay_build_checkout": {
+        "sha": "761c53de63d453601cbd50716fe8412a9052d45d",
+        "tree": "5695f55da5485ca2830f949e6accc91aa20a91b3"
+      },
+      "public_replays": {
+        "graphics": {
+          "native_frames": 7654,
+          "native_rng_events": 34462,
+          "native_runs": 34,
+          "negative": {
+            "bad-input-run": "fail",
+            "no-collect-run": "fail",
+            "wrong-oracle-run": "fail"
+          },
+          "paired": {
+            "excluded_imported_cases": [
+              {
+                "demo": "d1-public-door-lifecycle.dximdemo",
+                "reason": "Native D1 level-three lifecycle is qualified independently; D2 import has nondefault wall.controlling_trigger=5, rejected by the unchanged D2-only-state gate in PR23 run38316349764 artifact11778690791"
+              },
+              {
+                "demo": "d1-public-secondary-release-first.dximdemo",
+                "reason": "Native D1 ordered SDL dispatch and full replay fidelity are qualified separately; this new camera-contract scene is not imported D1 compatibility coverage"
+              },
+              {
+                "demo": "d1-public-secondary-mouse-first.dximdemo",
+                "reason": "Native D1 ordered SDL dispatch and full replay fidelity are qualified separately; this new camera-contract scene is not imported D1 compatibility coverage"
+              }
+            ],
+            "exit_code": 1,
+            "not_qualified": [
+              "frame.diag",
+              "object_states",
+              "world_states"
+            ],
+            "qualification": "incomplete",
+            "required_paired_cases": [
+              "d1-public-flight.dximdemo"
+            ],
+            "scope": "exact gameplay-state/SIM-RNG imported D1 flight parity",
+            "status": "pass",
+            "unqualified_paired_cases": [
+              "d1-public-combat.dximdemo",
+              "d1-public-door.dximdemo",
+              "d1-public-loot.dximdemo",
+              "d1-public-pickup.dximdemo"
+            ]
+          },
+          "report_sha256": "e510a353564aff390a2b1654d08bd7ab712ee5529f5e5500909be80e8a7421ce",
+          "scoped_report_sha256": "6a8170eca654c155999db38f2cead0ed06f6800aecb0c65116a6f3e4962b9767",
+          "scoped_summary": {
+            "frames": {
+              "first_difference": null,
+              "frames_compared": 360,
+              "status": "pass"
+            },
+            "simulation_rng": {
+              "first_difference": null,
+              "first_value_difference": null,
+              "simulation_events_compared": 96,
+              "status": "pass"
+            },
+            "terminal_result": {
+              "first_difference": null,
+              "status": "pass"
+            }
+          },
+          "status": "pass"
+        },
+        "headless": {
+          "native_frames": 7654,
+          "native_rng_events": 34462,
+          "native_runs": 34,
+          "negative": {
+            "bad-input-run": "fail",
+            "no-collect-run": "fail",
+            "wrong-oracle-run": "fail"
+          },
+          "paired": {
+            "qualification": "incomplete",
+            "reason": "Native-only qualification; imported D1 parity requires the separate full graphics pass",
+            "status": "not_run"
+          },
+          "report_sha256": "3f1cfe202fef331e5827493d655be74da0b22da1e5de63d939797ab40a675d7d",
+          "status": "pass"
+        }
+      },
+      "selected_suite_leaves": 160,
+      "synthetic_merge_sha": "761c53de63d453601cbd50716fe8412a9052d45d",
+      "tree": "5695f55da5485ca2830f949e6accc91aa20a91b3",
+      "trusted_original_assets": {
+        "anchors": 4,
+        "attempt": 1,
+        "candidate_sha": "3255c929fd110b990c55b02373e0c218ad78aecb",
+        "controller_sha": "2fe3b82ab4358bf80f2cf7cfd7e62aad099b90cd",
+        "jobs": [
+          {
+            "name": "Verify owned PR and pin exact head",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142285315154"
+          },
+          {
+            "name": "Build ordinary D2 readiness engine without private inputs",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142285535746"
+          },
+          {
+            "name": "Prepare signed Ubuntu runtime packages without game assets",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142285535980"
+          },
+          {
+            "name": "Original XL asset load and navigation / stack / check",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142285537234"
+          },
+          {
+            "name": "Original XL asset load and navigation / Inspect retained online receipt",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142285539717"
+          },
+          {
+            "name": "Original XL asset load and navigation / Select tests",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142285612165"
+          },
+          {
+            "name": "Original XL asset load and navigation / execution-stack / check",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142285881497"
+          },
+          {
+            "name": "Original XL asset load and navigation / Verify pinned Pumo staging",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142285884013"
+          },
+          {
+            "name": "Original XL asset load and navigation / Nightly XL developer Release compile",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142285884498"
+          },
+          {
+            "name": "Original XL asset load and navigation / Linux tests",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142286005983"
+          },
+          {
+            "name": "Original XL asset load and navigation / matrix.lane == 'jvm' && 'JVM tests' || matrix.lane == 'android-dual' && 'Multi-device tests' || 'Android tests'",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142286009129"
+          },
+          {
+            "name": "Measure D2X readiness on fixed uploaded sample",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142287302290"
+          },
+          {
+            "name": "Measure expanded 64-case D2X readiness",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142287302298"
+          },
+          {
+            "name": "Measure all pinned D2X levels on request",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142287304427"
+          },
+          {
+            "name": "Start the ordinary engine with survey runtime packages",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142287305428"
+          },
+          {
+            "name": "D2X readiness percentage (sampled load/tick)",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142287939522"
+          },
+          {
+            "name": "Expanded D2X measurement and distinct compatibility status",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142289315077"
+          },
+          {
+            "name": "Original XL asset load and navigation / Check results",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142294360729"
+          },
+          {
+            "name": "Publish exact-head XL asset result",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142294526620"
+          },
+          {
+            "name": "Original XL asset load and navigation / Save nightly progress (scheduled/manual only)",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814/job/142294527288"
+          }
+        ],
+        "lifecycles": {
+          "subzero": {
+            "controls_complete": true,
+            "elapsed_seconds": 37.733,
+            "engine_sha256": "7333ad5f05d70a9c4816279a05b8ee093e3714a0dfde7eb86fb0cb22dcb91178",
+            "input_profile": "private-owner",
+            "inputs_unchanged": true,
+            "passed": true,
+            "report_sha256": "2ac9b24f837a6fd427742f3ccfb60fbc1f965cfcda7920eff248facd090cf1d9"
+          },
+          "warp": {
+            "controls_complete": true,
+            "elapsed_seconds": 5.354,
+            "engine_sha256": "7333ad5f05d70a9c4816279a05b8ee093e3714a0dfde7eb86fb0cb22dcb91178",
+            "input_profile": "original-warp",
+            "input_tree_sha256": "5e3b524a6fbd839834d054c52fe417bab87e02288ca9b056a60282bce6daf59c",
+            "inputs_unchanged": true,
+            "passed": true,
+            "report_sha256": "d537b019b1316878d1b32302b34e85d3cf05dac15270eb7a3669b7be784334ff"
+          }
+        },
+        "modern": 3,
+        "request_run": 46542696336,
+        "required": 113,
+        "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542720814",
+        "witnesses": 16
+      },
+      "workflow_runs": {
+        "Engine smoke": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "3255c929fd110b990c55b02373e0c218ad78aecb",
+          "jobs": [
+            {
+              "name": "CI policy and runner checks",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696796/job/142285230796"
+            },
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696796/job/142285231063"
+            },
+            {
+              "name": "Linux public ASan runtime",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696796/job/142285302150"
+            },
+            {
+              "name": "Linux d2 build and tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696796/job/142285302199"
+            },
+            {
+              "name": "Linux d1 build and tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696796/job/142285302277"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696796"
+        },
+        "Extended test suite": {
+          "attempt": 2,
+          "conclusion": "success",
+          "head_sha": "3255c929fd110b990c55b02373e0c218ad78aecb",
+          "job_attempts": [
+            {
+              "attempt": 1,
+              "jobs": [
+                {
+                  "failed_steps": [],
+                  "name": "stack / check",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142285231038"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Inspect retained online receipt",
+                  "outcome": "skipped",
+                  "skip_scope": "Retained online receipt lane was outside this PR selection",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142285232845"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Select tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142285361518"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "execution-stack / check",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142285582770"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Nightly XL developer Release compile",
+                  "outcome": "skipped",
+                  "skip_scope": "Scheduled or manual Release lane was outside this PR selection",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142285584534"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Verify pinned Pumo staging",
+                  "outcome": "skipped",
+                  "skip_scope": "Pinned Pumo staging lane was outside this public suite selection",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142285585002"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Linux tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142285680442"
+                },
+                {
+                  "failed_steps": [
+                    "Provision verified public fixtures"
+                  ],
+                  "name": "Android tests / Run selected tests",
+                  "outcome": "failure",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142285681035"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "JVM tests / Run selected tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142285681290"
+                },
+                {
+                  "failed_steps": [
+                    "Reconcile terminal results and retain unresolved failures"
+                  ],
+                  "name": "Check results",
+                  "outcome": "failure",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142292293925"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Save nightly progress (scheduled/manual only)",
+                  "outcome": "skipped",
+                  "skip_scope": "Progress publication belongs to scheduled or manual batches",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142292460679"
+                }
+              ]
+            },
+            {
+              "attempt": 2,
+              "jobs": [
+                {
+                  "failed_steps": [],
+                  "name": "Inspect retained online receipt",
+                  "outcome": "skipped",
+                  "skip_scope": "Retained online receipt lane was outside this PR selection",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293559834"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Nightly XL developer Release compile",
+                  "outcome": "skipped",
+                  "skip_scope": "Scheduled or manual Release lane was outside this PR selection",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293561024"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Verify pinned Pumo staging",
+                  "outcome": "skipped",
+                  "skip_scope": "Pinned Pumo staging lane was outside this public suite selection",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293561041"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Android tests / Run selected tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293561135"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "stack / check",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293561394"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "execution-stack / check",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293562527"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Linux tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293562812"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "JVM tests / Run selected tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293563535"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Select tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293619583"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Check results",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142305060467"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Save nightly progress (scheduled/manual only)",
+                  "outcome": "skipped",
+                  "skip_scope": "Progress publication belongs to scheduled or manual batches",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142305222596"
+                }
+              ]
+            }
+          ],
+          "jobs": [
+            {
+              "name": "Inspect retained online receipt",
+              "outcome": "skipped",
+              "skip_scope": "Retained online receipt lane was outside this PR selection",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293559834"
+            },
+            {
+              "name": "Nightly XL developer Release compile",
+              "outcome": "skipped",
+              "skip_scope": "Scheduled or manual Release lane was outside this PR selection",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293561024"
+            },
+            {
+              "name": "Verify pinned Pumo staging",
+              "outcome": "skipped",
+              "skip_scope": "Pinned Pumo staging lane was outside this public suite selection",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293561041"
+            },
+            {
+              "name": "Android tests / Run selected tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293561135"
+            },
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293561394"
+            },
+            {
+              "name": "execution-stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293562527"
+            },
+            {
+              "name": "Linux tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293562812"
+            },
+            {
+              "name": "JVM tests / Run selected tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293563535"
+            },
+            {
+              "name": "Select tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142293619583"
+            },
+            {
+              "name": "Check results",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142305060467"
+            },
+            {
+              "name": "Save nightly progress (scheduled/manual only)",
+              "outcome": "skipped",
+              "skip_scope": "Progress publication belongs to scheduled or manual batches",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142305222596"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482"
+        },
+        "Linux shareware gameplay, saves & replays": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "3255c929fd110b990c55b02373e0c218ad78aecb",
+          "jobs": [
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696495/job/142285230197"
+            },
+            {
+              "name": "Public replay admission controls",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696495/job/142285317431"
+            },
+            {
+              "name": "Linux public build and save integrity",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696495/job/142285317434"
+            },
+            {
+              "name": "replay-stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696495/job/142297358521"
+            },
+            {
+              "name": "Linux public headed replay parity",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696495/job/142297481140"
+            },
+            {
+              "name": "Linux public native save and replay integrity",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696495/job/142297481176"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696495"
+        },
+        "Public LAN smoke": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "3255c929fd110b990c55b02373e0c218ad78aecb",
+          "jobs": [
+            {
+              "name": "Select public LAN smoke",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696573/job/142285230336"
+            },
+            {
+              "name": "Export public timing evidence",
+              "outcome": "skipped",
+              "skip_scope": "Public LAN timing export was outside this PR selection",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696573/job/142285232392"
+            },
+            {
+              "name": "Two-player lobby to game / Run selected tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696573/job/142285466482"
+            },
+            {
+              "name": "Require public LAN pass",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696573/job/142293535095"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696573"
+        },
+        "Server Rust checks": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "3255c929fd110b990c55b02373e0c218ad78aecb",
+          "jobs": [
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696584/job/142285230094"
+            },
+            {
+              "name": "server",
+              "outcome": "skipped",
+              "skip_scope": "No Rust server changes selected",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696584/job/142285321351"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696584"
+        },
+        "XL asset smoke request": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "3255c929fd110b990c55b02373e0c218ad78aecb",
+          "jobs": [
+            {
+              "name": "Signal exact PR head for trusted XL qualification",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696336/job/142285229674"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696336"
+        },
+        "XL compatibility contracts": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "3255c929fd110b990c55b02373e0c218ad78aecb",
+          "jobs": [
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696430/job/142285229839"
+            },
+            {
+              "name": "Asset-free XL checks (ubuntu-24.04)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696430/job/142285285055"
+            },
+            {
+              "name": "XL developer source compile (no game assets)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696430/job/142285285157"
+            },
+            {
+              "name": "Asset-free XL checks (windows-2022)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696430/job/142285285164"
+            },
+            {
+              "name": "XL developer source compile (Windows x86)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696430/job/142285285235"
+            },
+            {
+              "name": "XL developer Release source compile (no game assets)",
+              "outcome": "skipped",
+              "skip_scope": "This workflow selection omitted the job",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696430/job/142285287069"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696430"
+        },
+        "scripts and ci tests": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "3255c929fd110b990c55b02373e0c218ad78aecb",
+          "jobs": [
+            {
+              "name": "Automation catalogs",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696652/job/142285229969"
+            },
+            {
+              "name": "Workflow syntax",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696652/job/142285230277"
+            },
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696652/job/142285230287"
+            },
+            {
+              "name": "scripts and ci tests (windows-2022)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696652/job/142285306143"
+            },
+            {
+              "name": "scripts and ci tests (ubuntu-24.04)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696652/job/142285306171"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696652"
+        }
+      }
+    },
+    {
+      "artifact_sha256": {
+        "suite_summary_sha256": "2471fd228015af5520e03847c971785c3e3dacc75173aa932d241f5648823297",
+        "trusted_host_sha256": "50075a3d73b893f6929b2d7f1f3583ac41c1a79a03ec47d1cc9b57dd75a30485"
+      },
+      "base": "xl-guidebot-owner-flight-20261130",
+      "branch": "xl-guidebot-live-advice-20261130",
+      "checkout_mentions": [
+        "78a40dd40a80610ef7275feae3a2a3ff97ed1748",
+        "b20f965affa8c2b85774ac23c5c998c1e827b07b"
+      ],
+      "head": "78a40dd40a80610ef7275feae3a2a3ff97ed1748",
+      "layer": "Live advice observation",
+      "local_checks": [
+        "Windows headless and windowed CMake targets",
+        "Live selector and player proxy",
+        "Native crossing and advice agreement",
+        "Pumo windowed and zero-input controls",
+        "Companion release diagnostic"
+      ],
+      "native_stack": {
+        "base": {
+          "ref": "cmake",
+          "sha": "2fe3b82ab4358bf80f2cf7cfd7e62aad099b90cd"
+        },
+        "id": 4085146,
+        "number": 766,
+        "position": 47,
+        "size": 47
+      },
+      "parent_pr": 810,
+      "pr": 811,
+      "public_replay_build_checkout": {
+        "sha": "b20f965affa8c2b85774ac23c5c998c1e827b07b",
+        "tree": "8fd7104aa7349a285e21b32645f778b76865f210"
+      },
+      "public_replays": {
+        "graphics": {
+          "native_frames": 7654,
+          "native_rng_events": 34462,
+          "native_runs": 34,
+          "negative": {
+            "bad-input-run": "fail",
+            "no-collect-run": "fail",
+            "wrong-oracle-run": "fail"
+          },
+          "paired": {
+            "excluded_imported_cases": [
+              {
+                "demo": "d1-public-door-lifecycle.dximdemo",
+                "reason": "Native D1 level-three lifecycle is qualified independently; D2 import has nondefault wall.controlling_trigger=5, rejected by the unchanged D2-only-state gate in PR23 run38316349764 artifact11778690791"
+              },
+              {
+                "demo": "d1-public-secondary-release-first.dximdemo",
+                "reason": "Native D1 ordered SDL dispatch and full replay fidelity are qualified separately; this new camera-contract scene is not imported D1 compatibility coverage"
+              },
+              {
+                "demo": "d1-public-secondary-mouse-first.dximdemo",
+                "reason": "Native D1 ordered SDL dispatch and full replay fidelity are qualified separately; this new camera-contract scene is not imported D1 compatibility coverage"
+              }
+            ],
+            "exit_code": 1,
+            "not_qualified": [
+              "frame.diag",
+              "object_states",
+              "world_states"
+            ],
+            "qualification": "incomplete",
+            "required_paired_cases": [
+              "d1-public-flight.dximdemo"
+            ],
+            "scope": "exact gameplay-state/SIM-RNG imported D1 flight parity",
+            "status": "pass",
+            "unqualified_paired_cases": [
+              "d1-public-combat.dximdemo",
+              "d1-public-door.dximdemo",
+              "d1-public-loot.dximdemo",
+              "d1-public-pickup.dximdemo"
+            ]
+          },
+          "report_sha256": "7579ab22131baad6bb59127db58bacf2dd66192911025614d97247146c828240",
+          "scoped_report_sha256": "6a8170eca654c155999db38f2cead0ed06f6800aecb0c65116a6f3e4962b9767",
+          "scoped_summary": {
+            "frames": {
+              "first_difference": null,
+              "frames_compared": 360,
+              "status": "pass"
+            },
+            "simulation_rng": {
+              "first_difference": null,
+              "first_value_difference": null,
+              "simulation_events_compared": 96,
+              "status": "pass"
+            },
+            "terminal_result": {
+              "first_difference": null,
+              "status": "pass"
+            }
+          },
+          "status": "pass"
+        },
+        "headless": {
+          "native_frames": 7654,
+          "native_rng_events": 34462,
+          "native_runs": 34,
+          "negative": {
+            "bad-input-run": "fail",
+            "no-collect-run": "fail",
+            "wrong-oracle-run": "fail"
+          },
+          "paired": {
+            "qualification": "incomplete",
+            "reason": "Native-only qualification; imported D1 parity requires the separate full graphics pass",
+            "status": "not_run"
+          },
+          "report_sha256": "f9976cb4124e05d8bfd66421aaa72fb276449f9dfce1f8f8dc9c1e4ce1377bc4",
+          "status": "pass"
+        }
+      },
+      "selected_suite_leaves": 160,
+      "synthetic_merge_sha": "b20f965affa8c2b85774ac23c5c998c1e827b07b",
+      "tree": "8fd7104aa7349a285e21b32645f778b76865f210",
+      "trusted_original_assets": {
+        "anchors": 4,
+        "attempt": 1,
+        "candidate_sha": "78a40dd40a80610ef7275feae3a2a3ff97ed1748",
+        "controller_sha": "2fe3b82ab4358bf80f2cf7cfd7e62aad099b90cd",
+        "jobs": [
+          {
+            "name": "Verify owned PR and pin exact head",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142313572227"
+          },
+          {
+            "name": "Prepare signed Ubuntu runtime packages without game assets",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142313756715"
+          },
+          {
+            "name": "Build ordinary D2 readiness engine without private inputs",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142313756786"
+          },
+          {
+            "name": "Original XL asset load and navigation / stack / check",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142313757441"
+          },
+          {
+            "name": "Original XL asset load and navigation / Inspect retained online receipt",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142313760387"
+          },
+          {
+            "name": "Original XL asset load and navigation / Select tests",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142313822684"
+          },
+          {
+            "name": "Original XL asset load and navigation / execution-stack / check",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142314139710"
+          },
+          {
+            "name": "Original XL asset load and navigation / Nightly XL developer Release compile",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142314142373"
+          },
+          {
+            "name": "Original XL asset load and navigation / Verify pinned Pumo staging",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142314142707"
+          },
+          {
+            "name": "Original XL asset load and navigation / Linux tests",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142314218084"
+          },
+          {
+            "name": "Original XL asset load and navigation / matrix.lane == 'jvm' && 'JVM tests' || matrix.lane == 'android-dual' && 'Multi-device tests' || 'Android tests'",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142314220400"
+          },
+          {
+            "name": "Measure expanded 64-case D2X readiness",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142315543835"
+          },
+          {
+            "name": "Measure D2X readiness on fixed uploaded sample",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142315543873"
+          },
+          {
+            "name": "Start the ordinary engine with survey runtime packages",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142315546554"
+          },
+          {
+            "name": "Measure all pinned D2X levels on request",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142315546636"
+          },
+          {
+            "name": "D2X readiness percentage (sampled load/tick)",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142316173457"
+          },
+          {
+            "name": "Expanded D2X measurement and distinct compatibility status",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142317835070"
+          },
+          {
+            "name": "Original XL asset load and navigation / Check results",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142324270300"
+          },
+          {
+            "name": "Publish exact-head XL asset result",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142324470070"
+          },
+          {
+            "name": "Original XL asset load and navigation / Save nightly progress (scheduled/manual only)",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127/job/142324471137"
+          }
+        ],
+        "lifecycles": {
+          "subzero": {
+            "controls_complete": true,
+            "elapsed_seconds": 53.471,
+            "engine_sha256": "a22918fa45330573bd69477e5311cd726ea7811b0c514c9c42c85864e6dcae5d",
+            "input_profile": "private-owner",
+            "inputs_unchanged": true,
+            "passed": true,
+            "report_sha256": "2ac9b24f837a6fd427742f3ccfb60fbc1f965cfcda7920eff248facd090cf1d9"
+          },
+          "warp": {
+            "controls_complete": true,
+            "elapsed_seconds": 7.077,
+            "engine_sha256": "a22918fa45330573bd69477e5311cd726ea7811b0c514c9c42c85864e6dcae5d",
+            "input_profile": "original-warp",
+            "input_tree_sha256": "5e3b524a6fbd839834d054c52fe417bab87e02288ca9b056a60282bce6daf59c",
+            "inputs_unchanged": true,
+            "passed": true,
+            "report_sha256": "d537b019b1316878d1b32302b34e85d3cf05dac15270eb7a3669b7be784334ff"
+          }
+        },
+        "modern": 3,
+        "request_run": 46550840363,
+        "required": 113,
+        "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550868127",
+        "witnesses": 16
+      },
+      "workflow_runs": {
+        "Engine smoke": {
+          "attempt": 2,
+          "conclusion": "success",
+          "head_sha": "78a40dd40a80610ef7275feae3a2a3ff97ed1748",
+          "job_attempts": [
+            {
+              "attempt": 1,
+              "jobs": [
+                {
+                  "failed_steps": [],
+                  "name": "CI policy and runner checks",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305/job/142313475110"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "stack / check",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305/job/142313475735"
+                },
+                {
+                  "failed_steps": [
+                    "Prepare pinned public shareware data"
+                  ],
+                  "name": "Linux d2 build and tests",
+                  "outcome": "failure",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305/job/142313569258"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Linux d1 build and tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305/job/142313569285"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Linux public ASan runtime",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305/job/142313569292"
+                }
+              ]
+            },
+            {
+              "attempt": 2,
+              "jobs": [
+                {
+                  "failed_steps": [],
+                  "name": "Linux d2 build and tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305/job/142328174713"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "CI policy and runner checks",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305/job/142328175251"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Linux public ASan runtime",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305/job/142328176383"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Linux d1 build and tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305/job/142328176935"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "stack / check",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305/job/142328226493"
+                }
+              ]
+            }
+          ],
+          "jobs": [
+            {
+              "name": "Linux d2 build and tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305/job/142328174713"
+            },
+            {
+              "name": "CI policy and runner checks",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305/job/142328175251"
+            },
+            {
+              "name": "Linux public ASan runtime",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305/job/142328176383"
+            },
+            {
+              "name": "Linux d1 build and tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305/job/142328176935"
+            },
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305/job/142328226493"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305"
+        },
+        "Extended test suite": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "78a40dd40a80610ef7275feae3a2a3ff97ed1748",
+          "jobs": [
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840456/job/142313477104"
+            },
+            {
+              "name": "Inspect retained online receipt",
+              "outcome": "skipped",
+              "skip_scope": "Retained online receipt lane was outside this PR selection",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840456/job/142313479230"
+            },
+            {
+              "name": "Select tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840456/job/142313587170"
+            },
+            {
+              "name": "execution-stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840456/job/142313885938"
+            },
+            {
+              "name": "Nightly XL developer Release compile",
+              "outcome": "skipped",
+              "skip_scope": "Scheduled or manual Release lane was outside this PR selection",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840456/job/142313887360"
+            },
+            {
+              "name": "Verify pinned Pumo staging",
+              "outcome": "skipped",
+              "skip_scope": "Pinned Pumo staging lane was outside this public suite selection",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840456/job/142313888711"
+            },
+            {
+              "name": "Android tests / Run selected tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840456/job/142313959317"
+            },
+            {
+              "name": "Linux tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840456/job/142313959337"
+            },
+            {
+              "name": "JVM tests / Run selected tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840456/job/142313959476"
+            },
+            {
+              "name": "Check results",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840456/job/142324650849"
+            },
+            {
+              "name": "Save nightly progress (scheduled/manual only)",
+              "outcome": "skipped",
+              "skip_scope": "Progress publication belongs to scheduled or manual batches",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840456/job/142324810506"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840456"
+        },
+        "Linux shareware gameplay, saves & replays": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "78a40dd40a80610ef7275feae3a2a3ff97ed1748",
+          "jobs": [
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840361/job/142313474984"
+            },
+            {
+              "name": "Linux public build and save integrity",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840361/job/142313551045"
+            },
+            {
+              "name": "Public replay admission controls",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840361/job/142313551082"
+            },
+            {
+              "name": "replay-stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840361/job/142325500495"
+            },
+            {
+              "name": "Linux public native save and replay integrity",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840361/job/142325570406"
+            },
+            {
+              "name": "Linux public headed replay parity",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840361/job/142325570606"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840361"
+        },
+        "Public LAN smoke": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "78a40dd40a80610ef7275feae3a2a3ff97ed1748",
+          "jobs": [
+            {
+              "name": "Select public LAN smoke",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840317/job/142313475317"
+            },
+            {
+              "name": "Export public timing evidence",
+              "outcome": "skipped",
+              "skip_scope": "Public LAN timing export was outside this PR selection",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840317/job/142313477686"
+            },
+            {
+              "name": "Two-player lobby to game / Run selected tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840317/job/142313694366"
+            },
+            {
+              "name": "Require public LAN pass",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840317/job/142321135678"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840317"
+        },
+        "Server Rust checks": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "78a40dd40a80610ef7275feae3a2a3ff97ed1748",
+          "jobs": [
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840342/job/142313473903"
+            },
+            {
+              "name": "server",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840342/job/142313609621"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840342"
+        },
+        "XL asset smoke request": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "78a40dd40a80610ef7275feae3a2a3ff97ed1748",
+          "jobs": [
+            {
+              "name": "Signal exact PR head for trusted XL qualification",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840363/job/142313473798"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840363"
+        },
+        "XL compatibility contracts": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "78a40dd40a80610ef7275feae3a2a3ff97ed1748",
+          "jobs": [
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840335/job/142313474479"
+            },
+            {
+              "name": "XL developer source compile (Windows x86)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840335/job/142313591715"
+            },
+            {
+              "name": "XL developer source compile (no game assets)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840335/job/142313591721"
+            },
+            {
+              "name": "Asset-free XL checks (ubuntu-24.04)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840335/job/142313591738"
+            },
+            {
+              "name": "Asset-free XL checks (windows-2022)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840335/job/142313591781"
+            },
+            {
+              "name": "XL developer Release source compile (no game assets)",
+              "outcome": "skipped",
+              "skip_scope": "This workflow selection omitted the job",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840335/job/142313594493"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840335"
+        },
+        "scripts and ci tests": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "78a40dd40a80610ef7275feae3a2a3ff97ed1748",
+          "jobs": [
+            {
+              "name": "Automation catalogs",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840394/job/142313474274"
+            },
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840394/job/142313474442"
+            },
+            {
+              "name": "Workflow syntax",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840394/job/142313474895"
+            },
+            {
+              "name": "scripts and ci tests (windows-2022)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840394/job/142313552969"
+            },
+            {
+              "name": "scripts and ci tests (ubuntu-24.04)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840394/job/142313553010"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840394"
+        }
+      }
+    },
+    {
+      "artifact_sha256": {
+        "suite_summary_sha256": "4d5bc811b240fb73f1f06d9da5d2837e6925d72091cc0368ed340361405923a4",
+        "trusted_host_sha256": "ae73f999542ee0617505b6f8925cf4eb0f873abab2bbcc48293a3ae9618f6aab"
+      },
+      "base": "xl-guidebot-live-advice-20261130",
+      "branch": "xl-guidebot-switch-flight-20261130",
+      "checkout_mentions": [
+        "b83335d61a1a732c04d70da10b2b37fd69a23807",
+        "26af6da3bc5971d7028f49391b20f72aa023b34b"
+      ],
+      "head": "b83335d61a1a732c04d70da10b2b37fd69a23807",
+      "layer": "Authored switch following",
+      "local_checks": [
+        "Windows headless and windowed CMake targets",
+        "Paired D2-XL 4, Konflict 1, Black Prophecy 3",
+        "Konflict and Black Prophecy windowed",
+        "Wrong owner and signed unsupported requests"
+      ],
+      "native_stack": {
+        "base": {
+          "ref": "cmake",
+          "sha": "2fe3b82ab4358bf80f2cf7cfd7e62aad099b90cd"
+        },
+        "id": 4085146,
+        "number": 766,
+        "position": 48,
+        "size": 48
+      },
+      "parent_pr": 811,
+      "pr": 812,
+      "public_replay_build_checkout": {
+        "sha": "26af6da3bc5971d7028f49391b20f72aa023b34b",
+        "tree": "11e24fcf927bdb3936dd2495a308048971db881b"
+      },
+      "public_replays": {
+        "graphics": {
+          "native_frames": 7654,
+          "native_rng_events": 34462,
+          "native_runs": 34,
+          "negative": {
+            "bad-input-run": "fail",
+            "no-collect-run": "fail",
+            "wrong-oracle-run": "fail"
+          },
+          "paired": {
+            "excluded_imported_cases": [
+              {
+                "demo": "d1-public-door-lifecycle.dximdemo",
+                "reason": "Native D1 level-three lifecycle is qualified independently; D2 import has nondefault wall.controlling_trigger=5, rejected by the unchanged D2-only-state gate in PR23 run38316349764 artifact11778690791"
+              },
+              {
+                "demo": "d1-public-secondary-release-first.dximdemo",
+                "reason": "Native D1 ordered SDL dispatch and full replay fidelity are qualified separately; this new camera-contract scene is not imported D1 compatibility coverage"
+              },
+              {
+                "demo": "d1-public-secondary-mouse-first.dximdemo",
+                "reason": "Native D1 ordered SDL dispatch and full replay fidelity are qualified separately; this new camera-contract scene is not imported D1 compatibility coverage"
+              }
+            ],
+            "exit_code": 1,
+            "not_qualified": [
+              "frame.diag",
+              "object_states",
+              "world_states"
+            ],
+            "qualification": "incomplete",
+            "required_paired_cases": [
+              "d1-public-flight.dximdemo"
+            ],
+            "scope": "exact gameplay-state/SIM-RNG imported D1 flight parity",
+            "status": "pass",
+            "unqualified_paired_cases": [
+              "d1-public-combat.dximdemo",
+              "d1-public-door.dximdemo",
+              "d1-public-loot.dximdemo",
+              "d1-public-pickup.dximdemo"
+            ]
+          },
+          "report_sha256": "bef0fa50e21de0c6a9981a32518f134bd11136c4daa86bbd8e3f56825fa6edb2",
+          "scoped_report_sha256": "6a8170eca654c155999db38f2cead0ed06f6800aecb0c65116a6f3e4962b9767",
+          "scoped_summary": {
+            "frames": {
+              "first_difference": null,
+              "frames_compared": 360,
+              "status": "pass"
+            },
+            "simulation_rng": {
+              "first_difference": null,
+              "first_value_difference": null,
+              "simulation_events_compared": 96,
+              "status": "pass"
+            },
+            "terminal_result": {
+              "first_difference": null,
+              "status": "pass"
+            }
+          },
+          "status": "pass"
+        },
+        "headless": {
+          "native_frames": 7654,
+          "native_rng_events": 34462,
+          "native_runs": 34,
+          "negative": {
+            "bad-input-run": "fail",
+            "no-collect-run": "fail",
+            "wrong-oracle-run": "fail"
+          },
+          "paired": {
+            "qualification": "incomplete",
+            "reason": "Native-only qualification; imported D1 parity requires the separate full graphics pass",
+            "status": "not_run"
+          },
+          "report_sha256": "7e5bf9b1b48b61409c17c2aee9eb393da13803cca76821be5a0d1ab044e8e5b7",
+          "status": "pass"
+        }
+      },
+      "selected_suite_leaves": 160,
+      "synthetic_merge_sha": "26af6da3bc5971d7028f49391b20f72aa023b34b",
+      "tree": "11e24fcf927bdb3936dd2495a308048971db881b",
+      "trusted_original_assets": {
+        "anchors": 4,
+        "attempt": 1,
+        "candidate_sha": "b83335d61a1a732c04d70da10b2b37fd69a23807",
+        "controller_sha": "2fe3b82ab4358bf80f2cf7cfd7e62aad099b90cd",
+        "jobs": [
+          {
+            "name": "Verify owned PR and pin exact head",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142340080284"
+          },
+          {
+            "name": "Build ordinary D2 readiness engine without private inputs",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142340181613"
+          },
+          {
+            "name": "Prepare signed Ubuntu runtime packages without game assets",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142340181615"
+          },
+          {
+            "name": "Original XL asset load and navigation / stack / check",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142340182221"
+          },
+          {
+            "name": "Original XL asset load and navigation / Inspect retained online receipt",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142340183740"
+          },
+          {
+            "name": "Original XL asset load and navigation / Select tests",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142340234031"
+          },
+          {
+            "name": "Original XL asset load and navigation / execution-stack / check",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142340597198"
+          },
+          {
+            "name": "Original XL asset load and navigation / Nightly XL developer Release compile",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142340598786"
+          },
+          {
+            "name": "Original XL asset load and navigation / Verify pinned Pumo staging",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142340599046"
+          },
+          {
+            "name": "Original XL asset load and navigation / Linux tests",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142340708275"
+          },
+          {
+            "name": "Original XL asset load and navigation / matrix.lane == 'jvm' && 'JVM tests' || matrix.lane == 'android-dual' && 'Multi-device tests' || 'Android tests'",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142340711200"
+          },
+          {
+            "name": "Measure expanded 64-case D2X readiness",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142341969358"
+          },
+          {
+            "name": "Measure D2X readiness on fixed uploaded sample",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142341969366"
+          },
+          {
+            "name": "Start the ordinary engine with survey runtime packages",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142341970992"
+          },
+          {
+            "name": "Measure all pinned D2X levels on request",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142341971843"
+          },
+          {
+            "name": "D2X readiness percentage (sampled load/tick)",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142342819888"
+          },
+          {
+            "name": "Expanded D2X measurement and distinct compatibility status",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142343609964"
+          },
+          {
+            "name": "Original XL asset load and navigation / Check results",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142349789084"
+          },
+          {
+            "name": "Publish exact-head XL asset result",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142349945159"
+          },
+          {
+            "name": "Original XL asset load and navigation / Save nightly progress (scheduled/manual only)",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383/job/142349946975"
+          }
+        ],
+        "lifecycles": {
+          "subzero": {
+            "controls_complete": true,
+            "elapsed_seconds": 43.72,
+            "engine_sha256": "4e30bc98229d211f3e0d986e332bc6511db92328980524befd4d05c379c57ffd",
+            "input_profile": "private-owner",
+            "inputs_unchanged": true,
+            "passed": true,
+            "report_sha256": "2ac9b24f837a6fd427742f3ccfb60fbc1f965cfcda7920eff248facd090cf1d9"
+          },
+          "warp": {
+            "controls_complete": true,
+            "elapsed_seconds": 6.19,
+            "engine_sha256": "4e30bc98229d211f3e0d986e332bc6511db92328980524befd4d05c379c57ffd",
+            "input_profile": "original-warp",
+            "input_tree_sha256": "5e3b524a6fbd839834d054c52fe417bab87e02288ca9b056a60282bce6daf59c",
+            "inputs_unchanged": true,
+            "passed": true,
+            "report_sha256": "d537b019b1316878d1b32302b34e85d3cf05dac15270eb7a3669b7be784334ff"
+          }
+        },
+        "modern": 3,
+        "request_run": 46558624768,
+        "required": 113,
+        "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558647383",
+        "witnesses": 16
+      },
+      "workflow_runs": {
+        "Engine smoke": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "b83335d61a1a732c04d70da10b2b37fd69a23807",
+          "jobs": [
+            {
+              "name": "CI policy and runner checks",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624876/job/142340003389"
+            },
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624876/job/142340003763"
+            },
+            {
+              "name": "Linux public ASan runtime",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624876/job/142340107407"
+            },
+            {
+              "name": "Linux d1 build and tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624876/job/142340107493"
+            },
+            {
+              "name": "Linux d2 build and tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624876/job/142340107560"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624876"
+        },
+        "Extended test suite": {
+          "attempt": 2,
+          "conclusion": "success",
+          "head_sha": "b83335d61a1a732c04d70da10b2b37fd69a23807",
+          "job_attempts": [
+            {
+              "attempt": 1,
+              "jobs": [
+                {
+                  "failed_steps": [],
+                  "name": "stack / check",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142340003094"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Inspect retained online receipt",
+                  "outcome": "skipped",
+                  "skip_scope": "Retained online receipt lane was outside this PR selection",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142340005018"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Select tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142340120744"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "execution-stack / check",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142340444532"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Nightly XL developer Release compile",
+                  "outcome": "skipped",
+                  "skip_scope": "Scheduled or manual Release lane was outside this PR selection",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142340446244"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Verify pinned Pumo staging",
+                  "outcome": "skipped",
+                  "skip_scope": "Pinned Pumo staging lane was outside this public suite selection",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142340447164"
+                },
+                {
+                  "failed_steps": [
+                    "Prepare asset-free metadata CLI"
+                  ],
+                  "name": "Linux tests",
+                  "outcome": "failure",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142340538176"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "JVM tests / Run selected tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142340538307"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Android tests / Run selected tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142340538373"
+                },
+                {
+                  "failed_steps": [
+                    "Reconcile terminal results and retain unresolved failures"
+                  ],
+                  "name": "Check results",
+                  "outcome": "failure",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142351869838"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Save nightly progress (scheduled/manual only)",
+                  "outcome": "skipped",
+                  "skip_scope": "Progress publication belongs to scheduled or manual batches",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352085349"
+                }
+              ]
+            },
+            {
+              "attempt": 2,
+              "jobs": [
+                {
+                  "failed_steps": [],
+                  "name": "Inspect retained online receipt",
+                  "outcome": "skipped",
+                  "skip_scope": "Retained online receipt lane was outside this PR selection",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352188224"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Linux tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352188707"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Nightly XL developer Release compile",
+                  "outcome": "skipped",
+                  "skip_scope": "Scheduled or manual Release lane was outside this PR selection",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352189398"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Verify pinned Pumo staging",
+                  "outcome": "skipped",
+                  "skip_scope": "Pinned Pumo staging lane was outside this public suite selection",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352189883"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "execution-stack / check",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352190358"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Android tests / Run selected tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352191080"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "JVM tests / Run selected tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352191652"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "stack / check",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352228029"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Select tests",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352255165"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Check results",
+                  "outcome": "success",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142356576904"
+                },
+                {
+                  "failed_steps": [],
+                  "name": "Save nightly progress (scheduled/manual only)",
+                  "outcome": "skipped",
+                  "skip_scope": "Progress publication belongs to scheduled or manual batches",
+                  "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142356722793"
+                }
+              ]
+            }
+          ],
+          "jobs": [
+            {
+              "name": "Inspect retained online receipt",
+              "outcome": "skipped",
+              "skip_scope": "Retained online receipt lane was outside this PR selection",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352188224"
+            },
+            {
+              "name": "Linux tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352188707"
+            },
+            {
+              "name": "Nightly XL developer Release compile",
+              "outcome": "skipped",
+              "skip_scope": "Scheduled or manual Release lane was outside this PR selection",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352189398"
+            },
+            {
+              "name": "Verify pinned Pumo staging",
+              "outcome": "skipped",
+              "skip_scope": "Pinned Pumo staging lane was outside this public suite selection",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352189883"
+            },
+            {
+              "name": "execution-stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352190358"
+            },
+            {
+              "name": "Android tests / Run selected tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352191080"
+            },
+            {
+              "name": "JVM tests / Run selected tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352191652"
+            },
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352228029"
+            },
+            {
+              "name": "Select tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142352255165"
+            },
+            {
+              "name": "Check results",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142356576904"
+            },
+            {
+              "name": "Save nightly progress (scheduled/manual only)",
+              "outcome": "skipped",
+              "skip_scope": "Progress publication belongs to scheduled or manual batches",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142356722793"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594"
+        },
+        "Linux shareware gameplay, saves & replays": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "b83335d61a1a732c04d70da10b2b37fd69a23807",
+          "jobs": [
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624629/job/142340002685"
+            },
+            {
+              "name": "Linux public build and save integrity",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624629/job/142340115886"
+            },
+            {
+              "name": "Public replay admission controls",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624629/job/142340115910"
+            },
+            {
+              "name": "replay-stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624629/job/142354157921"
+            },
+            {
+              "name": "Linux public headed replay parity",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624629/job/142354209648"
+            },
+            {
+              "name": "Linux public native save and replay integrity",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624629/job/142354209713"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624629"
+        },
+        "Public LAN smoke": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "b83335d61a1a732c04d70da10b2b37fd69a23807",
+          "jobs": [
+            {
+              "name": "Select public LAN smoke",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624713/job/142340002499"
+            },
+            {
+              "name": "Export public timing evidence",
+              "outcome": "skipped",
+              "skip_scope": "Public LAN timing export was outside this PR selection",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624713/job/142340004587"
+            },
+            {
+              "name": "Two-player lobby to game / Run selected tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624713/job/142340201753"
+            },
+            {
+              "name": "Require public LAN pass",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624713/job/142347089230"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624713"
+        },
+        "Server Rust checks": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "b83335d61a1a732c04d70da10b2b37fd69a23807",
+          "jobs": [
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624709/job/142340002025"
+            },
+            {
+              "name": "server",
+              "outcome": "skipped",
+              "skip_scope": "No Rust server changes selected",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624709/job/142340085888"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624709"
+        },
+        "XL asset smoke request": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "b83335d61a1a732c04d70da10b2b37fd69a23807",
+          "jobs": [
+            {
+              "name": "Signal exact PR head for trusted XL qualification",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624768/job/142340003002"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624768"
+        },
+        "XL compatibility contracts": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "b83335d61a1a732c04d70da10b2b37fd69a23807",
+          "jobs": [
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624580/job/142340001841"
+            },
+            {
+              "name": "XL developer source compile (no game assets)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624580/job/142340061085"
+            },
+            {
+              "name": "Asset-free XL checks (windows-2022)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624580/job/142340061160"
+            },
+            {
+              "name": "XL developer source compile (Windows x86)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624580/job/142340061163"
+            },
+            {
+              "name": "Asset-free XL checks (ubuntu-24.04)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624580/job/142340061206"
+            },
+            {
+              "name": "XL developer Release source compile (no game assets)",
+              "outcome": "skipped",
+              "skip_scope": "This workflow selection omitted the job",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624580/job/142340063602"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624580"
+        },
+        "scripts and ci tests": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "b83335d61a1a732c04d70da10b2b37fd69a23807",
+          "jobs": [
+            {
+              "name": "Automation catalogs",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624583/job/142340002028"
+            },
+            {
+              "name": "Workflow syntax",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624583/job/142340002058"
+            },
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624583/job/142340002128"
+            },
+            {
+              "name": "scripts and ci tests (ubuntu-24.04)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624583/job/142340095884"
+            },
+            {
+              "name": "scripts and ci tests (windows-2022)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624583/job/142340096004"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624583"
+        }
+      }
+    },
+    {
+      "artifact_sha256": {
+        "suite_summary_sha256": "3736ce113525144c41e6ddf637292f807c9aeb60485f00773ae33d0d8a2d4d54",
+        "trusted_host_sha256": "20e72092f4cabdcfd675d653ad5f1b4c29583b3bbbe81af958c7f645e61a6c57"
+      },
+      "base": "xl-guidebot-switch-flight-20261130",
+      "branch": "xl-guidebot-native-ending-20261130",
+      "checkout_mentions": [
+        "235e819a8b2946222c8a69c035b0ba4f445badb9",
+        "007bd37fc5b138fadec6051e4a5b87c035ffa8cb"
+      ],
+      "head": "235e819a8b2946222c8a69c035b0ba4f445badb9",
+      "layer": "Legacy native ending",
+      "local_checks": [
+        "Windows headless and windowed CMake targets",
+        "St. Clair before/after, both backends and passive",
+        "40 paired members and eight held-out",
+        "Counterstrike 1",
+        "Pumo and both Mercury comparison outcomes",
+        "Clean replay commands"
+      ],
+      "native_stack": {
+        "base": {
+          "ref": "cmake",
+          "sha": "2fe3b82ab4358bf80f2cf7cfd7e62aad099b90cd"
+        },
+        "id": 4085146,
+        "number": 766,
+        "position": 49,
+        "size": 49
+      },
+      "parent_pr": 812,
+      "pr": 813,
+      "public_replay_build_checkout": {
+        "sha": "007bd37fc5b138fadec6051e4a5b87c035ffa8cb",
+        "tree": "544fae1c8ad7c92c8e5d06e47d9c072996bdf472"
+      },
+      "public_replays": {
+        "graphics": {
+          "native_frames": 7654,
+          "native_rng_events": 34462,
+          "native_runs": 34,
+          "negative": {
+            "bad-input-run": "fail",
+            "no-collect-run": "fail",
+            "wrong-oracle-run": "fail"
+          },
+          "paired": {
+            "excluded_imported_cases": [
+              {
+                "demo": "d1-public-door-lifecycle.dximdemo",
+                "reason": "Native D1 level-three lifecycle is qualified independently; D2 import has nondefault wall.controlling_trigger=5, rejected by the unchanged D2-only-state gate in PR23 run38316349764 artifact11778690791"
+              },
+              {
+                "demo": "d1-public-secondary-release-first.dximdemo",
+                "reason": "Native D1 ordered SDL dispatch and full replay fidelity are qualified separately; this new camera-contract scene is not imported D1 compatibility coverage"
+              },
+              {
+                "demo": "d1-public-secondary-mouse-first.dximdemo",
+                "reason": "Native D1 ordered SDL dispatch and full replay fidelity are qualified separately; this new camera-contract scene is not imported D1 compatibility coverage"
+              }
+            ],
+            "exit_code": 1,
+            "not_qualified": [
+              "frame.diag",
+              "object_states",
+              "world_states"
+            ],
+            "qualification": "incomplete",
+            "required_paired_cases": [
+              "d1-public-flight.dximdemo"
+            ],
+            "scope": "exact gameplay-state/SIM-RNG imported D1 flight parity",
+            "status": "pass",
+            "unqualified_paired_cases": [
+              "d1-public-combat.dximdemo",
+              "d1-public-door.dximdemo",
+              "d1-public-loot.dximdemo",
+              "d1-public-pickup.dximdemo"
+            ]
+          },
+          "report_sha256": "015dbf35992e4164892d65aec4771e058e13bc6ccbead1a9256f38f59c76b9f6",
+          "scoped_report_sha256": "6a8170eca654c155999db38f2cead0ed06f6800aecb0c65116a6f3e4962b9767",
+          "scoped_summary": {
+            "frames": {
+              "first_difference": null,
+              "frames_compared": 360,
+              "status": "pass"
+            },
+            "simulation_rng": {
+              "first_difference": null,
+              "first_value_difference": null,
+              "simulation_events_compared": 96,
+              "status": "pass"
+            },
+            "terminal_result": {
+              "first_difference": null,
+              "status": "pass"
+            }
+          },
+          "status": "pass"
+        },
+        "headless": {
+          "native_frames": 7654,
+          "native_rng_events": 34462,
+          "native_runs": 34,
+          "negative": {
+            "bad-input-run": "fail",
+            "no-collect-run": "fail",
+            "wrong-oracle-run": "fail"
+          },
+          "paired": {
+            "qualification": "incomplete",
+            "reason": "Native-only qualification; imported D1 parity requires the separate full graphics pass",
+            "status": "not_run"
+          },
+          "report_sha256": "8fe33ce07a7d1ab056cd6f48ac4dd44adfa37d8601e7e8f9c3f1e4d73e94c18f",
+          "status": "pass"
+        }
+      },
+      "selected_suite_leaves": 160,
+      "synthetic_merge_sha": "007bd37fc5b138fadec6051e4a5b87c035ffa8cb",
+      "tree": "544fae1c8ad7c92c8e5d06e47d9c072996bdf472",
+      "trusted_original_assets": {
+        "anchors": 4,
+        "attempt": 1,
+        "candidate_sha": "235e819a8b2946222c8a69c035b0ba4f445badb9",
+        "controller_sha": "2fe3b82ab4358bf80f2cf7cfd7e62aad099b90cd",
+        "jobs": [
+          {
+            "name": "Verify owned PR and pin exact head",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142368044838"
+          },
+          {
+            "name": "Build ordinary D2 readiness engine without private inputs",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142368157504"
+          },
+          {
+            "name": "Prepare signed Ubuntu runtime packages without game assets",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142368157575"
+          },
+          {
+            "name": "Original XL asset load and navigation / stack / check",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142368158201"
+          },
+          {
+            "name": "Original XL asset load and navigation / Inspect retained online receipt",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142368160900"
+          },
+          {
+            "name": "Original XL asset load and navigation / Select tests",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142368203132"
+          },
+          {
+            "name": "Original XL asset load and navigation / execution-stack / check",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142368466468"
+          },
+          {
+            "name": "Original XL asset load and navigation / Nightly XL developer Release compile",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142368467839"
+          },
+          {
+            "name": "Original XL asset load and navigation / Verify pinned Pumo staging",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142368468040"
+          },
+          {
+            "name": "Original XL asset load and navigation / Linux tests",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142368554069"
+          },
+          {
+            "name": "Original XL asset load and navigation / matrix.lane == 'jvm' && 'JVM tests' || matrix.lane == 'android-dual' && 'Multi-device tests' || 'Android tests'",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142368556075"
+          },
+          {
+            "name": "Measure expanded 64-case D2X readiness",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142369739624"
+          },
+          {
+            "name": "Measure D2X readiness on fixed uploaded sample",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142369740077"
+          },
+          {
+            "name": "Start the ordinary engine with survey runtime packages",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142369741722"
+          },
+          {
+            "name": "Measure all pinned D2X levels on request",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142369742113"
+          },
+          {
+            "name": "D2X readiness percentage (sampled load/tick)",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142370377863"
+          },
+          {
+            "name": "Expanded D2X measurement and distinct compatibility status",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142371336745"
+          },
+          {
+            "name": "Original XL asset load and navigation / Check results",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142375891069"
+          },
+          {
+            "name": "Publish exact-head XL asset result",
+            "outcome": "success",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142376054261"
+          },
+          {
+            "name": "Original XL asset load and navigation / Save nightly progress (scheduled/manual only)",
+            "outcome": "skipped",
+            "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512/job/142376055128"
+          }
+        ],
+        "lifecycles": {
+          "subzero": {
+            "controls_complete": true,
+            "elapsed_seconds": 38.604,
+            "engine_sha256": "5d749a71a7be930d1bd84040b2dfc53f80397a16346c48d6112919d69f26d04c",
+            "input_profile": "private-owner",
+            "inputs_unchanged": true,
+            "passed": true,
+            "report_sha256": "2ac9b24f837a6fd427742f3ccfb60fbc1f965cfcda7920eff248facd090cf1d9"
+          },
+          "warp": {
+            "controls_complete": true,
+            "elapsed_seconds": 5.513,
+            "engine_sha256": "5d749a71a7be930d1bd84040b2dfc53f80397a16346c48d6112919d69f26d04c",
+            "input_profile": "original-warp",
+            "input_tree_sha256": "5e3b524a6fbd839834d054c52fe417bab87e02288ca9b056a60282bce6daf59c",
+            "inputs_unchanged": true,
+            "passed": true,
+            "report_sha256": "d537b019b1316878d1b32302b34e85d3cf05dac15270eb7a3669b7be784334ff"
+          }
+        },
+        "modern": 3,
+        "request_run": 46566889346,
+        "required": 113,
+        "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566905512",
+        "witnesses": 16
+      },
+      "workflow_runs": {
+        "Engine smoke": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "235e819a8b2946222c8a69c035b0ba4f445badb9",
+          "jobs": [
+            {
+              "name": "CI policy and runner checks",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889527/job/142367987760"
+            },
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889527/job/142367988229"
+            },
+            {
+              "name": "Linux d1 build and tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889527/job/142368092592"
+            },
+            {
+              "name": "Linux public ASan runtime",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889527/job/142368092621"
+            },
+            {
+              "name": "Linux d2 build and tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889527/job/142368092688"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889527"
+        },
+        "Extended test suite": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "235e819a8b2946222c8a69c035b0ba4f445badb9",
+          "jobs": [
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889507/job/142367988502"
+            },
+            {
+              "name": "Inspect retained online receipt",
+              "outcome": "skipped",
+              "skip_scope": "Retained online receipt lane was outside this PR selection",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889507/job/142367990624"
+            },
+            {
+              "name": "Select tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889507/job/142368083169"
+            },
+            {
+              "name": "execution-stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889507/job/142368368089"
+            },
+            {
+              "name": "Nightly XL developer Release compile",
+              "outcome": "skipped",
+              "skip_scope": "Scheduled or manual Release lane was outside this PR selection",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889507/job/142368370284"
+            },
+            {
+              "name": "Verify pinned Pumo staging",
+              "outcome": "skipped",
+              "skip_scope": "Pinned Pumo staging lane was outside this public suite selection",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889507/job/142368370505"
+            },
+            {
+              "name": "Linux tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889507/job/142368431841"
+            },
+            {
+              "name": "JVM tests / Run selected tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889507/job/142368432321"
+            },
+            {
+              "name": "Android tests / Run selected tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889507/job/142368432410"
+            },
+            {
+              "name": "Check results",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889507/job/142378210878"
+            },
+            {
+              "name": "Save nightly progress (scheduled/manual only)",
+              "outcome": "skipped",
+              "skip_scope": "Progress publication belongs to scheduled or manual batches",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889507/job/142378325357"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889507"
+        },
+        "Linux shareware gameplay, saves & replays": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "235e819a8b2946222c8a69c035b0ba4f445badb9",
+          "jobs": [
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889449/job/142367987249"
+            },
+            {
+              "name": "Linux public build and save integrity",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889449/job/142368035900"
+            },
+            {
+              "name": "Public replay admission controls",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889449/job/142368035904"
+            },
+            {
+              "name": "replay-stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889449/job/142378089766"
+            },
+            {
+              "name": "Linux public native save and replay integrity",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889449/job/142378142381"
+            },
+            {
+              "name": "Linux public headed replay parity",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889449/job/142378142396"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889449"
+        },
+        "Public LAN smoke": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "235e819a8b2946222c8a69c035b0ba4f445badb9",
+          "jobs": [
+            {
+              "name": "Select public LAN smoke",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889505/job/142367987711"
+            },
+            {
+              "name": "Export public timing evidence",
+              "outcome": "skipped",
+              "skip_scope": "Public LAN timing export was outside this PR selection",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889505/job/142367989565"
+            },
+            {
+              "name": "Two-player lobby to game / Run selected tests",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889505/job/142368201035"
+            },
+            {
+              "name": "Require public LAN pass",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889505/job/142374709998"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889505"
+        },
+        "Server Rust checks": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "235e819a8b2946222c8a69c035b0ba4f445badb9",
+          "jobs": [
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889611/job/142367988859"
+            },
+            {
+              "name": "server",
+              "outcome": "skipped",
+              "skip_scope": "No Rust server changes selected",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889611/job/142368107544"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889611"
+        },
+        "XL asset smoke request": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "235e819a8b2946222c8a69c035b0ba4f445badb9",
+          "jobs": [
+            {
+              "name": "Signal exact PR head for trusted XL qualification",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889346/job/142367986508"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889346"
+        },
+        "XL compatibility contracts": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "235e819a8b2946222c8a69c035b0ba4f445badb9",
+          "jobs": [
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889302/job/142367987145"
+            },
+            {
+              "name": "Asset-free XL checks (windows-2022)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889302/job/142368078679"
+            },
+            {
+              "name": "XL developer source compile (Windows x86)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889302/job/142368078717"
+            },
+            {
+              "name": "XL developer source compile (no game assets)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889302/job/142368078736"
+            },
+            {
+              "name": "Asset-free XL checks (ubuntu-24.04)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889302/job/142368078742"
+            },
+            {
+              "name": "XL developer Release source compile (no game assets)",
+              "outcome": "skipped",
+              "skip_scope": "This workflow selection omitted the job",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889302/job/142368080484"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889302"
+        },
+        "scripts and ci tests": {
+          "attempt": 1,
+          "conclusion": "success",
+          "head_sha": "235e819a8b2946222c8a69c035b0ba4f445badb9",
+          "jobs": [
+            {
+              "name": "Workflow syntax",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889284/job/142367986372"
+            },
+            {
+              "name": "Automation catalogs",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889284/job/142367986891"
+            },
+            {
+              "name": "stack / check",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889284/job/142367987085"
+            },
+            {
+              "name": "scripts and ci tests (windows-2022)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889284/job/142368042721"
+            },
+            {
+              "name": "scripts and ci tests (ubuntu-24.04)",
+              "outcome": "success",
+              "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889284/job/142368042761"
+            }
+          ],
+          "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46566889284"
+        }
+      }
+    }
+  ],
+  "destination": "larsonm-personal/dxx-redux",
+  "failed_infrastructure_attempts": [
+    {
+      "attempt": 1,
+      "job": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482/job/142285681035",
+      "pr": 810,
+      "reason": "Pinned public desc14sw.exe returned HTTP download error before Android execution",
+      "resolution": "Attempt 2 passed on the same head",
+      "workflow_run": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46542696482"
+    },
+    {
+      "attempt": 1,
+      "failed_step": "Prepare pinned public shareware data",
+      "job": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305/job/142313569258",
+      "pr": 811,
+      "reason": "Linux D2 built and passed 105 tests before the pinned desc14sw.exe HTTP download error",
+      "resolution": "Attempt 2 passed on the same head",
+      "workflow_run": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46550840305"
+    },
+    {
+      "attempt": 1,
+      "failed_step": "Prepare asset-free metadata CLI",
+      "job": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594/job/142340538176",
+      "pr": 812,
+      "reason": "The Linux lane could not resolve the unchanged Kotlin 2.4.20 Gradle plugin before test execution",
+      "resolution": "Attempt 2 passed on the same head",
+      "workflow_run": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46558624594"
+    }
+  ],
+  "handoff_tip": "Separate SHA-keyed post-push receipt retained in the local execution ledger",
+  "preexisting_parent": {
+    "head": "51330a50588498bd5c4670ffa5b3e048bc60370f",
+    "merge": "05cefb8cb3452b7ce4d57c3b42bc10857f0f2fb4",
+    "qualified_suite_leaves": 160,
+    "tree": "c7e051075f8e78001fd9bb360ce6863aac46c08a",
+    "trusted": {
+      "anchors": 4,
+      "candidate_sha": "51330a50588498bd5c4670ffa5b3e048bc60370f",
+      "controller_sha": "2fe3b82ab4358bf80f2cf7cfd7e62aad099b90cd",
+      "lifecycles": {
+        "subzero": {
+          "controls_complete": true,
+          "elapsed_seconds": 38.775,
+          "engine_sha256": "78ac8440781207d87734bc4882fc4ee166d79f65a7c1f204cdc2cfccb06c0027",
+          "input_profile": "private-owner",
+          "inputs_unchanged": true,
+          "passed": true,
+          "report_sha256": "2ac9b24f837a6fd427742f3ccfb60fbc1f965cfcda7920eff248facd090cf1d9"
+        },
+        "warp": {
+          "controls_complete": true,
+          "elapsed_seconds": 5.611,
+          "engine_sha256": "78ac8440781207d87734bc4882fc4ee166d79f65a7c1f204cdc2cfccb06c0027",
+          "input_profile": "original-warp",
+          "input_tree_sha256": "5e3b524a6fbd839834d054c52fe417bab87e02288ca9b056a60282bce6daf59c",
+          "inputs_unchanged": true,
+          "passed": true,
+          "report_sha256": "d537b019b1316878d1b32302b34e85d3cf05dac15270eb7a3669b7be784334ff"
+        }
+      },
+      "modern": 3,
+      "request_run": 46252347751,
+      "required": 113,
+      "url": "https://github.com/larsonm-personal/dxx-redux/actions/runs/46252360366",
+      "witnesses": 16
+    }
+  },
+  "preexisting_parent_pr": 809,
+  "qualified_runtime_pr": 813,
+  "schema": "dxx-xl-guidebot-stack-ci-v1",
+  "verified_runtime_head": "235e819a8b2946222c8a69c035b0ba4f445badb9"
+}
