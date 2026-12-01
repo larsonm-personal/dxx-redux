@@ -131,6 +131,7 @@ struct player_flight_state {
 	int missed_portal_segment, missed_portal_side, portal_misses;
 	unsigned int contact_evasion_frame;
 	int contact_evasion_attempts;
+	route_confirmation_crossing wall_contact_crossing;
 	int gate_approach_segment;
 	vms_vector gate_approach_position;
 	std::vector<int> gate_path_sides;
@@ -256,6 +257,75 @@ bool choose_open_portal(object &player)
 #ifdef DXX_XL_RUNTIME
 vms_vector flight_side_normal(int segment, int side);
 
+#ifdef DXX_XL_RUNTIME
+bool recover_portal_approach(const object &player, int from, int side, int child)
+{
+	const auto &summary = *Flight.summary;
+	const auto &entry = Flight.wall_contact_crossing;
+	const auto &reverse = summary.flight_last_crossing;
+	if (Configured_zero_thrust || !entry.frame || entry.frame + 1 != summary.frame_count ||
+	    entry.from != from || entry.side != side || entry.to != child || reverse.frame != summary.frame_count ||
+	    reverse.from != child || reverse.to != from || reverse.side != find_connect_side(&Segments[from], &Segments[child]) ||
+	    !(WALL_IS_DOORWAY(&Segments[from], side) & WID_FLY_FLAG))
+		return false;
+
+	auto origin = player.pos;
+	fvi_query query = {};
+	query.p0 = &origin;
+	query.startseg = from;
+	query.thisobjnum = summary.flight_actor_object;
+	query.flags = FQ_GET_SEGLIST;
+	const auto clear_crossing = [&](vms_vector &target, fix radius) {
+		query.p1 = &target;
+		query.rad = radius;
+		fvi_info hit = {};
+		return find_vector_intersection(&query, &hit) == HIT_NONE && hit.hit_seg == child && hit.n_segs == 2 &&
+		       hit.seglist[0] == from && hit.seglist[1] == child;
+	};
+	if (clear_crossing(Flight.target_pos, player.size + player.size / 4))
+		return false;
+
+	// A crossing next to a wall can leave the ship in range of the entry face
+	// when it turns for the next step. Aim deeper into the room with wall clearance
+	// along the entire path and require the same directional crossing.
+	int vertices[4];
+	const int count = get_side_verts(vertices, from, side);
+	const auto normal = flight_side_normal(from, side);
+	vms_vector center;
+	compute_segment_center(&center, &Segments[child]);
+	fix best = INT32_MAX;
+	const auto consider = [&](const vms_vector &opening) {
+		for (int depth : { 2, 3, 4 }) {
+			vms_vector target;
+			vm_vec_scale_add(&target, &opening, &normal, -depth * player.size);
+			const fix score = vm_vec_dist_quick(&target, &center) + vm_vec_dist_quick(&target, &player.pos) / 8;
+			if (score < best && clear_crossing(target, 2 * player.size)) {
+				Flight.target_pos = target;
+				best = score;
+			}
+		}
+	};
+	consider(Flight.flight_portal);
+	for (int corner = 0; corner < count; ++corner) {
+		vms_vector midpoint;
+		vm_vec_avg(&midpoint, &Vertices[vertices[corner]], &Vertices[vertices[(corner + 1) % count]]);
+		for (const auto &point : { midpoint, Vertices[vertices[corner]] }) {
+			vms_vector offset;
+			vm_vec_sub(&offset, &point, &Flight.flight_portal);
+			for (fix inset : { F1_0 / 3, F1_0 / 2, F1_0 * 2 / 3 }) {
+				vms_vector opening;
+				vm_vec_scale_add(&opening, &Flight.flight_portal, &offset, inset);
+				consider(opening);
+			}
+		}
+	}
+	if (best == INT32_MAX)
+		return false;
+	fprintf(stderr, "ROUTE-FLIGHT recovered portal approach from=%d:%d to=%d frame=%u\n", from, side, child, summary.frame_count);
+	return true;
+}
+#endif
+
 bool prepare_flight_step(object &player, int side)
 {
 	const int from = player.segnum;
@@ -302,6 +372,12 @@ bool prepare_flight_step(object &player, int side)
 			fprintf(stderr, "ROUTE-FLIGHT portal target moved into child source=%d:%d child=%d\n", from, side, child);
 		}
 	}
+#ifdef DXX_XL_RUNTIME
+	if (recover_portal_approach(player, from, side, child)) {
+		Flight.flight_direct_approach = true;
+		return true;
+	}
+#endif
 	fvi_query query = {};
 	query.p0 = &player.pos;
 	query.p1 = &Flight.target_pos;
@@ -3212,6 +3288,11 @@ extern "C" void route_confirmation_note_player_crossing(const object *player, in
 		return;
 	const bool matches_step = from == summary.flight_from_segment && side == summary.flight_side && to == summary.flight_to_segment;
 	if (matches_step) {
+#ifdef DXX_XL_RUNTIME
+		if (summary.flight_contact_frame == summary.frame_count + 1 && summary.flight_contact_kind == HIT_WALL &&
+		    summary.flight_contact_segment == to)
+			Flight.wall_contact_crossing = { from, side, to, summary.frame_count + 1 };
+#endif
 		summary.flight_crossing_frame = summary.frame_count + 1;
 		if (summary.flight_advice_count && !summary.flight_advice_omitted) {
 			auto &advice = summary.flight_advice[summary.flight_advice_count - 1];
