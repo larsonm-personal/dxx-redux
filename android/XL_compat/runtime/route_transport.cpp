@@ -4,6 +4,7 @@
 #include "boss_profile.h"
 #include "preview.h"
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <utility>
 
@@ -74,6 +75,94 @@ struct landing_continuation {
 	bool future_exit = false;
 	bool countdown = false;
 };
+
+struct chain_landing {
+	bool measured = false;
+	std::array<bool, 2> goal_reachable = {};
+	std::vector<std::size_t> reachable_sources;
+};
+
+xl_route_transport_source find_transport_chain(const route_snapshot &snapshot, const route_query &query,
+                                               std::vector<xl_route_transport_source> &sources,
+                                               int exit_segment, int countdown_segment)
+{
+	if (sources.size() < 2 || std::none_of(sources.begin() + 1, sources.end(), [&](const auto &source) {
+		    return source.action.trigger != sources.front().action.trigger;
+	    }))
+		return {};
+	const auto segment_count = snapshot.topology.segments.size();
+	auto walking_query = query;
+	walking_query.navigator.blocked_entry_sides.resize(segment_count);
+	for (const auto &source : sources)
+		walking_query.navigator.blocked_entry_sides[source.segment] |= 1u << source.side;
+	const auto approach = search_routes(snapshot, walking_query, false);
+	if (std::none_of(sources.begin(), sources.end(), [&](const auto &source) { return approach.nodes[source.segment].reachable; }))
+		return {};
+
+	// An intermediate walk must reach its goal or the next source without
+	// triggering another transport on the way.
+	auto landing_snapshot = snapshot;
+	walking_query.start = {};
+	std::vector<chain_landing> landings(segment_count);
+	for (const auto &source : sources) {
+		for (const auto &arrival : source.action.landings) {
+			auto &landing = landings[arrival.segment];
+			if (landing.measured)
+				continue;
+			landing.measured = true;
+			landing_snapshot.state.start_segment = arrival.segment;
+			landing_snapshot.state.start_position = snapshot.topology.segments[arrival.segment].center;
+			const auto walk = search_routes(landing_snapshot, walking_query, false);
+			landing.goal_reachable = { walk.nodes[exit_segment].reachable, countdown_segment >= 0 && walk.nodes[countdown_segment].reachable };
+			for (std::size_t next = 0; next < sources.size(); ++next)
+				if (walk.nodes[sources[next].segment].reachable)
+					landing.reachable_sources.push_back(next);
+		}
+	}
+
+	// Assign a distance only when every possible landing can finish or take a
+	// shorter continuation. A cycle with no way out never acquires a distance.
+	std::vector<std::array<int, 2>> hops(sources.size());
+	for (int depth = 1;; ++depth) {
+		bool advanced = false;
+		for (std::size_t i = 0; i < sources.size(); ++i) {
+			for (std::size_t goal = 0; goal < hops[i].size(); ++goal) {
+				if (hops[i][goal])
+					continue;
+				const auto &arrivals = sources[i].action.landings;
+				if (std::all_of(arrivals.begin(), arrivals.end(), [&](const auto &arrival) {
+					    const auto &landing = landings[arrival.segment];
+					    return landing.goal_reachable[goal] || std::any_of(landing.reachable_sources.begin(), landing.reachable_sources.end(), [&](std::size_t next) {
+						           return hops[next][goal] > 0 && hops[next][goal] < depth;
+					           });
+				    })) {
+					hops[i][goal] = depth;
+					advanced = true;
+				}
+			}
+		}
+		if (!advanced)
+			break;
+	}
+
+	for (std::size_t goal = 0; goal < hops.front().size(); ++goal) {
+		std::size_t best = sources.size();
+		for (std::size_t i = 0; i < sources.size(); ++i) {
+			const auto &node = approach.nodes[sources[i].segment];
+			if (hops[i][goal] > 1 && node.reachable &&
+			    (best == sources.size() || hops[i][goal] < hops[best][goal] ||
+			     (hops[i][goal] == hops[best][goal] && node.distance < approach.nodes[sources[best].segment].distance)))
+				best = i;
+		}
+		if (best != sources.size()) {
+			auto &source = sources[best];
+			const auto path = build_route_path(approach, source.segment);
+			source.approach_side = path.sides.empty() ? source.side : path.sides.front();
+			return std::move(source);
+		}
+	}
+	return {};
+}
 } // namespace
 
 extern "C" int xl_route_transport_available(void)
@@ -105,6 +194,7 @@ xl_route_transport_frontier xl_route_find_transport(
 	auto best_goal = continuation_goal::none;
 	double best_distance = 0;
 	std::vector<landing_continuation> landings(segment_count);
+	std::vector<xl_route_transport_source> chain_sources;
 	for (int segment = 0; segment < segment_count; ++segment) {
 		for (int side = 0; side < LEVEL_METADATA_MAX_SIDES; ++side) {
 			const int child = snapshot.topology.segments[segment].sides[side].child;
@@ -118,6 +208,9 @@ xl_route_transport_frontier xl_route_find_transport(
 				    return landing.segment >= segment_count;
 			    }))
 				continue;
+			const bool passable = evaluate_route_edge(snapshot, query, segment, side).progress_cost == LEVEL_METADATA_ROUTE_EDGE_PASSABLE;
+			if (passable)
+				chain_sources.push_back({ segment, side, action });
 			bool reaches_exit = true, reaches_future_exit = true, reaches_countdown = countdown_segment >= 0;
 			for (const auto &landing : action.landings) {
 				auto &continuation = landings[landing.segment];
@@ -147,12 +240,19 @@ xl_route_transport_frontier xl_route_find_transport(
 			const auto &node = search.nodes[segment];
 			if (node.reachable &&
 			    (goal > best_goal || (goal == best_goal && node.distance < best_distance)) &&
-			    evaluate_route_edge(snapshot, query, segment, side).progress_cost == LEVEL_METADATA_ROUTE_EDGE_PASSABLE) {
+			    passable) {
 				result.transport = { segment, side, std::move(action), goal == continuation_goal::countdown };
 				best_goal = goal;
 				best_distance = node.distance;
 			}
 		}
+	}
+	if (result.transport.segment < 0) {
+		result.transport = find_transport_chain(snapshot, query, chain_sources, exit_segment, countdown_segment);
+	} else {
+		auto &source = result.transport;
+		const auto path = build_route_path(search, source.segment);
+		source.approach_side = path.sides.empty() ? source.side : path.sides.front();
 	}
 	return result;
 }

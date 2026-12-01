@@ -56,6 +56,96 @@ static void teleport_route_controls(trigger &action, int source, int side)
 	        "route ignored a native landing without an onward path");
 	action = original;
 }
+
+static void teleport_chain_controls(trigger &first_action, int first_source, int first_side)
+{
+	using namespace dxx_route;
+	int second_wall = -1;
+	for (int wall = 1; wall < Num_walls; ++wall) {
+		const auto &candidate = Walls[wall];
+		if (candidate.segnum >= 0 && candidate.segnum < Num_segments && candidate.segnum != first_source &&
+		    candidate.sidenum >= 0 && candidate.sidenum < 6 && Segments[candidate.segnum].sides[candidate.sidenum].wall_num == wall) {
+			second_wall = wall;
+			break;
+		}
+	}
+	require(second_wall >= 0 && Num_triggers < MAX_TRIGGERS && Num_triggers < 255 && Num_segments >= 8,
+	        "chained teleport fixture needs another source face and trigger slot");
+	const int second_trigger = Num_triggers++;
+	const auto original_first = first_action;
+	const auto original_second = Triggers[second_trigger];
+	const auto saved_wall_trigger = Walls[second_wall].trigger;
+	const int second_source = Walls[second_wall].segnum, second_side = Walls[second_wall].sidenum;
+	Walls[second_wall].trigger = static_cast<sbyte>(second_trigger);
+	int rooms[6];
+	for (int room = 0, count = 0; count < 6; ++room)
+		if (room != first_source && room != second_source)
+			rooms[count++] = room;
+	const int start = rooms[0], first_child = rooms[1], other_landing = rooms[2];
+	const int second_child = rooms[3], exit = rooms[4], stranded = rooms[5];
+	first_action.num_links = 2;
+	first_action.seg[0] = second_source;
+	first_action.seg[1] = other_landing;
+	Triggers[second_trigger] = first_action;
+	Triggers[second_trigger].num_links = 1;
+	Triggers[second_trigger].seg[0] = exit;
+
+	route_snapshot snapshot;
+	snapshot.state.start_segment = start;
+	snapshot.topology.segments.resize(Num_segments);
+	snapshot.state.segments.resize(Num_segments);
+	for (int room : { start, first_source, first_child, second_source, other_landing, second_child, exit, stranded })
+		snapshot.topology.segments[room].center = { { room << 16, 0, 0 }, true };
+	snapshot.state.start_position = snapshot.topology.segments[start].center;
+	const auto connect = [&](int from, int out, int to, int in) {
+		auto &edge = snapshot.topology.segments[from].sides[out];
+		edge.child = to;
+		edge.reverse_side = in;
+		edge.center = snapshot.topology.segments[from].center;
+		snapshot.state.segments[from].sides[out].flyable = true;
+	};
+	connect(start, 2, first_source, (first_side + 1) % 6);
+	connect(first_source, (first_side + 1) % 6, start, 2);
+	connect(first_source, first_side, first_child, 0);
+	connect(first_child, 0, first_source, first_side);
+	connect(other_landing, 0, second_source, (second_side + 1) % 6);
+	connect(second_source, (second_side + 1) % 6, other_landing, 0);
+	connect(second_source, second_side, second_child, 0);
+	connect(second_child, 0, second_source, second_side);
+	route_query query;
+	const auto search = search_routes(snapshot, query, false);
+	const auto select = [&] { return xl_route_find_transport(snapshot, query, search, exit, -1).transport; };
+	unsigned before, after;
+	d_rand_get_state(&before);
+	const auto chain = select();
+	d_rand_get_state(&after);
+	require(chain.segment == first_source && chain.side == first_side && chain.approach_side == 2 &&
+	            chain.action.landings.size() == 2 && !chain.toward_countdown,
+	        "both native landings must support the second transport and the first physical approach");
+	require(before == after, "transport chain planning consumed simulation RNG");
+	first_action.seg[1] = stranded;
+	require(select().segment < 0, "a chained transport ignored its stranded landing");
+	first_action.seg[1] = other_landing;
+	Triggers[second_trigger].seg[0] = start;
+	require(select().segment < 0, "a transport cycle was treated as an exit route");
+	Triggers[second_trigger].seg[0] = exit;
+	query.navigator.blocked_entry_sides.resize(Num_segments);
+	query.navigator.blocked_entry_sides[second_source] = 1u << second_side;
+	require(select().segment < 0, "a chained transport used a blocked second source");
+	require(xl_wall_trigger(0, ConsoleObject - Objects, 0) == 0 &&
+	            (ConsoleObject->segnum == second_source || ConsoleObject->segnum == other_landing),
+	        "chained transport planning disagreed with native first dispatch");
+	require(xl_wall_trigger(second_trigger, ConsoleObject - Objects, 0) == 0 && ConsoleObject->segnum == exit,
+	        "chained transport planning disagreed with native second dispatch");
+	d_rand_set_state(before);
+	first_action = original_first;
+	Triggers[second_trigger] = original_second;
+	--Num_triggers;
+	Walls[second_wall].trigger = saved_wall_trigger;
+	xl_wall_trigger_reset();
+	std::cout << "XL chained transport and stranded or cyclic arrival controls passed\n";
+}
+
 // Dispatch controls on original geometry; source admission is tested separately
 static int teleport_test(int argc, char **argv)
 {
@@ -147,6 +237,7 @@ static int teleport_test(int argc, char **argv)
 		require(xl_route_action_at(segment, side).kind == xl_route_action_kind::none, "delayed teleport surfaced as immediate");
 		trigger.time = -1;
 		teleport_route_controls(trigger, segment, side);
+		teleport_chain_controls(trigger, segment, side);
 		int destinations = 0;
 		for (int i = 0; i < 64; ++i) {
 			require(xl_wall_trigger(0, player, 0) == 0, "repeat teleport was debounced");
