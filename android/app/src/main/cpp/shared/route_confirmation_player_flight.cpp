@@ -1793,7 +1793,8 @@ route_confirmation_flight_advice request_flight_advice(object &player)
 }
 
 bool prepare_guided_switch(object &player, const route_confirmation_flight_advice &advice,
-                           const level_metadata_route_step &step, const dxx_route::route_search_result &search)
+                           const level_metadata_route_step &step, const dxx_route::route_snapshot &snapshot,
+                           const dxx_route::route_query &query, const dxx_route::route_search_result &search)
 {
 	static_assert(ROUTE_CONFIRMATION_MAX_GUIDED_WALLS >= MAX_WALLS_PER_LINK);
 	static_assert(ROUTE_CONFIRMATION_MAX_GUIDED_WALLS >= LEVEL_METADATA_MAX_ROUTE_LINKS);
@@ -1866,12 +1867,30 @@ bool prepare_guided_switch(object &player, const route_confirmation_flight_advic
 	}
 	const auto charge = [](void *work) { return ++*static_cast<int *>(work) <= 1000000 ? 1 : 0; };
 	int work = 0;
+	guided_missile_route fallback = {};
 	if (!guided_missile_route_find(wall, launch_rooms.data(), static_cast<int>(launch_rooms.size()), player.size,
-	                               charge, &work, &Flight.guided_route))
+	                               charge, &work, &fallback))
 		return false;
-	if (!prepare_flight_gate(player, targets.front(), search)) {
-		Flight.guided_route = {};
-		return false;
+	const int marked_room = advice.approach;
+	bool prepared = false;
+	// The shortest projectile path can leave the pilot exposed during launch
+	if (marked_room != fallback.launch.segment &&
+	    std::find(launch_rooms.begin(), launch_rooms.end(), marked_room) != launch_rooms.end()) {
+		work = 0;
+		if (guided_missile_route_find(wall, &marked_room, 1, player.size, charge, &work, &Flight.guided_route)) {
+			auto protected_query = query;
+			add_robot_exposure_costs(snapshot, protected_query, 1.0);
+			const auto &launch = Flight.guided_route.launch;
+			const flight_firing_pose pose = { marked_room, { launch.position[0], launch.position[1], launch.position[2] } };
+			prepared = prepare_flight_gate(player, targets.front(), search_routes(snapshot, protected_query, false), 0, false, &pose);
+		}
+	}
+	if (!prepared) {
+		Flight.guided_route = fallback;
+		if (!prepare_flight_gate(player, targets.front(), search)) {
+			Flight.guided_route = {};
+			return false;
+		}
 	}
 	Flight.guided_targets = std::move(targets);
 	Flight.guided_waypoint = 0;
@@ -1911,7 +1930,7 @@ bool prepare_advised_trigger(object &player, const route_confirmation_flight_adv
 		return false;
 	const auto search = search_routes(snapshot, query, false);
 	if (shoot && step.requires_guided_missile)
-		return prepare_guided_switch(player, advice, step, search);
+		return prepare_guided_switch(player, advice, step, snapshot, query, search);
 	if (!xl_level_extensions_active())
 		return false;
 	const auto activation = shoot ? xl_route_gate_kind::shoot : xl_route_gate_kind::contact;
