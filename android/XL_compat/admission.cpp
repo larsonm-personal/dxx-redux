@@ -179,6 +179,42 @@ static bool format_30_arena(const Inventory &level)
 	return true;
 }
 
+static bool format_30_hub(const Inventory &level)
+{
+	if (!level.object_trigger_records.empty() || !level.matcens.empty() || !level.equipment.empty() || level.reactor_targets.empty()) return false;
+	for (const auto &room : level.segments) {
+		if (room.ambient_light[0] || room.damage[0] || room.damage[1]) return false;
+		if (room.function == 10 && (room.properties == 0 || room.properties == (segment_blocked | segment_no_damage | segment_outdoors | segment_light_fog))) continue;
+		if (room.function == 9 && !room.properties) continue;
+		if (room.function || (room.properties && room.properties != segment_blocked && room.properties != segment_light_fog)) return false;
+	}
+	for (const auto &object : level.objects) {
+		if (object.flags || object.multiplayer || object.contains_count) return false;
+		if (object.type == 4 && object.control == 5 && object.movement == 1 && object.render == 1) continue;
+		if (authored_particle_shape(object) && !object.render_data[11]) continue;
+		if (ambient_sound_shape(object) && !object.sound_interval[0]) continue;
+		return false;
+	}
+	auto wall_type = [&](const std::array<int, 2> &target) {
+		if (target[0] < 0 || std::size_t(target[0]) >= level.segments.size() || target[1] < 0 || target[1] >= 6) return -1;
+		const int wall = level.segments[target[0]].sides[target[1]].wall;
+		return wall < 0 || std::size_t(wall) >= level.walls.size() ? -1 : level.walls[wall].type;
+	};
+	for (const auto &target : level.reactor_targets)
+		if (wall_type(target) != 3) return false;
+	for (const auto &trigger : level.triggers) {
+		if (trigger.flags || trigger.time != -1) return false;
+		if (trigger.type == 3 && trigger.targets.empty()) continue;
+		if (trigger.type == 15 && trigger.value == 10 && trigger.targets.size() == 1 && wall_type(trigger.targets.front()) == 3) continue;
+		if (trigger.type != 10 || trigger.targets.empty()) return false;
+		for (const auto &target : trigger.targets) {
+			const int type = wall_type(target);
+			if (type != 4 && type != 5) return false;
+		}
+	}
+	return true;
+}
+
 std::vector<Issue> runtime_blockers(const Inventory &level, bool experimental_water, bool explicit_geometry)
 {
 	std::vector<Issue> result;
@@ -191,13 +227,11 @@ std::vector<Issue> runtime_blockers(const Inventory &level, bool experimental_wa
 			result.push_back({ "segment_ambient_light", -1, "format 30 room ambient requires qualified surface and object lighting" });
 		if (std::any_of(level.objects.begin(), level.objects.end(), [](const auto &object) { return object.render == 13 && object.sound_interval[0] != 0; }))
 			result.push_back({ "random_sound_interval", -1, "format 30 random sound scheduling is not qualified" });
-		if (!format_30_arena(level) && (!level.triggers.empty() || !level.object_trigger_records.empty() || !level.matcens.empty() || !level.equipment.empty() || !level.reactor_targets.empty() ||
-		                                std::any_of(level.segments.begin(), level.segments.end(), [](const auto &segment) {
-			                                return segment.function || segment.properties || segment.damage[0] || segment.damage[1];
-		                                }) ||
-		                                std::any_of(level.objects.begin(), level.objects.end(), [](const auto &object) {
-			                                return !format_30_object(object);
-		                                })))
+		if (!format_30_arena(level) && !format_30_hub(level) && (!level.triggers.empty() || !level.object_trigger_records.empty() || !level.matcens.empty() || !level.equipment.empty() || !level.reactor_targets.empty() || std::any_of(level.segments.begin(), level.segments.end(), [](const auto &segment) {
+			    return segment.function || segment.properties || segment.damage[0] || segment.damage[1];
+		    }) || std::any_of(level.objects.begin(), level.objects.end(), [](const auto &object) {
+			    return !format_30_object(object);
+		    })))
 			result.push_back({ "format_30_gameplay", -1, "room, object, producer or trigger requirements exceed the qualified format 30 profiles" });
 	}
 	const bool classic_effect = classic_effect_layout(level);
