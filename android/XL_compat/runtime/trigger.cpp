@@ -283,6 +283,14 @@ xl_route_wall_action xl_route_action_at(int segment, int side)
 		if (destination > 0 && (terminal || (destination <= Last_level && xl_mission_progress_state(destination) >= 0)))
 			return { xl_route_action_kind::exit, index, destination, -1, action.value };
 	}
+	if (action.type == TT_EXIT && !EMULATING_D1 && !(Game_mode & GM_MULTI) && Current_level_num < 0)
+		return { xl_route_action_kind::secret_return, index, -1, -1, action.value };
+	if (action.type == TT_SECRET_EXIT && !EMULATING_D1 && !(Game_mode & GM_MULTI) &&
+	    !is_SHAREWARE && !is_MAC_SHARE && Current_level_num > 0) {
+		const int destination = find_secret_level_destination(Current_level_num);
+		if (destination < 0 && !p_secret_level_destroyed())
+			return { xl_route_action_kind::exit, index, destination, -1, action.value };
+	}
 	if (action.type == 15 && action.num_links >= 0 && action.num_links <= MAX_WALLS_PER_LINK) {
 		if (!action.value || !action.num_links)
 			return { xl_route_action_kind::release, index, -1, -1, action.value };

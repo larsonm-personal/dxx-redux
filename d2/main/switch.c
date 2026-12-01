@@ -469,7 +469,6 @@ void do_il_off(const trigger *trig)
 
 extern void EnterSecretLevel(void);
 extern void ExitSecretLevel(void);
-extern int p_secret_level_destroyed(void);
 
 static void input_demo_log_trigger_probe(const char *phase, segment *seg, short side, short objnum, int shot, int trigger_num)
 {

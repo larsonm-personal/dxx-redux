@@ -136,7 +136,7 @@ nlohmann::ordered_json serialize_result(const route_confirmation_summary &summar
 	result["status"] = route_confirmation_status_name(summary.status);
 	if (summary.player_flight) {
 		result["method"] = {
-			{ "actor", "player" }, { "execution", "ordinary_input" }, { "discovery", summary.flight_destination > 0 || summary.flight_boost ? "live_route_search" : "live_portal_geometry" }, { "zero_thrust", summary.flight_zero_thrust != 0 }, { "level_intro", "runner_skip" }, { "assists", nlohmann::ordered_json::array() }
+			{ "actor", "player" }, { "execution", "ordinary_input" }, { "discovery", summary.flight_destination != 0 || summary.flight_boost ? "live_route_search" : "live_portal_geometry" }, { "zero_thrust", summary.flight_zero_thrust != 0 }, { "level_intro", "runner_skip" }, { "assists", nlohmann::ordered_json::array() }
 		};
 		if (summary.flight_respawn_limit)
 			result["method"]["native_respawn_limit"] = summary.flight_respawn_limit;
@@ -186,9 +186,9 @@ nlohmann::ordered_json serialize_result(const route_confirmation_summary &summar
 			result["guidebot_advice_omitted"] = summary.flight_advice_omitted;
 		}
 
-		if (summary.flight_destination > 0 || summary.flight_boost) {
+		if (summary.flight_destination != 0 || summary.flight_boost) {
 			const char *goal_kind = summary.flight_boost_control ? "untriggered_face" : "speed_boost_and_release";
-			if (summary.flight_destination > 0)
+			if (summary.flight_destination != 0)
 				goal_kind = summary.flight_terminal_goal ? "native_mission_completion" : "native_destination";
 			result["verification_goal"] = {
 				{ "kind", goal_kind },
@@ -196,7 +196,7 @@ nlohmann::ordered_json serialize_result(const route_confirmation_summary &summar
 				{ "source_side", summary.flight_goal_side },
 				{ "source_trigger", summary.flight_goal_trigger }
 			};
-			if (summary.flight_destination > 0)
+			if (summary.flight_destination != 0)
 				result["verification_goal"]["requested_ordinal"] = summary.flight_destination;
 			if (summary.flight_mission_completed_frame) {
 				result["mission_completion"] = {

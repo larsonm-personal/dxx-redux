@@ -25,6 +25,7 @@
 
 extern "C" {
 #include "ai.h"
+#include "args.h"
 #include "cntrlcen.h"
 #include "controls.h"
 #include "endlevel.h"
@@ -45,10 +46,12 @@ extern "C" {
 #include "object.h"
 #include "player.h"
 #include "player_death_runtime.h"
+#include "physfsx.h"
 #include "powerup.h"
 #include "robot.h"
 #include "secretarea.h"
 #include "segment.h"
+#include "state.h"
 #include "switch.h"
 #include "textures.h"
 #include "wall.h"
@@ -137,7 +140,7 @@ struct player_flight_state {
 player_flight_state Flight = {};
 int Configured_player_flight = 0;
 int Configured_zero_thrust = 0;
-int Configured_flight_destination = -1;
+int Configured_flight_destination = 0;
 int Configured_flight_difficulty = 2;
 int Configured_flight_boost = 0;
 int Configured_flight_boost_control = 0;
@@ -888,7 +891,7 @@ bool capture_flight_route(const object &player, dxx_route::route_snapshot &snaps
 	query.progression.key_mask = snapshot.state.key_mask;
 	const bool time_to_avoid_exposure = !Control_center_destroyed || (reactor_countdown_is_active() && Countdown_timer > i2f(30));
 	const int exposure_shields = Control_center_destroyed ? 30 : 15;
-	if (Flight.summary->flight_destination > 0 && !Configured_zero_thrust && time_to_avoid_exposure &&
+	if (Flight.summary->flight_destination != 0 && !Configured_zero_thrust && time_to_avoid_exposure &&
 	    Players[Player_num].shields < i2f(exposure_shields))
 		add_robot_exposure_costs(snapshot, query);
 	return true;
@@ -1498,6 +1501,13 @@ bool plan_flight_teleport(object &player, const dxx_route::route_snapshot &snaps
 	return false;
 }
 
+bool flight_exit_matches(const xl_route_wall_action &action, int destination)
+{
+	// Native restore owns the actual origin. Require its base save and verify the arrival after contact.
+	return (action.kind == xl_route_action_kind::exit && action.destination == destination) ||
+	       (action.kind == xl_route_action_kind::secret_return && destination > 0 && PHYSFSX_exists((SECRETB_FILENAME), 0));
+}
+
 bool plan_independent_flight_action(object &player)
 {
 	using namespace dxx_route;
@@ -1524,11 +1534,11 @@ bool plan_independent_flight_action(object &player)
 			if (child < 0 || child >= Num_segments || (query.navigator.blocked_entry_sides[seg] & (1u << side)))
 				continue;
 			const auto action = xl_route_action_at(seg, side);
-			if (!(summary.flight_destination > 0
-			          ? action.kind == xl_route_action_kind::exit && action.destination == summary.flight_destination
+			if (!(summary.flight_destination != 0
+			          ? flight_exit_matches(action, summary.flight_destination)
 			          : action.kind == xl_route_action_kind::boost))
 				continue;
-			if (action.kind == xl_route_action_kind::exit) {
+			if (summary.flight_destination != 0) {
 				matching_exit_segment = seg;
 				matching_exit_side = side;
 				matching_exit_trigger = action.trigger;
@@ -1538,7 +1548,7 @@ bool plan_independent_flight_action(object &player)
 			const route_edge_decision edge = evaluate_route_edge(snapshot, query, seg, side);
 			if (action.kind == xl_route_action_kind::boost && edge.progress_cost != LEVEL_METADATA_ROUTE_EDGE_PASSABLE)
 				continue;
-			if (action.kind == xl_route_action_kind::exit && !Control_center_destroyed &&
+			if (summary.flight_destination != 0 && !Control_center_destroyed &&
 			    snapshot.state.segments[seg].sides[side].control_center_link &&
 			    edge.progress_cost != LEVEL_METADATA_ROUTE_EDGE_PASSABLE)
 				continue;
@@ -1572,7 +1582,7 @@ bool plan_independent_flight_action(object &player)
 			if (plan_flight_dependency(player, snapshot, query, search, matching_exit_segment, Control_center_destroyed || countdown_target >= 0))
 				return true;
 		}
-		fail(ROUTE_CONFIRMATION_UNSUPPORTED, summary.flight_destination > 0
+		fail(ROUTE_CONFIRMATION_UNSUPPORTED, summary.flight_destination != 0
 		                                         ? "no reachable wall exit resolves to the requested destination"
 		                                         : "no reachable authored boost activation with a passable approach");
 		return false;
@@ -1775,7 +1785,7 @@ bool plan_flight_action(object &player)
 #if defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 	auto &summary = *Flight.summary;
 	Flight.advice_executor_reactor = -1;
-	if (Configured_advice_observer && summary.flight_destination > 0 &&
+	if (Configured_advice_observer && summary.flight_destination != 0 &&
 	    (!summary.flight_advice_count || Flight.advice_effect_count != summary.flight_prerequisite_count ||
 	     Flight.advice_teleport_count != summary.flight_teleport_count ||
 	     Flight.advice_countdown != Control_center_destroyed)) {
@@ -1941,7 +1951,7 @@ bool replan_after_stalled_portal(object &player)
 	const unsigned int blocked_frames = blocking_robot ? 3 * ROUTE_CONFIRMATION_FIXED_HZ / 2
 	                                                   : (reactor_obstacle ? 2 : 10) * ROUTE_CONFIRMATION_FIXED_HZ;
 	const unsigned int contact_age = blocking_robot ? 2 * ROUTE_CONFIRMATION_FIXED_HZ : ROUTE_CONFIRMATION_FIXED_HZ;
-	if (summary.flight_destination <= 0 || summary.flight_zero_thrust || Flight.timed_door_segment >= 0 ||
+	if (summary.flight_destination == 0 || summary.flight_zero_thrust || Flight.timed_door_segment >= 0 ||
 	    summary.flight_side < 0 || player.segnum != summary.flight_from_segment ||
 	    summary.frame_count < summary.flight_step_started_frame + blocked_frames ||
 	    (!wall_hit && !reactor_obstacle && !blocking_robot) || summary.flight_contact_frame < summary.flight_step_started_frame ||
@@ -2205,7 +2215,7 @@ void evade_incoming_fire(const object &player)
 	const int transit_shield_limit = exposed_cloaked_reactor ? 40 : exposed_boss_approach ? approach_limit
 	                                                                                      : 15;
 	const int shield_limit = defending_boss_stance ? 60 : (seeking_cloak || seeking_shields_after_boss_hit ? 55 : transit_shield_limit);
-	if (Configured_zero_thrust || summary.flight_destination <= 0 || Players[Player_num].shields >= i2f(shield_limit) ||
+	if (Configured_zero_thrust || summary.flight_destination == 0 || Players[Player_num].shields >= i2f(shield_limit) ||
 	    player.segnum != summary.flight_from_segment)
 		return;
 	const int wall = summary.flight_side >= 0 ? Segments[player.segnum].sides[summary.flight_side].wall_num : -1;
@@ -2358,7 +2368,7 @@ void drive_player_flight(const object &player)
 		if (pickup.signature == Flight.gate.source_signature && Flight.gate_approach_segment == player.segnum)
 			Flight.target_pos = pickup.pos;
 	}
-	if (!blasting && summary.flight_destination > 0 && summary.flight_side >= 0 && player.segnum == summary.flight_from_segment &&
+	if (!blasting && summary.flight_destination != 0 && summary.flight_side >= 0 && player.segnum == summary.flight_from_segment &&
 	    !Flight.flight_adjusted_approach && summary.flight_contact_kind == HIT_WALL &&
 	    summary.flight_contact_frame + 1 >= summary.frame_count) {
 		const fix distance = vm_vec_dist(&player.pos, &Flight.target_pos);
@@ -2418,7 +2428,7 @@ void drive_player_flight(const object &player)
 	                                  maneuvering_pilot.primary_weapon == LASER_INDEX && !maneuvering_pilot.secondary_ammo[HOMING_INDEX] &&
 	                                  damage.frame && damage.source_type == OBJ_ROBOT && summary.frame_count <= damage.frame + 90;
 	const bool urgent_escape = !Configured_zero_thrust && !Flight.flight_staging && !Flight.gate_active &&
-	                           summary.flight_destination > 0 && summary.flight_side >= 0 &&
+	                           summary.flight_destination != 0 && summary.flight_side >= 0 &&
 	                           (shields < i2f(45) || exposed_escape_start) && reactor_countdown_is_active();
 	const bool reactor_transit = !Configured_zero_thrust && !Flight.gate_active && !Flight.flight_staging &&
 	                             Flight.flight_direct_approach && summary.flight_side >= 0 &&
@@ -2592,7 +2602,7 @@ void drive_player_flight(const object &player)
 		aim_precisely = true;
 	} else if (!aim && !timed_transit && !urgent_escape && !settling_for_pickup && !preserve_switch_energy && !cloaked_reactor_transit &&
 	           !direct_keyed_boss_gate &&
-	           !Flight.gate_aim && summary.flight_destination > 0 &&
+	           !Flight.gate_aim && summary.flight_destination != 0 &&
 	           (Control_center_destroyed || Flight.gate_active || Flight.planned_teleport.segment >= 0 || summary.flight_reactor_object >= 0)) {
 		aim = flight_visible_robot(player);
 		fire |= aim != nullptr;
@@ -2783,7 +2793,7 @@ bool start(route_confirmation_summary &summary, unsigned int time_limit_seconds)
 	summary.flight_start_lives = summary.flight_actor_lives;
 	summary.flight_start_score = summary.flight_actor_score;
 	summary.player_radius = summary.effective_radius = ConsoleObject->size;
-	if (Configured_flight_destination > 0 || Configured_flight_boost) {
+	if (Configured_flight_destination != 0 || Configured_flight_boost) {
 #ifdef DXX_XL_RUNTIME
 		if (xl_level_extensions_active()) {
 			Flight.stalled_portal_sides.assign(Num_segments, 0);
@@ -2818,7 +2828,7 @@ void before_frame()
 #ifdef DXX_XL_RUNTIME
 	Flight.pending_teleport_contact = false;
 #endif
-	if (Flight.summary->flight_destination > 0)
+	if (Flight.summary->flight_destination != 0)
 		input_demo_set_skip_level_intro(1);
 	if (Configured_zero_thrust)
 		return;
@@ -2843,7 +2853,7 @@ void before_frame()
 		return;
 #endif
 	if (flight_player_matches(ConsoleObject) && !Player_is_dead && Current_level_num == Flight.flight_level &&
-	    !Endlevel_sequence && !boosted && (!Flight.summary->flight_activation.frame || Flight.summary->flight_destination > 0 || Flight.summary->flight_release.frame))
+	    !Endlevel_sequence && !boosted && (!Flight.summary->flight_activation.frame || Flight.summary->flight_destination != 0 || Flight.summary->flight_release.frame))
 		drive_player_flight(*ConsoleObject);
 }
 
@@ -2951,7 +2961,7 @@ void after_frame()
 			summary.flight_recovery_frame = summary.frame_count;
 		}
 	}
-	if ((crossed && summary.flight_destination <= 0 && !summary.flight_boost) ||
+	if ((crossed && summary.flight_destination == 0 && !summary.flight_boost) ||
 	    (crossed && summary.flight_boost_control && summary.flight_from_segment == summary.flight_goal_segment && !summary.flight_activation.frame) ||
 	    summary.flight_recovery_frame) {
 
@@ -2970,7 +2980,7 @@ void after_frame()
 		     summary.flight_release.frame ? "boost released, but ordinary movement did not resume" : boost_activated ? "boost activated, but the native release was not observed"
 		                                                                                                             : "player did not complete the planned action within the simulation budget");
 	} else if (Endlevel_sequence) {
-		if (summary.flight_destination <= 0 || !summary.flight_goal_crossing_frame)
+		if (summary.flight_destination == 0 || !summary.flight_goal_crossing_frame)
 			fail(ROUTE_CONFIRMATION_FAILED, "unrequested native exit started during flight");
 	} else if (summary.flight_boost && summary.flight_activation.frame) {
 		if (summary.flight_boost_control)
@@ -3029,22 +3039,22 @@ void after_frame()
 		Flight.portal_misses = 0;
 		std::fill(Flight.stalled_portal_sides.begin(), Flight.stalled_portal_sides.end(), 0);
 		plan_flight_action(*ConsoleObject);
-	} else if (summary.flight_zero_thrust && summary.flight_destination > 0) {
+	} else if (summary.flight_zero_thrust && summary.flight_destination != 0) {
 		// Continue observing native contacts even if stored velocity left the planned route.
-	} else if (summary.flight_destination > 0 && xl_speed_boost_active(summary.flight_actor_object) > 0) {
+	} else if (summary.flight_destination != 0 && xl_speed_boost_active(summary.flight_actor_object) > 0) {
 		// The XL motion owner supplies thrust until it releases the pilot
-	} else if (summary.flight_destination > 0 && summary.flight_release.frame == summary.frame_count) {
+	} else if (summary.flight_destination != 0 && summary.flight_release.frame == summary.frame_count) {
 		plan_flight_action(*ConsoleObject);
 	} else if (!crossed && (resupply_under_boss_fire(*ConsoleObject) || replan_lost_boss_firing_line(*ConsoleObject) ||
 	                        replan_after_stalled_portal(*ConsoleObject))) {
 		return;
-	} else if (crossed && (summary.flight_boost || summary.flight_destination > 0)) {
+	} else if (crossed && (summary.flight_boost || summary.flight_destination != 0)) {
 		if (summary.flight_from_segment == summary.flight_goal_segment && summary.flight_side == summary.flight_goal_side) {
 			fail(ROUTE_CONFIRMATION_FAILED, "crossed the selected trigger side without its expected runtime effect");
 		} else {
 			plan_flight_action(*ConsoleObject);
 		}
-	} else if (summary.flight_destination > 0 && summary.actor_segment != summary.flight_from_segment &&
+	} else if (summary.flight_destination != 0 && summary.actor_segment != summary.flight_from_segment &&
 	           !summary.flight_zero_thrust && Flight.unplanned_replans_since_action < 8) {
 		if (!summary.flight_first_unplanned_crossing_frame)
 			summary.flight_first_unplanned_crossing_frame = summary.frame_count;
@@ -3107,8 +3117,8 @@ extern "C" int route_confirmation_configure_player_flight(int enabled, int zero_
 	if ((destination && boost) || (boost_control && (!boost || zero_thrust)))
 		return 0;
 	char *end = nullptr;
-	const long level = destination ? strtol(destination, &end, 10) : -1;
-	if (destination && (end == destination || *end || level < 1 || level > 32767))
+	const long level = destination ? strtol(destination, &end, 10) : 0;
+	if (destination && (end == destination || *end || !level || level < -127 || level > 32767))
 		return 0;
 	const long skill = difficulty ? strtol(difficulty, &end, 10) : 2;
 	if (difficulty && (end == difficulty || *end || skill < 0 || skill >= NDL))
@@ -3135,7 +3145,7 @@ extern "C" int route_confirmation_player_flight_difficulty(void)
 extern "C" int route_confirmation_native_mission_end(int destination)
 {
 #ifdef DXX_XL_RUNTIME
-	if (!Flight.summary || !Flight.summary->player_flight || Flight.summary->flight_destination <= 0 ||
+	if (!Flight.summary || !Flight.summary->player_flight || Flight.summary->flight_destination == 0 ||
 	    Flight.summary->status != ROUTE_CONFIRMATION_RUNNING)
 		return 0;
 	auto &summary = *Flight.summary;
@@ -3153,6 +3163,16 @@ extern "C" int route_confirmation_native_mission_end(int destination)
 	return 1;
 #else
 	(void) destination;
+	return 0;
+#endif
+}
+
+extern "C" int route_confirmation_secret_return_pending(void)
+{
+#ifdef DXX_XL_RUNTIME
+	return Flight.summary && Flight.summary->status == ROUTE_CONFIRMATION_RUNNING &&
+	       Flight.flight_level < 0 && Flight.pending_exit_contact;
+#else
 	return 0;
 #endif
 }
@@ -3226,13 +3246,13 @@ extern "C" void route_confirmation_note_player_crossing(const object *player, in
 		Flight.timed_door_segment = -1;
 	}
 	const auto action = xl_route_action_at(from, side);
-	Flight.pending_exit_contact = matches_goal && action.kind == xl_route_action_kind::exit && action.destination == summary.flight_destination;
+	Flight.pending_exit_contact = matches_goal && flight_exit_matches(action, summary.flight_destination);
 	Flight.pending_teleport_contact = action.kind == xl_route_action_kind::teleport && from == Flight.planned_teleport.segment &&
 	                                  side == Flight.planned_teleport.side && action.trigger == Flight.planned_teleport.action.trigger;
 	if (Flight.pending_exit_contact)
 		Flight.exit_generation_at_contact = xl_wall_trigger_generation();
 	Flight.flight_pending_boost = action.kind == xl_route_action_kind::boost &&
-	                              (matches_goal || summary.flight_boost_control || summary.flight_destination > 0);
+	                              (matches_goal || summary.flight_boost_control || summary.flight_destination != 0);
 	Flight.flight_pending_release = action.kind == xl_route_action_kind::release;
 #endif
 	event = { from, side, to, summary.frame_count + 1, -1, 0, 0, 0, 0, -1, -1, 0, 0 };

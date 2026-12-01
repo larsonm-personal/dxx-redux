@@ -7,7 +7,8 @@ enum class xl_route_action_kind { none,
 	                              boost,
 	                              release,
 	                              exit,
-	                              teleport };
+	                              teleport,
+	                              secret_return };
 
 struct xl_route_teleport_landing {
 	int segment;

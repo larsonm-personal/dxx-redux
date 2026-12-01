@@ -1671,7 +1671,10 @@ static void exit_secret_level(int save_secret)
 	{
 		int	pw_save, sw_save;
 
-		do_screen_message(TXT_SECRET_RETURN);
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		if (!route_confirmation_secret_return_pending())
+#endif
+			do_screen_message(TXT_SECRET_RETURN);
 		pw_save = Players[Player_num].primary_weapon;
 		sw_save = Players[Player_num].secondary_weapon;
 		state_restore_all(1, 1, SECRETB_FILENAME);
@@ -1732,8 +1735,6 @@ void EnterSecretLevel(void)
 	if (d1_in_d2_finish_level(1))
 		return;
 
-	int i;
-
 	Assert(! (Game_mode & GM_MULTI) );
 
 	if (Game_wind)
@@ -1749,18 +1750,7 @@ void EnterSecretLevel(void)
 	if (Newdemo_state != ND_STATE_PLAYBACK)
 		state_save_all(1, NULL, 0);	//	Not between levels (ie, save all), IS a secret level, NO filename override
 
-	//	Find secret level number to go to, stuff in Next_level_num.
-	for (i=0; i<-Last_secret_level; i++)
-		if (Secret_level_table[i]==Current_level_num) {
-			Next_level_num = -(i+1);
-			break;
-		} else if (Secret_level_table[i] > Current_level_num) {	//	Allows multiple exits in same group.
-			Next_level_num = -i;
-			break;
-		}
-
-	if (! (i<-Last_secret_level))		//didn't find level, so must be last
-		Next_level_num = Last_secret_level;
+	Next_level_num = find_secret_level_destination(Current_level_num);
 
 #ifdef DXX_XL_RUNTIME
 	if (Next_level_num < 0 && !xl_level_supported_at(Secret_level_names[-Next_level_num - 1], 0, Next_level_num)) {

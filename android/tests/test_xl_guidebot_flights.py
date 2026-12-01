@@ -17,9 +17,11 @@ def sha(data):
 
 class GuidebotFlightContract(unittest.TestCase):
     def test_same_named_member_from_different_owner_is_rejected(self):
-        descriptor = b"name = Original\ntype = normal\nnum_levels = 1\nfirst.rl2\n"
+        descriptor = b"name = Original\ntype = normal\nnum_levels = 1\nfirst.rl2\nnum_secrets = 1\nsecret.rl2,1\n"
         member = b"first edition level bytes"
+        secret = b"the original secret level bytes"
         hog = b"DHF" + struct.pack("<13si", b"first.rl2", len(member)) + member
+        hog += struct.pack("<13si", b"secret.rl2", len(secret)) + secret
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             archive = root / "original.zip"
@@ -40,6 +42,14 @@ class GuidebotFlightContract(unittest.TestCase):
             _, mission, destination = stage_and_check(args, case, source, root, stages)
             self.assertEqual(mission, "original")
             self.assertEqual(destination, {"kind": "ending", "ordinal": 2})
+            _, _, destination = stage_and_check(args, dict(case, destination=-1), source, root, stages)
+            self.assertEqual(
+                destination, {"kind": "member", "ordinal": -1, "file": "secret.rl2", "sha256": sha(secret)}
+            )
+            with self.assertRaisesRegex(
+                ValueError, "Destination is neither an advertised member nor the descriptor ending"
+            ):
+                stage_and_check(args, dict(case, destination=-2), source, root, stages)
             case["member_sha256"] = sha(b"different edition of first.rl2")
             with self.assertRaisesRegex(ValueError, "Selected owner member identity mismatch"):
                 stage_and_check(args, case, source, root, stages)

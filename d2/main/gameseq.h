@@ -77,6 +77,19 @@ void init_player_stats_game(ubyte pnum);      //clear all stats
 void PlayerFinishedLevel(int secret_flag);
 void ExitSecretLevel(void);
 void ExitSecretLevelAfterFlyout(void);
+int p_secret_level_destroyed(void);
+
+static inline int find_secret_level_destination(int source_level)
+{
+	for (int i = 0; i < -Last_secret_level; ++i) {
+		if (Secret_level_table[i] == source_level)
+			return -(i + 1);
+		// Several source levels can share the preceding secret group
+		if (Secret_level_table[i] > source_level)
+			return -i;
+	}
+	return Last_secret_level;
+}
 
 // called when the player has died
 void DoPlayerDead(void);
