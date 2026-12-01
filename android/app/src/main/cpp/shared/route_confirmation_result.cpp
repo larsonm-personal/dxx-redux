@@ -161,6 +161,31 @@ nlohmann::ordered_json serialize_result(const route_confirmation_summary &summar
 			{ "object", summary.flight_actor_object }, { "signature", summary.flight_actor_signature }, { "segment", summary.actor_segment }, { "position_fixed", { summary.actor_position[0], summary.actor_position[1], summary.actor_position[2] } }, { "controllable", summary.flight_actor_controllable != 0 }, { "shields_fixed", summary.flight_actor_shields }, { "energy_fixed", summary.flight_actor_energy }, { "flags", summary.flight_actor_flags }, { "lives", summary.flight_actor_lives }, { "score", summary.flight_actor_score }, { "primary_weapon", summary.flight_primary_weapon }, { "secondary_weapon", summary.flight_secondary_weapon }, { "homing_ammo", summary.flight_homing_ammo }
 		};
 		result["start_member"] = Start_member;
+		if (summary.flight_advice_count) {
+			result["guidebot_advice"] = nlohmann::ordered_json::array();
+			for (int i = 0; i < summary.flight_advice_count; ++i) {
+				const auto &advice = summary.flight_advice[i];
+				const char *status =
+				    advice.status == ROUTE_ADVICE_READY ? "ready" : advice.status == ROUTE_ADVICE_PENDING   ? "pending"
+				                                                : advice.status == ROUTE_ADVICE_UNAVAILABLE ? "unavailable"
+				                                                                                            : "no_target";
+				result["guidebot_advice"].push_back({ { "frame", advice.frame }, { "request", advice.progression ? "progression" : "exit" }, { "source", advice.companion_command ? "companion_command" : advice.companion ? "companion_exit_selector"
+				                                                                                                                                                                                                           : "simulated_pilot_guidance" },
+				                                      { "actor", advice.actor },
+				                                      { "actor_segment", advice.actor_segment },
+				                                      { "pilot_segment", advice.pilot_segment },
+				                                      { "status", status },
+				                                      { "repeated_after_effect", advice.repeated_after_effect != 0 },
+				                                      { "step", { { "kind", advice.kind }, { "activation", advice.activation }, { "segment", advice.segment }, { "side", advice.side }, { "wall", advice.wall }, { "trigger", advice.trigger }, { "object", advice.object }, { "key_flag", advice.key_flag }, { "approach_segment", advice.approach } } },
+				                                      { "executor", { { "planned", advice.executor_planned != 0 }, { "agrees", advice.executor_agrees != 0 }, { "segment", advice.executor_segment }, { "side", advice.executor_side }, { "trigger", advice.executor_trigger }, { "object", advice.executor_object }, { "key_flag", advice.executor_key_flag } } } });
+				if (advice.crossing_frame)
+					result["guidebot_advice"].back()["planned_native_crossing"] = {
+						{ "frame", advice.crossing_frame }, { "from_segment", advice.crossing_from }, { "side", advice.crossing_side }, { "to_segment", advice.crossing_to }
+					};
+			}
+			result["guidebot_advice_omitted"] = summary.flight_advice_omitted;
+		}
+
 		if (summary.flight_destination > 0 || summary.flight_boost) {
 			const char *goal_kind = summary.flight_boost_control ? "untriggered_face" : "speed_boost_and_release";
 			if (summary.flight_destination > 0)

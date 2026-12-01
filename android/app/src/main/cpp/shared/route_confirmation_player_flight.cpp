@@ -34,6 +34,9 @@ extern "C" {
 #include "game.h"
 #include "gameseg.h"
 #include "gameseq.h"
+#include "guidebot_extensions.h"
+#include "guidebot_route_internal.h"
+#include "guidebot_routing.h"
 #include "inferno.h"
 #include "input_demo_start.h"
 #include "kconfig.h"
@@ -87,6 +90,7 @@ struct player_flight_state {
 	int dodged_weapon_signature;
 	unsigned int flight_still_frames;
 	int unplanned_replans_since_action;
+	int advice_effect_count, advice_countdown, advice_executor_reactor;
 	std::vector<flight_weapon_launch> weapon_launches;
 	fix flight_best_distance;
 	vms_vector flight_portal, flight_bypass_staging_point;
@@ -144,6 +148,7 @@ int Configured_flight_difficulty = 2;
 int Configured_flight_boost = 0;
 int Configured_flight_boost_control = 0;
 int Configured_flight_respawns = 0;
+int Configured_advice_observer = 0;
 #ifdef DXX_XL_RUNTIME
 constexpr int MAX_GATE_DEPENDENCY_DEPTH = 8;
 constexpr unsigned int CONTACT_PORTAL_EVASION_FRAMES = 2 * ROUTE_CONFIRMATION_FIXED_HZ;
@@ -1215,12 +1220,15 @@ bool plan_flight_reactor(object &player, const dxx_route::route_snapshot &snapsh
 					return true;
 			}
 		}
-		if (prepare_flight_step(player, path.sides.front()))
+		if (prepare_flight_step(player, path.sides.front())) {
+			Flight.advice_executor_reactor = slot;
 			return true;
+		}
 		fail(ROUTE_CONFIRMATION_UNSUPPORTED, "the approach to a reactor firing position has no usable directional portal");
 		return false;
 	}
 	Flight.flight_reactor_aim = 1;
+	Flight.advice_executor_reactor = slot;
 	fprintf(stderr, "ROUTE-FLIGHT reactor stance room=%d range=%.2f body=%.2f target=%d\n", firing_segment,
 	        f2fl(vm_vec_dist(&position, &reactor.pos)), f2fl(reactor.size), slot);
 	Flight.flight_fire = 1;
@@ -1578,7 +1586,7 @@ bool plan_flight_teleport(object &player, const dxx_route::route_snapshot &snaps
 	return false;
 }
 
-bool plan_flight_action(object &player)
+bool plan_independent_flight_action(object &player)
 {
 	using namespace dxx_route;
 	route_snapshot snapshot;
@@ -1679,6 +1687,156 @@ bool plan_flight_action(object &player)
 		return false;
 	}
 	return true;
+}
+
+#if defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+route_confirmation_flight_advice request_flight_advice(object &player)
+{
+	route_confirmation_flight_advice advice{};
+	advice.frame = Flight.summary->frame_count;
+	advice.progression = Configured_advice_observer == 2;
+	advice.companion = escort_is_companion_object(Buddy_objnum);
+	advice.actor = advice.companion ? Buddy_objnum : static_cast<int>(&player - Objects);
+	advice.actor_segment = Objects[advice.actor].segnum;
+	advice.pilot_segment = player.segnum;
+	advice.kind = advice.activation = advice.segment = advice.side = advice.wall = advice.trigger =
+	    advice.object = advice.approach = -1;
+	escort_route_goal candidate{};
+	if (!guidebot_routing_is_enhanced()) {
+		advice.status = ROUTE_ADVICE_UNAVAILABLE;
+		return advice;
+	}
+	if (advice.companion) {
+#if defined(DXX_GUIDEBOT_LIVE_ESCORT)
+		// Use the same command path as the GuideBot menu, including its command checks
+		advice.companion_command = 1;
+		input_demo_apply_recorded_guidebot_goal(advice.progression ? KEY_0 : KEY_9, 1);
+		const auto mode = advice.progression ? ESCORT_ROUTE_TARGET_END_OF_LEVEL : ESCORT_ROUTE_TARGET_EXIT;
+		if (Escort_route_target_mode == mode)
+			candidate = Escort_route_goal;
+#else
+		// The standalone headless runner builds the planner without the live escort loop
+		if (advice.progression) {
+			escort_route_set_target_mode(ESCORT_ROUTE_TARGET_END_OF_LEVEL);
+			level_metadata_rescan_route_from_object(advice.actor);
+			escort_route_select_next_goal(&candidate, nullptr);
+		} else if (escort_route_adopt_exit_command()) {
+			candidate = Escort_route_goal;
+		}
+#endif
+	} else {
+		// Query the same exit selector from the live pilot when no companion exists
+		level_metadata_rescan_route_from_object(advice.actor);
+		level_metadata_route_step step{};
+		int approach = -1;
+		if (advice.progression) {
+			escort_route_set_target_mode(ESCORT_ROUTE_TARGET_END_OF_LEVEL);
+			escort_route_select_next_goal(&candidate, nullptr);
+		} else if (level_metadata_get_exit_route_step_current(advice.actor, &step, nullptr, &approach)) {
+			escort_route_build_goal_for_step(&step, &candidate);
+			candidate.guidance_seg = approach;
+		}
+	}
+	if (!candidate.active) {
+		advice.status = level_metadata_live_route_work_pending() ? ROUTE_ADVICE_PENDING : ROUTE_ADVICE_NO_TARGET;
+		return advice;
+	}
+	advice.status = ROUTE_ADVICE_READY;
+	advice.kind = candidate.objective_kind;
+	advice.activation = candidate.activation_kind;
+	advice.segment = candidate.objective_seg;
+	advice.side = candidate.objective_side;
+	advice.wall = candidate.objective_wall;
+	advice.trigger = candidate.objective_trigger;
+	advice.object = candidate.objective_object;
+	advice.key_flag = escort_route_key_flag(candidate.objective_key_index);
+	advice.approach = candidate.guidance_seg;
+	return advice;
+}
+
+void compare_advice_to_flight(route_confirmation_flight_advice &advice, bool planned)
+{
+	const auto &summary = *Flight.summary;
+	advice.executor_planned = planned;
+	advice.executor_segment = advice.executor_side = advice.executor_trigger = advice.executor_object = -1;
+	if (!planned)
+		return;
+	if (Flight.gate_active) {
+		const auto &gate = Flight.gate;
+		advice.executor_segment = gate.source_segment;
+		advice.executor_side = gate.source_side;
+		advice.executor_trigger = gate.trigger;
+		advice.executor_object = gate.source_object;
+		advice.executor_key_flag = summary.flight_pending_prerequisite.acquired_key_flag;
+		const bool same_source = advice.segment == gate.source_segment &&
+		                         (advice.object < 0 || advice.object == gate.source_object);
+		if (advice.status != ROUTE_ADVICE_READY || !same_source)
+			return;
+		if (advice.kind == LEVEL_METADATA_ROUTE_KEY && advice.key_flag &&
+		    advice.key_flag == advice.executor_key_flag) {
+			advice.executor_agrees =
+			    (advice.activation == LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY && gate.kind == xl_route_gate_kind::pickup) ||
+			    (advice.activation == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_KEY_CARRIER && gate.kind == xl_route_gate_kind::key_carrier);
+		} else if (advice.kind == LEVEL_METADATA_ROUTE_TRIGGER && advice.trigger >= 0 &&
+		           advice.trigger == gate.trigger && advice.side == gate.source_side) {
+			advice.executor_agrees =
+			    (advice.activation == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH && gate.kind == xl_route_gate_kind::shoot) ||
+			    ((advice.activation == LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER ||
+			      advice.activation == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER) &&
+			     gate.kind == xl_route_gate_kind::contact);
+		}
+		return;
+	}
+	if (Flight.advice_executor_reactor >= 0) {
+		advice.executor_object = Flight.advice_executor_reactor;
+		advice.executor_segment = Objects[advice.executor_object].segnum;
+		advice.executor_agrees = advice.status == ROUTE_ADVICE_READY && advice.object == advice.executor_object &&
+		                         (advice.kind == LEVEL_METADATA_ROUTE_REACTOR || advice.kind == LEVEL_METADATA_ROUTE_BOSS);
+		return;
+	}
+	if (Flight.planned_teleport.segment >= 0)
+		return;
+	advice.executor_segment = summary.flight_goal_segment;
+	advice.executor_side = summary.flight_goal_side;
+	advice.executor_trigger = summary.flight_goal_trigger;
+	advice.executor_agrees = advice.status == ROUTE_ADVICE_READY && advice.kind == LEVEL_METADATA_ROUTE_EXIT &&
+	                         advice.trigger >= 0 && advice.trigger == summary.flight_goal_trigger &&
+	                         advice.segment == summary.flight_goal_segment && advice.side == summary.flight_goal_side;
+}
+#endif
+
+bool plan_flight_action(object &player)
+{
+#if defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	auto &summary = *Flight.summary;
+	Flight.advice_executor_reactor = -1;
+	if (Configured_advice_observer && summary.flight_destination > 0 &&
+	    (!summary.flight_advice_count || Flight.advice_effect_count != summary.flight_prerequisite_count ||
+	     Flight.advice_countdown != Control_center_destroyed)) {
+		const bool observed_effect = summary.flight_advice_count &&
+		                             (Flight.advice_effect_count != summary.flight_prerequisite_count ||
+		                              Flight.advice_countdown != Control_center_destroyed);
+		Flight.advice_effect_count = summary.flight_prerequisite_count;
+		Flight.advice_countdown = Control_center_destroyed;
+		auto advice = request_flight_advice(player);
+		if (observed_effect && advice.status == ROUTE_ADVICE_READY) {
+			const auto &previous = summary.flight_advice[summary.flight_advice_count - 1];
+			advice.repeated_after_effect = previous.status == ROUTE_ADVICE_READY &&
+			                               advice.kind == previous.kind && advice.activation == previous.activation &&
+			                               advice.segment == previous.segment && advice.side == previous.side &&
+			                               advice.trigger == previous.trigger && advice.object == previous.object &&
+			                               advice.key_flag == previous.key_flag;
+		}
+		const bool planned = plan_independent_flight_action(player);
+		compare_advice_to_flight(advice, planned);
+		if (summary.flight_advice_count < ROUTE_CONFIRMATION_MAX_ADVICE)
+			summary.flight_advice[summary.flight_advice_count++] = advice;
+		else
+			++summary.flight_advice_omitted;
+		return planned;
+	}
+#endif
+	return plan_independent_flight_action(player);
 }
 
 bool update_flight_gate(object &player)
@@ -2959,6 +3117,16 @@ void after_frame()
 }
 } // namespace route_player_flight
 
+extern "C" int route_confirmation_configure_advice_observer(int enabled)
+{
+#if !defined(DXX_GUIDEBOT_ROUTE_PLANNER) || !defined(DXX_XL_RUNTIME)
+	if (enabled)
+		return 0;
+#endif
+	Configured_advice_observer = enabled;
+	return 1;
+}
+
 extern "C" int route_confirmation_configure_player_flight(int enabled, int zero_thrust,
                                                           const char *destination, const char *difficulty, int boost, int boost_control, const char *respawns)
 {
@@ -3061,6 +3229,15 @@ extern "C" void route_confirmation_note_player_crossing(const object *player, in
 	const bool matches_step = from == summary.flight_from_segment && side == summary.flight_side && to == summary.flight_to_segment;
 	if (matches_step) {
 		summary.flight_crossing_frame = summary.frame_count + 1;
+		if (summary.flight_advice_count && !summary.flight_advice_omitted) {
+			auto &advice = summary.flight_advice[summary.flight_advice_count - 1];
+			if (advice.executor_agrees && !advice.crossing_frame) {
+				advice.crossing_frame = summary.flight_crossing_frame;
+				advice.crossing_from = from;
+				advice.crossing_side = side;
+				advice.crossing_to = to;
+			}
+		}
 		auto &wall = summary.flight_blastable_wall;
 		if (wall.player_hits && wall.segment == from && wall.side == side)
 			wall.crossing_frame = summary.frame_count + 1;
@@ -3386,6 +3563,11 @@ extern "C" void route_confirmation_note_blastable_wall_damage(const object *weap
 }
 
 #else
+
+extern "C" int route_confirmation_configure_advice_observer(int enabled)
+{
+	return !enabled;
+}
 
 extern "C" int route_confirmation_configure_player_flight(int enabled, int zero_thrust,
                                                           const char *destination, const char *difficulty, int boost, int boost_control, const char *respawns)

@@ -192,6 +192,12 @@ def run_flight(args, case, extra, mission, target, area, engine_sha256):
         "-route-confirm-destination",
         str(target["ordinal"]),
     ]
+    if args.observe_advice:
+        command.append(
+            "-route-confirm-observe-progression"
+            if args.advice_request == "progression"
+            else "-route-confirm-observe-advice"
+        )
     if args.windowed:
         command.append("-window")
     else:
@@ -243,6 +249,8 @@ def main():
     parser.add_argument("--wall-timeout", type=int, default=120)
     parser.add_argument("--case", action="append", help="Run only these case IDs")
     parser.add_argument("--windowed", action="store_true")
+    parser.add_argument("--observe-advice", action="store_true")
+    parser.add_argument("--advice-request", choices=("exit", "progression"), default="exit")
     parser.add_argument("--zero", action="store_true")
     args = parser.parse_args()
     if args.seconds <= 0 or args.wall_timeout <= 0:

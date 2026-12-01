@@ -111,6 +111,25 @@ typedef struct route_confirmation_projectile_damage {
 	} largest_impact;
 } route_confirmation_projectile_damage;
 
+enum route_confirmation_advice_status {
+	ROUTE_ADVICE_NO_TARGET,
+	ROUTE_ADVICE_PENDING,
+	ROUTE_ADVICE_UNAVAILABLE,
+	ROUTE_ADVICE_READY
+};
+
+#define ROUTE_CONFIRMATION_MAX_ADVICE 24
+typedef struct route_confirmation_flight_advice {
+	unsigned int frame;
+	int progression, companion, companion_command, actor, actor_segment, pilot_segment, status;
+	int kind, activation, segment, side, wall, trigger, object, key_flag, approach;
+	int executor_planned, executor_agrees;
+	int executor_segment, executor_side, executor_trigger, executor_object;
+	int executor_key_flag, repeated_after_effect;
+	unsigned int crossing_frame;
+	int crossing_from, crossing_side, crossing_to;
+} route_confirmation_flight_advice;
+
 typedef struct route_confirmation_summary {
 	int status;
 	unsigned int seed;
@@ -213,6 +232,8 @@ typedef struct route_confirmation_summary {
 	int flight_teleport_trigger, flight_teleport_arrival_segment;
 	unsigned int flight_teleport_frame;
 	int flight_prerequisite_count;
+	int flight_advice_count, flight_advice_omitted;
+	route_confirmation_flight_advice flight_advice[ROUTE_CONFIRMATION_MAX_ADVICE];
 	int flight_blocked_segment, flight_blocked_side, flight_blocked_wall;
 	route_confirmation_prerequisite flight_pending_prerequisite;
 	route_confirmation_prerequisite flight_prerequisites[ROUTE_CONFIRMATION_MAX_FLIGHT_PREREQUISITES];
@@ -230,6 +251,7 @@ int route_confirmation_configure_exit_goal(const char *trigger);
 int route_confirmation_configure_player_flight(int enabled, int zero_thrust,
                                                const char *destination, const char *difficulty, int boost, int boost_control, const char *respawns);
 int route_confirmation_player_flight_difficulty(void);
+int route_confirmation_configure_advice_observer(int mode);
 int route_confirmation_configure_player_prefix(const char *count);
 int route_confirmation_finish_player_prefix(void);
 void route_confirmation_note_player_crossing(const struct object *player, int from, int side, int to, int after_trigger);
