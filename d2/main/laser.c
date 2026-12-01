@@ -59,6 +59,9 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "input_demo_recorder.h"
 #include "input_demo_energy_trace.h"
 #include "input_demo_debug_logging.h"
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+#include "route_confirmation.h"
+#endif
 #include "sounds.h"
 #include "ai.h"
 #include "powerup.h"
@@ -511,6 +514,9 @@ void create_omega_blobs(int firing_segnum, vms_vector *firing_pos, vms_vector *g
 			objp->ctype.laser_info.parent_signature	= parent_objp->signature;
 			objp->ctype.laser_info.parent_num			= parent_objp-Objects;
 			objp->movement_type = MT_NONE;	//	Only last one moves, that will get bashed below.
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+			route_confirmation_note_weapon_created(objp, parent_objp);
+#endif
 #ifdef DXX_PUMO_CONTACT_DEVELOPER_PROBE
 			xl_weapon_lifecycle_emit(XL_WEAPON_OMEGA_PARENT, blob_objnum, parent_objp - Objects);
 #endif
@@ -920,6 +926,9 @@ int Laser_create_new( vms_vector * direction, vms_vector * position, int segnum,
 
 #ifdef DXX_PUMO_CONTACT_DEVELOPER_PROBE
 	xl_weapon_lifecycle_emit(XL_WEAPON_PARENT, objnum, parent);
+#endif
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	route_confirmation_note_weapon_created(obj, &Objects[parent]);
 #endif
 	// Create orientation matrix so we can look from this pov
 	//	Homing missiles also need an orientation matrix so they know if they can make a turn.

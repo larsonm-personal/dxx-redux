@@ -60,6 +60,7 @@ extern "C" {
 #include "player.h"
 #include "playsave.h"
 #include "segment.h"
+#include "state.h"
 #include "startup_resume_shared.h"
 #include "window.h"
 void GameProcessFrame(void);
@@ -73,7 +74,6 @@ extern "C" {
 #include "ogl_init.h"
 #include "laser.h"
 #include "weapon.h"
-#include "state.h"
 #include "ai.h"
 #include "collide.h"
 #include "key.h"
@@ -111,10 +111,14 @@ namespace
 struct desktop_route_state {
 	const char *output;
 	const char *mission;
+	const char *checkpoint_out;
 	int level;
 	int scene_object = -1;
 	int active;
 	unsigned int reported_frame;
+	bool score_enter_queued;
+	bool save_prerequisite;
+	bool earned_prefix;
 };
 
 desktop_route_state State = {};
@@ -516,6 +520,13 @@ void finish_if_terminal()
 		save_screen_shot(0);
 	}
 	summary = route_confirmation_get_summary();
+	if (State.checkpoint_out && (summary->status == ROUTE_CONFIRMATION_CONFIRMED || State.earned_prefix)) {
+		char description[] = "Route verification checkpoint";
+		stop_time();
+		if (!state_save_all_sub(const_cast<char *>(State.checkpoint_out), description))
+			fprintf(stderr, "ROUTE-CONFIRM FAIL could not save verified world\n");
+		start_time();
+	}
 	if (!route_confirmation_write_json(State.output, State.mission, State.level,
 	                                   error, sizeof(error)))
 		fprintf(stderr, "ROUTE-CONFIRM FAIL %s\n", error);
@@ -532,7 +543,20 @@ extern "C" int route_confirmation_desktop_maybe_start(void)
 	char error[256] = "";
 	const char *output = argument_value("-route-confirm-json-out");
 	const char *readiness = argument_value("-xl-readiness-proof");
+	const bool player_flight = startup_find_cmd_arg("-route-confirm-player-flight") != 0;
+	const bool zero_thrust = startup_find_cmd_arg("-route-confirm-zero-thrust") != 0;
+	const bool boost = startup_find_cmd_arg("-route-confirm-boost") != 0;
+	const bool boost_control = startup_find_cmd_arg("-route-confirm-boost-control") != 0;
+	const bool save_prerequisite = startup_find_cmd_arg("-route-confirm-save-first-prerequisite") != 0;
+	const bool counted_prefix = startup_find_cmd_arg("-route-confirm-save-after-prerequisites") != 0;
+	const char *prefix_actions = argument_value("-route-confirm-save-after-prerequisites");
+	const char *destination = argument_value("-route-confirm-destination");
+	const char *difficulty = argument_value("-route-confirm-flight-difficulty");
+	const char *respawns = argument_value("-route-confirm-flight-respawns");
+	const char *checkpoint = argument_value("-route-confirm-checkpoint");
+	const char *checkpoint_out = argument_value("-route-confirm-checkpoint-out");
 	if (startup_find_cmd_arg("-xl-readiness-proof") && (!readiness || !output ||
+	                                                    player_flight || zero_thrust || boost || boost_control || destination || difficulty || save_prerequisite || counted_prefix ||
 	                                                    startup_find_cmd_arg("-route-confirm-exit-trigger") || startup_find_cmd_arg("-route-confirm-speed-percent") ||
 	                                                    startup_find_cmd_arg("-route-confirm-timeout-seconds") || startup_find_cmd_arg("-route-confirm-capture") ||
 	                                                    startup_find_cmd_arg("-route-confirm-checkpoint") || startup_find_cmd_arg("-route-confirm-checkpoint-out") ||
@@ -606,6 +630,18 @@ extern "C" int route_confirmation_desktop_maybe_start(void)
 	time_limit_text = argument_value("-route-confirm-timeout-seconds");
 	exit_goal = argument_value("-route-confirm-exit-trigger");
 	if (!parse_level(level_text, &State.level) ||
+	    (player_flight && (startup_find_cmd_arg("-route-confirm-exit-trigger") ||
+	                       startup_find_cmd_arg("-route-confirm-segment") || startup_find_cmd_arg("-route-confirm-key") ||
+	                       startup_find_cmd_arg("-route-confirm-native-transition") || startup_find_cmd_arg("-route-confirm-speed-percent"))) ||
+	    (startup_find_cmd_arg("-route-confirm-checkpoint") && (!player_flight || !checkpoint)) ||
+	    (startup_find_cmd_arg("-route-confirm-checkpoint-out") && (!player_flight || !checkpoint_out)) ||
+	    ((save_prerequisite || counted_prefix) && (!player_flight || !destination || !checkpoint_out)) ||
+	    (counted_prefix && (save_prerequisite || !prefix_actions)) ||
+	    !route_confirmation_configure_player_prefix(save_prerequisite ? "1" : prefix_actions) ||
+	    (startup_find_cmd_arg("-route-confirm-destination") && !destination) ||
+	    (startup_find_cmd_arg("-route-confirm-flight-difficulty") && !difficulty) ||
+	    (startup_find_cmd_arg("-route-confirm-flight-respawns") && !respawns) ||
+	    !route_confirmation_configure_player_flight(player_flight, zero_thrust, destination, difficulty, boost, boost_control, respawns) ||
 	    (startup_find_cmd_arg("-route-confirm-exit-trigger") && !exit_goal) ||
 	    !route_confirmation_configure_exit_goal(exit_goal) ||
 	    !route_confirmation_configure_speed(argument_value("-route-confirm-speed-percent")) ||
@@ -615,6 +651,11 @@ extern "C" int route_confirmation_desktop_maybe_start(void)
 		        "[-mission <name>] [-extra-dir <path>] "
 		        "[-route-confirm-timeout-seconds <1..3600>] "
 		        "[-route-confirm-exit-trigger <number>] "
+		        "[-route-confirm-player-flight [-route-confirm-zero-thrust] [-route-confirm-flight-difficulty <0..4>] "
+		        "[-route-confirm-flight-respawns <0..7>] "
+		        "[-route-confirm-destination <ordinal> | -route-confirm-boost [-route-confirm-boost-control]] "
+		        "[-route-confirm-checkpoint <mounted save path>] [-route-confirm-checkpoint-out <mounted save path>]] "
+		        "[-route-confirm-save-first-prerequisite | -route-confirm-save-after-prerequisites <count|boost-release|reactor-first-hit|reactor-hit-count:N|timed-door-crossing|portal-crossing:ROOM:SIDE>] "
 		        "[-route-confirm-speed-percent <100..200>]\n");
 		return 1;
 	}
@@ -626,6 +667,8 @@ extern "C" int route_confirmation_desktop_maybe_start(void)
 	}
 	State.output = output;
 	State.mission = argument_value("-mission");
+	State.checkpoint_out = checkpoint_out;
+	State.save_prerequisite = save_prerequisite || counted_prefix;
 	mission = State.mission && *State.mission ? State.mission : "d2";
 	if (readiness && !write_readiness(readiness, proof, "mission_load")) return 1;
 	if (!load_mission_by_name(&mission[0])) {
@@ -648,13 +691,13 @@ extern "C" int route_confirmation_desktop_maybe_start(void)
 	PlayerCfg.maxFps = ROUTE_CONFIRMATION_FIXED_HZ;
 	GameCfg.Grabinput = 0;
 	input_demo_set_skip_level_intro(1);
-	if (readiness) {
+	if (readiness || player_flight) {
 		d_srand_stream(D_RNG_SIM, ROUTE_CONFIRMATION_CANONICAL_SEED);
 		d_srand_stream(D_RNG_FX, ROUTE_CONFIRMATION_CANONICAL_SEED);
 		d_rand_reset_stream_call_count(D_RNG_SIM);
 		d_rand_reset_stream_call_count(D_RNG_FX);
-		Difficulty_level = 2;
-		if (!write_readiness(readiness, proof, "level_load")) return 1;
+		Difficulty_level = player_flight ? route_confirmation_player_flight_difficulty() : 2;
+		if (readiness && !write_readiness(readiness, proof, "level_load")) return 1;
 	}
 	if (State.level < 0)
 		Newdemo_state = ND_STATE_PLAYBACK;
@@ -671,6 +714,14 @@ extern "C" int route_confirmation_desktop_maybe_start(void)
 	StartNewGame(State.level);
 	if (State.level < 0)
 		Newdemo_state = ND_STATE_NORMAL;
+	if (checkpoint) {
+		const std::string expected_mission = Current_mission_filename;
+		if (!PHYSFS_exists(checkpoint) || !state_restore_all_sub(const_cast<char *>(checkpoint), 0) ||
+		    Current_level_num != State.level || expected_mission != Current_mission_filename || Game_mode != GM_NORMAL) {
+			fprintf(stderr, "ROUTE-CONFIRM FAIL checkpoint restore or mission/level mismatch\n");
+			return 1;
+		}
+	}
 	PlayerCfg.maxFps = ROUTE_CONFIRMATION_FIXED_HZ;
 	if (game_is_time_paused())
 		start_time();
@@ -716,7 +767,9 @@ extern "C" int route_confirmation_desktop_maybe_start(void)
 #endif
 	State.active = 1;
 	event_toggle_focus(0);
-	if (!route_confirmation_start()) {
+	if (player_flight)
+		route_confirmation_capture_start_member();
+	if (!(checkpoint ? route_confirmation_start_from_current_state() : route_confirmation_start())) {
 		snprintf(error, sizeof(error), "%s",
 		         route_confirmation_get_summary()->problem);
 		fprintf(stderr, "ROUTE-CONFIRM FAIL start %s\n", error);
@@ -736,6 +789,8 @@ extern "C" int route_confirmation_desktop_maybe_start(void)
 extern "C" void route_confirmation_desktop_after_frame(void)
 {
 	const route_confirmation_summary *summary = route_confirmation_get_summary();
+	if (State.active && State.save_prerequisite && route_confirmation_finish_player_prefix())
+		State.earned_prefix = true;
 	if (State.active && summary->frame_count >= State.reported_frame + ROUTE_CONFIRMATION_FIXED_HZ * 10) {
 		State.reported_frame = summary->frame_count;
 		publish_progress(summary);
@@ -745,6 +800,25 @@ extern "C" void route_confirmation_desktop_after_frame(void)
 		fflush(stdout);
 	}
 	finish_if_terminal();
+}
+
+extern "C" void route_confirmation_desktop_score_drawn(void)
+{
+	const auto *summary = route_confirmation_get_summary();
+	if (!State.active || State.score_enter_queued || !summary->player_flight || summary->status != ROUTE_CONFIRMATION_RUNNING)
+		return;
+	SDL_Event enter = {};
+	enter.type = SDL_KEYDOWN;
+	enter.key.state = SDL_PRESSED;
+	enter.key.keysym.sym = SDLK_RETURN;
+	if (SDL_PushEvent(&enter) < 0)
+		return;
+	State.score_enter_queued = true;
+	enter.type = SDL_KEYUP;
+	enter.key.state = SDL_RELEASED;
+	SDL_PushEvent(&enter);
+	fprintf(stderr, "ROUTE-CONFIRM score advanced by Enter, contact frame=%u\n", summary->flight_goal_crossing_frame);
+	route_confirmation_record_score_advance();
 }
 
 extern "C" int route_confirmation_desktop_is_active(void)

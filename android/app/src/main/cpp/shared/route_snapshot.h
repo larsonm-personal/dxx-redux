@@ -80,6 +80,11 @@ struct route_navigator_profile {
 	bool respects_buddy_proof_walls = false;
 	bool can_fire_flare = false;
 	bool can_cross_triggers = true;
+	bool opens_hidden_doors_by_contact = false;
+	bool traverses_open_locked_doors = false;
+	bool prefers_continuous_motion = false;
+	std::vector<unsigned char> blocked_entry_sides;
+	std::vector<double> segment_entry_penalties;
 };
 
 struct route_query {

@@ -284,6 +284,9 @@ route_edge_decision evaluate_route_edge(
 	if (!valid_segment(snapshot, segment) || side < 0 ||
 	    side >= LEVEL_METADATA_MAX_SIDES)
 		return blocked(route_edge_blocker::invalid_topology);
+	const auto &blocked_sides = query.navigator.blocked_entry_sides;
+	if (segment < static_cast<int>(blocked_sides.size()) && (blocked_sides[segment] & (1u << side)))
+		return blocked(route_edge_blocker::hard_blocked);
 	const auto &topology_side = snapshot.topology.segments[segment].sides[side];
 	const int child = topology_side.child;
 	const int reverse_side = topology_side.reverse_side;
@@ -321,7 +324,7 @@ route_edge_decision evaluate_route_edge(
 	 * the opposite face while this face remains locked.  Treating that transient
 	 * flyable bit as permanent lets the plan strand itself after the door closes. */
 	if (state_side.flyable && !wall_changed &&
-	    !(wall_kind == route_wall_kind::door && wall_locked))
+	    (!(wall_kind == route_wall_kind::door && wall_locked) || query.navigator.traverses_open_locked_doors))
 		return passable(topology_side.wall);
 	const auto &reverse_state_side =
 	    snapshot.state.segments[child].sides[reverse_side];
@@ -346,7 +349,7 @@ route_edge_decision evaluate_route_edge(
 	                         wall_state.key == route_key_requirement::none;
 	if (wall_kind == route_wall_kind::door && state_flag(state.opened_hidden_walls, wall))
 		return passable(wall);
-	if (hidden_door)
+	if (hidden_door && !query.navigator.opens_hidden_doors_by_contact)
 		return progress(route_edge_blocker::hidden_door,
 		                route_required_action::open_hidden_door, wall);
 	const int trigger = edge_progress_trigger(

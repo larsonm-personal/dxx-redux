@@ -11,6 +11,7 @@ int route_confirmation_desktop_maybe_start(void);
 void route_confirmation_desktop_after_frame(void);
 int route_confirmation_desktop_is_active(void);
 int route_confirmation_desktop_should_exit(void);
+void route_confirmation_desktop_score_drawn(void);
 
 #ifdef __cplusplus
 }

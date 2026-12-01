@@ -1,4 +1,5 @@
 #include "object_trigger.h"
+#include "route_wall_action.h"
 #include "../effect_targets.h"
 #include "preview.h"
 #include "speed_boost.h"
@@ -142,6 +143,41 @@ float remaining_shields(const object &object)
 	return std::clamp(float(object.shields) / float(maximum), 0.0f, 1.0f);
 }
 } // namespace
+
+std::vector<xl_route_gate> xl_route_pickup_gates(int target_segment)
+{
+	std::vector<xl_route_gate> result;
+	if (!xl_level_extensions_active() || target_segment < 0 || target_segment >= Num_segments)
+		return result;
+	for (int index = 0; index < static_cast<int>(actions.size()); ++index) {
+		const auto &entry = actions[index];
+		const auto &action = entry.action;
+		if (!bound(entry) || (action.flags & TF_DISABLED) ||
+		    (action.type != TT_OPEN_DOOR && action.type != TT_OPEN_WALL))
+			continue;
+		const auto &item = Objects[entry.owner];
+		if (item.type != OBJ_POWERUP || (item.flags & OF_SHOULD_BE_DEAD))
+			continue;
+		const int links = std::clamp(int(action.num_links), 0, MAX_WALLS_PER_LINK);
+		for (int link = 0; link < links; ++link) {
+			const int side = action.side[link];
+			if (action.seg[link] == target_segment && side >= 0 && side < 6 &&
+			    Segments[target_segment].children[side] >= 0 &&
+			    !(WALL_IS_DOORWAY(&Segments[target_segment], side) & WID_FLY_FLAG))
+				result.push_back({ xl_route_gate_kind::pickup, item.segnum, -1, entry.owner, entry.signature,
+				                   index, target_segment, side, false });
+		}
+	}
+	return result;
+}
+
+bool xl_route_pickup_gate_operated(const xl_route_gate &gate)
+{
+	if (gate.trigger < 0 || gate.trigger >= xl_object_trigger_count())
+		return false;
+	const auto &entry = actions[gate.trigger];
+	return entry.signature == gate.source_signature && entry.operated;
+}
 
 extern "C" int xl_object_teleport_action(const trigger *action, int object_index, int *destination)
 {

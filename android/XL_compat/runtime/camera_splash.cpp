@@ -169,7 +169,7 @@ static void camera_radial_explosion(object &weapon, vms_vector impact)
 				const bool killer_guidebot = killer_robot && Robot_info[killer->id].companion;
 				if (xl_compat::robot_damage_allowed(true, actor.flags & OF_EXPLODING, actor.shields, robot.strength,
 				                                    GameTime64, xl_object_birth_time(index), false, killer_robot, killer_guidebot) &&
-				    apply_damage_to_robot(&actor, damage, parent) &&
+				    apply_damage_to_robot_from_projectile(&actor, damage, parent, &weapon) &&
 				    !(Game_suspended & SUSP_ROBOTS) && parent == Players[Player_num].objnum)
 					add_points_to_score(robot.score_value);
 				if (!definition.flash && robot.companion) {
@@ -179,7 +179,7 @@ static void camera_radial_explosion(object &weapon, vms_vector impact)
 					buddy_message(message);
 				}
 			} else if (actor.type == OBJ_CNTRLCEN) {
-				if (actor.shields >= 0) apply_damage_to_controlcen(&actor, damage, parent);
+				if (actor.shields >= 0) apply_damage_to_controlcen_from_projectile(&actor, damage, parent, &weapon);
 			} else {
 				if (definition.flash && actor.id == Player_num)
 					xl_camera_flash_blast(sample.force, definition.flash, weapon.ctype.laser_info.parent_signature == ConsoleObject->signature);

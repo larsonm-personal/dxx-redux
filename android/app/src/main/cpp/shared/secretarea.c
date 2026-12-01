@@ -5223,6 +5223,11 @@ int level_metadata_prepare_guidebot_path_view(int start_objnum)
 	return level_metadata_refresh_scan_view(start_objnum) != NULL;
 }
 
+const level_metadata_scan_view *level_metadata_route_view_current(int start_objnum)
+{
+	return level_metadata_refresh_scan_view(start_objnum);
+}
+
 int level_metadata_prepare_route_step_current(int start_objnum, level_metadata_route_step *step)
 {
 	guidebot_route_certifier_summary summary = { 0 };

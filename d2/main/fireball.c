@@ -81,6 +81,9 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #ifdef DXX_XL_RUNTIME
 #include "afterburner_animation.h"
 #endif
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+#include "route_confirmation.h"
+#endif
 #ifdef __ANDROID__
 #include "escort.h"
 #endif
@@ -253,7 +256,7 @@ object *object_create_explosion_sub(object *objp, short segnum, vms_vector * pos
 								if ( obj0p->shields >= 0 ) {
 									damage = d1_in_d2_ai_robot_blast_damage(obj0p, damage);
 
-									if (apply_damage_to_robot(obj0p, damage, parent))
+									if (apply_damage_to_robot_from_projectile(obj0p, damage, parent, objp))
 										if ((objp != NULL) && (parent == Players[Player_num].objnum)) {
 											add_points_to_score(Robot_info[obj0p->id].score_value);
 											// android port: coop QoL -- track local player robot kill
@@ -280,7 +283,7 @@ object *object_create_explosion_sub(object *objp, short segnum, vms_vector * pos
 								}
 							case OBJ_CNTRLCEN:
 								if ( obj0p->shields >= 0 ) {
-									apply_damage_to_controlcen(obj0p, damage, parent );
+									apply_damage_to_controlcen_from_projectile(obj0p, damage, parent, objp);
 								}
 								break;
 							case OBJ_PLAYER:	{
@@ -1367,6 +1370,9 @@ int object_create_egg(object *objp)
 		if (objp->contains_type == OBJ_POWERUP) {
 			char probe[256];
 			object *created = &Objects[rval];
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+			route_confirmation_note_key_drop(objp, created);
+#endif
 
 			snprintf(probe, sizeof(probe),
 				"source=%d/%d/%d/%d seg=%d flags=0x%x contains=%d/%d/%d created=%d/%d/%d/%d/%d count=%d",

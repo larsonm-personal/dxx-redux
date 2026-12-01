@@ -1,0 +1,131 @@
+{
+    "schema": "dxx-xl-guidebot-flights-v1",
+    "archives": {
+        "d2xl": {
+            "path": "D2-XL.7z",
+            "size": 2725117,
+            "sha256": "24060d3addb78bdafb8691e7c3a3137543f92b1f4b2f68d694c28703a3d14f3c"
+        },
+        "boiling": {
+            "path": "missions/d2xxl_downloads/BoilingPoint-XL.zip",
+            "size": 20721428,
+            "sha256": "0994e8a70a91988a5ecf9a05f593b6960514a6579a9fa2fe762138808775f5f8"
+        },
+        "warp": {
+            "path": "missions/d2xxl_downloads/wshock20.7z",
+            "size": 53979947,
+            "sha256": "7eddb40763cbbaf4df732052a5cce01452ab5698e740908d489e9868d172e8ab"
+        },
+        "sphere": {
+            "path": "missions/d2xxl_downloads/sphere-1.6.zip",
+            "size": 3955475,
+            "sha256": "f462882ab7488c14648249675964db3c25c33a6a1b7207d8b62643bf6cdac234"
+        }
+    },
+    "cases": [
+        {
+            "id": "d2xl-1",
+            "archive": "d2xl",
+            "descriptor": "d2-xl.mn2",
+            "descriptor_sha256": "cfd619db7eff6a37663188905aec1a1c96d50567613d07ac1dcfd97b621bb8ea",
+            "ordinal": 1,
+            "member": "d2leva-1.rl2",
+            "member_sha256": "5e835e76e984c658531175640294a4b05f6127904884ba7acfd65c93165be5b2",
+            "container": {
+                "path": "d2-xl.hog",
+                "sha256": "7491c45d217831509a840d934641bf1791e029ae6c1bcbe3e4efba2847d53d32"
+            }
+        },
+        {
+            "id": "d2xl-3",
+            "archive": "d2xl",
+            "descriptor": "d2-xl.mn2",
+            "descriptor_sha256": "cfd619db7eff6a37663188905aec1a1c96d50567613d07ac1dcfd97b621bb8ea",
+            "ordinal": 3,
+            "member": "d2leva-3.rl2",
+            "member_sha256": "8dd1510361c0bd2d842678765dee49851d5dfe62c3e0ca2e1a7e6888560d4f7b",
+            "container": {
+                "path": "d2-xl.hog",
+                "sha256": "7491c45d217831509a840d934641bf1791e029ae6c1bcbe3e4efba2847d53d32"
+            }
+        },
+        {
+            "id": "d2xl-2",
+            "archive": "d2xl",
+            "descriptor": "d2-xl.mn2",
+            "descriptor_sha256": "cfd619db7eff6a37663188905aec1a1c96d50567613d07ac1dcfd97b621bb8ea",
+            "ordinal": 2,
+            "member": "d2leva-2.rl2",
+            "member_sha256": "4fc4506fa20ff84333f5d49c13c8b1f030fb5935a3f815645c3a154096fc112f",
+            "container": {
+                "path": "d2-xl.hog",
+                "sha256": "7491c45d217831509a840d934641bf1791e029ae6c1bcbe3e4efba2847d53d32"
+            }
+        },
+        {
+            "id": "boiling-1",
+            "archive": "boiling",
+            "descriptor": "missions/boilpnt.mn2",
+            "descriptor_sha256": "a9e35d1ca3e77693c1be2eab8e353a08ee108f9da0ac2b1e348b9107722433db",
+            "ordinal": 1,
+            "member": "watrwrks.rl2",
+            "member_sha256": "c60ed421f6147e95939e38d07d92d00ed1467397991cc35e933a02675c444205",
+            "container": {
+                "path": "missions/boilpnt.hog",
+                "sha256": "f0c7363c992bdcf0222873e63bcf7fff699c6f53ca28ab8ea9437f953b190ce2"
+            }
+        },
+        {
+            "id": "boiling-2",
+            "archive": "boiling",
+            "descriptor": "missions/boilpnt.mn2",
+            "descriptor_sha256": "a9e35d1ca3e77693c1be2eab8e353a08ee108f9da0ac2b1e348b9107722433db",
+            "ordinal": 2,
+            "member": "control.rl2",
+            "member_sha256": "e33a4feb6e376d93108a8cb0dd6a2cc9346113ab2ffac690388d5484102ebed9",
+            "container": {
+                "path": "missions/boilpnt.hog",
+                "sha256": "f0c7363c992bdcf0222873e63bcf7fff699c6f53ca28ab8ea9437f953b190ce2"
+            }
+        },
+        {
+            "id": "warp-1",
+            "archive": "warp",
+            "descriptor": "missions/single/wshock20.mn2",
+            "descriptor_sha256": "e4ee4da1dfc16b48b91be3409216e73cf43dd74e6e20d1be40b6bb310fe5a42a",
+            "ordinal": 1,
+            "member": "wfactory.rl2",
+            "member_sha256": "0fbafca5823f43af7da3d87c24cee208998ed1e78bbe0e9a9489cb733956b05b",
+            "container": {
+                "path": "missions/single/wshock20.hog",
+                "sha256": "2054dca034ea9aac0d13c37a5867b18fa84d9b307b36702b56bcc9ed3a61b45c"
+            }
+        },
+        {
+            "id": "warp-2",
+            "archive": "warp",
+            "descriptor": "missions/single/wshock20.mn2",
+            "descriptor_sha256": "e4ee4da1dfc16b48b91be3409216e73cf43dd74e6e20d1be40b6bb310fe5a42a",
+            "ordinal": 2,
+            "member": "sewerats.rl2",
+            "member_sha256": "0f42d160c191a9754ae5014e7326c838432e9c5bf46328a84e70a5d7a74db127",
+            "container": {
+                "path": "missions/single/wshock20.hog",
+                "sha256": "2054dca034ea9aac0d13c37a5867b18fa84d9b307b36702b56bcc9ed3a61b45c"
+            }
+        },
+        {
+            "id": "sphere-3",
+            "archive": "sphere",
+            "descriptor": "missions/single/sphere.mn2",
+            "descriptor_sha256": "2b2739aacce1cef3c539c46ef2c87a4456f9c68016df8dd024a1b326a94a66fa",
+            "ordinal": 3,
+            "member": "sp-03.rl2",
+            "member_sha256": "c92bb9e1f0d45b0b2857c9852247f600709f056950dceac9355684b5c48dbd38",
+            "container": {
+                "path": "missions/single/sphere.hog",
+                "sha256": "01e1e33899c90fd8d820604b323252bc205956e4050fbec58eb32bcc96cd86fb"
+            }
+        }
+    ]
+}

@@ -258,9 +258,22 @@ int main(int argc, char *argv[])
 	const char *key_goal = find_arg_value(argc, argv, "-route-confirm-key");
 	const char *checkpoint_out = find_arg_value(argc, argv, "-route-confirm-checkpoint-out");
 	const char *exit_goal = find_arg_value(argc, argv, "-route-confirm-exit-trigger");
+	const char *destination = find_arg_value(argc, argv, "-route-confirm-destination");
+	const char *difficulty = find_arg_value(argc, argv, "-route-confirm-flight-difficulty");
+	const char *respawns = find_arg_value(argc, argv, "-route-confirm-flight-respawns");
+	const char *prefix_actions = find_arg_value(argc, argv, "-route-confirm-save-after-prerequisites");
+	bool player_flight = false, zero_thrust = false;
+	bool boost = false, boost_control = false;
+	bool save_prerequisite = false;
 	bool native_transition = false;
-	for (int index = 1; index < argc; ++index)
+	for (int index = 1; index < argc; ++index) {
 		if (!strcmp(argv[index], "-route-confirm-native-transition")) native_transition = true;
+		if (!strcmp(argv[index], "-route-confirm-player-flight")) player_flight = true;
+		if (!strcmp(argv[index], "-route-confirm-zero-thrust")) zero_thrust = true;
+		if (!strcmp(argv[index], "-route-confirm-boost")) boost = true;
+		if (!strcmp(argv[index], "-route-confirm-boost-control")) boost_control = true;
+		if (!strcmp(argv[index], "-route-confirm-save-first-prerequisite")) save_prerequisite = true;
+	}
 	for (int index = 1; index < argc; ++index)
 		if ((!strcmp(argv[index], "-route-confirm-load-proof") && (!load_proof || !*load_proof)) ||
 		    (!strcmp(argv[index], "-xl-readiness-proof") && (!readiness_proof || !*readiness_proof)) ||
@@ -268,7 +281,11 @@ int main(int argc, char *argv[])
 		    (!strcmp(argv[index], "-route-confirm-checkpoint-out") && (!checkpoint_out || !*checkpoint_out)) ||
 		    (!strcmp(argv[index], "-route-confirm-segment") && (!segment_goal || !*segment_goal)) ||
 		    (!strcmp(argv[index], "-route-confirm-key") && (!key_goal || !*key_goal)) ||
-		    (!strcmp(argv[index], "-route-confirm-exit-trigger") && (!exit_goal || !*exit_goal))) {
+		    (!strcmp(argv[index], "-route-confirm-exit-trigger") && (!exit_goal || !*exit_goal)) ||
+		    (!strcmp(argv[index], "-route-confirm-destination") && (!destination || !*destination)) ||
+		    (!strcmp(argv[index], "-route-confirm-flight-difficulty") && (!difficulty || !*difficulty)) ||
+		    (!strcmp(argv[index], "-route-confirm-save-after-prerequisites") && (!prefix_actions || !*prefix_actions)) ||
+		    (!strcmp(argv[index], "-route-confirm-flight-respawns") && (!respawns || !*respawns))) {
 			fprintf(stderr, "ROUTE-CONFIRM FAIL value required for %s\n", argv[index]);
 			return 1;
 		}
@@ -276,8 +293,13 @@ int main(int argc, char *argv[])
 	    find_arg_value(argc, argv, "-route-confirm-timeout-seconds");
 	int level = 0;
 	if (!output || !parse_level(level_text, &level) ||
-	    (readiness_proof && (checkpoint || checkpoint_out || segment_goal || key_goal || exit_goal || load_proof)) ||
+	    (readiness_proof && (checkpoint || checkpoint_out || segment_goal || key_goal || exit_goal || load_proof || player_flight)) ||
+	    (player_flight && (segment_goal || key_goal || exit_goal || find_arg_value(argc, argv, "-route-confirm-speed-percent"))) ||
+	    ((save_prerequisite || prefix_actions) && (!player_flight || !destination || !checkpoint_out)) ||
+	    (save_prerequisite && prefix_actions) ||
+	    !route_confirmation_configure_player_prefix(save_prerequisite ? "1" : prefix_actions) ||
 	    (key_goal && exit_goal) || (segment_goal && (key_goal || exit_goal)) || (native_transition && !exit_goal) ||
+	    !route_confirmation_configure_player_flight(player_flight, zero_thrust, destination, difficulty, boost, boost_control, respawns) ||
 	    !route_confirmation_configure_key_goal(key_goal) ||
 	    !route_confirmation_configure_segment_goal(segment_goal) ||
 	    !route_confirmation_configure_exit_goal(exit_goal) ||
@@ -291,7 +313,11 @@ int main(int argc, char *argv[])
 		        "[-route-confirm-key <blue|red|gold> | -route-confirm-segment <number>] "
 		        "[-route-confirm-load-proof <path>] "
 		        "[-route-confirm-checkpoint-out <mounted save path>] "
+		        "[-route-confirm-save-first-prerequisite | -route-confirm-save-after-prerequisites <count|boost-release|reactor-first-hit|reactor-hit-count:N|timed-door-crossing|portal-crossing:ROOM:SIDE>] "
 		        "[-route-confirm-exit-trigger <number>] [-route-confirm-native-transition] "
+		        "[-route-confirm-player-flight [-route-confirm-zero-thrust] [-route-confirm-flight-difficulty <0..4>] "
+		        "[-route-confirm-flight-respawns <0..7>] "
+		        "[-route-confirm-destination <ordinal> | -route-confirm-boost [-route-confirm-boost-control]]] "
 		        "[-route-confirm-speed-percent <100..200>]\n",
 		        argc > 0 ? argv[0] : "dxx-redux-d2-headless-route");
 		return 1;
@@ -324,7 +350,7 @@ int main(int argc, char *argv[])
 	d_srand_stream(D_RNG_FX, ROUTE_CONFIRMATION_CANONICAL_SEED);
 	d_rand_reset_stream_call_count(D_RNG_SIM);
 	d_rand_reset_stream_call_count(D_RNG_FX);
-	Difficulty_level = 2;
+	Difficulty_level = player_flight ? route_confirmation_player_flight_difficulty() : 2;
 	input_demo_set_skip_level_intro(1);
 	/* Secret-level startup normally opens a modal stars-screen message.  Mark
 	 * only the load itself as demo playback so the no-window executable takes
@@ -403,19 +429,25 @@ int main(int argc, char *argv[])
 	return test_guidebot_live_navigation(output, find_arg_value(argc, argv, "-escort-return-target"));
 #endif
 	fprintf(stderr, "ROUTE-CONFIRM phase=route-start\n");
+	if (player_flight)
+		route_confirmation_capture_start_member();
 	if (!(checkpoint ? route_confirmation_start_from_current_state() : route_confirmation_start())) {
 		fprintf(stderr, "ROUTE-CONFIRM FAIL start %s\n",
 		        route_confirmation_get_summary()->problem);
 	}
 	level_metadata_set_progress_callback(nullptr, nullptr);
 	fprintf(stderr, "ROUTE-CONFIRM phase=simulation\n");
+	bool earned_prefix = false;
 	while (!route_confirmation_is_terminal()) {
 		route_confirmation_prepare_frame_time();
 		calc_game_time();
 		GameProcessFrame();
-		if (load_proof && Buddy_objnum >= 0 && Buddy_objnum <= Highest_object_index &&
-		    Objects[Buddy_objnum].segnum >= 0 && Objects[Buddy_objnum].segnum < Num_segments)
-			visited_segments.insert(Objects[Buddy_objnum].segnum);
+		const int actor = player_flight ? Players[Player_num].objnum : Buddy_objnum;
+		if (load_proof && actor >= 0 && actor <= Highest_object_index &&
+		    Objects[actor].segnum >= 0 && Objects[actor].segnum < Num_segments)
+			visited_segments.insert(Objects[actor].segnum);
+		if ((save_prerequisite || prefix_actions) && route_confirmation_finish_player_prefix())
+			earned_prefix = true;
 	}
 	{
 		const route_confirmation_summary *summary =
@@ -435,9 +467,9 @@ int main(int argc, char *argv[])
 		       summary->status == ROUTE_CONFIRMATION_CONFIRMED ? "OK" : "FAIL",
 		       mission && *mission ? mission : "d2", level,
 		       summary->frame_count, output);
-		if (checkpoint_out && summary->status == ROUTE_CONFIRMATION_CONFIRMED) {
+		if (checkpoint_out && (summary->status == ROUTE_CONFIRMATION_CONFIRMED || earned_prefix)) {
 			char description[] = "Route verification checkpoint";
-			if (!summary->transitioned_level && !route_confirmation_commit_player_position()) {
+			if (!earned_prefix && !summary->transitioned_level && !route_confirmation_commit_player_position()) {
 				fprintf(stderr, "ROUTE-CONFIRM FAIL could not commit verified player position\n");
 				return 1;
 			}

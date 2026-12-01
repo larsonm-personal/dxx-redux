@@ -1952,6 +1952,10 @@ static void game_process_frame_body(void)
 		do_endlevel_frame();
 		powerup_grab_cheat_all();
 		do_special_effects();
+		route_confirmation_after_frame();
+#ifdef DXX_GUIDEBOT_ROUTE_DESKTOP
+		route_confirmation_desktop_after_frame();
+#endif
 		return;					//skip everything else
 	}
 

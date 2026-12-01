@@ -1,4 +1,5 @@
 #include "preview.h"
+#include "route_wall_action.h"
 #include "speed_boost.h"
 #include "spawn_points.h"
 #include "level_messages.h"
@@ -61,6 +62,7 @@ struct ScheduledTrigger {
 };
 std::array<ScheduledTrigger, MAX_TRIGGERS> scheduled{};
 std::array<int, MAX_TRIGGERS> object_destinations{};
+std::vector<std::vector<int>> route_wall_roots;
 #if defined(INTROSPECT_ON) || defined(DXX_XL_DEVELOPER_PROBE)
 std::array<std::array<std::uint64_t, 2>, 2> cue_queries{};
 #endif
@@ -186,6 +188,7 @@ extern "C" void xl_wall_trigger_set_operation_observer(void (*observer)(int, int
 
 extern "C" void xl_wall_trigger_reset(void)
 {
+	route_wall_roots.clear();
 	activated.fill(false);
 	scheduled.fill({});
 	object_destinations.fill(0);
@@ -250,6 +253,175 @@ extern "C" void xl_wall_trigger_bind_effect_targets(void)
 				Walls[wall].controlling_trigger = static_cast<sbyte>(index);
 		}
 	}
+}
+
+xl_route_wall_action xl_route_action_at(int segment, int side)
+{
+	if (!xl_level_extensions_active() || segment < 0 || segment >= Num_segments || side < 0 || side >= 6)
+		return {};
+	const int wall = Segments[segment].sides[side].wall_num;
+	if (wall < 0 || wall >= Num_walls)
+		return {};
+	const int index = wall_trigger_index(Walls[wall].trigger);
+	if (index < 0 || index >= Num_triggers)
+		return {};
+	const auto &action = Triggers[index];
+	if ((action.flags & TF_DISABLED) || delayed(action))
+		return { xl_route_action_kind::none, index, -1, -1, action.value };
+	if (action.type == TT_EXIT && !EMULATING_D1 && Current_level_num > 0) {
+		const int destination = xl_compat::mission_exit_destination(false, xl_source_level_version(), Current_level_num, Entered_from_level, action.value, Next_level_num);
+		const bool terminal = destination > Last_level && xl_mission_progress_active();
+		if (destination > 0 && (terminal || (destination <= Last_level && xl_mission_progress_state(destination) >= 0)))
+			return { xl_route_action_kind::exit, index, destination, -1, action.value };
+	}
+	if (action.type == 15 && action.num_links >= 0 && action.num_links <= MAX_WALLS_PER_LINK) {
+		if (!action.value || !action.num_links)
+			return { xl_route_action_kind::release, index, -1, -1, action.value };
+		if (action.seg[0] >= 0 && action.seg[0] < Num_segments && action.side[0] >= 0 && action.side[0] < 6)
+			return { xl_route_action_kind::boost, index, action.seg[0], action.side[0], action.value };
+	}
+	if ((action.type == 14 || action.type == 28) && action.num_links == 1 &&
+	    action.seg[0] >= 0 && action.seg[0] < Num_segments && action.side[0] >= 0 && action.side[0] < 6)
+		return { xl_route_action_kind::teleport, index, action.seg[0], action.side[0], action.value };
+	return { xl_route_action_kind::none, index, -1, -1, action.value };
+}
+
+namespace
+{
+bool opens_route_gate(int type)
+{
+	return type == TT_UNLOCK_DOOR || type == TT_OPEN_WALL || type == TT_OPEN_DOOR;
+}
+
+int route_gate_reverse_wall(int segment, int side)
+{
+	const int child = Segments[segment].children[side];
+	if (child < 0 || child >= Num_segments)
+		return -1;
+	const int reverse_side = find_connect_side(&Segments[segment], &Segments[child]);
+	return reverse_side < 0 ? -1 : Segments[child].sides[reverse_side].wall_num;
+}
+
+void index_gate_root(int root_wall, int index, int depth, std::array<bool, MAX_TRIGGERS> &seen)
+{
+	if (index < 0 || index >= Num_triggers || index >= MAX_TRIGGERS || depth >= 16 || seen[index])
+		return;
+	seen[index] = true;
+	const auto &action = Triggers[index];
+	const int links = std::clamp(int(action.num_links), 0, MAX_WALLS_PER_LINK);
+	if (opens_route_gate(action.type) || ((action.flags & 16) && opens_route_gate(opposite(action.type)))) {
+		const auto index_wall = [root_wall](int wall) {
+			if (wall >= 0 && wall < Num_walls && (route_wall_roots[wall].empty() || route_wall_roots[wall].back() != root_wall))
+				route_wall_roots[wall].push_back(root_wall);
+		};
+		const bool opens_both_faces = action.type == TT_OPEN_WALL || ((action.flags & 16) && opposite(action.type) == TT_OPEN_WALL);
+		for (int link = 0; link < links; ++link) {
+			const int segment = action.seg[link], side = action.side[link];
+			if (segment < 0 || segment >= Num_segments || side < 0 || side >= 6)
+				continue;
+			const int wall = Segments[segment].sides[side].wall_num;
+			if (wall < 0 || wall >= Num_walls)
+				continue;
+			index_wall(wall);
+			if (opens_both_faces)
+				index_wall(route_gate_reverse_wall(segment, side));
+		}
+	}
+	if (action.type == 31)
+		for (int link = 0; link < links; ++link)
+			index_gate_root(root_wall, linked_trigger(action, link), depth + 1, seen);
+}
+
+int gate_trigger_effect(int index, int segment, int side, int depth, std::array<bool, MAX_TRIGGERS> &seen)
+{
+	if (index < 0 || index >= Num_triggers || index >= MAX_TRIGGERS || depth >= 16 || seen[index])
+		return 0;
+	seen[index] = true;
+	const auto &action = Triggers[index];
+	if (action.flags & TF_DISABLED)
+		return 0;
+	const int links = std::clamp(int(action.num_links), 0, MAX_WALLS_PER_LINK);
+	if (opens_route_gate(action.type)) {
+		for (int link = 0; link < links; ++link) {
+			const int linked_segment = action.seg[link], linked_side = action.side[link];
+			if (linked_segment == segment && linked_side == side)
+				return action.type == TT_UNLOCK_DOOR ? 1 : 2;
+			if (action.type == TT_OPEN_WALL && linked_segment >= 0 && linked_segment < Num_segments &&
+			    linked_side >= 0 && linked_side < 6 && Segments[linked_segment].sides[linked_side].wall_num >= 0 &&
+			    route_gate_reverse_wall(linked_segment, linked_side) == Segments[segment].sides[side].wall_num)
+				return 2;
+		}
+	}
+	if (action.type == 31) {
+		for (int link = 0; link < links; ++link) {
+			const int effect = gate_trigger_effect(linked_trigger(action, link), segment, side, depth + 1, seen);
+			if (effect)
+				return effect;
+		}
+	}
+	return 0;
+}
+} // namespace
+
+std::vector<xl_route_gate> xl_route_wall_gates(int segment, int side)
+{
+	std::vector<xl_route_gate> result;
+	if (!xl_level_extensions_active() || segment < 0 || segment >= Num_segments || side < 0 || side >= 6)
+		return result;
+	const int target_wall = Segments[segment].sides[side].wall_num;
+	if (target_wall < 0 || target_wall >= Num_walls)
+		return result;
+	if (route_wall_roots.empty()) {
+		route_wall_roots.resize(Num_walls);
+		for (int wall = 0; wall < Num_walls; ++wall) {
+			std::array<bool, MAX_TRIGGERS> seen = {};
+			index_gate_root(wall, wall_trigger_index(Walls[wall].trigger), 0, seen);
+		}
+	}
+	for (int wall : route_wall_roots[target_wall]) {
+		const auto &source = Walls[wall];
+		const int index = wall_trigger_index(source.trigger);
+		if (index < 0 || index >= Num_triggers || source.segnum < 0 || source.segnum >= Num_segments ||
+		    source.sidenum < 0 || source.sidenum >= 6)
+			continue;
+		std::array<bool, MAX_TRIGGERS> seen = {};
+		const int value = gate_trigger_effect(index, segment, side, 0, seen);
+		if (!value)
+			continue;
+		const int source_segment = source.segnum, source_side = source.sidenum;
+		const bool normally_openable = source.type == WALL_DOOR && source.keys == KEY_NONE && !(source.flags & WALL_DOOR_LOCKED);
+		const auto kind = Segments[source_segment].children[source_side] >= 0 &&
+		                          (normally_openable || (WALL_IS_DOORWAY(&Segments[source_segment], source_side) & WID_FLY_FLAG))
+		                      ? xl_route_gate_kind::contact
+		                      : xl_route_gate_kind::shoot;
+		result.push_back({ kind, source_segment, source_side, -1, -1, index, segment, side, value == 1 });
+	}
+	return result;
+}
+
+std::vector<xl_route_gate> xl_route_flight_gates(int segment, int side)
+{
+	auto result = xl_route_wall_gates(segment, side);
+	if (!xl_level_extensions_active() || segment < 0 || segment >= Num_segments || side < 0 || side >= 6)
+		return result;
+	const int wall = Segments[segment].sides[side].wall_num;
+	const int child = Segments[segment].children[side];
+	if (wall < 0 || wall >= Num_walls || Walls[wall].type != WALL_DOOR || !(Walls[wall].flags & WALL_DOOR_LOCKED) ||
+	    child < 0 || child >= Num_segments)
+		return result;
+	const int reverse_side = find_connect_side(&Segments[segment], &Segments[child]);
+	if (reverse_side < 0)
+		return result;
+	const int reverse_wall = Segments[child].sides[reverse_side].wall_num;
+	if (reverse_wall < 0 || reverse_wall >= Num_walls || Walls[reverse_wall].type != WALL_DOOR || Walls[reverse_wall].keys != KEY_NONE)
+		return result;
+	if (Walls[reverse_wall].flags & WALL_DOOR_LOCKED) {
+		const auto reverse_actions = xl_route_wall_gates(child, reverse_side);
+		result.insert(result.end(), reverse_actions.begin(), reverse_actions.end());
+	} else if (!(WALL_IS_DOORWAY(&Segments[segment], side) & WID_FLY_FLAG)) {
+		result.push_back({ xl_route_gate_kind::open_door, child, reverse_side, -1, -1, -1, segment, side, false });
+	}
+	return result;
 }
 
 // Return -1 for ordinary engine dispatch; children retain the original actor

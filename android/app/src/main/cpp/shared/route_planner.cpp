@@ -1267,7 +1267,7 @@ route_search_result search_routes(
 				++Work_summary.considered_edges;
 			const auto &current_topology =
 			    snapshot.topology.segments[current];
-			if (entry_side < LEVEL_METADATA_MAX_SIDES &&
+			if (!query.navigator.prefers_continuous_motion && entry_side < LEVEL_METADATA_MAX_SIDES &&
 			    !(current_topology.transit_exit_masks[entry_side] &
 			      (1u << side)))
 				continue;
@@ -1277,8 +1277,11 @@ route_search_result search_routes(
 				continue;
 			const int clearance = topology_side.clearance_radius;
 			int child_entry = ROUTE_CANONICAL_ENTRY_STATE;
-			if (query.navigator.radius > 0 && clearance > 0 &&
-			    clearance < query.navigator.radius) {
+			if (query.navigator.prefers_continuous_motion && topology_side.reverse_side >= 0 &&
+			    topology_side.reverse_side < LEVEL_METADATA_MAX_SIDES)
+				child_entry = topology_side.reverse_side;
+			else if (query.navigator.radius > 0 && clearance > 0 &&
+			         clearance < query.navigator.radius) {
 				child_entry = topology_side.reverse_side;
 				if (child_entry < 0 ||
 				    child_entry >= LEVEL_METADATA_MAX_SIDES ||
@@ -1303,8 +1306,22 @@ route_search_result search_routes(
 			const auto &child_center = snapshot.topology.segments[child].center;
 			if (!current_center.valid || !child_center.valid)
 				continue;
-			const double distance = result.state_nodes[current_state].distance +
-			                        point_distance(current_center, child_center);
+			const double outgoing = point_distance(current_center, child_center);
+			double distance = result.state_nodes[current_state].distance + outgoing;
+			if (static_cast<std::size_t>(child) < query.navigator.segment_entry_penalties.size())
+				distance += query.navigator.segment_entry_penalties[child];
+			if (query.navigator.prefers_continuous_motion && entry_side < LEVEL_METADATA_MAX_SIDES) {
+				const int previous = current_topology.sides[entry_side].child;
+				if (valid_segment(snapshot, previous)) {
+					const auto &previous_center = snapshot.topology.segments[previous].center;
+					const double incoming = point_distance(previous_center, current_center);
+					if (incoming > 0 && outgoing > 0) {
+						const double span = point_distance(previous_center, child_center);
+						const double cosine = (span * span - incoming * incoming - outgoing * outgoing) / (2 * incoming * outgoing);
+						distance += 35.0 * (1.0 - std::clamp(cosine, -1.0, 1.0));
+					}
+				}
+			}
 			const int progress =
 			    result.state_nodes[current_state].progress_weight +
 			    (edge.progress_cost == LEVEL_METADATA_ROUTE_EDGE_PROGRESS ? 1 : 0);

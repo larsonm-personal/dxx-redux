@@ -8,6 +8,9 @@
 #include "skybox_collision.h"
 #include "camera_collision.h"
 #endif
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+#include "route_confirmation.h"
+#endif
 /*
 THE COMPUTER CODE CONTAINED HEREIN IS THE SOLE PROPERTY OF PARALLAX
 SOFTWARE CORPORATION ("PARALLAX").  PARALLAX, IN DISTRIBUTING THE CODE TO
@@ -592,6 +595,10 @@ void do_physics_sim(object *obj)
 				fate == HIT_WALL ? hit_info.hit_side_seg : -1,
 				fate == HIT_WALL ? hit_info.hit_side : -1,
 				fate == HIT_OBJECT ? hit_info.hit_object : -1);
+#endif
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		if (obj == ConsoleObject && (fate == HIT_WALL || fate == HIT_OBJECT))
+			route_confirmation_note_player_collision(obj, fate, hit_info.hit_side_seg, hit_info.hit_side, hit_info.hit_object);
 #endif
 		input_demo_log_replay_physics_fvi_fate(obj, fate, &hit_info,
 			&frame_vec, &new_pos, sim_time, n_ignore_objs);
