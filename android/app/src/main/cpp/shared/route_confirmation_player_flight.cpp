@@ -1754,6 +1754,51 @@ route_confirmation_flight_advice request_flight_advice(object &player)
 	return advice;
 }
 
+bool prepare_advised_trigger(object &player, const route_confirmation_flight_advice &advice)
+{
+	using namespace dxx_route;
+	if (advice.status != ROUTE_ADVICE_READY || advice.repeated_after_effect ||
+	    advice.kind != LEVEL_METADATA_ROUTE_TRIGGER || advice.trigger < 0)
+		return false;
+	const bool shoot = advice.activation == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
+	const bool contact = advice.activation == LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER ||
+	                     advice.activation == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER;
+	if (!shoot && !contact)
+		return false;
+	level_metadata_route_step step{};
+	if (!level_metadata_get_exit_route_step_current(advice.actor, &step, nullptr, nullptr) ||
+	    step.kind != advice.kind || step.activation_kind != advice.activation ||
+	    step.opened_link_count <= 0 || step.opened_link_count > LEVEL_METADATA_MAX_ROUTE_LINKS)
+		return false;
+	// The live step can carry the firing position instead of the switch face
+	escort_route_goal target{};
+	escort_route_build_goal_for_step(&step, &target);
+	if (!target.active || target.objective_seg != advice.segment || target.objective_side != advice.side ||
+	    target.objective_trigger != advice.trigger)
+		return false;
+
+	route_snapshot snapshot;
+	route_query query;
+	if (!capture_flight_route(player, snapshot, query))
+		return false;
+	const auto search = search_routes(snapshot, query, false);
+	const auto activation = shoot ? xl_route_gate_kind::shoot : xl_route_gate_kind::contact;
+	for (int link = 0; link < step.opened_link_count; ++link) {
+		for (const auto &gate : xl_route_wall_gates(step.opened_link_seg[link], step.opened_link_side[link])) {
+			if (gate.kind != activation || gate.trigger != advice.trigger ||
+			    gate.source_segment != advice.segment || gate.source_side != advice.side)
+				continue;
+			if (prepare_flight_gate(player, gate, search)) {
+				fprintf(stderr, "ROUTE-FLIGHT following advised trigger %d at %d:%d for %d:%d frame=%u\n",
+				        gate.trigger, gate.source_segment, gate.source_side, gate.target_segment,
+				        gate.target_side, Flight.summary->frame_count);
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 void compare_advice_to_flight(route_confirmation_flight_advice &advice, bool planned)
 {
 	const auto &summary = *Flight.summary;
@@ -1827,7 +1872,8 @@ bool plan_flight_action(object &player)
 			                               advice.trigger == previous.trigger && advice.object == previous.object &&
 			                               advice.key_flag == previous.key_flag;
 		}
-		const bool planned = plan_independent_flight_action(player);
+		advice.executor_followed_advice = prepare_advised_trigger(player, advice);
+		const bool planned = advice.executor_followed_advice || plan_independent_flight_action(player);
 		compare_advice_to_flight(advice, planned);
 		if (summary.flight_advice_count < ROUTE_CONFIRMATION_MAX_ADVICE)
 			summary.flight_advice[summary.flight_advice_count++] = advice;
@@ -1835,6 +1881,9 @@ bool plan_flight_action(object &player)
 			++summary.flight_advice_omitted;
 		return planned;
 	}
+	if (Configured_advice_observer && summary.flight_advice_count &&
+	    prepare_advised_trigger(player, summary.flight_advice[summary.flight_advice_count - 1]))
+		return true;
 #endif
 	return plan_independent_flight_action(player);
 }

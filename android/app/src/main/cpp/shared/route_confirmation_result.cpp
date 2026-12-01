@@ -177,7 +177,7 @@ nlohmann::ordered_json serialize_result(const route_confirmation_summary &summar
 				                                      { "status", status },
 				                                      { "repeated_after_effect", advice.repeated_after_effect != 0 },
 				                                      { "step", { { "kind", advice.kind }, { "activation", advice.activation }, { "segment", advice.segment }, { "side", advice.side }, { "wall", advice.wall }, { "trigger", advice.trigger }, { "object", advice.object }, { "key_flag", advice.key_flag }, { "approach_segment", advice.approach } } },
-				                                      { "executor", { { "planned", advice.executor_planned != 0 }, { "agrees", advice.executor_agrees != 0 }, { "segment", advice.executor_segment }, { "side", advice.executor_side }, { "trigger", advice.executor_trigger }, { "object", advice.executor_object }, { "key_flag", advice.executor_key_flag } } } });
+				                                      { "executor", { { "planned", advice.executor_planned != 0 }, { "agrees", advice.executor_agrees != 0 }, { "selected_from_advice", advice.executor_followed_advice != 0 }, { "segment", advice.executor_segment }, { "side", advice.executor_side }, { "trigger", advice.executor_trigger }, { "object", advice.executor_object }, { "key_flag", advice.executor_key_flag } } } });
 				if (advice.crossing_frame)
 					result["guidebot_advice"].back()["planned_native_crossing"] = {
 						{ "frame", advice.crossing_frame }, { "from_segment", advice.crossing_from }, { "side", advice.crossing_side }, { "to_segment", advice.crossing_to }
