@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "pilot_controls.h"
 #include "route_planner.h"
 #ifdef DXX_XL_RUNTIME
 #include "blocked.h"
@@ -2897,8 +2898,10 @@ void drive_player_flight(const object &player)
 	const double distance = f2fl(vm_vec_normalize(&direction));
 	const auto &orient = player.orient;
 	const auto &physics = player.mtype.phys_info;
-	const auto dot = [](const vms_vector &a, const vms_vector &b) { return f2fl(vm_vec_dot(&a, &b)); };
-	const auto axis = [](double value) { return std::clamp(value, -1.0, 1.0); };
+	const auto local_components = [&orient](const vms_vector &vector) -> dxx_pilot::local_axes {
+		return { f2fl(vm_vec_dot(&vector, &orient.rvec)), f2fl(vm_vec_dot(&vector, &orient.uvec)),
+			     f2fl(vm_vec_dot(&vector, &orient.fvec)) };
+	};
 	double speed = (std::min) (25.0, 2 * distance);
 #ifdef DXX_XL_RUNTIME
 	const bool timed_transit = Flight.timed_door_segment >= 0 && summary.flight_side >= 0 && !Flight.flight_staging;
@@ -3014,23 +3017,24 @@ void drive_player_flight(const object &player)
 	else if (Flight.gate_active && !Flight.gate.unlock_only && summary.flight_side >= 0 && !Flight.flight_staging)
 		speed = (std::min) (32.0, 2 * distance);
 #endif
-	const double x = dot(direction, orient.rvec), y = dot(direction, orient.uvec), z = dot(direction, orient.fvec);
+	const auto movement = local_components(direction);
 #ifdef DXX_XL_RUNTIME
-	if ((urgent_escape || pickup_afterburner_transit) && !blocking_robot && Flight.flight_direct_approach && z > 0.98 && distance > 18.0 &&
+	if ((urgent_escape || pickup_afterburner_transit) && !blocking_robot && Flight.flight_direct_approach && movement.forward > 0.98 && distance > 18.0 &&
 	    (maneuvering_pilot.flags & PLAYER_FLAGS_AFTERBURNER) && maneuvering_pilot.afterburner_charge > F1_0 / 10) {
 		Controls.afterburner_state = 1;
 		Flight.afterburner_charge_before = maneuvering_pilot.afterburner_charge;
 	}
 #endif
 	if (!Configured_zero_thrust) {
-		Controls.forward_thrust_time = static_cast<fix>(FrameTime * axis((z * speed - dot(physics.velocity, orient.fvec)) / 12));
-		Controls.sideways_thrust_time = static_cast<fix>(FrameTime * axis((x * speed - dot(physics.velocity, orient.rvec)) / 12));
-		Controls.vertical_thrust_time = static_cast<fix>(FrameTime * axis((y * speed - dot(physics.velocity, orient.uvec)) / 12));
+		const auto thrust = dxx_pilot::track_velocity(FrameTime, movement, speed, local_components(physics.velocity));
+		Controls.forward_thrust_time = thrust.forward;
+		Controls.sideways_thrust_time = thrust.sideways;
+		Controls.vertical_thrust_time = thrust.vertical;
 	}
 #ifdef DXX_XL_RUNTIME
 	evade_incoming_fire(player);
 #endif
-	double aim_x = x, aim_y = y, aim_z = z;
+	auto look = movement;
 	bool fire = Flight.flight_fire && !Flight.flight_staging;
 #ifdef DXX_XL_RUNTIME
 	const bool guiding = Flight.guided_route.point_count && Flight.gate_aim;
@@ -3066,9 +3070,7 @@ void drive_player_flight(const object &player)
 		vms_vector sight;
 		vm_vec_sub(&sight, &Flight.flight_portal, &player.pos);
 		vm_vec_normalize(&sight);
-		aim_x = dot(sight, orient.rvec);
-		aim_y = dot(sight, orient.uvec);
-		aim_z = dot(sight, orient.fvec);
+		look = local_components(sight);
 		fire = distance < f2fl(player.size / 2);
 		aim_precisely = true;
 	} else if (Flight.flight_reactor_aim) {
@@ -3119,26 +3121,24 @@ void drive_player_flight(const object &player)
 			}
 		}
 		vm_vec_normalize(&sight);
-		aim_x = dot(sight, orient.rvec);
-		aim_y = dot(sight, orient.uvec);
-		aim_z = dot(sight, orient.fvec);
+		look = local_components(sight);
 		if (!Configured_zero_thrust && Flight.flight_reactor_aim && fire && pilot.shields < i2f(45) &&
-		    pilot.secondary_ammo[HOMING_INDEX] > 0 && aim_distance > i2f(32) && aim_z > 0.998)
+		    pilot.secondary_ammo[HOMING_INDEX] > 0 && aim_distance > i2f(32) && look.forward > 0.998)
 			secondary = HOMING_INDEX;
 		if (!Configured_zero_thrust && Flight.flight_reactor_aim && fire && summary.flight_reactor_is_boss &&
 		    aim - Objects == summary.flight_reactor_object && pilot.lives == 1 && pilot.shields < i2f(20) &&
 		    pilot.secondary_ammo[MEGA_INDEX] > 0 && aim_distance > i2f(80))
 			secondary = MEGA_INDEX;
-		if (defensive_missile_ready && aim_distance > i2f(32) && aim_z > 0.992)
+		if (defensive_missile_ready && aim_distance > i2f(32) && look.forward > 0.992)
 			secondary = HOMING_INDEX;
-		if (depleted_key_transit && blocking_robot == aim && aim_distance > player.size + aim->size && aim_z > 0.992)
+		if (depleted_key_transit && blocking_robot == aim && aim_distance > player.size + aim->size && look.forward > 0.992)
 			secondary = HOMING_INDEX;
 		const bool seeking_shields = Flight.gate_active && Flight.gate.kind == xl_route_gate_kind::pickup &&
 		                             Flight.gate.trigger < 0 && !pending.acquired_key_flag;
 		if (!Configured_zero_thrust && !Flight.flight_reactor_aim && !blocking_robot &&
 		    !seeking_shields &&
 		    ((Flight.gate_active && !Flight.gate.unlock_only) || (!Flight.gate_active && summary.flight_reactor_object >= 0)) &&
-		    pilot.shields < i2f(60) && aim_distance > i2f(32) && aim_z > 0.992) {
+		    pilot.shields < i2f(60) && aim_distance > i2f(32) && look.forward > 0.992) {
 			const bool pursuing_key = Flight.gate_active && (pending.acquired_key_flag || exposed_boss_gate_transit);
 			const bool defending_required_pickup = Flight.gate_active && Flight.gate.kind == xl_route_gate_kind::pickup &&
 			                                       Flight.gate.trigger >= 0 && pilot.lives == 1 && Flight.gate_path_sides.size() >= 12;
@@ -3168,13 +3168,12 @@ void drive_player_flight(const object &player)
 		}
 		vm_vec_sub(&sight, &Flight.gate_shot_target, &muzzle);
 		vm_vec_normalize(&sight);
-		aim_x = dot(sight, orient.rvec);
-		aim_y = dot(sight, orient.uvec);
-		aim_z = dot(sight, orient.fvec);
+		look = local_components(sight);
 	}
 #endif
-	Controls.heading_time = static_cast<fix>(FrameTime * axis(8 * std::atan2(aim_x, aim_z) - 1.5 * f2fl(physics.rotvel.y)));
-	Controls.pitch_time = static_cast<fix>((FrameTime / 2) * axis(-16 * std::atan2(aim_y, std::hypot(aim_x, aim_z)) - 3 * f2fl(physics.rotvel.x)));
+	const auto turn = dxx_pilot::track_heading(FrameTime, look, f2fl(physics.rotvel.x), f2fl(physics.rotvel.y));
+	Controls.heading_time = turn.heading;
+	Controls.pitch_time = turn.pitch;
 #ifdef DXX_XL_RUNTIME
 	const double firing_alignment = guiding && aim ? 0.98 : Flight.gate_aim && Flight.gate_texture_aim ? 0.9998
 	                                                    : aim_precisely                                ? 0.998
@@ -3182,10 +3181,10 @@ void drive_player_flight(const object &player)
 #else
 	const double firing_alignment = aim_precisely ? 0.998 : 0.95;
 #endif
-	Controls.fire_primary_state = !Configured_zero_thrust && fire && aim_z > firing_alignment;
+	Controls.fire_primary_state = !Configured_zero_thrust && fire && look.forward > firing_alignment;
 #ifdef DXX_XL_RUNTIME
 	if (guiding && !aim && (!damage.frame || summary.frame_count - damage.frame >= 3 * ROUTE_CONFIRMATION_FIXED_HZ / 2) &&
-	    pilot.secondary_ammo[GUIDED_INDEX] && aim_z > 0.99995 && distance < 0.25 && vm_vec_mag(&physics.velocity) < F1_0) {
+	    pilot.secondary_ammo[GUIDED_INDEX] && look.forward > 0.99995 && distance < 0.25 && vm_vec_mag(&physics.velocity) < F1_0) {
 		if (pilot.secondary_weapon == GUIDED_INDEX)
 			Controls.fire_secondary_state = 1;
 		else
@@ -3224,7 +3223,7 @@ void drive_player_flight(const object &player)
 	if (secondary >= 0) {
 		const int ammo_before = Players[Player_num].secondary_ammo[secondary];
 		if (Players[Player_num].secondary_weapon == secondary)
-			Controls.fire_secondary_state = secondary != MEGA_INDEX || aim_z > 0.998;
+			Controls.fire_secondary_state = secondary != MEGA_INDEX || look.forward > 0.998;
 		else
 			Controls.select_weapon_count = secondary + 6;
 		do_weapon_n_item_stuff();
