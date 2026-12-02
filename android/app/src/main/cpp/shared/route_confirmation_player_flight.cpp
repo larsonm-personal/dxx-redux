@@ -3807,15 +3807,21 @@ extern "C" void route_confirmation_note_player_wall_shot(const object *weapon, i
                                                          const vms_vector *impact)
 {
 #ifdef DXX_XL_RUNTIME
-	if (!Flight.summary || !Flight.gate_aim || Flight.summary->status != ROUTE_CONFIRMATION_RUNNING ||
+	if (!Flight.summary || Flight.summary->status != ROUTE_CONFIRMATION_RUNNING ||
 	    Current_level_num != Flight.flight_level || weapon->ctype.laser_info.parent_type != OBJ_PLAYER ||
 	    weapon->ctype.laser_info.parent_num != Flight.summary->flight_actor_object ||
 	    weapon->ctype.laser_info.parent_signature != Flight.summary->flight_actor_signature)
 		return;
+	const bool selected_face = segment == Flight.gate.source_segment && side == Flight.gate.source_side;
+	const bool during_approach = !Flight.gate_aim;
+	// Transit fire can operate the selected panel before the pilot reaches its firing position
+	if (during_approach && !(Flight.gate_active && selected_face && blew_up &&
+	                         Flight.gate.kind == xl_route_gate_kind::shoot && !Flight.guided_route.point_count))
+		return;
 	auto &summary = *Flight.summary;
 	++summary.flight_wall_shot_contacts;
 	bool operating_contact = blew_up;
-	if (segment == Flight.gate.source_segment && side == Flight.gate.source_side) {
+	if (selected_face) {
 		++summary.flight_selected_wall_shot_contacts;
 		const auto overlay = Segments[segment].sides[side].tmap_num2;
 		if (Flight.gate.kind == xl_route_gate_kind::shoot && !blew_up && impact && (overlay & 0x3fff)) {
@@ -3837,9 +3843,12 @@ extern "C" void route_confirmation_note_player_wall_shot(const object *weapon, i
 		if (operating_contact && !receipt.shot_frame && impact && selected_projectile) {
 			receipt.shot_frame = summary.frame_count + 1;
 			receipt.shot_weapon = weapon->id;
-			receipt.shot_aim[0] = Flight.gate_shot_target.x;
-			receipt.shot_aim[1] = Flight.gate_shot_target.y;
-			receipt.shot_aim[2] = Flight.gate_shot_target.z;
+			receipt.shot_during_approach = during_approach;
+			if (!during_approach) {
+				receipt.shot_aim[0] = Flight.gate_shot_target.x;
+				receipt.shot_aim[1] = Flight.gate_shot_target.y;
+				receipt.shot_aim[2] = Flight.gate_shot_target.z;
+			}
 			receipt.shot_impact[0] = impact->x;
 			receipt.shot_impact[1] = impact->y;
 			receipt.shot_impact[2] = impact->z;
