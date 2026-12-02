@@ -41,6 +41,13 @@ static inline void g3_uninit_polygon_model(void *model_ptr)
 	(void)model_ptr;
 }
 
+/* A native morph submodel owns one indexed block of vertices. */
+typedef struct g3_morph_point_span {
+	const vms_vector *points;
+	int first, count;
+} g3_morph_point_span;
+int g3_get_morph_points(const ubyte *model, int size, int offset, int capacity, g3_morph_point_span *span);
+
 //alternate interpreter for morphing object
 bool g3_draw_morphing_model(ubyte *model_ptr,grs_bitmap **model_bitmaps,vms_angvec *anim_angles,g3s_lrgb light,vms_vector *new_points);
 

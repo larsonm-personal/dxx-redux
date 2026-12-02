@@ -85,6 +85,9 @@ void cockpit_decode_alpha(grs_bitmap *bm);
 #include "maths.h"
 #include "mission.h"
 #include "morph.h"
+#ifdef DXX_BUILD_DESCENT_II
+#include "interp.h"
+#endif
 #include "menu.h"
 #include "multi.h"
 #include "net_udp.h"
@@ -272,6 +275,40 @@ static void require(bool condition, const char *message)
 		std::exit(1);
 	}
 }
+
+#if defined(DXX_BUILD_DESCENT_II) && !defined(DXX_MATCEN_CAPTURE_ONLY_MAIN)
+static void test_sorted_submodel_morph_points()
+{
+	alignas(vms_vector) std::array<ubyte, 192> model = {};
+	const auto word = [&](int location, ushort value) { std::memcpy(model.data() + location, &value, sizeof(value)); };
+	g3_morph_point_span span = {};
+	// Two sort records surround a single indexed vertex block and two independent child draws.
+	word(0, 4);
+	word(28, 34);
+	word(30, 56);
+	word(34, 6);
+	word(50, 128);
+	word(56, 4);
+	word(84, 56);
+	word(86, 34);
+	word(90, 6);
+	word(106, 72);
+	word(112, 7);
+	word(114, 2);
+	word(116, 18);
+	const vms_vector vertices[2] = { { F1_0, 0, 0 }, { 0, F1_0, 0 } };
+	std::memcpy(model.data() + 120, vertices, sizeof(vertices));
+	require(g3_get_morph_points(model.data(), model.size(), 0, 20, &span) &&
+	            span.first == 18 && span.count == 2 && span.points[0].x == F1_0 && span.points[1].y == F1_0,
+	        "sorted child draws leave the submodel's own indexed morph vertices intact");
+	require(!g3_get_morph_points(model.data(), model.size(), 0, 19, &span), "indexed morph vertices fit the animation buffer");
+	require(!g3_get_morph_points(model.data(), model.size(), 34, 20, &span), "a child draw supplies no vertices for its parent");
+	word(0, 1);
+	word(2, 2);
+	require(g3_get_morph_points(model.data(), model.size(), 0, 2, &span) && span.first == 0 && span.count == 2,
+	        "ordinary zero-based morph vertex blocks retain their indices");
+}
+#endif
 
 using bytes = std::vector<unsigned char>;
 
@@ -13337,6 +13374,9 @@ int main(int argc, char **argv)
 #endif
 	}
 	test_headless_connectivity_warning();
+#ifdef DXX_BUILD_DESCENT_II
+	test_sorted_submodel_morph_points();
+#endif
 	std::fprintf(stderr, "Testing model texture seek\n");
 	test_seek();
 	test_pcx_short_header();

@@ -44,6 +44,57 @@ COPYRIGHT 1993-1998 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 short highest_texture_num;
 int g3d_interp_outline;
 
+static int morph_opcode_word(const ubyte *model, int size, int offset)
+{
+	ushort value;
+	if (offset < 0 || size < 2 || offset > size - 2)
+		return -1;
+	memcpy(&value, model + offset, 2);
+	return value;
+}
+
+static int morph_child_call(const ubyte *model, int size, int offset)
+{
+	return offset <= size - 22 && morph_opcode_word(model, size, offset) == OP_SUBCALL &&
+	       morph_opcode_word(model, size, offset + 20) == OP_EOF;
+}
+
+int g3_get_morph_points(const ubyte *model, int size, int offset, int capacity, g3_morph_point_span *span)
+{
+	if (!model || !span || size < 4 || offset < 0 || offset > size - 4)
+		return 0;
+	int op = morph_opcode_word(model, size, offset);
+	/* A SORTNORM may order a child draw before or after the submodel's own
+	 * geometry. The child animates separately. Follow the geometry branch
+	 * through nested sorts without depending on view direction. */
+	while (op == OP_SORTNORM && offset <= size - 34 && morph_opcode_word(model, size, offset + 32) == OP_EOF) {
+		const int a = morph_opcode_word(model, size, offset + 28);
+		const int b = morph_opcode_word(model, size, offset + 30);
+		if (a < 34 || b < 34 || a > size - offset - 2 || b > size - offset - 2)
+			return 0;
+		const int child_a = morph_child_call(model, size, offset + a);
+		const int child_b = morph_child_call(model, size, offset + b);
+		if (child_a == child_b)
+			return 0;
+		offset += child_a ? b : a;
+		op = morph_opcode_word(model, size, offset);
+	}
+	if (op != OP_DEFPOINTS && op != OP_DEFP_START)
+		return 0;
+	const int header = op == OP_DEFP_START ? 8 : 4;
+	if (offset > size - header)
+		return 0;
+	const int first = op == OP_DEFP_START ? morph_opcode_word(model, size, offset + 4) : 0;
+	const int count = morph_opcode_word(model, size, offset + 2);
+	if (count <= 0 || count > capacity || first > capacity - count ||
+	    (size_t)count > (size_t)(size - offset - header) / sizeof(vms_vector))
+		return 0;
+	span->points = (const vms_vector *)(model + offset + header);
+	span->first = first;
+	span->count = count;
+	return 1;
+}
+
 static int model_palette_color(ushort color)
 {
 	return (color & 0xff00) == G3_MODEL_COLOR_INDEXED ? color & 0xff : gr_find_closest_color_15bpp(color);
