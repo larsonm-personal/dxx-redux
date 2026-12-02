@@ -253,6 +253,8 @@ def run_flight(args, case, extra, mission, target, area, engine_sha256):
         "-route-confirm-destination",
         str(target["ordinal"]),
     ]
+    if args.observe_combat:
+        command.append("-route-confirm-observe-combat")
     if args.observe_advice:
         command.append(
             "-route-confirm-observe-progression"
@@ -299,6 +301,12 @@ def run_flight(args, case, extra, mission, target, area, engine_sha256):
             "invalid flight contract",
             "unexpected authored start or member",
         }
+        if args.observe_combat and authentic_flight:
+            if isinstance(receipt.get("combat"), dict):
+                outcome["combat"] = receipt["combat"]
+            else:
+                outcome["outcome"] = "engine produced no requested combat observation"
+                authentic_flight = False
         for expectation, check, guided in SWITCH_EXPECTATIONS:
             if expected := case.get(expectation):
                 outcome[check] = authentic_flight and matches_switches(receipt, expected, args.zero, guided)
@@ -322,6 +330,11 @@ def main():
     parser.add_argument("--case", action="append", help="Run only these case IDs")
     parser.add_argument("--windowed", action="store_true")
     parser.add_argument("--observe-advice", action="store_true")
+    parser.add_argument(
+        "--observe-combat",
+        action="store_true",
+        help="Record player projectile launches, hits, damage and kills against robots.",
+    )
     parser.add_argument("--advice-request", choices=("exit", "progression"), default="exit")
     parser.add_argument("--zero", action="store_true")
     args = parser.parse_args()

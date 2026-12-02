@@ -69,6 +69,7 @@ namespace
 struct flight_weapon_launch {
 	int signature;
 	unsigned int frame;
+	bool damaged_robot;
 };
 
 constexpr int PORTAL_BYPASS_STAGING = 3;
@@ -162,6 +163,7 @@ struct player_flight_state {
 player_flight_state Flight = {};
 int Configured_player_flight = 0;
 int Configured_zero_thrust = 0;
+int Configured_observe_combat = 0;
 int Configured_flight_destination = 0;
 int Configured_flight_difficulty = 2;
 int Configured_flight_boost = 0;
@@ -200,14 +202,14 @@ bool flight_player_matches(const object *player)
 	       player - Objects == Flight.summary->flight_actor_object;
 }
 
-const flight_weapon_launch *flight_launch_for(const object *weapon)
+flight_weapon_launch *flight_launch_for(const object *weapon)
 {
 	if (!weapon || weapon->type != OBJ_WEAPON)
 		return nullptr;
 	const auto slot = static_cast<size_t>(weapon - Objects);
 	if (slot >= Flight.weapon_launches.size())
 		return nullptr;
-	const auto &launch = Flight.weapon_launches[slot];
+	auto &launch = Flight.weapon_launches[slot];
 	return launch.frame && launch.signature == weapon->signature ? &launch : nullptr;
 }
 
@@ -3291,6 +3293,7 @@ bool start(route_confirmation_summary &summary, unsigned int time_limit_seconds)
 	Flight.time_limit_seconds = time_limit_seconds;
 	summary.player_flight = 1;
 	summary.flight_zero_thrust = Configured_zero_thrust;
+	summary.flight_observe_combat = Configured_observe_combat;
 	summary.flight_destination = Configured_flight_destination;
 #ifdef DXX_XL_RUNTIME
 	summary.flight_terminal_goal = xl_route_terminal_destination(summary.flight_destination);
@@ -3687,9 +3690,9 @@ extern "C" int route_confirmation_configure_advice_observer(int enabled)
 }
 
 extern "C" int route_confirmation_configure_player_flight(int enabled, int zero_thrust,
-                                                          const char *destination, const char *difficulty, int boost, int boost_control, const char *respawns)
+                                                          const char *destination, const char *difficulty, int boost, int boost_control, const char *respawns, int observe_combat)
 {
-	if (!enabled && (zero_thrust || destination || difficulty || boost || boost_control || respawns))
+	if (!enabled && (zero_thrust || destination || difficulty || boost || boost_control || respawns || observe_combat))
 		return 0;
 	if ((destination && boost) || (boost_control && (!boost || zero_thrust)))
 		return 0;
@@ -3706,6 +3709,7 @@ extern "C" int route_confirmation_configure_player_flight(int enabled, int zero_
 		return 0;
 	Configured_player_flight = enabled;
 	Configured_zero_thrust = zero_thrust;
+	Configured_observe_combat = observe_combat;
 	Configured_flight_destination = static_cast<int>(level);
 	Configured_flight_difficulty = static_cast<int>(skill);
 	Configured_flight_boost = boost;
@@ -3987,6 +3991,20 @@ extern "C" void route_confirmation_note_robot_damage(const object *robot, int ki
 	if (!Flight.summary || Flight.summary->status != ROUTE_CONFIRMATION_RUNNING || Current_level_num != Flight.flight_level ||
 	    !valid_object(killer_object) || !flight_player_matches(&Objects[killer_object]) || robot->shields >= shields_before)
 		return;
+	if (Flight.summary->flight_observe_combat) {
+		if (auto *launch = flight_launch_for(projectile)) {
+			auto &combat = Flight.summary->flight_combat;
+			if (!launch->damaged_robot) {
+				launch->damaged_robot = true;
+				++combat.projectiles_damaging_robots;
+			}
+			if (!combat.first_hit_frame)
+				combat.first_hit_frame = Flight.summary->frame_count + 1;
+			combat.robot_damage_fixed += (std::max) (0, shields_before) - (std::max) (0, static_cast<int>(robot->shields));
+			if (shields_before >= 0 && robot->shields < 0)
+				++combat.robot_kills;
+		}
+	}
 	if (Flight.summary->flight_reactor_is_boss)
 		route_confirmation_note_reactor_damage(&Objects[killer_object], robot, projectile, shields_before);
 	if (!carrier.powerup || robot - Objects != carrier.robot_object || robot->signature != carrier.robot_signature)
@@ -4104,7 +4122,9 @@ extern "C" void route_confirmation_note_weapon_created(const object *weapon, con
 	const auto slot = static_cast<size_t>(weapon - Objects);
 	if (slot >= Flight.weapon_launches.size())
 		Flight.weapon_launches.resize(slot + 1);
-	Flight.weapon_launches[slot] = { weapon->signature, launch_frame };
+	Flight.weapon_launches[slot] = { weapon->signature, launch_frame, false };
+	if (Flight.summary->flight_observe_combat)
+		++Flight.summary->flight_combat.launches;
 }
 
 extern "C" void route_confirmation_note_reactor_damage(const object *player, const object *reactor, const object *projectile, int shields_before)
@@ -4179,9 +4199,9 @@ extern "C" int route_confirmation_configure_advice_observer(int enabled)
 }
 
 extern "C" int route_confirmation_configure_player_flight(int enabled, int zero_thrust,
-                                                          const char *destination, const char *difficulty, int boost, int boost_control, const char *respawns)
+                                                          const char *destination, const char *difficulty, int boost, int boost_control, const char *respawns, int observe_combat)
 {
-	return !enabled && !zero_thrust && !destination && !difficulty && !boost && !boost_control && !respawns;
+	return !enabled && !zero_thrust && !destination && !difficulty && !boost && !boost_control && !respawns && !observe_combat;
 }
 extern "C" int route_confirmation_player_flight_difficulty(void)
 {
