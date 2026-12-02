@@ -112,8 +112,8 @@ guided_missile_route_point export_point(const route_point &point)
 }
 } // namespace
 
-extern "C" int guided_missile_route_find(int wall_num, const int *launch_segments, int launch_count,
-                                         int player_radius, int (*consume_work)(void *), void *work_user, guided_missile_route *result)
+static int find_route(int wall_num, const int *launch_segments, int launch_count, int player_radius,
+                      int (*consume_work)(void *), void *work_user, guided_missile_route *result, bool nearby)
 {
 	if (!result) return 0;
 	memset(result, 0, sizeof(*result));
@@ -123,13 +123,29 @@ extern "C" int guided_missile_route_find(int wall_num, const int *launch_segment
 	if (destination < 0 || destination >= Num_segments || target_side < 0 || target_side >= 6) return 0;
 	const fix radius = level_metadata_get_weapon_projectile_radius(GUIDEDMISS_ID);
 	if (radius <= 0) return 0;
+	const fix max_length = fixmul(Weapon_info[GUIDEDMISS_ID].speed[Difficulty_level], Weapon_info[GUIDEDMISS_ID].lifetime);
+	std::vector<unsigned char> nearby_segments;
+	if (nearby) {
+		// A live fallback searches short routes and keeps the normal range check below
+		const fix extent = (std::min) (max_length, i2f(256));
+		nearby_segments.resize(Num_segments);
+		auto target = center(destination);
+		for (int segment = 0; segment < Num_segments; ++segment) {
+			auto point = center(segment);
+			nearby_segments[segment] = vm_vec_dist_quick(&point, &target) < extent;
+		}
+		if (std::none_of(launch_segments, launch_segments + launch_count, [&](int segment) {
+			    return segment >= 0 && segment < Num_segments && nearby_segments[segment];
+		    })) return 0;
+	}
 	work_budget budget = { consume_work, work_user };
 	std::vector<route_edge> edges;
 	std::vector<std::vector<int>> incoming(Num_segments);
 	for (int segment = 0; segment < Num_segments && !budget.exhausted; ++segment) {
+		if (nearby && !nearby_segments[segment]) continue;
 		for (int side = 0; side < 6 && !budget.exhausted; ++side) {
 			const int child = Segments[segment].children[side];
-			if (child < 0 || child >= Num_segments) continue;
+			if (child < 0 || child >= Num_segments || (nearby && !nearby_segments[child])) continue;
 			vms_vector from = center(segment), to = center(child), via;
 			const bool direct = clear_leg(budget, segment, from, to, radius);
 			bool clear = direct;
@@ -252,7 +268,6 @@ extern "C" int guided_missile_route_find(int wall_num, const int *launch_segment
 			length += vm_vec_dist(&previous, &point.position);
 			previous = point.position;
 		}
-		const fix max_length = fixmul(Weapon_info[GUIDEDMISS_ID].speed[Difficulty_level], Weapon_info[GUIDEDMISS_ID].lifetime);
 		if (length >= max_length) continue;
 		if ((int) path.size() >= best_count) continue;
 		vms_vector muzzle;
@@ -270,4 +285,16 @@ extern "C" int guided_missile_route_find(int wall_num, const int *launch_segment
 		return 0;
 	}
 	return result->point_count > 0;
+}
+
+extern "C" int guided_missile_route_find(int wall, const int *launch_segments, int launch_count,
+                                         int player_radius, int (*consume_work)(void *), void *work_user, guided_missile_route *result)
+{
+	return find_route(wall, launch_segments, launch_count, player_radius, consume_work, work_user, result, false);
+}
+
+extern "C" int guided_missile_route_find_nearby(int wall, const int *launch_segments, int launch_count,
+                                                int player_radius, int (*consume_work)(void *), void *work_user, guided_missile_route *result)
+{
+	return find_route(wall, launch_segments, launch_count, player_radius, consume_work, work_user, result, true);
 }

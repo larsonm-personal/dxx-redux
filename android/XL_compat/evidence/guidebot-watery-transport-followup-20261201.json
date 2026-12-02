@@ -1,0 +1,57 @@
+{
+    "schema": "dxx-xl-guidebot-flights-v1",
+    "archives": {
+        "boiling": {
+            "path": "assets/missions/d2xxl_downloads/BoilingPoint-XL.zip",
+            "sha256": "0994e8a70a91988a5ecf9a05f593b6960514a6579a9fa2fe762138808775f5f8",
+            "size": 20721428,
+            "stage_identity_sha256": "924adac5a9476ea317d395b93accaee5f92b4dbfdd5d96b986f7adfbf7661d83",
+            "staged": "pinned-development/stages/1"
+        }
+    },
+    "cases": [
+        {
+            "id": "boiling-1",
+            "archive": "boiling",
+            "descriptor": "missions/boilpnt.mn2",
+            "descriptor_sha256": "a9e35d1ca3e77693c1be2eab8e353a08ee108f9da0ac2b1e348b9107722433db",
+            "container": {
+                "path": "missions/boilpnt.hog",
+                "sha256": "f0c7363c992bdcf0222873e63bcf7fff699c6f53ca28ab8ea9437f953b190ce2"
+            },
+            "ordinal": 1,
+            "member": "watrwrks.rl2",
+            "member_sha256": "c60ed421f6147e95939e38d07d92d00ed1467397991cc35e933a02675c444205",
+            "expected_transport_followup": {
+                "teleport": {
+                    "count": 1,
+                    "frame": 659,
+                    "source_segment": 2319,
+                    "source_side": 5,
+                    "trigger": 31,
+                    "arrival_segment": 840,
+                    "arrival_side": 2
+                },
+                "step": {
+                    "kind": 2,
+                    "activation": 2,
+                    "segment": 3066,
+                    "side": 3,
+                    "trigger": 37,
+                    "approach_segment": 527
+                },
+                "pickup": {
+                    "source_segment": 1248,
+                    "object": 25,
+                    "powerup_id": 41,
+                    "effect_frame": 4205
+                },
+                "inventory": {
+                    "secondary_weapon": 6,
+                    "ammo_before": 0,
+                    "ammo_after": 4
+                }
+            }
+        }
+    ]
+}

@@ -24,6 +24,11 @@ int guided_missile_route_find(int wall, const int *launch_segments, int launch_c
                               int player_radius, int (*consume_work)(void *), void *work_user,
                               guided_missile_route *result);
 
+/* Restrict live recovery to the target's nearby projectile geometry */
+int guided_missile_route_find_nearby(int wall, const int *launch_segments, int launch_count,
+                                     int player_radius, int (*consume_work)(void *), void *work_user,
+                                     guided_missile_route *result);
+
 #ifdef __cplusplus
 }
 #endif
