@@ -227,7 +227,7 @@ static int find_route(int wall_num, const int *launch_segments, int launch_count
 					const int z = index % 7 + 1;
 					probe.pos = { low.x + (high.x - low.x) * x / 8, low.y + (high.y - low.y) * y / 8, low.z + (high.z - low.z) * z / 8 };
 				}
-				if (find_point_seg(&probe.pos, source) != source || route_object_intersects_blocking_wall(&probe)) continue;
+				if (get_seg_masks(&probe.pos, source, 0, __FILE__, __LINE__).centermask || route_object_intersects_blocking_wall(&probe)) continue;
 				if (clear_leg(budget, source, probe.pos, raw[target].position, radius)) {
 					first = target;
 					launch.position = probe.pos;
