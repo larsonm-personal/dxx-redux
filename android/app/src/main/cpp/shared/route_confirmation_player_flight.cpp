@@ -2439,10 +2439,13 @@ void seek_clear_portal_aim(const object &player)
 	const bool stopping_for_shields = Flight.gate.kind == xl_route_gate_kind::pickup &&
 	                                  summary.flight_pending_prerequisite.pickup_powerup == POW_SHIELD_BOOST &&
 	                                  summary.flight_reactor_is_boss && summary.flight_reactor_firing_segment < 0;
-	if (Flight.flight_portal_body_probed || Configured_zero_thrust || !Flight.gate_active ||
-	    (Flight.gate.kind != xl_route_gate_kind::shoot && !stopping_for_shields) || from < 0 || from >= Num_segments ||
+	const bool escaping_reactor = Control_center_destroyed && summary.flight_destination != 0;
+	const bool avoiding_robot = Flight.gate_active && pilot.shields < i2f(35) &&
+	                            (Flight.gate.kind == xl_route_gate_kind::shoot || stopping_for_shields);
+	if (Flight.flight_portal_body_probed || Configured_zero_thrust || (!avoiding_robot && !escaping_reactor) ||
+	    from < 0 || from >= Num_segments ||
 	    side < 0 || child < 0 || child >= Num_segments ||
-	    from != summary.flight_from_segment || pilot.shields >= i2f(35) ||
+	    from != summary.flight_from_segment ||
 	    !(WALL_IS_DOORWAY(&Segments[from], side) & WID_FLY_FLAG) ||
 	    vm_vec_dist_quick(&player.pos, &Flight.flight_portal) > i2f(100))
 		return;
@@ -2456,7 +2459,8 @@ void seek_clear_portal_aim(const object &player)
 	query.flags = FQ_CHECK_OBJS | FQ_IGNORE_POWERUPS | FQ_GET_SEGLIST;
 	fvi_info hit = {};
 	if (find_vector_intersection(&query, &hit) != HIT_OBJECT || !valid_object(hit.hit_object) ||
-	    Objects[hit.hit_object].type != OBJ_ROBOT)
+	    !((avoiding_robot && Objects[hit.hit_object].type == OBJ_ROBOT) ||
+	      (escaping_reactor && Objects[hit.hit_object].type == OBJ_CNTRLCEN)))
 		return;
 	Flight.flight_portal_body_probed = true;
 	const int obstacle = hit.hit_object;
@@ -2481,7 +2485,7 @@ void seek_clear_portal_aim(const object &player)
 	if (best != INT32_MAX) {
 		Flight.flight_staging = 0;
 		Flight.flight_direct_approach = true;
-	} else if (last_life_boss_approach) {
+	} else if (last_life_boss_approach || Objects[obstacle].type == OBJ_CNTRLCEN) {
 		const auto clear = [&](vms_vector &start, vms_vector &end, int destination) {
 			query.p0 = &start;
 			query.p1 = &end;
@@ -2525,7 +2529,7 @@ void seek_clear_portal_aim(const object &player)
 			}
 		}
 	}
-	fprintf(stderr, "ROUTE-FLIGHT robot in portal source=%d:%d robot=%d clear_aim=%d staged=%d\n",
+	fprintf(stderr, "ROUTE-FLIGHT object in portal source=%d:%d object=%d clear_aim=%d staged=%d\n",
 	        from, side, obstacle, best != INT32_MAX, Flight.flight_staging == PORTAL_BYPASS_STAGING);
 }
 
