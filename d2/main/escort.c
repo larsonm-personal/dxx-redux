@@ -2612,7 +2612,7 @@ void do_escort_frame(object *objp, fix dist_to_player, int player_visibility)
 
 	//	If buddy not allowed to talk, then he is locked in his room.  Make him mostly do nothing unless you're nearby.
 	if (!Buddy_allowed_to_talk)
-		if (dist_to_player > F1_0*100)
+		if (dist_to_player > F1_0*100 && FrameTime > 0)
 			aip->SKIP_AI_COUNT = (F1_0/4)/FrameTime;
 
 	//	AIM_WANDER has been co-opted for buddy behavior (didn't want to modify aistruct.h)
