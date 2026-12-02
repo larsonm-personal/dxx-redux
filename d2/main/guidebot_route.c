@@ -966,6 +966,8 @@ const char *escort_route_goal_label(void)
 
 const char *escort_get_route_goal_instruction(void)
 {
+	if (Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_OBJECT_REMOVAL)
+		return escort_route_goal_label();
 	if (Escort_route_goal.guidance_mode == ESCORT_ROUTE_GUIDANCE_NEAREST_PROGRESS_POINT &&
 	    Escort_route_goal.frontier_player_openable_door)
 		return "follow me, then open the door";
@@ -1785,6 +1787,7 @@ static int escort_route_step_guidance_mode_from_activation(
 		case LEVEL_METADATA_ROUTE_TRIGGER:
 			switch (activation_kind) {
 				case LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER:
+				case LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_OBJECT_REMOVAL:
 					return ESCORT_ROUTE_GUIDANCE_NEAREST_PROGRESS_POINT;
 				case LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH:
 					return ESCORT_ROUTE_GUIDANCE_REACH_SWITCH_AREA;
@@ -1919,13 +1922,13 @@ int escort_route_build_goal_for_step(
 	return escort_route_goal_object_for_step(step);
 }
 
-static int escort_route_transport_goal(escort_route_goal *candidate)
+static int escort_route_continuation_goal(escort_route_goal *candidate)
 {
-	level_metadata_route_step transport;
+	level_metadata_route_step step;
 	if (Escort_route_target_mode != ESCORT_ROUTE_TARGET_END_OF_LEVEL ||
-	    !level_metadata_get_xl_transport_current(&transport))
+	    !level_metadata_get_xl_continuation_current(&step))
 		return ESCORT_GOAL_UNSPECIFIED;
-	return candidate ? escort_route_build_goal_for_step(&transport, candidate) : ESCORT_GOAL_EXIT;
+	return candidate ? escort_route_build_goal_for_step(&step, candidate) : ESCORT_GOAL_EXIT;
 }
 
 int escort_route_select_next_goal(
@@ -1969,13 +1972,13 @@ int escort_route_select_next_goal(
 		return escort_route_goal_object_for_step(&exit_step);
 	}
 	if (!metadata || !level_metadata_get_live_route_plan_summary(&summary)) {
-		return escort_route_transport_goal(candidate);
+		return escort_route_continuation_goal(candidate);
 	}
 	index = summary.first_pending_step;
 	if (index < 0 || index >= metadata->route_step_count ||
 	    index >= LEVEL_METADATA_MAX_ROUTE_STEPS) {
 		if (!escort_valid_segment(summary.partial_frontier_segment)) {
-			return escort_route_transport_goal(candidate);
+			return escort_route_continuation_goal(candidate);
 		}
 		if (candidate)
 			escort_route_build_frontier_goal(

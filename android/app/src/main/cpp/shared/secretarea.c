@@ -5239,10 +5239,10 @@ int level_metadata_prepare_route_step_current(int start_objnum, level_metadata_r
 	return guidebot_route_prepare_compiled_step_current(&Level_metadata_scan_view, step, &summary);
 }
 
-int level_metadata_get_xl_transport_current(level_metadata_route_step *step)
+int level_metadata_get_xl_continuation_current(level_metadata_route_step *step)
 {
 #ifdef DXX_XL_RUNTIME
-	if (!step || !ConsoleObject || !xl_route_transport_available())
+	if (!step || !ConsoleObject || !xl_route_continuation_available())
 		return 0;
 	const int previous_start = Level_metadata_game_context.start_objnum;
 	const int pilot = Players[Player_num].objnum;
@@ -5251,7 +5251,7 @@ int level_metadata_get_xl_transport_current(level_metadata_route_step *step)
 	                                 Level_metadata_canonical_state.route_steps[0].kind == LEVEL_METADATA_ROUTE_START
 	                             ? Level_metadata_canonical_state.route_steps[0].seg
 	                             : -1;
-	const int selected = xl_route_transport_step_current(level_metadata_refresh_scan_view(pilot), failed_start, step);
+	const int selected = xl_route_continuation_step_current(level_metadata_refresh_scan_view(pilot), failed_start, step);
 	if (previous_start != pilot)
 		level_metadata_refresh_scan_view(previous_start);
 	return selected;
@@ -5274,7 +5274,7 @@ int level_metadata_get_exit_route_step_current(
 	        &Level_metadata_scan_view, &Level_metadata_live_route_state, step,
 	        step_index, target_segment))
 		return 1;
-	if (!level_metadata_get_xl_transport_current(step))
+	if (!level_metadata_get_xl_continuation_current(step))
 		return 0;
 	if (step_index)
 		*step_index = -1;

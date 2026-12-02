@@ -57,6 +57,7 @@ nlohmann::ordered_json flight_prerequisite(const route_confirmation_prerequisite
 		                                            : entry.kind == 1 ? "shoot_switch"
 		                                            : entry.kind == 3 ? "shoot_door"
 		                                            : entry.kind == 4 ? "key_carrier"
+		                                            : entry.kind == 5 ? "wait_for_object_removal"
 		                                                              : "fly_through_switch" },
 		                                  { "trigger", entry.trigger },
 		                                  { "source_segment", entry.source_segment },
@@ -101,6 +102,10 @@ nlohmann::ordered_json flight_prerequisite(const route_confirmation_prerequisite
 		result["firing_segment"] = entry.firing_segment;
 	if (entry.target_wall_flags_before >= 0)
 		result["target_wall_flags"] = { { "before", entry.target_wall_flags_before }, { "after", entry.target_wall_flags_after } };
+	if (entry.kind == 5 && entry.effect_frame)
+		result["waiting_access"] = {
+			{ "wall_type_before", entry.wait_wall_type_before }, { "wall_type_after", entry.wait_wall_type_after }, { "countdown_before", entry.wait_countdown_before }, { "countdown_after", entry.wait_countdown_after }
+		};
 	if (entry.shot_frame) {
 		auto &shot = result["operating_shot"];
 		shot = { { "frame", entry.shot_frame }, { "weapon", entry.shot_weapon } };

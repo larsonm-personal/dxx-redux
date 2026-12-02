@@ -5,6 +5,7 @@ struct level_metadata_scan_view;
 struct level_metadata_route_step;
 
 #ifdef __cplusplus
+#include <optional>
 #include "route_planner.h"
 #include "route_wall_action.h"
 
@@ -31,12 +32,15 @@ xl_route_transport_frontier xl_route_find_transport(
     const dxx_route::route_snapshot &snapshot,
     const dxx_route::route_query &query,
     const dxx_route::route_search_result &search, int exit_segment, int countdown_segment);
+std::optional<xl_route_gate> xl_route_find_pending_access(
+    const dxx_route::route_snapshot &snapshot, const dxx_route::route_query &query,
+    const dxx_route::route_search_result &search, int exit_segment);
 
 extern "C" {
 #endif
-int xl_route_transport_available(void);
-int xl_route_transport_step_current(const struct level_metadata_scan_view *view,
-                                    int failed_start, struct level_metadata_route_step *step);
+int xl_route_continuation_available(void);
+int xl_route_continuation_step_current(const struct level_metadata_scan_view *view,
+                                       int failed_start, struct level_metadata_route_step *step);
 #ifdef __cplusplus
 }
 #endif
