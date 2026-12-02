@@ -2033,6 +2033,23 @@ bool prepare_advised_trigger(object &player, const route_confirmation_flight_adv
 	return false;
 }
 
+bool prepare_advised_key(object &player, const route_confirmation_flight_advice &advice)
+{
+	if (advice.status != ROUTE_ADVICE_READY || advice.kind != LEVEL_METADATA_ROUTE_KEY ||
+	    advice.activation != LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY || !valid_object(advice.object))
+		return false;
+	const auto &item = Objects[advice.object];
+	if (item.type != OBJ_POWERUP || item.segnum != advice.segment || item.id < POW_KEY_BLUE || item.id > POW_KEY_GOLD ||
+	    advice.key_flag != (KEY_BLUE << (item.id - POW_KEY_BLUE)) || (Players[Player_num].flags & advice.key_flag))
+		return false;
+	dxx_route::route_snapshot snapshot;
+	dxx_route::route_query query;
+	if (!capture_flight_route(player, snapshot, query))
+		return false;
+	const xl_route_gate pickup = { xl_route_gate_kind::pickup, item.segnum, -1, advice.object, item.signature, -1, -1, -1, false };
+	return prepare_flight_gate(player, pickup, dxx_route::search_routes(snapshot, query, false), advice.key_flag);
+}
+
 void compare_advice_to_flight(route_confirmation_flight_advice &advice, bool planned)
 {
 	const auto &summary = *Flight.summary;
@@ -2181,6 +2198,13 @@ bool plan_flight_action(object &player)
 			planned = plan_flight_guidebot_release(player);
 #endif
 		planned = planned || plan_independent_flight_action(player);
+		// A reachable advised key can advance the route even when the exit search stops
+		if (!planned && summary.status == ROUTE_CONFIRMATION_UNSUPPORTED && prepare_advised_key(player, advice)) {
+			summary.status = ROUTE_CONFIRMATION_RUNNING;
+			summary.problem[0] = 0;
+			advice.executor_followed_advice = true;
+			planned = true;
+		}
 		compare_advice_to_flight(advice, planned);
 		if (summary.flight_advice_count < ROUTE_CONFIRMATION_MAX_ADVICE)
 			summary.flight_advice[summary.flight_advice_count++] = advice;
