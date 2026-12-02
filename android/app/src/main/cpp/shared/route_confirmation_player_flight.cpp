@@ -126,6 +126,7 @@ struct player_flight_state {
 	bool gate_overlay_sampled;
 	unsigned int gate_sample_frame;
 	unsigned int shield_search_frame;
+	std::pair<int, int> key_detour_pickup{ -1, -1 };
 	int timed_door_segment, timed_door_side;
 	int blastable_wall;
 	int last_missed_door_segment, last_missed_door_side, consecutive_door_misses;
@@ -1095,10 +1096,19 @@ bool divert_for_shields_during_prerequisite(object &player)
 	    summary.frame_count - Flight.shield_search_frame < 120)
 		return false;
 	Flight.shield_search_frame = summary.frame_count;
+	// Keep the detour protected while the pilot seeks a key past newly opened access
+	const int previous = summary.flight_prerequisite_count - 1;
+	const bool key_beyond_new_access = pending.acquired_key_flag && previous >= 0 &&
+	                                   summary.flight_prerequisites[previous].kind == static_cast<int>(xl_route_gate_kind::contact) &&
+	                                   summary.flight_prerequisites[previous].target_segment >= 0;
 	dxx_route::route_snapshot snapshot;
 	dxx_route::route_query query;
-	return capture_flight_route(player, snapshot, query) &&
-	       plan_flight_shield_pickup(player, dxx_route::search_routes(snapshot, query, false), -1, shield_threshold, max_approach);
+	if (!capture_flight_route(player, snapshot, query) ||
+	    !plan_flight_shield_pickup(player, dxx_route::search_routes(snapshot, query, false), -1, shield_threshold, max_approach))
+		return false;
+	if (key_beyond_new_access)
+		Flight.key_detour_pickup = { Flight.gate.source_object, Flight.gate.source_signature };
+	return true;
 }
 
 bool flight_target_visible(const vms_vector &from, int segment, const object &target, fix range)
@@ -2518,6 +2528,8 @@ void evade_incoming_fire(const object &player)
 	                           summary.flight_pending_prerequisite.pickup_powerup == POW_CLOAK;
 	const bool seeking_shields = Flight.gate_active && Flight.gate.kind == xl_route_gate_kind::pickup &&
 	                             summary.flight_pending_prerequisite.pickup_powerup == POW_SHIELD_BOOST;
+	const bool protecting_key_attempt = seeking_shields &&
+	                                    Flight.key_detour_pickup == std::make_pair(Flight.gate.source_object, Flight.gate.source_signature);
 	const bool started_cloaked = summary.flight_start_flags & PLAYER_FLAGS_CLOAKED;
 	const int approach_limit = started_cloaked ? 25 : 40;
 	const auto &incoming = summary.flight_first_player_damage;
@@ -2536,6 +2548,7 @@ void evade_incoming_fire(const object &player)
 	const bool defending_guided_launch = Flight.guided_route.point_count && Flight.gate_aim;
 	const bool defending_remote_approach = Flight.gate_active && Flight.gate_uses_advised_pose;
 	const int transit_shield_limit = exposed_cloaked_reactor ? 40 : exposed_boss_approach ? approach_limit
+	                                                            : protecting_key_attempt  ? 45
 	                                                                                      : 15;
 	const int shield_limit = defending_guided_launch || defending_remote_approach ? 90 : defending_boss_stance ? 60
 	                                                                                                           : (seeking_cloak || seeking_shields_after_boss_hit ? 55 : transit_shield_limit);
@@ -2548,6 +2561,7 @@ void evade_incoming_fire(const object &player)
 	if (!defending_guided_launch && !defending_remote_approach && !seeking_cloak && !Flight.flight_reactor_aim &&
 	    !aiming_at_door && Flight.timed_door_segment < 0 &&
 	    !escaping_without_homing && !exposed_boss_approach && !exposed_cloaked_reactor && !seeking_shields_after_boss_hit &&
+	    !protecting_key_attempt &&
 	    (wall < 0 || wall >= Num_walls || Walls[wall].type != WALL_DOOR))
 		return;
 
