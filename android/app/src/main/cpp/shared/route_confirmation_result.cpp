@@ -42,6 +42,23 @@ nlohmann::ordered_json flight_crossing(const route_confirmation_crossing &event)
 	return result;
 }
 
+nlohmann::ordered_json flight_projectile_damage(const route_confirmation_projectile_damage &damage)
+{
+	nlohmann::ordered_json result = {
+		{ "first_damage_frame", damage.first_damage_frame }, { "last_damage_frame", damage.last_damage_frame }, { "damage_hits", damage.damage_hits }, { "lethal_damage_frame", damage.lethal_damage_frame }
+	};
+	if (damage.damage_hits)
+		result["first_projectile"] = {
+			{ "launch_frame", damage.launch_frame }, { "object", damage.projectile_object }, { "signature", damage.projectile_signature }, { "weapon_id", damage.weapon_id }
+		};
+	const auto &largest = damage.largest_impact;
+	if (largest.damage_frame)
+		result["largest_impact"] = {
+			{ "damage_frame", largest.damage_frame }, { "launch_frame", largest.launch_frame }, { "object", largest.projectile_object }, { "signature", largest.projectile_signature }, { "weapon_id", largest.weapon_id }, { "shields_before_fixed", largest.shields_before }, { "shields_after_fixed", largest.shields_after }
+		};
+	return result;
+}
+
 nlohmann::ordered_json flight_prerequisite(const route_confirmation_prerequisite &entry)
 {
 	const char *pickup_kind = entry.acquired_key_flag                                          ? "key_pickup"
@@ -309,21 +326,8 @@ nlohmann::ordered_json serialize_result(const route_confirmation_summary &summar
 				};
 			if (summary.flight_reactor_first_damage_frame)
 				result["reactor_objective"]["pilot_shields_at_first_hit_fixed"] = summary.flight_pilot_shields_at_first_reactor_hit;
-			if (summary.flight_reactor_object >= 0) {
-				const auto &damage = summary.flight_reactor_projectile_damage;
-				result["reactor_objective"]["current_flight_projectile_damage"] = {
-					{ "first_damage_frame", damage.first_damage_frame }, { "last_damage_frame", damage.last_damage_frame }, { "damage_hits", damage.damage_hits }, { "lethal_damage_frame", damage.lethal_damage_frame }
-				};
-				if (damage.damage_hits)
-					result["reactor_objective"]["current_flight_projectile_damage"]["first_projectile"] = {
-						{ "launch_frame", damage.launch_frame }, { "object", damage.projectile_object }, { "signature", damage.projectile_signature }, { "weapon_id", damage.weapon_id }
-					};
-				const auto &largest = damage.largest_impact;
-				if (largest.damage_frame)
-					result["reactor_objective"]["current_flight_projectile_damage"]["largest_impact"] = {
-						{ "damage_frame", largest.damage_frame }, { "launch_frame", largest.launch_frame }, { "object", largest.projectile_object }, { "signature", largest.projectile_signature }, { "weapon_id", largest.weapon_id }, { "shields_before_fixed", largest.shields_before }, { "shields_after_fixed", largest.shields_after }
-					};
-			}
+			if (summary.flight_reactor_object >= 0)
+				result["reactor_objective"]["current_flight_projectile_damage"] = flight_projectile_damage(summary.flight_reactor_projectile_damage);
 			if (summary.flight_reactor_lethal_damage_frame)
 				result["reactor_objective"]["lethal_damage_frame"] = summary.flight_reactor_lethal_damage_frame;
 			if (summary.flight_reactor_lateral_targets)
@@ -332,6 +336,15 @@ nlohmann::ordered_json serialize_result(const route_confirmation_summary &summar
 				result["reactor_objective"]["direct_approach_cruise_frames"] = summary.flight_reactor_transit_frames;
 			if (summary.flight_reactor_is_boss)
 				result["reactor_objective"]["kind"] = "level_ending_boss";
+			if (summary.flight_prior_reactor_count) {
+				auto &prior = result["prior_reactor_objectives"] = nlohmann::ordered_json::array();
+				for (int i = 0; i < summary.flight_prior_reactor_count; ++i) {
+					const auto &reactor = summary.flight_prior_reactors[i];
+					prior.push_back({ { "object", reactor.object }, { "signature", reactor.signature }, { "remaining_objectives", reactor.remaining_objectives }, { "current_flight_projectile_damage", flight_projectile_damage(reactor.projectile_damage) } });
+				}
+			}
+			if (summary.flight_prior_reactors_omitted)
+				result["prior_reactor_objectives_omitted"] = summary.flight_prior_reactors_omitted;
 			if (summary.reactor_countdown_observed)
 				result["countdown"] = {
 					{ "already_active_at_start", summary.flight_countdown_at_start > 0 },

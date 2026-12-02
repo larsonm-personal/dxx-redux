@@ -13,6 +13,7 @@
 #include "route_planner.h"
 #ifdef DXX_XL_RUNTIME
 #include "blocked.h"
+#include "boss_spawn.h"
 #include "guided_missile_route.h"
 #include "mission_progress.h"
 #include "preview.h"
@@ -135,6 +136,8 @@ struct player_flight_state {
 	std::array<vms_vector, 2> reactor_lateral_positions;
 	unsigned int reactor_aim_started_frame, next_reactor_lateral_frame;
 	unsigned int reactor_last_visible_frame, reactor_last_repath_frame;
+	int guidebot_cage_wall = -1;
+	bool guidebot_released_in_flight;
 	int reactor_last_visible_segment, boss_repaths;
 	int reactor_lateral_index;
 	std::vector<unsigned char> stalled_portal_sides;
@@ -1991,7 +1994,20 @@ bool prepare_advised_trigger(object &player, const route_confirmation_flight_adv
 			if (gate.kind != activation || gate.trigger != advice.trigger ||
 			    gate.source_segment != advice.segment || gate.source_side != advice.side)
 				continue;
-			bool prepared = prepare_flight_gate(player, gate, search);
+			bool prepared = false;
+			const auto &summary = *Flight.summary;
+			if (shoot && Flight.guidebot_released_in_flight && summary.flight_prerequisite_count &&
+			    summary.flight_prerequisites[summary.flight_prerequisite_count - 1].acquired_key_flag) {
+				vms_vector position;
+				const int remote = find_remote_switch_approach(player, gate, search, position, true);
+				if (remote >= 0) {
+					const flight_firing_pose pose = { remote, position };
+					prepared = prepare_flight_gate(player, gate, search, 0, false, &pose);
+					if (prepared)
+						fprintf(stderr, "ROUTE-FLIGHT alternate firing room=%d for companion switch=%d at frame=%u\n", remote, gate.trigger, summary.frame_count);
+				}
+			}
+			prepared = prepared || prepare_flight_gate(player, gate, search);
 			if (!prepared && shoot && step.activation_pos_valid && advice.approach >= 0 && advice.approach < Num_segments &&
 			    advice.approach != gate.source_segment && search.nodes[advice.approach].reachable) {
 				const flight_firing_pose pose = { advice.approach, { step.activation_pos[0], step.activation_pos[1], step.activation_pos[2] } };
@@ -2079,6 +2095,50 @@ void compare_advice_to_flight(route_confirmation_flight_advice &advice, bool pla
 }
 #endif
 
+#if defined(DXX_GUIDEBOT_ROUTE_PLANNER) && defined(DXX_GUIDEBOT_LIVE_ESCORT)
+bool plan_flight_guidebot_release(object &player)
+{
+	using namespace dxx_route;
+	if (Configured_zero_thrust || !xl_level_extensions_active() || Buddy_allowed_to_talk || !escort_is_companion_object(Buddy_objnum) ||
+	    xl_level_objectives_remaining() < 2)
+		return false;
+	const int cage = Objects[Buddy_objnum].segnum;
+	if (cage < 0 || cage >= Num_segments)
+		return false;
+	route_snapshot snapshot;
+	route_query query;
+	if (!capture_flight_route(player, snapshot, query))
+		return false;
+	const auto search = search_routes(snapshot, query, false);
+	int approach = -1, approach_side = -1, approach_wall = -1;
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		const auto &face = Segments[cage].sides[side];
+		const int room = Segments[cage].children[side];
+		if (face.wall_num < 0 || face.wall_num >= Num_walls || Walls[face.wall_num].type != WALL_BLASTABLE ||
+		    (Walls[face.wall_num].flags & WALL_BLASTED) || room < 0 || room >= Num_segments || !search.nodes[room].reachable)
+			continue;
+		const int counterpart = find_connect_side(&Segments[cage], &Segments[room]);
+		if (counterpart < 0)
+			continue;
+		const int wall = Segments[room].sides[counterpart].wall_num;
+		if (wall < 0 || wall >= Num_walls || Walls[wall].type != WALL_BLASTABLE || (Walls[wall].flags & WALL_BLASTED))
+			continue;
+		if (approach >= 0 && search.nodes[room].distance >= search.nodes[approach].distance)
+			continue;
+		approach = room;
+		approach_side = counterpart;
+		approach_wall = wall;
+	}
+	if (approach < 0)
+		return false;
+	const auto path = build_route_path(search, approach);
+	if (!prepare_flight_step(player, path.sides.empty() ? approach_side : path.sides.front()))
+		return false;
+	Flight.guidebot_cage_wall = approach_wall;
+	return true;
+}
+#endif
+
 bool plan_flight_action(object &player)
 {
 #if defined(DXX_GUIDEBOT_ROUTE_PLANNER)
@@ -2086,10 +2146,16 @@ bool plan_flight_action(object &player)
 	Flight.advice_executor_reactor = -1;
 	Flight.guided_route = {};
 	Flight.guided_targets.clear();
+	const bool released_cage = Flight.guidebot_cage_wall >= 0 && Flight.guidebot_cage_wall < Num_walls &&
+	                           (Walls[Flight.guidebot_cage_wall].flags & WALL_BLASTED);
+	if (released_cage) {
+		Flight.guidebot_cage_wall = -1;
+		Flight.guidebot_released_in_flight = true;
+	}
 	if (Configured_advice_observer && summary.flight_destination != 0 &&
 	    (!summary.flight_advice_count || Flight.advice_effect_count != summary.flight_prerequisite_count ||
 	     Flight.advice_teleport_count != summary.flight_teleport_count ||
-	     Flight.advice_countdown != Control_center_destroyed)) {
+	     Flight.advice_countdown != Control_center_destroyed || released_cage)) {
 		const bool observed_effect = summary.flight_advice_count &&
 		                             (Flight.advice_effect_count != summary.flight_prerequisite_count ||
 		                              Flight.advice_teleport_count != summary.flight_teleport_count ||
@@ -2107,7 +2173,13 @@ bool plan_flight_action(object &player)
 			                               advice.key_flag == previous.key_flag;
 		}
 		advice.executor_followed_advice = prepare_advised_trigger(player, advice);
-		const bool planned = advice.executor_followed_advice || plan_independent_flight_action(player);
+		bool planned = advice.executor_followed_advice;
+#if defined(DXX_GUIDEBOT_LIVE_ESCORT)
+		if (!planned && advice.companion_command && advice.status == ROUTE_ADVICE_NO_TARGET &&
+		    (!summary.frame_count || Flight.guidebot_cage_wall >= 0))
+			planned = plan_flight_guidebot_release(player);
+#endif
+		planned = planned || plan_independent_flight_action(player);
 		compare_advice_to_flight(advice, planned);
 		if (summary.flight_advice_count < ROUTE_CONFIRMATION_MAX_ADVICE)
 			summary.flight_advice[summary.flight_advice_count++] = advice;
@@ -2118,6 +2190,10 @@ bool plan_flight_action(object &player)
 	if (Configured_advice_observer && summary.flight_advice_count &&
 	    prepare_advised_trigger(player, summary.flight_advice[summary.flight_advice_count - 1]))
 		return true;
+#if defined(DXX_GUIDEBOT_LIVE_ESCORT)
+	if (Flight.guidebot_cage_wall >= 0 && plan_flight_guidebot_release(player))
+		return true;
+#endif
 #endif
 	return plan_independent_flight_action(player);
 }
@@ -2547,11 +2623,14 @@ void evade_incoming_fire(const object &player)
 	                                     started_cloaked && summary.flight_start_lives == 1 && summary.flight_start_primary_weapon == PLASMA_INDEX;
 	const bool defending_guided_launch = Flight.guided_route.point_count && Flight.gate_aim;
 	const bool defending_remote_approach = Flight.gate_active && Flight.gate_uses_advised_pose;
+	const bool defending_boss_stance_after_reactor = summary.flight_prior_reactor_count && summary.flight_reactor_is_boss &&
+	                                                 Flight.flight_reactor_aim && !Control_center_destroyed;
 	const int transit_shield_limit = exposed_cloaked_reactor ? 40 : exposed_boss_approach ? approach_limit
 	                                                            : protecting_key_attempt  ? 45
 	                                                                                      : 15;
-	const int shield_limit = defending_guided_launch || defending_remote_approach ? 90 : defending_boss_stance ? 60
-	                                                                                                           : (seeking_cloak || seeking_shields_after_boss_hit ? 55 : transit_shield_limit);
+	const int shield_limit = defending_boss_stance_after_reactor ? 120 : defending_guided_launch || defending_remote_approach ? 90
+	                                                                 : defending_boss_stance                                  ? 60
+	                                                                                                                          : (seeking_cloak || seeking_shields_after_boss_hit ? 55 : transit_shield_limit);
 	if (Configured_zero_thrust || summary.flight_destination == 0 || Players[Player_num].shields >= i2f(shield_limit) ||
 	    player.segnum != summary.flight_from_segment)
 		return;
@@ -3256,6 +3335,36 @@ bool awaiting_native_boss_countdown(const route_confirmation_summary &summary)
 {
 	return summary.flight_reactor_is_boss && summary.flight_reactor_lethal_damage_frame && !Control_center_destroyed;
 }
+
+bool continue_after_reactor_hit(object &player)
+{
+	auto &summary = *Flight.summary;
+	const auto &damage = summary.flight_reactor_projectile_damage;
+	if (summary.flight_zero_thrust || !Flight.flight_reactor_aim || summary.flight_reactor_is_boss || Control_center_destroyed ||
+	    !damage.lethal_damage_frame || damage.lethal_damage_frame != summary.frame_count)
+		return false;
+	const int remaining = xl_level_objectives_remaining();
+	if (!remaining)
+		return false;
+
+	if (summary.flight_prior_reactor_count < ROUTE_CONFIRMATION_MAX_PRIOR_REACTORS)
+		summary.flight_prior_reactors[summary.flight_prior_reactor_count++] = { summary.flight_reactor_object, summary.flight_reactor_signature, remaining, damage };
+	else
+		++summary.flight_prior_reactors_omitted;
+	// Attribution starts again for the next objective. A reactor hit cannot certify a later countdown.
+	summary.flight_reactor_object = -1;
+	summary.flight_reactor_lethal_damage_frame = 0;
+	summary.flight_reactor_first_damage_frame = 0;
+	summary.flight_reactor_damage_hits = 0;
+	summary.flight_reactor_projectile_damage = {};
+	summary.flight_reactor_final_shields = 0;
+	summary.flight_pilot_shields_at_first_reactor_hit = 0;
+	Flight.reactor_last_visible_frame = 0;
+	Flight.reactor_last_visible_segment = -1;
+	Flight.unplanned_replans_since_action = 0;
+	plan_flight_action(player);
+	return true;
+}
 #endif
 
 void before_frame()
@@ -3283,8 +3392,11 @@ void before_frame()
 	bool boosted = false;
 #ifdef DXX_XL_RUNTIME
 	boosted = xl_speed_boost_active(Flight.summary->flight_actor_object) > 0;
-	if (awaiting_native_boss_countdown(*Flight.summary))
+	if (awaiting_native_boss_countdown(*Flight.summary)) {
+		if (Flight.summary->flight_prior_reactor_count && flight_player_matches(ConsoleObject) && !Player_is_dead)
+			evade_incoming_fire(*ConsoleObject);
 		return;
+	}
 	if (Flight.gate_active && (Flight.gate_pickup_frame || Flight.key_carrier_death_frame || Flight.summary->flight_pending_prerequisite.activation_frame))
 		return;
 #endif
@@ -3475,6 +3587,8 @@ void after_frame()
 		Flight.portal_misses = 0;
 		std::fill(Flight.stalled_portal_sides.begin(), Flight.stalled_portal_sides.end(), 0);
 		plan_flight_action(*ConsoleObject);
+	} else if (continue_after_reactor_hit(*ConsoleObject)) {
+		return;
 	} else if (summary.flight_zero_thrust && summary.flight_destination != 0) {
 		// Continue observing native contacts even if stored velocity left the planned route.
 	} else if (summary.flight_destination != 0 && xl_speed_boost_active(summary.flight_actor_object) > 0) {
