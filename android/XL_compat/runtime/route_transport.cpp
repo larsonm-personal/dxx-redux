@@ -323,54 +323,57 @@ bool reachable_guided_ammo(const route_search_result &search)
 	return false;
 }
 
-bool find_guided_unlock(const route_snapshot &snapshot, const route_query &query,
+bool find_guided_switch(const route_snapshot &snapshot, const route_query &query,
                         const route_search_result &search, level_metadata_route_step &step)
 {
 	if (!reachable_guided_ammo(search))
 		return false;
 	const auto take_work = [](void *remaining) { return --*static_cast<int *>(remaining) >= 0 ? 1 : 0; };
 	int remaining_work = 300000;
-	std::vector<bool> tried(snapshot.topology.walls.size());
-	for (const int segment : search.visit_order) {
-		for (int side = 0; side < LEVEL_METADATA_MAX_SIDES; ++side) {
-			const auto &edge = snapshot.topology.segments[segment].sides[side];
-			if (edge.wall < 0 || edge.child < 0 || edge.child >= Num_segments || search.nodes[edge.child].reachable ||
-			    !snapshot.state.walls[edge.wall].locked)
-				continue;
-			for (const auto &gate : xl_route_wall_gates(segment, side)) {
-				if (gate.kind != xl_route_gate_kind::shoot || !gate.unlock_only)
+	// Prefer a lock release when one is available. Use the same collision budget across both passes
+	for (const bool unlock_only : { true, false }) {
+		std::vector<bool> tried(snapshot.topology.walls.size());
+		for (const int segment : search.visit_order) {
+			for (int side = 0; side < LEVEL_METADATA_MAX_SIDES; ++side) {
+				const auto &edge = snapshot.topology.segments[segment].sides[side];
+				if (edge.wall < 0 || edge.child < 0 || edge.child >= Num_segments || search.nodes[edge.child].reachable ||
+				    !snapshot.state.walls[edge.wall].locked)
 					continue;
-				const auto &source = snapshot.topology.segments[gate.source_segment].sides[gate.source_side];
-				if (source.wall < 0 || tried[source.wall] || !snapshot.topology.walls[source.wall].shootable_trigger)
-					continue;
-				tried[source.wall] = true;
-				guided_missile_route shot;
-				if (!guided_missile_route_find_nearby(source.wall, search.visit_order.data(), static_cast<int>(search.visit_order.size()),
-				                                      query.navigator.radius, take_work, &remaining_work, &shot)) {
-					if (remaining_work < 0)
-						return false;
-					continue;
+				for (const auto &gate : xl_route_wall_gates(segment, side)) {
+					if (gate.kind != xl_route_gate_kind::shoot || gate.unlock_only != unlock_only)
+						continue;
+					const auto &source = snapshot.topology.segments[gate.source_segment].sides[gate.source_side];
+					if (source.wall < 0 || tried[source.wall] || !snapshot.topology.walls[source.wall].shootable_trigger)
+						continue;
+					tried[source.wall] = true;
+					guided_missile_route shot;
+					if (!guided_missile_route_find_nearby(source.wall, search.visit_order.data(), static_cast<int>(search.visit_order.size()),
+					                                      query.navigator.radius, take_work, &remaining_work, &shot)) {
+						if (remaining_work < 0)
+							return false;
+						continue;
+					}
+					step = {};
+					step.kind = LEVEL_METADATA_ROUTE_TRIGGER;
+					step.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
+					step.requires_guided_missile = 1;
+					step.guided_missile_point_count = shot.point_count;
+					step.seg = gate.source_segment;
+					step.side = gate.source_side;
+					step.wall_num = source.wall;
+					step.trigger_num = gate.trigger;
+					step.trigger_type = snapshot.topology.triggers[gate.trigger].raw_type;
+					step.key_carrier_objnum = step.key_index = -1;
+					step.path_terminal_segment = shot.launch.segment;
+					step.activation_pos_valid = 1;
+					std::copy_n(shot.launch.position, 3, step.activation_pos);
+					step.opened_link_count = 1;
+					step.opened_link_seg[0] = segment;
+					step.opened_link_side[0] = side;
+					step.opened_link_wall[0] = edge.wall;
+					std::snprintf(step.label, sizeof(step.label), "Shoot using guided missile");
+					return true;
 				}
-				step = {};
-				step.kind = LEVEL_METADATA_ROUTE_TRIGGER;
-				step.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
-				step.requires_guided_missile = 1;
-				step.guided_missile_point_count = shot.point_count;
-				step.seg = gate.source_segment;
-				step.side = gate.source_side;
-				step.wall_num = source.wall;
-				step.trigger_num = gate.trigger;
-				step.trigger_type = snapshot.topology.triggers[gate.trigger].raw_type;
-				step.key_carrier_objnum = step.key_index = -1;
-				step.path_terminal_segment = shot.launch.segment;
-				step.activation_pos_valid = 1;
-				std::copy_n(shot.launch.position, 3, step.activation_pos);
-				step.opened_link_count = 1;
-				step.opened_link_seg[0] = segment;
-				step.opened_link_side[0] = side;
-				step.opened_link_wall[0] = edge.wall;
-				std::snprintf(step.label, sizeof(step.label), "Shoot using guided missile");
-				return true;
 			}
 		}
 	}
@@ -457,5 +460,5 @@ extern "C" int xl_route_continuation_step_current(const level_metadata_scan_view
 	}
 	// A stranded compiled route can still have a useful live step in a different component
 	return landing_reachable && failed_start >= 0 && failed_start < Num_segments &&
-	       !search.nodes[failed_start].reachable && find_guided_unlock(snapshot, query, search, *step);
+	       !search.nodes[failed_start].reachable && find_guided_switch(snapshot, query, search, *step);
 }
