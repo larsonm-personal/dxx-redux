@@ -1960,6 +1960,9 @@ bool prepare_advised_trigger(object &player, const route_confirmation_flight_adv
 	if (!target.active || target.objective_seg != advice.segment || target.objective_side != advice.side ||
 	    target.objective_trigger != advice.trigger)
 		return false;
+	// Let the native dependency search confirm the approach for this live key prerequisite
+	if (step_index < 0 && step.key_index >= 0)
+		return false;
 	if (advice.repeated_after_effect && !step.requires_guided_missile)
 		return false;
 
