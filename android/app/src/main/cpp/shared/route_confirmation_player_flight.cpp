@@ -688,6 +688,11 @@ bool prepare_flight_gate(object &player, const xl_route_gate &gate,
 		return false;
 	Flight.gate = gate;
 	Flight.gate_active = true;
+	if (!guided) {
+		// A resupply detour replaces the active shot. Replan it after the pickup
+		Flight.guided_route = {};
+		Flight.guided_targets.clear();
+	}
 	Flight.gate_uses_narrow_route = false;
 	Flight.gate_uses_advised_pose = pose != nullptr;
 	Flight.pickup_approach_departures = 0;
