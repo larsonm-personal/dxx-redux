@@ -420,6 +420,9 @@ std::vector<xl_route_gate> xl_route_wall_gates(int segment, int side)
 		                          (normally_openable || (WALL_IS_DOORWAY(&Segments[source_segment], source_side) & WID_FLY_FLAG))
 		                      ? xl_route_gate_kind::contact
 		                      : xl_route_gate_kind::shoot;
+		// Native weapon impacts can only dispatch a trigger through its overlay
+		if (kind == xl_route_gate_kind::shoot && !(Segments[source_segment].sides[source_side].tmap_num2 & 0x3fff))
+			continue;
 		result.push_back({ kind, source_segment, source_side, -1, -1, index, segment, side, value == 1 });
 	}
 	return result;
