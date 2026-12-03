@@ -148,6 +148,8 @@ struct player_flight_state {
 	size_t gate_path_index;
 	guided_missile_route guided_route;
 	std::vector<xl_route_gate> guided_targets;
+	vms_vector guided_final_aim;
+	bool guided_final_aim_valid;
 	int guided_waypoint, guided_projectile;
 	bool guided_nearby;
 #endif
@@ -420,7 +422,8 @@ const object *flight_key_carrier(const xl_route_gate &gate)
 	           : nullptr;
 }
 
-bool find_switch_overlay_aim(const object &player, const xl_route_gate &gate, vms_vector &aim, bool remote = false)
+bool find_switch_overlay_aim(const object &player, const xl_route_gate &gate, vms_vector &aim, bool remote = false,
+                             fix ray_radius = 0, int ray_owner = -1)
 {
 	auto &segment = Segments[gate.source_segment];
 	const auto overlay = segment.sides[gate.source_side].tmap_num2;
@@ -455,16 +458,25 @@ bool find_switch_overlay_aim(const object &player, const xl_route_gate &gate, vm
 			opaque[row][column] = !xl_texture_pixel_transparency(overlay & 0x3fff, (overlay >> 14) & 3, u, v);
 		}
 	}
-	int best = 4 * divisions * divisions;
+	int best = INT32_MAX;
 	for (int row = 2; row < divisions - 1; ++row) {
 		for (int column = 2; column < divisions - 1; ++column) {
 			if (!opaque[row][column])
 				continue;
 			const bool opaque_margin = opaque[row - 1][column] && opaque[row + 1][column] && opaque[row][column - 1] && opaque[row][column + 1];
 			const int x = column - divisions / 2, y = row - divisions / 2;
-			const int score = x * x + y * y + (opaque_margin ? 0 : divisions * divisions);
+			int score = x * x + y * y + (opaque_margin ? 0 : divisions * divisions);
+			auto point = surface_point(row, column);
+			if (ray_radius) {
+				vms_vector direction;
+				vm_vec_normalized_dir(&direction, &point, &player.pos);
+				const auto alignment = vm_vec_dot(&direction, &player.orient.fvec);
+				if (alignment <= 0)
+					continue;
+				// Favor the opaque impact that needs the least turn from the live missile
+				score = F1_0 - alignment + (opaque_margin ? 0 : F1_0 / (divisions * divisions));
+			}
 			if (score < best) {
-				auto point = surface_point(row, column);
 				if (remote) {
 					vms_vector from = player.pos, direction, end;
 					vm_vec_sub(&direction, &point, &from);
@@ -475,18 +487,25 @@ bool find_switch_overlay_aim(const object &player, const xl_route_gate &gate, vm
 					query.p0 = &from;
 					query.p1 = &end;
 					query.startseg = player.segnum;
-					query.thisobjnum = Flight.summary->flight_actor_object;
+					query.thisobjnum = ray_owner < 0 ? Flight.summary->flight_actor_object : ray_owner;
+					query.rad = ray_radius;
 					query.flags = FQ_TRANSPOINT;
 					fvi_info hit = {};
 					if (find_vector_intersection(&query, &hit) != HIT_WALL || hit.hit_side_seg != gate.source_segment || hit.hit_side != gate.source_side)
 						continue;
+					if (ray_radius) {
+						fix u, v;
+						find_hitpoint_uv(&u, &v, nullptr, &hit.hit_pnt, &segment, gate.source_side, 0);
+						if (xl_texture_pixel_transparency(overlay & 0x3fff, (overlay >> 14) & 3, u, v))
+							continue;
+					}
 				}
 				best = score;
 				aim = point;
 			}
 		}
 	}
-	return best < 4 * divisions * divisions;
+	return best != INT32_MAX;
 }
 
 bool enter_flight_gate_source(object &player, const xl_route_gate &gate)
@@ -2102,6 +2121,16 @@ bool update_flight_gate(object &player)
 		fail(ROUTE_CONFIRMATION_UNSUPPORTED, "the pending object removal did not make the selected passage flyable in time");
 		return true;
 	}
+	if (Flight.guided_route.point_count && !receipt.shot_frame && !Players[Player_num].secondary_ammo[GUIDED_INDEX]) {
+		const auto *missile = Guided_missile[Player_num];
+		// Let the last shot finish before re-querying for another reachable supply
+		if (!missile || missile->type != OBJ_WEAPON || missile->id != GUIDEDMISS_ID ||
+		    missile->signature != Guided_missile_sig[Player_num] || missile->signature != Flight.guided_projectile ||
+		    (missile->flags & OF_SHOULD_BE_DEAD)) {
+			plan_flight_action(player);
+			return true;
+		}
+	}
 	if (gate.kind == xl_route_gate_kind::key_carrier) {
 		if (const auto *robot = flight_key_carrier(gate)) {
 			if (summary.flight_side < 0 && robot->segnum != gate.source_segment &&
@@ -2673,10 +2702,16 @@ bool drive_guided_projectile(const object &player)
 		fvi_info hit = {};
 		const int fate = find_vector_intersection(&query, &hit);
 		if (next + 1 == last ? fate == HIT_WALL && hit.hit_side_seg == Flight.gate.source_segment && hit.hit_side == Flight.gate.source_side
-		                     : fate == HIT_NONE)
+		                     : fate == HIT_NONE) {
 			++next;
+			// Recheck the panel from the live missile, where steering can land outside the opaque area
+			if (next == last && Flight.guided_nearby && !Flight.gate.unlock_only)
+				Flight.guided_final_aim_valid = find_switch_overlay_aim(*weapon, Flight.gate, Flight.guided_final_aim, true,
+				                                                        weapon->size, static_cast<int>(weapon - Objects));
+		}
 	}
-	vms_vector aim = guided_position(route.points[next]), direction;
+	vms_vector aim = next == last && Flight.guided_final_aim_valid ? Flight.guided_final_aim : guided_position(route.points[next]);
+	vms_vector direction;
 	if (next < last) {
 		const auto start = guided_position(next ? route.points[next - 1] : route.launch);
 		vms_vector ray, offset;
@@ -3065,6 +3100,7 @@ void drive_player_flight(const object &player)
 		if (pilot.secondary_ammo[GUIDED_INDEX] < ammo && Guided_missile[Player_num]) {
 			Flight.guided_waypoint = 0;
 			Flight.guided_projectile = Guided_missile[Player_num]->signature;
+			Flight.guided_final_aim_valid = false;
 			++Flight.summary->flight_secondary_shots;
 		}
 	}
