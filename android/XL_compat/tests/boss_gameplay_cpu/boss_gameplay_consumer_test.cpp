@@ -1,6 +1,7 @@
 // Asset-free consumer check. All boss, trigger and generator decisions are linked
 // from production translation units; only external engine effects are recorded.
 #include "object_trigger.h"
+#include "route_transport.h"
 #include "boss_spawn.h"
 #include "object_birth.h"
 #include "robot_generator.h"
@@ -2846,6 +2847,28 @@ void master_forcefield_controls()
 			opening.side[2] = 5;
 		}
 		if (mode == 6) extensions = false;
+		require(xl_route_master_opening_child(0) == ((mode == 4 || mode == 6) ? -1 : 2),
+		        "master exposes the enabled native wall child only");
+		if (mode == 0) {
+			opening.flags = TF_DISABLED;
+			require(xl_route_master_opening_child(0) == -1, "disabled leaf cannot open a route");
+			opening.flags = TF_ONE_SHOT;
+			require(xl_route_master_opening_child(0) == -1, "independently consumable leaf cannot promise an opening");
+			opening.flags = 0;
+			ambient.side[0] = 3;
+			ambient.seg[0] = 0;
+			require(xl_route_master_opening_child(0) == -1, "wall-targeted disable changes navigation");
+			ambient.side[0] = -1;
+			ambient.seg[0] = 4;
+			const auto original = authored_level(false);
+			auto controlled = original;
+			controlled.object_trigger_records[0].action.type = 33;
+			controlled.object_trigger_records[0].action.targets = { { 0, 3 } };
+			xl_object_trigger_load(controlled);
+			require(xl_route_master_opening_child(0) == -1, "object removal can disable a master child");
+			xl_object_trigger_load(original);
+			require(xl_route_master_opening_child(0) == 2, "uncontrolled child returns to plan");
+		}
 		master_forcefield_initial = { Walls[0].type, Walls[1].type };
 		const std::array<wall, 4> initial = { Walls[0], Walls[1], Walls[2], Walls[3] };
 		const auto actor = Objects[player_slot];

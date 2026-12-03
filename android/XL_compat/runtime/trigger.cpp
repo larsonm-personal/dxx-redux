@@ -389,6 +389,57 @@ int gate_trigger_effect(int index, int segment, int side, int depth, std::array<
 }
 } // namespace
 
+bool xl_action_can_disable_trigger(const trigger &action, int target)
+{
+	if (action.type != 33 && !(action.type == 32 && (action.flags & 16)))
+		return false;
+	for (int link = 0; link < std::clamp(int(action.num_links), 0, MAX_WALLS_PER_LINK); ++link)
+		if (linked_trigger(action, link) == target)
+			return true;
+	return false;
+}
+
+extern "C" int xl_route_master_opening_child(int root)
+{
+	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) || root < 0 || root >= Num_triggers)
+		return -1;
+	const auto &master = Triggers[root];
+	if (master.type != 31 || (master.flags & ~(TF_ONE_SHOT | TF_NO_MESSAGE)) ||
+	    master.num_links < 1 || master.num_links > MAX_WALLS_PER_LINK)
+		return -1;
+	int opening = -1;
+	for (int link = 0; link < master.num_links; ++link) {
+		const int child = linked_trigger(master, link);
+		if (child < 0 || child >= Num_triggers)
+			return -1;
+		const auto &action = Triggers[child];
+		// A separately consumed, disabled or alternating leaf cannot promise a
+		// later opening. Only the physical master may be one-shot.
+		if ((action.flags & ~TF_NO_MESSAGE) || action.num_links < 0 || action.num_links > MAX_WALLS_PER_LINK)
+			return -1;
+		if (action.type == TT_OPEN_WALL) {
+			if (opening >= 0 && opening != child)
+				return -1;
+			opening = child;
+		} else if (action.type == 33) {
+			// An object-only disable affects ambient objects. A wall target
+			// could disable the opening itself or a later required switch.
+			for (int i = 0; i < action.num_links; ++i)
+				if (action.side[i] >= 0)
+					return -1;
+		} else if (action.type != 29 && action.type != 30)
+			return -1;
+	}
+	if (opening < 0)
+		return -1;
+	for (int i = 0; i < Num_triggers; ++i)
+		if (xl_action_can_disable_trigger(Triggers[i], opening) || xl_action_can_disable_trigger(Triggers[i], root))
+			return -1;
+	if (xl_object_actions_can_disable_trigger(opening) || xl_object_actions_can_disable_trigger(root))
+		return -1;
+	return opening;
+}
+
 std::vector<xl_route_gate> xl_route_wall_gates(int segment, int side)
 {
 	std::vector<xl_route_gate> result;

@@ -144,6 +144,13 @@ float remaining_shields(const object &object)
 }
 } // namespace
 
+bool xl_object_actions_can_disable_trigger(int target)
+{
+	return std::any_of(authored.begin(), authored.end(), [target](const ObjectAction &entry) {
+		return xl_action_can_disable_trigger(entry.action, target);
+	});
+}
+
 extern "C" void xl_visit_robot_removal_openings(void (*visit)(void *, int, int), void *context)
 {
 	if (!xl_level_extensions_active() || !visit || actions.empty())
