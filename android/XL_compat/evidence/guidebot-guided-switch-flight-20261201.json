@@ -1,0 +1,53 @@
+{
+    "schema": "dxx-xl-guidebot-flights-v1",
+    "archives": {
+        "encounter-at-farpoint": {
+            "path": "game_data/mission_files/EAF.zip",
+            "sha256": "7d8832a03b0cb90aa3c8753ca77393e0fbdb17fb12fa18e14d897663accd41f7",
+            "size": 563465
+        }
+    },
+    "cases": [
+        {
+            "id": "encoun-2",
+            "archive": "encounter-at-farpoint",
+            "descriptor": "ENCOUN.MN2",
+            "descriptor_sha256": "ed654df048a272e7181e730c0220133fc15aaef49d651d34807dca84b6b97114",
+            "container": {
+                "path": "ENCOUN.HOG",
+                "sha256": "aefe77e255292fb5ae4c378392950e530eb47b863ea8a3325778184c27a7be1e"
+            },
+            "ordinal": 2,
+            "member": "encoun2.rl2",
+            "member_sha256": "a66f3d49a70716dbaef9720969958ece209f492077cc7cc911c53f3324c3e146",
+            "expected_guided_switches": [
+                {
+                    "trigger": 0,
+                    "source_segment": 497,
+                    "source_side": 0,
+                    "firing_segment": 455,
+                    "activation_frame": 6415,
+                    "effect_frame": 6477,
+                    "guided_wall_effects": [
+                        { "segment": 196, "side": 0, "unlock_only": false },
+                        { "segment": 205, "side": 0, "unlock_only": false }
+                    ]
+                },
+                {
+                    "trigger": 1,
+                    "source_segment": 489,
+                    "source_side": 0,
+                    "firing_segment": 454,
+                    "activation_frame": 8034,
+                    "effect_frame": 8097,
+                    "guided_wall_effects": [
+                        { "segment": 252, "side": 5, "unlock_only": false },
+                        { "segment": 249, "side": 5, "unlock_only": false },
+                        { "segment": 291, "side": 5, "unlock_only": false },
+                        { "segment": 294, "side": 5, "unlock_only": false }
+                    ]
+                }
+            ]
+        }
+    ]
+}

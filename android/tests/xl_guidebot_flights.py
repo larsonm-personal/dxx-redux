@@ -164,6 +164,32 @@ def inspect_receipt(receipt, case, mission, target, zero):
     return receipt.get("problem") or receipt.get("status") or "incomplete receipt"
 
 
+def matches_guided_switches(receipt, expected, zero):
+    switches = [
+        event
+        for event in (receipt.get("prerequisites") or [])
+        if event.get("kind") == "shoot_switch" and event.get("guided_wall_effects")
+    ]
+    if zero:
+        return not switches and receipt.get("frames", 0) > 0 and receipt.get("status") in {"failed", "timeout"}
+    if len(switches) < len(expected):
+        return False
+    advice = receipt.get("guidebot_advice", [])
+    return all(
+        all(event.get(field) == value for field, value in witness.items())
+        and event.get("operating_shot", {}).get("weapon") == 37
+        and any(
+            item.get("step", {}).get("trigger") == event["trigger"]
+            and item.get("step", {}).get("segment") == event["source_segment"]
+            and item.get("step", {}).get("side") == event["source_side"]
+            and item.get("executor", {}).get("agrees")
+            and item.get("executor", {}).get("selected_from_advice")
+            for item in advice
+        )
+        for event, witness in zip(switches[: len(expected)], expected, strict=True)
+    )
+
+
 def run_flight(args, case, extra, mission, target, area, engine_sha256):
     user = area / "user"
     user.mkdir()
@@ -234,6 +260,12 @@ def run_flight(args, case, extra, mission, target, area, engine_sha256):
             frame=receipt.get("frames"),
             outcome=problem or inspect_receipt(receipt, case, mission, target, args.zero),
         )
+        if expected := case.get("expected_guided_switches"):
+            outcome["guided_switch_expectation_met"] = (
+                not problem
+                and outcome["outcome"] not in {"invalid flight contract", "unexpected authored start or member"}
+                and matches_guided_switches(receipt, expected, args.zero)
+            )
     else:
         outcome["outcome"] = problem or "engine produced no flight receipt"
     return outcome
@@ -276,6 +308,7 @@ def main():
     engine_sha256 = digest(args.engine)
     args.output.mkdir(parents=True, exist_ok=False)
     stages = {}
+    expectation_failed = False
     for case in cases:
         if args.case and case["id"] not in args.case:
             continue
@@ -288,8 +321,13 @@ def main():
             outcome = {"case": case, "outcome": "case rejected", "reason": str(error)}
         write(area / "run.json", outcome)
         print(case["id"], outcome["outcome"], outcome.get("reason", ""), flush=True)
+        if case.get("expected_guided_switches") and not outcome.get("guided_switch_expectation_met"):
+            print(case["id"], "guided switch expectation failed", flush=True)
+            expectation_failed = True
     if verify_resources(args.data) != resources or digest(args.engine) != engine_sha256:
         raise ValueError("Engine or runtime resources changed during the batch")
+    if expectation_failed:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

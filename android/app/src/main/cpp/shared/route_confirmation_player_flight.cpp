@@ -13,6 +13,7 @@
 #include "route_planner.h"
 #ifdef DXX_XL_RUNTIME
 #include "blocked.h"
+#include "guided_missile_route.h"
 #include "mission_progress.h"
 #include "preview.h"
 #include "resource_validation.h"
@@ -136,6 +137,9 @@ struct player_flight_state {
 	vms_vector gate_approach_position;
 	std::vector<int> gate_path_sides;
 	size_t gate_path_index;
+	guided_missile_route guided_route;
+	std::vector<xl_route_gate> guided_targets;
+	int guided_waypoint, guided_projectile;
 #endif
 };
 player_flight_state Flight = {};
@@ -502,7 +506,12 @@ bool enter_flight_gate_source(object &player, const xl_route_gate &gate)
 		Flight.gate_overlay_sampled = false;
 		Flight.gate_sample_frame = Flight.summary->frame_count;
 		const auto normal = flight_side_normal(gate.source_segment, gate.source_side);
-		if (gate.kind == xl_route_gate_kind::open_door) {
+		if (Flight.guided_route.point_count) {
+			const auto &first = Flight.guided_route.points[0];
+			Flight.target_pos = Flight.gate_approach_position;
+			Flight.gate_shot_target = { first.position[0], first.position[1], first.position[2] };
+			Flight.gate_texture_aim = true;
+		} else if (gate.kind == xl_route_gate_kind::open_door) {
 			const auto &position = Flight.gate_approach_position;
 			const int origin[] = { position.x, position.y, position.z };
 			const int wall = Segments[gate.source_segment].sides[gate.source_side].wall_num;
@@ -601,6 +610,12 @@ bool prepare_flight_gate(object &player, const xl_route_gate &gate,
 {
 	int approach = gate.source_segment;
 	vms_vector position = {};
+	const bool guided = Flight.guided_route.point_count && gate.kind == xl_route_gate_kind::shoot;
+	if (guided) {
+		const auto &launch = Flight.guided_route.launch;
+		approach = launch.segment;
+		position = { launch.position[0], launch.position[1], launch.position[2] };
+	}
 	if (gate.kind == xl_route_gate_kind::pickup && valid_object(gate.source_object)) {
 		const auto &item = Objects[gate.source_object];
 		if (item.signature == gate.source_signature && item.segnum >= 0 && item.segnum < Num_segments) {
@@ -640,10 +655,10 @@ bool prepare_flight_gate(object &player, const xl_route_gate &gate,
 		if (robot->contains_type != OBJ_POWERUP || robot->contains_count < 1 || key < 0 || key >= 3)
 			return false;
 		acquired_key_flag = KEY_BLUE << key;
-	} else if (gate.kind == xl_route_gate_kind::open_door || (!path.reached && allow_remote)) {
+	} else if (!guided && (gate.kind == xl_route_gate_kind::open_door || (!path.reached && allow_remote))) {
 		approach = find_remote_switch_approach(player, gate, search, position);
 		path = dxx_route::build_route_path(search, approach);
-	} else if (gate.kind == xl_route_gate_kind::shoot && !path.sides.empty()) {
+	} else if (!guided && gate.kind == xl_route_gate_kind::shoot && !path.sides.empty()) {
 		const int from = path.segments[path.segments.size() - 2], side = path.sides.back();
 		if (portal_has_narrow_opposite_edges(from, side, 2 * player.size)) {
 			const int remote = find_remote_switch_approach(player, gate, search, position, true);
@@ -1595,8 +1610,14 @@ bool plan_independent_flight_action(object &player)
 	auto &summary = *Flight.summary;
 	Flight.gate_active = Flight.gate_aim = false;
 	Flight.planned_teleport = {};
+	Flight.guided_route = {};
+	Flight.guided_targets.clear();
 	summary.flight_pending_prerequisite.source_segment = -1;
 	summary.flight_blocked_segment = summary.flight_blocked_side = summary.flight_blocked_wall = -1;
+	if (!xl_level_extensions_active()) {
+		fail(ROUTE_CONFIRMATION_UNSUPPORTED, "the requested flight action needs an active XL level");
+		return false;
+	}
 	int selected_segment = -1, selected_side = -1, selected_trigger = -1;
 	int matching_exit_segment = -1, matching_exit_side = -1, matching_exit_trigger = -1;
 	double best = 0;
@@ -1684,6 +1705,13 @@ bool plan_independent_flight_action(object &player)
 	return true;
 }
 
+bool guided_target_open(const xl_route_gate &gate)
+{
+	const int wall = Segments[gate.target_segment].sides[gate.target_side].wall_num;
+	return gate.unlock_only ? wall >= 0 && wall < Num_walls && !(Walls[wall].flags & WALL_DOOR_LOCKED)
+	                        : (WALL_IS_DOORWAY(&Segments[gate.target_segment], gate.target_side) & WID_FLY_FLAG) != 0;
+}
+
 #if defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 route_confirmation_flight_advice request_flight_advice(object &player)
 {
@@ -1749,11 +1777,99 @@ route_confirmation_flight_advice request_flight_advice(object &player)
 	return advice;
 }
 
+bool prepare_guided_switch(object &player, const route_confirmation_flight_advice &advice,
+                           const level_metadata_route_step &step, const dxx_route::route_search_result &search)
+{
+	static_assert(ROUTE_CONFIRMATION_MAX_GUIDED_WALLS >= MAX_WALLS_PER_LINK);
+	static_assert(ROUTE_CONFIRMATION_MAX_GUIDED_WALLS >= LEVEL_METADATA_MAX_ROUTE_LINKS);
+	const int source = advice.segment, side = advice.side, trigger = advice.trigger;
+	if (source < 0 || source >= Num_segments || side < 0 || side >= MAX_SIDES_PER_SEGMENT || trigger < 0 || trigger >= Num_triggers)
+		return false;
+	const int wall = Segments[source].sides[side].wall_num;
+	if (wall < 0 || wall >= Num_walls || wall_trigger_index(Walls[wall].trigger) != trigger || (Triggers[trigger].flags & TF_DISABLED))
+		return false;
+	std::vector<xl_route_gate> targets;
+	const auto add_target = [&](const xl_route_gate &gate) {
+		if (!guided_target_open(gate) && std::none_of(targets.begin(), targets.end(), [&](const auto &target) {
+			    return target.target_segment == gate.target_segment && target.target_side == gate.target_side;
+		    }))
+			targets.push_back(gate);
+	};
+	if (xl_level_extensions_active()) {
+		for (int i = 0; i < step.opened_link_count; ++i) {
+			for (const auto &gate : xl_route_wall_gates(step.opened_link_seg[i], step.opened_link_side[i])) {
+				if (gate.kind == xl_route_gate_kind::shoot && gate.trigger == trigger &&
+				    gate.source_segment == source && gate.source_side == side)
+					add_target(gate);
+			}
+		}
+	} else {
+		const auto &action = Triggers[trigger];
+		if (action.type != TT_OPEN_WALL || action.num_links <= 0 || action.num_links > MAX_WALLS_PER_LINK)
+			return false;
+		for (int i = 0; i < action.num_links; ++i) {
+			const int room = action.seg[i], face = action.side[i];
+			if (room < 0 || room >= Num_segments || face < 0 || face >= MAX_SIDES_PER_SEGMENT)
+				return false;
+			const int target_wall = Segments[room].sides[face].wall_num;
+			if (target_wall < 0 || target_wall >= Num_walls)
+				return false;
+			add_target({ xl_route_gate_kind::shoot, source, side, -1, -1, trigger, room, face, false });
+		}
+	}
+	if (targets.empty())
+		return false;
+
+	if (!Players[Player_num].secondary_ammo[GUIDED_INDEX]) {
+		int nearest = -1;
+		for (int slot = 0; slot <= Highest_object_index; ++slot) {
+			const auto &item = Objects[slot];
+			if (valid_object(slot) && item.type == OBJ_POWERUP && (item.id == POW_GUIDED_MISSILE_1 || item.id == POW_GUIDED_MISSILE_4) &&
+			    item.segnum >= 0 && item.segnum < Num_segments && search.nodes[item.segnum].reachable &&
+			    (nearest < 0 || search.nodes[item.segnum].distance < search.nodes[Objects[nearest].segnum].distance))
+				nearest = slot;
+		}
+		if (nearest < 0)
+			return false;
+		const auto &item = Objects[nearest];
+		const xl_route_gate pickup = { xl_route_gate_kind::pickup, item.segnum, -1, nearest, item.signature, -1, -1, -1, false };
+		Flight.guided_route = {};
+		Flight.guided_targets.clear();
+		return prepare_flight_gate(player, pickup, search);
+	}
+
+	vms_vector goal;
+	compute_center_point_on_side(&goal, &Segments[source], side);
+	const auto &weapon = Weapon_info[GUIDEDMISS_ID];
+	const fix range = fixmul(weapon.speed[Difficulty_level], weapon.lifetime);
+	std::vector<int> launch_rooms;
+	for (const int room : search.visit_order) {
+		vms_vector center;
+		compute_segment_center(&center, &Segments[room]);
+		if (vm_vec_dist_quick(&center, &goal) < range)
+			launch_rooms.push_back(room);
+	}
+	const auto charge = [](void *work) { return ++*static_cast<int *>(work) <= 1000000 ? 1 : 0; };
+	int work = 0;
+	if (!guided_missile_route_find(wall, launch_rooms.data(), static_cast<int>(launch_rooms.size()), player.size,
+	                               charge, &work, &Flight.guided_route))
+		return false;
+	if (!prepare_flight_gate(player, targets.front(), search)) {
+		Flight.guided_route = {};
+		return false;
+	}
+	Flight.guided_targets = std::move(targets);
+	Flight.guided_waypoint = 0;
+	Flight.guided_projectile = -1;
+	fprintf(stderr, "ROUTE-FLIGHT following guided trigger %d at %d:%d from %d through %d projectile waypoints\n",
+	        trigger, source, side, Flight.guided_route.launch.segment, Flight.guided_route.point_count);
+	return true;
+}
+
 bool prepare_advised_trigger(object &player, const route_confirmation_flight_advice &advice)
 {
 	using namespace dxx_route;
-	if (advice.status != ROUTE_ADVICE_READY || advice.repeated_after_effect ||
-	    advice.kind != LEVEL_METADATA_ROUTE_TRIGGER || advice.trigger < 0)
+	if (advice.status != ROUTE_ADVICE_READY || advice.kind != LEVEL_METADATA_ROUTE_TRIGGER || advice.trigger < 0)
 		return false;
 	const bool shoot = advice.activation == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
 	const bool contact = advice.activation == LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER ||
@@ -1771,12 +1887,18 @@ bool prepare_advised_trigger(object &player, const route_confirmation_flight_adv
 	if (!target.active || target.objective_seg != advice.segment || target.objective_side != advice.side ||
 	    target.objective_trigger != advice.trigger)
 		return false;
+	if (advice.repeated_after_effect && !step.requires_guided_missile)
+		return false;
 
 	route_snapshot snapshot;
 	route_query query;
 	if (!capture_flight_route(player, snapshot, query))
 		return false;
 	const auto search = search_routes(snapshot, query, false);
+	if (shoot && step.requires_guided_missile)
+		return prepare_guided_switch(player, advice, step, search);
+	if (!xl_level_extensions_active())
+		return false;
 	const auto activation = shoot ? xl_route_gate_kind::shoot : xl_route_gate_kind::contact;
 	for (int link = 0; link < step.opened_link_count; ++link) {
 		for (const auto &gate : xl_route_wall_gates(step.opened_link_seg[link], step.opened_link_side[link])) {
@@ -1859,6 +1981,8 @@ bool plan_flight_action(object &player)
 #if defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 	auto &summary = *Flight.summary;
 	Flight.advice_executor_reactor = -1;
+	Flight.guided_route = {};
+	Flight.guided_targets.clear();
 	if (Configured_advice_observer && summary.flight_destination != 0 &&
 	    (!summary.flight_advice_count || Flight.advice_effect_count != summary.flight_prerequisite_count ||
 	     Flight.advice_teleport_count != summary.flight_teleport_count ||
@@ -1934,7 +2058,8 @@ bool update_flight_gate(object &player)
 				receipt.activation_frame = Flight.gate_pickup_frame;
 			else if (Flight.gate_pickup_frame)
 				return true;
-		} else if (gate.kind == xl_route_gate_kind::open_door) {
+		} else if (gate.kind == xl_route_gate_kind::open_door ||
+		           (Flight.guided_route.point_count && !xl_level_extensions_active())) {
 			receipt.activation_frame = receipt.shot_frame;
 		} else {
 			xl_trigger_state native = {};
@@ -1972,6 +2097,12 @@ bool update_flight_gate(object &player)
 	}
 	if (!effect)
 		return true;
+	if (Flight.guided_route.point_count) {
+		if (!std::all_of(Flight.guided_targets.begin(), Flight.guided_targets.end(), guided_target_open))
+			return true;
+		for (const auto &target : Flight.guided_targets)
+			receipt.guided_walls[receipt.guided_wall_count++] = { target.target_segment, target.target_side, target.unlock_only };
+	}
 	if (summary.flight_prerequisite_count >= ROUTE_CONFIRMATION_MAX_FLIGHT_PREREQUISITES) {
 		fail(ROUTE_CONFIRMATION_PARTIAL, "flight prerequisite budget exhausted");
 		return true;
@@ -2286,16 +2417,18 @@ void evade_incoming_fire(const object &player)
 	                                            summary.flight_reactor_projectile_damage.damage_hits > 0;
 	const bool exposed_cloaked_reactor = summary.flight_reactor_object >= 0 && !summary.flight_reactor_is_boss && !Control_center_destroyed &&
 	                                     started_cloaked && summary.flight_start_lives == 1 && summary.flight_start_primary_weapon == PLASMA_INDEX;
+	const bool defending_guided_launch = Flight.guided_route.point_count && Flight.gate_aim;
 	const int transit_shield_limit = exposed_cloaked_reactor ? 40 : exposed_boss_approach ? approach_limit
 	                                                                                      : 15;
-	const int shield_limit = defending_boss_stance ? 60 : (seeking_cloak || seeking_shields_after_boss_hit ? 55 : transit_shield_limit);
+	const int shield_limit = defending_guided_launch ? 90 : defending_boss_stance ? 60
+	                                                                              : (seeking_cloak || seeking_shields_after_boss_hit ? 55 : transit_shield_limit);
 	if (Configured_zero_thrust || summary.flight_destination == 0 || Players[Player_num].shields >= i2f(shield_limit) ||
 	    player.segnum != summary.flight_from_segment)
 		return;
 	const int wall = summary.flight_side >= 0 ? Segments[player.segnum].sides[summary.flight_side].wall_num : -1;
 	const bool aiming_at_door = Flight.gate_active && Flight.gate.kind == xl_route_gate_kind::open_door && Flight.gate_aim;
 	const bool escaping_without_homing = summary.flight_countdown_at_start > 0 && summary.flight_start_homing_ammo == 0;
-	if (!seeking_cloak && !Flight.flight_reactor_aim && !aiming_at_door && Flight.timed_door_segment < 0 &&
+	if (!defending_guided_launch && !seeking_cloak && !Flight.flight_reactor_aim && !aiming_at_door && Flight.timed_door_segment < 0 &&
 	    !escaping_without_homing && !exposed_boss_approach && !exposed_cloaked_reactor && !seeking_shields_after_boss_hit &&
 	    (wall < 0 || wall >= Num_walls || Walls[wall].type != WALL_DOOR))
 		return;
@@ -2426,8 +2559,64 @@ vms_vector flight_side_normal(int segment, int side)
 #endif
 }
 
+#ifdef DXX_XL_RUNTIME
+vms_vector guided_position(const guided_missile_route_point &point)
+{
+	return { point.position[0], point.position[1], point.position[2] };
+}
+
+bool drive_guided_projectile(const object &player)
+{
+	const auto &route = Flight.guided_route;
+	const auto *weapon = Guided_missile[Player_num];
+	if (!route.point_count || !weapon || weapon->type != OBJ_WEAPON || weapon->id != GUIDEDMISS_ID ||
+	    weapon->signature != Guided_missile_sig[Player_num] || weapon->signature != Flight.guided_projectile)
+		return false;
+	int &next = Flight.guided_waypoint;
+	const int last = route.point_count - 1;
+	auto origin = weapon->pos;
+	if (next < last) {
+		auto end = guided_position(route.points[next + 1]);
+		fvi_query query = {};
+		query.p0 = &origin;
+		query.p1 = &end;
+		query.startseg = weapon->segnum;
+		query.thisobjnum = static_cast<int>(weapon - Objects);
+		query.rad = weapon->size;
+		query.flags = FQ_TRANSPOINT;
+		fvi_info hit = {};
+		const int fate = find_vector_intersection(&query, &hit);
+		if (next + 1 == last ? fate == HIT_WALL && hit.hit_side_seg == Flight.gate.source_segment && hit.hit_side == Flight.gate.source_side
+		                     : fate == HIT_NONE)
+			++next;
+	}
+	vms_vector aim = guided_position(route.points[next]), direction;
+	if (next < last) {
+		const auto start = guided_position(next ? route.points[next - 1] : route.launch);
+		vms_vector ray, offset;
+		const fix length = vm_vec_normalized_dir(&ray, &aim, &start);
+		vm_vec_sub(&offset, &origin, &start);
+		const fix lookahead = std::clamp(vm_vec_dot(&offset, &ray) + i2f(14), fix{ 0 }, length);
+		vm_vec_scale_add(&aim, &start, &ray, lookahead);
+	}
+	vm_vec_normalized_dir(&direction, &aim, &origin);
+	const auto &orient = weapon->orient;
+	const double x = f2fl(vm_vec_dot(&direction, &orient.rvec)), y = f2fl(vm_vec_dot(&direction, &orient.uvec)),
+	             z = f2fl(vm_vec_dot(&direction, &orient.fvec));
+	const double angle_units = 65536.0 / std::acos(-1.0);
+	Controls.heading_time = std::clamp(static_cast<fix>(angle_units * std::atan2(x, z)), -FrameTime, FrameTime);
+	Controls.pitch_time = std::clamp(static_cast<fix>(-angle_units * std::atan2(y, std::hypot(x, z))), -FrameTime / 2, FrameTime / 2);
+	evade_incoming_fire(player);
+	return true;
+}
+#endif
+
 void drive_player_flight(const object &player)
 {
+#ifdef DXX_XL_RUNTIME
+	if (drive_guided_projectile(player))
+		return;
+#endif
 	const auto &summary = *Flight.summary;
 	bool aim_precisely = Flight.flight_reactor_aim;
 #ifdef DXX_XL_RUNTIME
@@ -2623,11 +2812,25 @@ void drive_player_flight(const object &player)
 	double aim_x = x, aim_y = y, aim_z = z;
 	bool fire = Flight.flight_fire && !Flight.flight_staging;
 #ifdef DXX_XL_RUNTIME
+	const bool guiding = Flight.guided_route.point_count && Flight.gate_aim;
+	if (guiding)
+		fire = false;
 	fire |= timed_transit;
 	int secondary = -1;
 	const object *aim = blocking_robot;
 	const auto &pilot = Players[Player_num];
 	const auto &pending = summary.flight_pending_prerequisite;
+	if (guiding) {
+		aim = flight_visible_robot(player);
+		if (!aim && damage.frame && damage.source_type == OBJ_ROBOT && valid_object(damage.source_object) &&
+		    summary.frame_count - damage.frame < 3 * ROUTE_CONFIRMATION_FIXED_HZ) {
+			const auto &attacker = Objects[damage.source_object];
+			if (attacker.type == OBJ_ROBOT && attacker.signature == damage.source_signature && attacker.shields >= 0 &&
+			    flight_target_visible(player.pos, player.segnum, attacker, i2f(145)))
+				aim = &attacker;
+		}
+		fire = aim != nullptr;
+	}
 	const bool defensive_missile_ready = urgent_escape && shields < i2f(30) && pilot.secondary_ammo[HOMING_INDEX] > 0;
 	if (!aim && defensive_missile_ready && damage.frame && summary.frame_count <= damage.frame + 120 && valid_object(damage.source_object)) {
 		const auto &attacker = Objects[damage.source_object];
@@ -2728,7 +2931,7 @@ void drive_player_flight(const object &player)
 			adjust_switch_aim(player);
 		vms_vector sight;
 		auto muzzle = player.pos;
-		if (Flight.gate_texture_aim && (pilot.primary_weapon == LASER_INDEX || pilot.primary_weapon == PLASMA_INDEX)) {
+		if (!guiding && Flight.gate_texture_aim && (pilot.primary_weapon == LASER_INDEX || pilot.primary_weapon == PLASMA_INDEX)) {
 			vms_matrix transposed;
 			vm_copy_transpose_matrix(&transposed, &player.orient);
 			for (int gun = 0; gun < 2; ++gun) {
@@ -2752,13 +2955,29 @@ void drive_player_flight(const object &player)
 	Controls.heading_time = static_cast<fix>(FrameTime * axis(8 * std::atan2(aim_x, aim_z) - 1.5 * f2fl(physics.rotvel.y)));
 	Controls.pitch_time = static_cast<fix>((FrameTime / 2) * axis(-16 * std::atan2(aim_y, std::hypot(aim_x, aim_z)) - 3 * f2fl(physics.rotvel.x)));
 #ifdef DXX_XL_RUNTIME
-	const double firing_alignment = Flight.gate_aim && Flight.gate_texture_aim ? 0.9998 : aim_precisely ? 0.998
-	                                                                                                    : 0.95;
+	const double firing_alignment = guiding && aim ? 0.98 : Flight.gate_aim && Flight.gate_texture_aim ? 0.9998
+	                                                    : aim_precisely                                ? 0.998
+	                                                                                                   : 0.95;
 #else
 	const double firing_alignment = aim_precisely ? 0.998 : 0.95;
 #endif
 	Controls.fire_primary_state = !Configured_zero_thrust && fire && aim_z > firing_alignment;
 #ifdef DXX_XL_RUNTIME
+	if (guiding && !aim && (!damage.frame || summary.frame_count - damage.frame >= 3 * ROUTE_CONFIRMATION_FIXED_HZ / 2) &&
+	    pilot.secondary_ammo[GUIDED_INDEX] && aim_z > 0.99995 && distance < 0.25 && vm_vec_mag(&physics.velocity) < F1_0) {
+		if (pilot.secondary_weapon == GUIDED_INDEX)
+			Controls.fire_secondary_state = 1;
+		else
+			Controls.select_weapon_count = HOMING_INDEX + 6;
+		const int ammo = pilot.secondary_ammo[GUIDED_INDEX];
+		do_weapon_n_item_stuff();
+		Controls.fire_secondary_state = 0;
+		if (pilot.secondary_ammo[GUIDED_INDEX] < ammo && Guided_missile[Player_num]) {
+			Flight.guided_waypoint = 0;
+			Flight.guided_projectile = Guided_missile[Player_num]->signature;
+			++Flight.summary->flight_secondary_shots;
+		}
+	}
 	if (!Configured_zero_thrust && summary.flight_reactor_object >= 0 && Players[Player_num].primary_weapon == FUSION_INDEX) {
 		// The pickup is a door prerequisite. Select the normal laser before sustained combat
 		Controls.fire_primary_state = 0;
@@ -2869,7 +3088,7 @@ bool start(route_confirmation_summary &summary, unsigned int time_limit_seconds)
 	summary.player_radius = summary.effective_radius = ConsoleObject->size;
 	if (Configured_flight_destination != 0 || Configured_flight_boost) {
 #ifdef DXX_XL_RUNTIME
-		if (xl_level_extensions_active()) {
+		if (xl_level_extensions_active() || (Configured_advice_observer && Configured_flight_destination != 0)) {
 			Flight.stalled_portal_sides.assign(Num_segments, 0);
 			return plan_flight_action(*ConsoleObject);
 		}
@@ -3431,8 +3650,10 @@ extern "C" void route_confirmation_note_player_pickup(const object *player, cons
 	auto &receipt = Flight.summary->flight_pending_prerequisite;
 	const int key_flag = receipt.acquired_key_flag;
 	const int new_flags = pilot.flags & ~flags_before;
-	const bool ammunition = pickup->id == POW_HOMING_AMMO_1 || pickup->id == POW_HOMING_AMMO_4 || pickup->id == POW_SMARTBOMB_WEAPON;
-	const int ammo_index = pickup->id == POW_SMARTBOMB_WEAPON ? SMART_INDEX : HOMING_INDEX;
+	const bool guided = pickup->id == POW_GUIDED_MISSILE_1 || pickup->id == POW_GUIDED_MISSILE_4;
+	const bool ammunition = guided || pickup->id == POW_HOMING_AMMO_1 || pickup->id == POW_HOMING_AMMO_4 || pickup->id == POW_SMARTBOMB_WEAPON;
+	const int ammo_index = guided ? GUIDED_INDEX : pickup->id == POW_SMARTBOMB_WEAPON ? SMART_INDEX
+	                                                                                  : HOMING_INDEX;
 	const bool gained_ammo = ammunition && pilot.secondary_ammo[ammo_index] > ammo_before;
 	const bool gained_energy = pickup->id == POW_ENERGY && pilot.energy > energy_before;
 	const bool gained_cloak = pickup->id == POW_CLOAK && (new_flags & PLAYER_FLAGS_CLOAKED);
@@ -3548,7 +3769,9 @@ extern "C" void route_confirmation_note_player_wall_shot(const object *weapon, i
 		const bool door_shot = Flight.gate.kind == xl_route_gate_kind::open_door && wall >= 0 && wall < Num_walls &&
 		                       Walls[wall].state == WALL_DOOR_CLOSED && !(Walls[wall].flags & WALL_DOOR_LOCKED);
 		operating_contact |= door_shot;
-		if (operating_contact && !receipt.shot_frame && impact) {
+		const bool selected_projectile = !Flight.guided_route.point_count ||
+		                                 (weapon->id == GUIDEDMISS_ID && weapon->signature == Flight.guided_projectile);
+		if (operating_contact && !receipt.shot_frame && impact && selected_projectile) {
 			receipt.shot_frame = summary.frame_count + 1;
 			receipt.shot_weapon = weapon->id;
 			receipt.shot_aim[0] = Flight.gate_shot_target.x;
