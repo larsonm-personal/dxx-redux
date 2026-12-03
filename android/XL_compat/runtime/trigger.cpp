@@ -1,5 +1,6 @@
 #include "preview.h"
 #include "route_wall_action.h"
+#include "blocked.h"
 #include "speed_boost.h"
 #include "spawn_points.h"
 #include "level_messages.h"
@@ -397,6 +398,34 @@ bool xl_action_can_disable_trigger(const trigger &action, int target)
 		if (linked_trigger(action, link) == target)
 			return true;
 	return false;
+}
+
+// Report uncertain teleports separately so a proposed walking leg cannot
+// silently cross an active transport before it reaches the intended source.
+extern "C" int xl_route_contact_transport_destination(int wall)
+{
+	if (wall < 0 || wall >= Num_walls)
+		return -1;
+	const auto &source = Walls[wall];
+	const int trigger = wall_trigger_index(source.trigger);
+	if (trigger < 0 || trigger >= Num_triggers || Triggers[trigger].type != 14 ||
+	    !xl_level_extensions_active() || (Game_mode & GM_MULTI) || (Triggers[trigger].flags & TF_DISABLED))
+		return -1;
+	const int segment = source.segnum, side = source.sidenum;
+	if (source.type != WALL_OPEN || segment < 0 || segment >= Num_segments || side < 0 || side >= 6 ||
+	    Segments[segment].sides[side].wall_num != wall || Segments[segment].children[side] < 0 ||
+	    Segments[segment].children[side] >= Num_segments || xl_blocked_segment(Segments[segment].children[side]))
+		return -2;
+	const auto action = xl_route_action_at(segment, side);
+	if (action.kind != xl_route_action_kind::teleport || action.trigger != trigger || action.landings.size() != 1 ||
+	    (Triggers[trigger].flags & ~TF_NO_MESSAGE))
+		return -2;
+	for (int other = 0; other < Num_triggers; ++other)
+		if (xl_action_can_disable_trigger(Triggers[other], trigger))
+			return -2;
+	if (xl_object_actions_can_disable_trigger(trigger))
+		return -2;
+	return action.landings.front().segment;
 }
 
 extern "C" int xl_route_master_opening_child(int root)

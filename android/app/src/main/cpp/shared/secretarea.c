@@ -1732,6 +1732,12 @@ static int secret_area_object_position(void *user, int objnum, int xyz[3])
 }
 
 #ifdef DXX_XL_RUNTIME
+static int secret_area_contact_transport_destination(void *user, int wall)
+{
+	(void) user;
+	return xl_route_contact_transport_destination(wall);
+}
+
 static int secret_area_master_opening_child(void *user, int root)
 {
 	(void) user;
@@ -3023,6 +3029,7 @@ static void level_metadata_initialize_scan_view(void)
 	view->object_contains_count = secret_area_object_contains_count;
 	view->object_position = secret_area_object_position;
 #ifdef DXX_XL_RUNTIME
+	view->contact_transport_destination = secret_area_contact_transport_destination;
 	view->master_opening_child = secret_area_master_opening_child;
 	view->visit_robot_removal_openings = secret_area_visit_robot_removal_openings;
 #endif

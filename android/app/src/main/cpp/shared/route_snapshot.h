@@ -174,6 +174,8 @@ struct route_state_wall {
 	bool opened = false;
 	bool hidden = false;
 	bool buddy_proof = false;
+	// -1 is ordinary travel. -2 marks a transport without a certified landing.
+	int contact_destination = -1;
 };
 
 struct route_state_trigger {

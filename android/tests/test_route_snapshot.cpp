@@ -991,6 +991,60 @@ level_metadata_scan_view make_view(test_level &level)
 
 } // namespace
 
+static void test_exit_through_contact_transport()
+{
+	using namespace dxx_route;
+	route_snapshot snapshot;
+	snapshot.topology.segments.resize(4);
+	snapshot.state.segments.resize(4);
+	for (int room = 0; room < 4; ++room)
+		snapshot.topology.segments[room].center = { { room * 65536, 0, 0 }, true };
+	const auto connect = [&](int from, int to) {
+		auto &side = snapshot.topology.segments[from].sides[0];
+		side.child = to;
+		side.reverse_side = 0;
+		side.center = snapshot.topology.segments[from].center;
+		snapshot.state.segments[from].sides[0].flyable = true;
+	};
+	connect(0, 1);
+	connect(1, 0);
+	connect(2, 3);
+	connect(3, 2);
+	snapshot.state.start_segment = 0;
+	snapshot.state.start_position = snapshot.topology.segments[0].center;
+	snapshot.topology.segments[0].sides[0].wall = 0;
+	snapshot.topology.walls.resize(1);
+	snapshot.topology.walls[0].segment = snapshot.topology.walls[0].side = 0;
+	snapshot.topology.walls[0].target = snapshot.state.start_position;
+	snapshot.state.walls.resize(1);
+	auto &source = snapshot.state.walls[0];
+	source.kind = route_wall_kind::open;
+	source.trigger = 0;
+	snapshot.topology.triggers.resize(1);
+	snapshot.topology.triggers[0].raw_type = 14;
+	snapshot.state.triggers.resize(1);
+	snapshot.state.segments[3].sides[1].exit_trigger = true;
+	snapshot.topology.segments[3].sides[1].center = snapshot.topology.segments[3].center;
+	route_query query;
+	query.start = snapshot.state.start_position;
+	query.endpoint = dxx_route::route_endpoint_kind::end_of_level;
+	for (const int invalid : { -1, -2, 1, 4 }) {
+		source.contact_destination = invalid;
+		assert(plan_route(snapshot, query).status != route_plan_status::ok);
+	}
+	source.contact_destination = 2;
+	const auto complete = plan_route(snapshot, query);
+	assert(complete.status == route_plan_status::ok && complete.steps.size() == 3);
+	assert(complete.steps[1].activation == route_activation_kind::enter_teleport);
+	assert(complete.steps[1].segment == 0 && complete.steps[1].side == 0 && complete.steps[1].trigger == 0);
+	assert(complete.steps[2].activation == route_activation_kind::enter_exit && complete.steps[2].segment == 3);
+	snapshot.state.triggers[0].disabled = true;
+	assert(plan_route(snapshot, query).status != route_plan_status::ok);
+	snapshot.state.triggers[0].disabled = false;
+	snapshot.topology.segments[0].sides[0].child = -1;
+	assert(plan_route(snapshot, query).status != route_plan_status::ok);
+}
+
 static void test_locked_exit_prerequisites()
 {
 	auto snapshot = make_nested_trigger_snapshot();
@@ -1057,6 +1111,7 @@ static void test_locked_exit_prerequisites()
 int main()
 {
 	test_locked_exit_prerequisites();
+	test_exit_through_contact_transport();
 	test_level level;
 	auto view = make_view(level);
 	dxx_route::route_snapshot first;
@@ -3004,6 +3059,20 @@ int main()
 			assert(domain_hash == expected_domain_hashes[domain]);
 		assert(work_units > 0);
 	}
+	auto transport_view = view;
+	transport_view.contact_transport_destination = [](void *, int wall) { return wall == 0 ? 1 : -1; };
+	dxx_route::route_snapshot transport_snapshot;
+	assert(dxx_route::build_route_snapshot(transport_view, transport_snapshot));
+	unsigned long long contact_hash = 0;
+	assert(route_snapshot_build_domain_hash(&transport_view, ROUTE_SNAPSHOT_DOMAIN_NAVIGATION, &contact_hash, nullptr));
+	assert(contact_hash == transport_snapshot.state.fingerprints.navigation);
+	unsigned long long ordinary_navigation_hash = 0;
+	assert(route_snapshot_build_domain_hash(&view, ROUTE_SNAPSHOT_DOMAIN_NAVIGATION, &ordinary_navigation_hash, nullptr));
+	assert(contact_hash != ordinary_navigation_hash);
+	transport_view.contact_transport_destination = [](void *, int wall) { return wall == 0 ? -2 : -1; };
+	unsigned long long uncertain_hash = 0;
+	assert(route_snapshot_build_domain_hash(&transport_view, ROUTE_SNAPSHOT_DOMAIN_NAVIGATION, &uncertain_hash, nullptr));
+	assert(uncertain_hash != contact_hash);
 	auto bound_view = view;
 	bound_view.visit_robot_removal_openings = [](void *, void (*visit)(void *, int, int), void *context) {
 		visit(context, 0, 1);

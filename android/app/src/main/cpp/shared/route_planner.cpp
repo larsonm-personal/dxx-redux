@@ -2472,11 +2472,79 @@ class dependency_planner
 			if (visibility_.analysis_budget && visibility_.analysis_budget->exhausted)
 				break;
 		}
+		state_ = before_exit;
+		if (try_contact_exit())
+			return make_plan_result(route_plan_status::ok);
 		if (have_partial)
 			return first_partial;
 		state_ = before_exit;
 		set_problem("exit unreachable");
 		return finish_partial("route incomplete");
+	}
+
+	bool crosses_transport(const route_path_result &path) const
+	{
+		for (std::size_t i = 0; i < path.sides.size(); ++i) {
+			const int wall = snapshot_.topology.segments[path.segments[i]].sides[path.sides[i]].wall;
+			if (valid_wall(snapshot_, wall) && snapshot_.state.walls[wall].contact_destination != -1)
+				return true;
+		}
+		return false;
+	}
+
+	bool try_contact_exit()
+	{
+		if (state_.unresolved_action || (visibility_.analysis_budget && visibility_.analysis_budget->exhausted) ||
+		    std::none_of(snapshot_.state.walls.begin(), snapshot_.state.walls.end(),
+		                 [](const route_state_wall &wall) { return wall.contact_destination >= 0; }) ||
+		    std::any_of(state_.steps.begin(), state_.steps.end(), [&](const auto &step) { return crosses_transport(step.path); }))
+			return false;
+		const auto origin = state_;
+		for (std::size_t i = 0; i < snapshot_.state.walls.size(); ++i) {
+			const auto &wall = snapshot_.state.walls[i];
+			if (wall.contact_destination < 0 || wall.contact_destination >= static_cast<int>(snapshot_.topology.segments.size()))
+				continue;
+			const auto &source = snapshot_.topology.walls[i];
+			state_ = origin;
+			if (!valid_segment(snapshot_, source.segment) || source.side < 0 || source.side >= LEVEL_METADATA_MAX_SIDES ||
+			    !valid_trigger(snapshot_, wall.trigger) || snapshot_.state.triggers[wall.trigger].disabled ||
+			    (visibility_.analysis_budget && visibility_.analysis_budget->exhausted) ||
+			    evaluate_route_edge(snapshot_, query_, state_.progress, source.segment, source.side).progress_cost != LEVEL_METADATA_ROUTE_EDGE_PASSABLE)
+				continue;
+			const auto approach = path_to_position(source.segment, source.target, false, false);
+			if (!approach.reached || crosses_transport(approach) || !accumulate_path(approach))
+				continue;
+			state_.progress.current_segment = source.segment;
+			state_.progress.current_position = source.target;
+			route_semantic_step step;
+			step.kind = route_semantic_step_kind::trigger;
+			step.activation = route_activation_kind::enter_teleport;
+			step.segment = source.segment;
+			step.side = source.side;
+			step.wall = static_cast<int>(i);
+			step.trigger = wall.trigger;
+			step.trigger_raw_type = snapshot_.topology.triggers[wall.trigger].raw_type;
+			step.label = "Teleporter";
+			if (!append_step(std::move(step)))
+				continue;
+			state_.progress.current_segment = wall.contact_destination;
+			state_.progress.current_position = snapshot_.topology.segments[wall.contact_destination].center;
+			const auto landing = state_;
+			for (const auto &exit : targets_.exits) {
+				state_ = landing;
+				const auto activation = exit_activation_position(snapshot_, exit);
+				const auto path = path_to_position(exit.segment, activation, false, false);
+				if (!path.reached || crosses_transport(path) || !prepare_exit_access(exit) ||
+				    !move_to_target(exit.segment, activation, 0))
+					continue;
+				if (append_target_step(route_semantic_step_kind::exit, exit, "Exit") && !state_.unresolved_action &&
+				    std::none_of(state_.steps.begin() + landing.steps.size(), state_.steps.end(),
+				                 [&](const auto &step) { return crosses_transport(step.path); }))
+					return true;
+			}
+		}
+		state_ = origin;
+		return false;
 	}
 
 	route_plan_result plan_exit_target(const route_target &target)
