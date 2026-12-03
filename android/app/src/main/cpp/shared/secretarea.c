@@ -31,6 +31,7 @@
 #include "route_confirmation.h"
 #ifdef DXX_XL_RUNTIME
 #include "route_transport.h"
+#include "object_trigger.h"
 #endif
 #include "secret_area_item_names.h"
 #include "textures.h"
@@ -1730,6 +1731,14 @@ static int secret_area_object_position(void *user, int objnum, int xyz[3])
 	return 1;
 }
 
+#ifdef DXX_XL_RUNTIME
+static void secret_area_visit_robot_removal_openings(void *user, void (*visit)(void *, int, int), void *context)
+{
+	(void) user;
+	xl_visit_robot_removal_openings(visit, context);
+}
+#endif
+
 static int secret_area_object_is_boss(void *user, int objnum)
 {
 	(void) user;
@@ -3007,6 +3016,9 @@ static void level_metadata_initialize_scan_view(void)
 	view->object_contains_id = secret_area_object_contains_id;
 	view->object_contains_count = secret_area_object_contains_count;
 	view->object_position = secret_area_object_position;
+#ifdef DXX_XL_RUNTIME
+	view->visit_robot_removal_openings = secret_area_visit_robot_removal_openings;
+#endif
 	view->object_is_boss = secret_area_object_is_boss;
 	view->object_is_fleeing = secret_area_object_is_fleeing;
 #ifdef DXX_BUILD_DESCENT_II

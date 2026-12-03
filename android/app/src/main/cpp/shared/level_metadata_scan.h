@@ -231,6 +231,7 @@ typedef struct level_metadata_scan_view {
 	int (*object_contains_id)(void *user, int objnum);
 	int (*object_contains_count)(void *user, int objnum);
 	int (*object_position)(void *user, int objnum, int xyz[3]);
+	void (*visit_robot_removal_openings)(void *user, void (*visit)(void *, int owner, int wall), void *context);
 	int (*object_is_boss)(void *user, int objnum);
 	int (*object_is_companion)(void *user, int objnum);
 	int (*object_is_fleeing)(void *user, int objnum);

@@ -2243,6 +2243,33 @@ int main()
 	assert(gated_boss_plan.steps[2].kind == dxx_route::route_semantic_step_kind::boss);
 	assert(gated_boss_plan.steps[2].path.terminal_segment == 1);
 	assert(gated_boss_plan.steps[3].kind == dxx_route::route_semantic_step_kind::exit);
+	// The only passage from the boss to the exit opens on removal of its bound owner.
+	auto removal_snapshot = make_fleeing_carrier_snapshot(false);
+	auto &removal_boss = removal_snapshot.state.objects.front();
+	removal_boss.boss = true;
+	removal_boss.contains_count = 0;
+	removal_boss.contains_key = dxx_route::route_key_requirement::none;
+	removal_snapshot.state.control_center_destroyed = false;
+	removal_snapshot.state.walls[1].locked = false;
+	for (int wall : { 2, 3 }) {
+		removal_snapshot.state.walls[wall].kind = dxx_route::route_wall_kind::closed;
+		removal_snapshot.state.walls[wall].key = dxx_route::route_key_requirement::none;
+	}
+	removal_snapshot.topology.segments[2].sides[1].child = -2;
+	removal_snapshot.topology.segments[2].sides[1].center = removal_snapshot.topology.segments[2].center;
+	auto removal_query = gated_boss_query;
+	removal_query.start = removal_snapshot.state.start_position;
+	assert(dxx_route::plan_route(removal_snapshot, removal_query, {}).status != dxx_route::route_plan_status::ok);
+	removal_snapshot.state.objects.push_back(removal_snapshot.state.objects.front());
+	removal_snapshot.state.objects.back().boss = false;
+	removal_snapshot.state.robot_removal_openings = { { 1, 3 } };
+	assert(dxx_route::plan_route(removal_snapshot, removal_query, {}).status != dxx_route::route_plan_status::ok);
+	removal_snapshot.state.robot_removal_openings = { { 0, 3 } };
+	const auto removal_plan = dxx_route::plan_route(removal_snapshot, removal_query, {});
+	assert(removal_plan.status == dxx_route::route_plan_status::ok && removal_plan.steps.size() == 3);
+	assert(removal_plan.steps[1].activation == dxx_route::route_activation_kind::destroy_boss);
+	assert(removal_plan.steps[2].activation == dxx_route::route_activation_kind::enter_exit);
+	assert(removal_snapshot.state.walls[2].kind == dxx_route::route_wall_kind::closed);
 	// A narrow ordinary firing line need not remain clear a ship radius away
 	auto precise_boss_visibility = gated_boss_visibility;
 	precise_boss_visibility.target_visible_with_open_wall = [](
@@ -2953,6 +2980,22 @@ int main()
 		if (domain < ROUTE_SNAPSHOT_DOMAIN_PROGRESSION_OBJECTS)
 			assert(domain_hash == expected_domain_hashes[domain]);
 		assert(work_units > 0);
+	}
+	auto bound_view = view;
+	bound_view.visit_robot_removal_openings = [](void *, void (*visit)(void *, int, int), void *context) {
+		visit(context, 0, 1);
+	};
+	dxx_route::route_snapshot bound_snapshot;
+	assert(dxx_route::build_route_snapshot(bound_view, bound_snapshot, nullptr));
+	assert(bound_snapshot.topology.hash == first.topology.hash && bound_snapshot.state.hash != first.state.hash);
+	assert(bound_snapshot.state.fingerprints.objects != first.state.fingerprints.objects);
+	for (int domain : { ROUTE_SNAPSHOT_DOMAIN_OBJECTS, ROUTE_SNAPSHOT_DOMAIN_PROGRESSION_OBJECTS }) {
+		unsigned long long bound_hash = 0, unbound_hash = 0;
+		assert(route_snapshot_build_domain_hash(&bound_view, domain, &bound_hash, nullptr));
+		assert(route_snapshot_build_domain_hash(&view, domain, &unbound_hash, nullptr));
+		assert(bound_hash != unbound_hash);
+		if (domain == ROUTE_SNAPSHOT_DOMAIN_OBJECTS)
+			assert(bound_hash == bound_snapshot.state.fingerprints.objects);
 	}
 	unsigned long long stationary_boss_hash = 0;
 	unsigned long long moved_boss_hash = 0;

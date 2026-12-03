@@ -2695,6 +2695,71 @@ void forcefield_controls(int selector = 0)
 	std::cout << "Actual player forcefield: " << cases << " torque,damage,scope,early-return,output-order and RNG cases passed\n";
 }
 
+void robot_removal_opening_controls()
+{
+	Difficulty_level = 2;
+	reset();
+	auto level = authored_level(false);
+	level.object_trigger_records.resize(1);
+	auto &action = level.object_trigger_records.front().action;
+	action.type = TT_OPEN_WALL;
+	action.flags = TF_ONE_SHOT;
+	action.targets = { { 0, 4 } };
+	Segments[0].children[4] = 1;
+	Segments[1].children[5] = 0;
+	Segments[0].sides[4].wall_num = 0;
+	Segments[1].sides[5].wall_num = 1;
+	Segments[0].sides[4].tmap_num = Segments[1].sides[5].tmap_num = 432;
+	TmapInfo[432] = {};
+	TmapInfo[432].flags = TMI_FORCE_FIELD;
+	Num_walls = 2;
+	for (int i = 0; i < 2; ++i) {
+		Walls[i] = {};
+		Walls[i].type = WALL_CLOSED;
+		Walls[i].segnum = i;
+		Walls[i].sidenum = i ? 5 : 4;
+		Walls[i].linked_wall = -1;
+		Walls[i].trigger = 255;
+	}
+	using openings = std::vector<std::array<int, 2>>;
+	const auto inspect = [] {
+		openings result;
+		xl_visit_robot_removal_openings([](void *out, int owner, int wall) {
+			static_cast<openings *>(out)->push_back({ owner, wall });
+		},
+		                                &result);
+		return result;
+	};
+	const openings expected = { { owner_a, 0 } };
+	xl_object_trigger_load(level);
+	require(inspect() == expected, "owner-bound wall opening");
+	xl_object_trigger_event(owner_b, 0);
+	xl_object_trigger_event(owner_a, 1);
+	require(inspect() == expected && Walls[0].type == WALL_CLOSED && Walls[1].type == WALL_CLOSED,
+	        "other removal, damage and inspection preserve both live faces");
+	++Objects[owner_a].signature;
+	require(inspect().empty(), "reused object slot loses the opening");
+	--Objects[owner_a].signature;
+	action.flags = TF_DISABLED;
+	xl_object_trigger_load(level);
+	require(inspect().empty(), "disabled removal has no predicted opening");
+	action.flags = 0;
+	auto closing = level.object_trigger_records.front();
+	closing.action.type = TT_CLOSE_WALL;
+	level.object_trigger_records.push_back(closing);
+	xl_object_trigger_load(level);
+	require(inspect().empty(), "competing removal action is ambiguous");
+	level.object_trigger_records.pop_back();
+	xl_object_trigger_load(level);
+	master_forcefield_initial = { WALL_CLOSED, WALL_CLOSED };
+	master_forcefield_trace = true;
+	xl_object_trigger_event(owner_a, 0);
+	master_forcefield_trace = false;
+	require(inspect().empty() && Walls[0].type == WALL_OPEN && Walls[1].type == WALL_OPEN,
+	        "native removal consumes the binding and opens the reciprocal passage");
+	Num_walls = 0;
+}
+
 void master_forcefield_controls()
 {
 	auto streams = [] {unsigned sim=0,fx=0;d_rand_get_stream_state(D_RNG_SIM,&sim);d_rand_get_stream_state(D_RNG_FX,&fx);return std::array<unsigned,4>{sim,fx,d_rand_get_stream_call_count(D_RNG_SIM),d_rand_get_stream_call_count(D_RNG_FX)}; };
@@ -4663,6 +4728,7 @@ int main(int argc, char **argv)
 			{ "smart-stun", [] { smart_stun_controls(); } },
 			{ "self-splash", [] { self_splash_controls(); } },
 			{ "splash", [] { splash_controls(); } },
+			{ "robot-removal-opening", robot_removal_opening_controls },
 			{ "master-forcefield", [] { master_forcefield_controls(); } },
 			{ "master-chain", [] { master_chain_controls(); } },
 			{ "boost-motion", [] { boost_contact_controls(true); } },

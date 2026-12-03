@@ -289,6 +289,10 @@ route_state_fingerprints fingerprint_state(const route_state &state)
 		objects.add_bool(object.companion);
 		objects.add_bool(object.fleeing);
 	}
+	for (const auto &opening : state.robot_removal_openings) {
+		objects.add_int(opening.owner);
+		objects.add_int(opening.wall);
+	}
 	result.objects = objects.value();
 
 	stable_hasher automap;
@@ -545,6 +549,12 @@ bool fingerprint_view_domain(
 			break;
 		default: return false;
 	}
+	if ((domain == ROUTE_SNAPSHOT_DOMAIN_OBJECTS || domain == ROUTE_SNAPSHOT_DOMAIN_PROGRESSION_OBJECTS) &&
+	    view.visit_robot_removal_openings)
+		view.visit_robot_removal_openings(view.user, [](void *data, int owner, int wall) {
+			auto &hash = *static_cast<stable_hasher *>(data);
+			hash.add_int(owner);
+			hash.add_int(wall); }, &hasher);
 	result = hasher.value();
 	return true;
 }
@@ -603,6 +613,10 @@ std::uint64_t hash_state(const route_state &state)
 		hasher.add_bool(object.companion);
 		hasher.add_bool(object.fleeing);
 	}
+	for (const auto &opening : state.robot_removal_openings) {
+		hasher.add_int(opening.owner);
+		hasher.add_int(opening.wall);
+	}
 	return hasher.value();
 }
 
@@ -648,6 +662,8 @@ bool build_route_snapshot(const level_metadata_scan_view &view,
 	next.state.walls.resize(static_cast<std::size_t>(view.num_walls));
 	next.state.triggers.resize(static_cast<std::size_t>(view.num_triggers));
 	next.state.objects.resize(static_cast<std::size_t>(object_count));
+	if (view.visit_robot_removal_openings)
+		view.visit_robot_removal_openings(view.user, [](void *context, int owner, int wall) { static_cast<route_state *>(context)->robot_removal_openings.push_back({ owner, wall }); }, &next.state);
 
 	for (int segment_index = 0; segment_index < view.num_segments;
 	     ++segment_index) {
@@ -1009,6 +1025,15 @@ std::string serialize_route_replay_fixture(
 		if (trigger)
 			out << ", ";
 		out << (fixture.state.triggers[trigger].disabled ? 1 : 0);
+	}
+	if (!fixture.state.robot_removal_openings.empty()) {
+		out << "],\n  \"robot_removal_openings\": [";
+		bool first = true;
+		for (const auto &opening : fixture.state.robot_removal_openings) {
+			if (!first) out << ", ";
+			out << '[' << opening.owner << ", " << opening.wall << ']';
+			first = false;
+		}
 	}
 	out << "],\n  \"object_slots\": " << fixture.state.objects.size()
 	    << ",\n  \"progression_objects\": [\n";

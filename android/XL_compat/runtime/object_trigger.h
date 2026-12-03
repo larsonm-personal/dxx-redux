@@ -16,6 +16,7 @@ extern "C" {
 typedef struct xl_object_trigger_state {
 	int owner, signature, type, flags, value, operated, destination;
 } xl_object_trigger_state;
+void xl_visit_robot_removal_openings(void (*visit)(void *, int owner, int wall), void *context);
 void xl_object_trigger_clear(void);
 void xl_object_trigger_event(int object, int damage);
 void xl_object_trigger_frame(void);
