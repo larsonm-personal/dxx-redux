@@ -13,6 +13,7 @@ extern "C" {
 #define ROUTE_CONFIRMATION_MAX_FLIGHT_CROSSINGS       128
 #define ROUTE_CONFIRMATION_MAX_FLIGHT_PREREQUISITES   24
 #define ROUTE_CONFIRMATION_MAX_FLIGHT_DEATHS          8
+#define ROUTE_CONFIRMATION_MAX_PRIOR_REACTORS         8
 #define ROUTE_CONFIRMATION_MAX_GUIDED_WALLS           10
 #define ROUTE_CONFIRMATION_DEFAULT_TIME_LIMIT_SECONDS 180u
 
@@ -117,6 +118,11 @@ typedef struct route_confirmation_projectile_damage {
 	} largest_impact;
 } route_confirmation_projectile_damage;
 
+typedef struct route_confirmation_prior_reactor {
+	int object, signature, remaining_objectives;
+	route_confirmation_projectile_damage projectile_damage;
+} route_confirmation_prior_reactor;
+
 enum route_confirmation_advice_status {
 	ROUTE_ADVICE_NO_TARGET,
 	ROUTE_ADVICE_PENDING,
@@ -195,6 +201,8 @@ typedef struct route_confirmation_summary {
 	unsigned int flight_reactor_lethal_damage_frame;
 	unsigned int flight_reactor_first_damage_frame, flight_reactor_damage_hits;
 	route_confirmation_projectile_damage flight_reactor_projectile_damage;
+	int flight_prior_reactor_count, flight_prior_reactors_omitted;
+	route_confirmation_prior_reactor flight_prior_reactors[ROUTE_CONFIRMATION_MAX_PRIOR_REACTORS];
 	unsigned int flight_reactor_lateral_targets;
 	unsigned int flight_reactor_transit_frames;
 	int flight_reactor_final_shields, flight_pilot_shields_at_first_reactor_hit;
