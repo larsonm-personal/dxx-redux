@@ -17,6 +17,7 @@
 #include "boss_spawn.h"
 #include "guided_missile_route.h"
 #include "mission_progress.h"
+#include "pilot_targeting.h"
 #include "preview.h"
 #include "resource_validation.h"
 #include "route_transport.h"
@@ -103,6 +104,7 @@ struct player_flight_state {
 	fix flight_best_distance;
 	vms_vector flight_portal, flight_bypass_staging_point;
 #ifdef DXX_XL_RUNTIME
+	dxx_pilot::target_acquisition targets;
 	xl_route_gate gate;
 	bool gate_active, gate_aim;
 	bool gate_texture_aim;
@@ -1119,17 +1121,7 @@ bool divert_for_shields_during_prerequisite(object &player)
 
 bool flight_target_visible(const vms_vector &from, int segment, const object &target, fix range)
 {
-	vms_vector start = from, end = target.pos;
-	if (vm_vec_dist_quick(&start, &end) > range)
-		return false;
-	fvi_query query = {};
-	query.p0 = &start;
-	query.p1 = &end;
-	query.startseg = segment;
-	query.thisobjnum = Flight.summary->flight_actor_object;
-	query.flags = FQ_CHECK_OBJS | FQ_IGNORE_POWERUPS | FQ_TRANSPOINT;
-	fvi_info hit = {};
-	return find_vector_intersection(&query, &hit) == HIT_OBJECT && hit.hit_object == &target - Objects;
+	return dxx_pilot::target_visible_from(Flight.summary->flight_actor_object, from, segment, target, range);
 }
 
 void steer_laterally_while_firing(const object &player)
@@ -2414,24 +2406,6 @@ void observe_timed_door_passability(unsigned int frame)
 	summary.flight_prerequisites[summary.flight_prerequisite_count++] = receipt;
 }
 
-const object *flight_visible_robot(const object &player)
-{
-	const object *closest = nullptr;
-	fix distance = i2f(80);
-	for (int slot = 0; slot <= Highest_object_index; ++slot) {
-		const auto &robot = Objects[slot];
-		if (robot.type != OBJ_ROBOT || robot.shields < 0 || robot.id >= N_robot_types ||
-		    Robot_info[robot.id].companion || (robot.flags & (OF_EXPLODING | OF_SHOULD_BE_DEAD)))
-			continue;
-		const fix candidate = vm_vec_dist_quick(&player.pos, &robot.pos);
-		if (candidate < distance && flight_target_visible(player.pos, player.segnum, robot, distance)) {
-			closest = &robot;
-			distance = candidate;
-		}
-	}
-	return closest;
-}
-
 void seek_clear_portal_aim(const object &player)
 {
 	const auto &summary = *Flight.summary;
@@ -3107,7 +3081,7 @@ void drive_player_flight(const object &player)
 	const auto &pilot = Players[Player_num];
 	const auto &pending = summary.flight_pending_prerequisite;
 	if (guiding) {
-		aim = flight_visible_robot(player);
+		aim = Flight.targets.nearest_visible_robot(summary.flight_actor_object, i2f(80));
 		if (!aim && damage.frame && damage.source_type == OBJ_ROBOT && valid_object(damage.source_object) &&
 		    summary.frame_count - damage.frame < 3 * ROUTE_CONFIRMATION_FIXED_HZ) {
 			const auto &attacker = Objects[damage.source_object];
@@ -3165,7 +3139,7 @@ void drive_player_flight(const object &player)
 	           !direct_keyed_boss_gate &&
 	           !Flight.gate_aim && summary.flight_destination != 0 &&
 	           (Control_center_destroyed || Flight.gate_active || Flight.planned_teleport.segment >= 0 || summary.flight_reactor_object >= 0)) {
-		aim = flight_visible_robot(player);
+		aim = Flight.targets.nearest_visible_robot(summary.flight_actor_object, i2f(80));
 		fire |= aim != nullptr;
 	}
 	if (aim) {

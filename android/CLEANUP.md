@@ -77,6 +77,21 @@ are not build outputs. Combine it with
 validation run. This also removes the last generation of a configuration; the
 next build must recreate it.
 
+## VS Code Java heap dumps on Windows
+
+On Windows, each plain `.\android\clean-workspace.ps1` run also removes closed
+Java heap dumps for the current folder checkout. Use `-Preview -Verbose` to see
+the candidates. Use `-VSCodeJavaDumpsOnly` to run only this cleanup. Other
+scoped and space-targeted runs keep their existing scope. The cleaner matches
+the folder URI in VS Code workspace storage,
+including linked Git worktrees opened as folders. It skips other checkouts,
+multi-root workspace records, linked paths and active writers. Java indexes,
+extension state and the source tree are outside its deletion scope.
+
+The folder opens in lightweight Java mode. Switch to Standard mode for a full
+Gradle import. If that import references a deleted scratch project, run
+**Java: Clean Java Language Server Workspace** in the affected window.
+
 ## Producer startup retention
 
 Producers trim their own output family to the newest three prior generations

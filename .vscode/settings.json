@@ -1,4 +1,17 @@
 {
+    "java.server.launchMode": "LightWeight",
+    "gradle.autoDetect": "off",
+    "files.watcherExclude": {
+        "**/temp/**": true,
+        "**/.cxx/**": true,
+        "**/.gradle/**": true,
+        "**/.kotlin/**": true,
+        "**/android/app/build/**": true,
+        "**/android/build/**": true,
+        "**/buildd1/**": true,
+        "**/buildd2/**": true,
+        "**/server/target/**": true
+    },
     "java.configuration.updateBuildConfiguration": "automatic",
     "java.import.exclusions": ["**/temp/**"],
     "java.import.gradle.wrapper.enabled": true,
@@ -23,7 +36,6 @@
     },
 
     // --- Exclusions for performance (286K -> ~20K indexed files) ---
-    // files.exclude hides from explorer AND all indexing (C/C++, Java, search)
     "files.exclude": {
         "android/app/.cxx/": true,
         "android/app/build/": true,
