@@ -370,6 +370,29 @@ void controls()
 								if (mass && !spectator && !(console && (map || boosted)) && result[0] != -velocity) ++rounding;
 								++cases;
 							}
+	// A heavy authored robot can exceed the fixed-point impulse range on either side.
+	// The pinned x86 conversion must execute on runtime data, including in optimized builds.
+	volatile fix heavy_mass = 65659969;
+	for (const auto velocity : { 1266390, -1266390 }) {
+		CObject object;
+		object.info.movementType = MT_PHYSICS;
+		object.mType.physInfo.mass = heavy_mass;
+		object.mType.physInfo.velocity.v.coord = { 788878, velocity, -598333 };
+		automap.active = false;
+		gameData.objData.pConsole = nullptr;
+		gameData.objData.speedBoost[0].bBoosted = 0;
+		const auto native_force = object.Velocity() * (-2 * heavy_mass);
+		const std::array<fix, 3> before{ 788878, velocity, -598333 };
+		const auto force = xl_compat::camera_reflect_force(before, heavy_mass);
+		const auto &impulse = native_force.v.coord;
+		if (force[0] != impulse.x || force[1] != impulse.y || force[2] != impulse.z || force[1] != INT32_MIN)
+			throw std::runtime_error("Heavy contact impulse differs from release fixed multiplication");
+		object.ApplyForce(native_force);
+		const auto &after = object.Velocity().v.coord;
+		if (xl_compat::camera_reflect_velocity(before, heavy_mass, false) != std::array<fix, 3>{ after.x, after.y, after.z })
+			throw std::runtime_error("Heavy contact rebound differs from release ApplyForce");
+		++cases;
+	}
 	if (!rounding) throw std::runtime_error("Camera force control did not exercise fixed/float rounding");
 	std::cout << "Pinned camera force: " << cases << " release ApplyForce states, " << rounding
 	          << " non-exact reflection cases; zero mass, spectator, automap and console speed boost passed\n";

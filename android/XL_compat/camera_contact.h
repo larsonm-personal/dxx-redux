@@ -43,17 +43,18 @@ inline std::array<std::int32_t, 3> camera_force_velocity(std::array<std::int32_t
 	}
 	return result;
 }
+inline std::array<std::int32_t, 3> camera_reflect_force(const std::array<std::int32_t, 3> &velocity, std::int32_t mass)
+{
+	if (mass < 0 || mass > INT32_MAX / 2) throw std::runtime_error("Camera contact mass exceeds qualified bounds");
+	std::array<std::int32_t, 3> force;
+	for (unsigned axis = 0; axis < force.size(); ++axis)
+		force[axis] = contact_fixed(double(-2 * mass) / 65536.0 * double(velocity[axis]));
+	return force;
+}
 inline std::array<std::int32_t, 3> camera_reflect_velocity(std::array<std::int32_t, 3> velocity, std::int32_t mass, bool blocked)
 {
 	if (!mass || blocked) return velocity;
-	if (mass < 0 || mass > INT32_MAX / 2) throw std::runtime_error("Camera contact mass exceeds qualified bounds");
-	std::array<std::int32_t, 3> force;
-	for (unsigned axis = 0; axis < 3; ++axis) {
-		const double value = double(-2 * mass) / 65536.0 * double(velocity[axis]);
-		if (value < INT32_MIN || value > INT32_MAX) throw std::runtime_error("Camera contact force exceeds fixed-point bounds");
-		force[axis] = std::int32_t(value);
-	}
-	return camera_force_velocity(velocity, force, mass, false);
+	return camera_force_velocity(velocity, camera_reflect_force(velocity, mass), mass, false);
 }
 } // namespace xl_compat
 #endif

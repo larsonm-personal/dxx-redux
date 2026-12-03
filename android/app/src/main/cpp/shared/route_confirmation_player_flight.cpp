@@ -2539,12 +2539,34 @@ void evade_contact_portal_robot(const object &player)
 {
 	const auto &summary = *Flight.summary;
 	const int from = player.segnum, side = summary.flight_side, child = summary.flight_to_segment;
-	if (Configured_zero_thrust || !Flight.gate_active || Flight.gate.kind != xl_route_gate_kind::contact ||
-	    from != summary.flight_from_segment || side < 0 || child < 0 ||
+	if (Configured_zero_thrust || !Flight.gate_active || from != summary.flight_from_segment || side < 0 || child < 0 ||
 	    !(WALL_IS_DOORWAY(&Segments[from], side) & WID_FLY_FLAG))
 		return;
+	const bool contact_gate = Flight.gate.kind == xl_route_gate_kind::contact;
 	const auto frame = summary.frame_count;
 	const int slot = summary.flight_contact_object;
+	const auto &pending = summary.flight_pending_prerequisite;
+	// Melee contact can pin a damaged ship even when the robot is off its steering line.
+	const bool threatened_key = pending.acquired_key_flag && Players[Player_num].shields < i2f(30) &&
+	                            valid_object(slot) && Objects[slot].type == OBJ_ROBOT &&
+	                            Objects[slot].signature == summary.flight_contact_signature &&
+	                            Objects[slot].id < N_robot_types && Robot_info[Objects[slot].id].attack_type;
+	if (!contact_gate) {
+		const bool seeks_shield = Flight.gate.kind == xl_route_gate_kind::pickup && pending.pickup_powerup == POW_SHIELD_BOOST;
+		if (Flight.gate_aim || (!seeks_shield && !threatened_key))
+			return;
+		if (!Flight.contact_evasion_frame) {
+			const auto &damage = summary.flight_last_player_damage;
+			const bool key_detour = Flight.key_detour_pickup == std::make_pair(Flight.gate.source_object, Flight.gate.source_signature);
+			// A shield detour during a reactor attack already has an approach to resume.
+			if (seeks_shield && !key_detour && Flight.reactor_aim_started_frame && !Control_center_destroyed)
+				return;
+			if ((!key_detour && Players[Player_num].shields >= i2f(30)) || !damage.frame || damage.source_type != OBJ_ROBOT ||
+			    damage.source_object != slot || damage.source_signature != summary.flight_contact_signature ||
+			    summary.frame_count - damage.frame > ROUTE_CONFIRMATION_FIXED_HZ / 2)
+				return;
+		}
+	}
 	const bool recent_robot = summary.flight_contact_kind == HIT_OBJECT && valid_object(slot) &&
 	                          Objects[slot].type == OBJ_ROBOT && Objects[slot].shields > 0 &&
 	                          Objects[slot].signature == summary.flight_contact_signature &&
@@ -2558,6 +2580,15 @@ void evade_contact_portal_robot(const object &player)
 	query.startseg = from;
 	query.thisobjnum = summary.flight_actor_object;
 	query.rad = player.size;
+	if (!contact_gate && !threatened_key && !Flight.contact_evasion_frame) {
+		// Contact at the back or side of the ship can leave the intended motion unobstructed.
+		query.p0 = &origin;
+		query.p1 = &Flight.target_pos;
+		query.flags = FQ_CHECK_OBJS | FQ_IGNORE_POWERUPS;
+		fvi_info obstruction = {};
+		if (find_vector_intersection(&query, &obstruction) != HIT_OBJECT || obstruction.hit_object != slot)
+			return;
+	}
 	const auto clear = [&](vms_vector &start, vms_vector &end, int destination, int flags) {
 		query.p0 = &start;
 		query.p1 = &end;
