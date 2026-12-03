@@ -501,6 +501,17 @@ std::optional<std::vector<unsigned char>> metadata_addon_bytes(const std::string
 	return bytes;
 }
 
+xl_compat::StartupTextureColors classic_default_texture_colors()
+{
+	if (startup_colors) return *startup_colors;
+	if (!startup_color_rejection.empty()) throw std::runtime_error(startup_color_rejection);
+	// Metadata requests mount the selected installation resources after startup.
+	// Keep their decoded colors local to this request when the worker is reused.
+	if (const auto archive = metadata_addon_bytes("d2x-xl.hog"))
+		return xl_compat::decode_default_colors_from_hog(*archive);
+	throw std::runtime_error("Classic mine LGT requires the startup D2 default descent2.clr");
+}
+
 struct CameraAddonFile {
 	static constexpr const char *mount = "__xl_camera_resources__.hog";
 	File file{ nullptr, PHYSFS_close };
@@ -2036,10 +2047,9 @@ void XlPreparedResources::prepare_level_resources(const char *level_filename, co
 			    }))
 				throw std::runtime_error("Classic mine LGT requires native variable-light integration: " + std::string(level_filename));
 			if (!state->lighting.colors) {
-				if (!startup_colors)
-					throw std::runtime_error(startup_color_rejection.empty() ? "Classic mine LGT requires the startup D2 default descent2.clr" : startup_color_rejection);
-				state->lighting.colors = startup_colors->colors;
-				state->lighting.sources.emplace(startup_colors->source, startup_colors->hash);
+				const auto defaults = classic_default_texture_colors();
+				state->lighting.colors = defaults.colors;
+				state->lighting.sources.emplace(defaults.source, defaults.hash);
 			}
 			state->classic_lighting = true;
 		} else if (level && xl_compat::legacy_level10_layout(*level)) {

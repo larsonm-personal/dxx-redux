@@ -7,6 +7,7 @@
 #include <optional>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace xl_compat
 {
@@ -25,6 +26,7 @@ struct StartupTextureColors {
 	TextureColorTable colors;
 };
 std::optional<StartupTextureColors> read_startup_texture_colors();
+StartupTextureColors decode_default_colors_from_hog(const std::vector<unsigned char> &archive);
 } // namespace xl_compat
 #ifdef _MSC_VER
 #pragma pack(pop)
