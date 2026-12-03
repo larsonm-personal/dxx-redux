@@ -51,7 +51,7 @@ internal data class MissionZipLinkedFile(
 internal data class MissionZipExtractedEntry(
     val file: File,
     val relativePath: String,
-    val rootDir: File,
+    val record: MissionZipExtractionRecord,
 )
 
 internal class MissionZipExtractionStore(
@@ -292,7 +292,7 @@ internal class MissionZipExtractionStore(
         val extracted = record.files.firstOrNull { it.entryPath.equals(normalized, ignoreCase = true) } ?: return null
         val file = File(record.rootDir, extracted.relativePath.replace('/', File.separatorChar))
         if (!file.isFile) return null
-        return MissionZipExtractedEntry(file, extracted.relativePath, record.rootDir)
+        return MissionZipExtractedEntry(file, extracted.relativePath, record)
     }
 
     fun findExtractedSameStemEntry(
@@ -316,7 +316,7 @@ internal class MissionZipExtractionStore(
                 ?: return null
         val file = File(record.rootDir, extracted.relativePath.replace('/', File.separatorChar))
         if (!file.isFile) return null
-        return MissionZipExtractedEntry(file, extracted.relativePath, record.rootDir)
+        return MissionZipExtractedEntry(file, extracted.relativePath, record)
     }
 
     fun extractedTarget(
@@ -341,9 +341,9 @@ internal class MissionZipExtractionStore(
                         missionResourceOwners(scan, it.path).let { owners -> owners.isEmpty() || missionSet in owners }
                 }.map { stagedRelativePath(scan, it.path) }
         val sourceLayout =
-            missionFileSourceLayout(
-                record.rootDir,
-                hogFiles + assetArchives + stagedRelativePath(scan, mission.path),
+            record.missionFileSourceLayout(
+                stagedRelativePath(scan, mission.path),
+                hogFiles + assetArchives,
             )
         val packageReport =
             runCatching {
@@ -567,25 +567,30 @@ internal fun stagedRelativePath(
 
 internal fun safeMissionZipDirName(filename: String): String = filename.replace(Regex("[^a-zA-Z0-9._-]"), "_")
 
-private data class MissionFileSourceLayout(
+internal data class MissionFileSourceLayout(
     val root: File,
     val prefix: String,
 ) {
     fun relativeToRoot(path: String): String = if (prefix.isEmpty()) path else path.removePrefix(prefix)
 }
 
-private fun missionFileSourceLayout(
-    extractedRoot: File,
-    relativePaths: List<String>,
+internal fun MissionZipExtractionRecord.missionFileSourceLayout(
+    descriptor: String,
+    companions: List<String>,
 ): MissionFileSourceLayout {
+    val stem = descriptor.substringAfterLast('/').substringBeforeLast('.')
+    val modPrefix = "mods/$stem/"
+    if (files.any { it.relativePath.startsWith(modPrefix, ignoreCase = true) }) {
+        return MissionFileSourceLayout(rootDir, "")
+    }
     val dirs =
-        relativePaths
+        (companions + descriptor)
             .map { it.replace('\\', '/').trim('/').substringBeforeLast('/', "") }
             .distinctBy { it.lowercase(Locale.US) }
-    if (dirs.size != 1 || dirs.single().isBlank()) return MissionFileSourceLayout(extractedRoot, "")
+    if (dirs.size != 1 || dirs.single().isBlank()) return MissionFileSourceLayout(rootDir, "")
     val prefix = "${dirs.single().trim('/')}/"
-    val root = File(extractedRoot, prefix.replace('/', File.separatorChar))
-    return if (root.isDirectory) MissionFileSourceLayout(root, prefix) else MissionFileSourceLayout(extractedRoot, "")
+    val root = File(rootDir, prefix.replace('/', File.separatorChar))
+    return if (root.isDirectory) MissionFileSourceLayout(root, prefix) else MissionFileSourceLayout(rootDir, "")
 }
 
 private data class MissionZipPlannedEntry(

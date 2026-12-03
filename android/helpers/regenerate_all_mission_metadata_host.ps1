@@ -400,12 +400,20 @@ function Copy-RawMissionFileSet {
         if (-not $leaf -or $leaf -eq "." -or $leaf -eq "..") {
             continue
         }
+        $relative = [IO.Path]::GetRelativePath($RawDirPath, $file.FullName).Replace('\', '/')
+        if ($relative -match '^mods/[^/]+/.+') {
+            # Native XL lookup resolves these resources beneath the selected mission's mod directory.
+            $target = Join-Path $StageDir $relative
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+            Copy-Item -LiteralPath $file.FullName -Destination $target -Force
+            if ($ProvenanceDates.ContainsKey($relative)) { $selectedDates += $ProvenanceDates[$relative] }
+            continue
+        }
         $key = $leaf.ToLowerInvariant()
         if ($used.ContainsKey($key)) {
             continue
         }
         $used[$key] = $true
-        $relative = [IO.Path]::GetRelativePath($RawDirPath, $file.FullName).Replace('\', '/')
         if ($ProvenanceDates.ContainsKey($relative)) { $selectedDates += $ProvenanceDates[$relative] }
         $target = Join-Path $StageDir $leaf
         Copy-Item -LiteralPath $file.FullName -Destination $target -Force
