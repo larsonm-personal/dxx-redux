@@ -16,6 +16,39 @@ import java.util.zip.ZipOutputStream
 
 class MissionZipExtractionStoreTest {
     @Test
+    fun metadataTargetsKeepTheSelectedMissionsModDirectoryInScope() {
+        val filesDir = File("build/test-mission-zip-extraction/metadata-scoped-mod").absoluteFile
+        filesDir.deleteRecursively()
+        val archive = File(filesDir, "mods/scoped.zip")
+        requireNotNull(archive.parentFile).mkdirs()
+        ZipOutputStream(archive.outputStream()).use { zip ->
+            zip.writeEntry("missions/single/preview.mn2", missionDescriptor("Preview"))
+            zip.writeEntry("missions/single/preview.hog", missionHog())
+            zip.writeEntry("missions/other/other.mn2", missionDescriptor("Other"))
+            zip.writeEntry("missions/other/other.hog", missionHog())
+            zip.writeEntry("mods/PREVIEW/sounds/cue.wav", "owned sound")
+            zip.writeEntry("mods/other-extra/other.hxm", "unrelated replacement")
+        }
+        val scan = requireNotNull(MissionZip.inspect(archive))
+        val store = MissionZipExtractionStore(filesDir)
+        val record = store.ensureExtracted(archive.name, archive, scan)
+        val source = scan.missionSets.single { it.mission.displayName == "Preview" }
+        val sibling = scan.missionSets.single { it.mission.displayName == "Other" }
+        val setDir = File(filesDir, "set")
+        val preview = requireNotNull(store.extractedTarget(archive.absolutePath, setDir, scan, source))
+        val other = requireNotNull(store.extractedTarget(archive.absolutePath, setDir, scan, sibling))
+        assertEquals(record.rootDir, File(requireNotNull(preview.sourcePath)))
+        assertEquals("missions/single/preview.mn2", preview.missionFilename)
+        assertEquals(listOf("missions/single/preview.hog"), preview.hogFiles)
+        assertEquals(File(record.rootDir, "missions/other"), File(requireNotNull(other.sourcePath)))
+        assertEquals("other.mn2", other.missionFilename)
+        val cue = File(record.rootDir, "mods/PREVIEW/sounds/cue.wav")
+        assertEquals("owned sound", cue.readText())
+        assertTrue(cue.delete())
+        assertNull(store.extractedTarget(archive.absolutePath, setDir, scan, source))
+    }
+
+    @Test
     fun metadataTargetsIncludeOwnedDxaOutsideMissionDirectory() {
         val filesDir = File("build/test-mission-zip-extraction/metadata-dxa").absoluteFile
         filesDir.deleteRecursively()

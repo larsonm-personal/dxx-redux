@@ -807,8 +807,25 @@ static std::string staged_companion_descriptor(const json &request, const std::s
 	// Vertigo has its own required-HAM check in load_requested_mission().
 	if (stage.empty() || mission.empty() || !d_stricmp(mission.c_str(), "d2x") || levelmeta_content_game != "d2")
 		return {};
-	for (const std::string &directory : { std::string(), std::string(MISSION_DIR) }) {
-		const auto stem = directory + mission;
+	const auto requested = request.value("mission_filename", "");
+	if (mission.find_first_of("/\\:") != std::string::npos || mission == "." || mission == "..")
+		return {};
+	std::vector<std::string> stems;
+	if (requested.find_first_of("/\\") != std::string::npos) {
+		// This path is relative to the selected package, including any mission subdirectory.
+		const std::filesystem::path path(requested);
+		if (requested.front() == '/' || requested.find_first_of("\\:") != std::string::npos ||
+		    path.lexically_normal().generic_string() != requested ||
+		    d_stricmp(leaf_name(requested).c_str(), (mission + ".mn2").c_str()))
+			return {};
+		for (const auto &component : path)
+			if (component == "..")
+				return {};
+		stems.emplace_back(requested.substr(0, requested.size() - 4));
+	} else {
+		stems = { mission, MISSION_DIR + mission };
+	}
+	for (const auto &stem : stems) {
 		char descriptor[PATH_MAX], companion[PATH_MAX], real_hog[PATH_MAX];
 		if (stem.size() + 5 > sizeof(descriptor))
 			continue;
@@ -864,6 +881,17 @@ static int mount_requested_hogs(const json &request, LevelMetadataRequestMounts 
 			return 0;
 		}
 	}
+#ifdef DXX_XL_RUNTIME
+	// A nested mission explicitly selects its descriptor and adjacent archive as a pair.
+	const auto requested = request.value("mission_filename", "");
+	if (load_descriptor && !mission_loaded && levelmeta_content_game == "d2" &&
+	    !request.value("extra_data_dir", "").empty() && requested.find_first_of("/\\") != std::string::npos &&
+	    requested.size() > 4 && !d_stricmp(requested.c_str() + requested.size() - 4, ".mn2") &&
+	    d_stricmp(request.value("mission_name", "").c_str(), "d2x")) {
+		snprintf(error, error_size, "could not bind staged mission companion for %s", requested.c_str());
+		return 0;
+	}
+#endif
 	return !load_descriptor || mission_loaded || load_mission_if_descriptor_available(request, mounts, error, error_size);
 }
 

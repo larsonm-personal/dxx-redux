@@ -992,7 +992,7 @@ internal object LevelMetadataTargets {
     ): LevelMetadataTarget? {
         val store = missionZipExtractedStoreForArchivePath(archivePath) ?: return null
         val extracted = store.extractedEntryForArchiveEntry(archivePath, constituent.path) ?: return null
-        val record = store.reusableRecord(File(archivePath).name, File(archivePath))
+        val record = extracted.record
 
         fun withProvenance(target: LevelMetadataTarget): LevelMetadataTarget {
             val files =
@@ -1001,14 +1001,12 @@ internal object LevelMetadataTargets {
                         File(target.sourcePath.orEmpty(), it).absolutePath
                     }.toSet()
             val paths =
-                record
-                    ?.files
-                    .orEmpty()
+                record.files
                     .filter {
-                        File(record?.rootDir, it.relativePath).absolutePath in files
+                        File(record.rootDir, it.relativePath).absolutePath in files
                     }.map { it.entryPath }
                     .toSet()
-            return target.copy(provenanceDates = record?.provenanceDates(paths).orEmpty())
+            return target.copy(provenanceDates = record.provenanceDates(paths))
         }
         val ext = GameFileFormats.extensionOf(constituent.name)
         val game = gameForFile(constituent.name, metadata?.contents?.map { it.name }.orEmpty()) ?: return null
@@ -1040,7 +1038,7 @@ internal object LevelMetadataTargets {
             }.getOrNull() ?: return null
         val hog = store.findExtractedSameStemEntry(archivePath, constituent.path, "hog") ?: return null
         val sourceLayout =
-            extractedMissionFileSourceLayout(extracted.rootDir, listOf(extracted.relativePath, hog.relativePath))
+            extracted.record.missionFileSourceLayout(extracted.relativePath, listOf(hog.relativePath))
         return LevelMetadataTarget(
             displayName = constituent.name,
             game = game,
@@ -1077,7 +1075,7 @@ internal object LevelMetadataTargets {
                 )
             }.getOrNull() ?: return null
         val sourceLayout =
-            extractedMissionFileSourceLayout(extracted.rootDir, listOf(extracted.relativePath, descriptor.relativePath))
+            extracted.record.missionFileSourceLayout(descriptor.relativePath, listOf(extracted.relativePath))
         return LevelMetadataTarget(
             displayName = constituent.name,
             game = game,
@@ -1094,32 +1092,6 @@ internal object LevelMetadataTargets {
             normalLevelFiles = mission.levelNames,
             secretLevelFiles = mission.secretLevelNames,
         )
-    }
-
-    private data class ExtractedMissionFileSourceLayout(
-        val root: File,
-        val prefix: String,
-    ) {
-        fun relativeToRoot(path: String): String = if (prefix.isEmpty()) path else path.removePrefix(prefix)
-    }
-
-    private fun extractedMissionFileSourceLayout(
-        extractedRoot: File,
-        relativePaths: List<String>,
-    ): ExtractedMissionFileSourceLayout {
-        val dirs =
-            relativePaths
-                .map { it.replace('\\', '/').trim('/').substringBeforeLast('/', "") }
-                .filter { it.isNotBlank() }
-                .distinctBy { it.lowercase(Locale.US) }
-        if (dirs.size != 1) return ExtractedMissionFileSourceLayout(extractedRoot, "")
-        val prefix = "${dirs.single().trim('/')}/"
-        val root = File(extractedRoot, prefix.replace('/', File.separatorChar))
-        return if (root.isDirectory) {
-            ExtractedMissionFileSourceLayout(root, prefix)
-        } else {
-            ExtractedMissionFileSourceLayout(extractedRoot, "")
-        }
     }
 
     private fun gameForFile(
