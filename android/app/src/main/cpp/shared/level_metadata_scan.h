@@ -57,7 +57,8 @@ enum level_metadata_route_step_kind {
 	LEVEL_METADATA_ROUTE_EXIT = 5,
 	LEVEL_METADATA_ROUTE_HIDDEN_DOOR = 6,
 	LEVEL_METADATA_ROUTE_UNEXPLORED = 8,
-	LEVEL_METADATA_ROUTE_BLASTABLE_WALL = 9
+	LEVEL_METADATA_ROUTE_BLASTABLE_WALL = 9,
+	LEVEL_METADATA_ROUTE_POWERUP = 10
 };
 
 enum level_metadata_route_activation_kind {
@@ -74,7 +75,8 @@ enum level_metadata_route_activation_kind {
 	LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_KEY_CARRIER = 10,
 	LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER = 11,
 	LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT = 12,
-	LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_OBJECT_REMOVAL = 13
+	LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_OBJECT_REMOVAL = 13,
+	LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP = 14
 };
 
 enum level_metadata_switch_shot_quality {
@@ -231,7 +233,7 @@ typedef struct level_metadata_scan_view {
 	int (*object_contains_id)(void *user, int objnum);
 	int (*object_contains_count)(void *user, int objnum);
 	int (*object_position)(void *user, int objnum, int xyz[3]);
-	void (*visit_robot_removal_openings)(void *user, void (*visit)(void *, int owner, int wall), void *context);
+	void (*visit_object_removal_openings)(void *user, void (*visit)(void *, int owner, int wall, int action), void *context);
 	int (*object_is_boss)(void *user, int objnum);
 	int (*object_is_companion)(void *user, int objnum);
 	int (*object_is_fleeing)(void *user, int objnum);

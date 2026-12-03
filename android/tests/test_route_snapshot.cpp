@@ -2340,14 +2340,36 @@ int main()
 	assert(dxx_route::plan_route(removal_snapshot, removal_query, {}).status != dxx_route::route_plan_status::ok);
 	removal_snapshot.state.objects.push_back(removal_snapshot.state.objects.front());
 	removal_snapshot.state.objects.back().boss = false;
-	removal_snapshot.state.robot_removal_openings = { { 1, 3 } };
+	removal_snapshot.state.object_removal_openings = { { 1, 3 } };
 	assert(dxx_route::plan_route(removal_snapshot, removal_query, {}).status != dxx_route::route_plan_status::ok);
-	removal_snapshot.state.robot_removal_openings = { { 0, 3 } };
+	removal_snapshot.state.object_removal_openings = { { 0, 3 } };
 	const auto removal_plan = dxx_route::plan_route(removal_snapshot, removal_query, {});
 	assert(removal_plan.status == dxx_route::route_plan_status::ok && removal_plan.steps.size() == 3);
 	assert(removal_plan.steps[1].activation == dxx_route::route_activation_kind::destroy_boss);
 	assert(removal_plan.steps[2].activation == dxx_route::route_activation_kind::enter_exit);
 	assert(removal_snapshot.state.walls[2].kind == dxx_route::route_wall_kind::closed);
+	// The inaccessible reactor can only be reached after collecting its bound weapon.
+	auto weapon = removal_snapshot;
+	auto &item = weapon.state.objects[0];
+	item.kind = dxx_route::route_object_kind::powerup;
+	item.boss = false;
+	item.segment = weapon.state.start_segment;
+	item.position = weapon.state.start_position;
+	auto &locked_reactor = weapon.state.objects[1];
+	locked_reactor.kind = dxx_route::route_object_kind::control_center;
+	locked_reactor.segment = 2;
+	locked_reactor.position = weapon.topology.segments[2].center;
+	for (int wall : { 2, 3 }) {
+		weapon.state.walls[wall].kind = dxx_route::route_wall_kind::door;
+		weapon.state.walls[wall].locked = true;
+	}
+	weapon.state.object_removal_openings = { { 0, 3, dxx_route::route_trigger_kind::open_door } };
+	const auto pickup_plan = dxx_route::plan_route(weapon, removal_query, {});
+	assert(pickup_plan.status == dxx_route::route_plan_status::ok && pickup_plan.steps.size() == 4);
+	assert(pickup_plan.steps[1].activation == dxx_route::route_activation_kind::pickup_powerup && pickup_plan.steps[1].key_carrier_object == 0);
+	assert(pickup_plan.steps[2].activation == dxx_route::route_activation_kind::destroy_reactor && pickup_plan.steps[3].activation == dxx_route::route_activation_kind::enter_exit);
+	item.should_be_dead = true;
+	assert(dxx_route::plan_route(weapon, removal_query, {}).status != dxx_route::route_plan_status::ok);
 	// A narrow ordinary firing line need not remain clear a ship radius away
 	auto precise_boss_visibility = gated_boss_visibility;
 	precise_boss_visibility.target_visible_with_open_wall = [](
@@ -3074,8 +3096,8 @@ int main()
 	assert(route_snapshot_build_domain_hash(&transport_view, ROUTE_SNAPSHOT_DOMAIN_NAVIGATION, &uncertain_hash, nullptr));
 	assert(uncertain_hash != contact_hash);
 	auto bound_view = view;
-	bound_view.visit_robot_removal_openings = [](void *, void (*visit)(void *, int, int), void *context) {
-		visit(context, 0, 1);
+	bound_view.visit_object_removal_openings = [](void *, void (*visit)(void *, int, int, int), void *context) {
+		visit(context, 0, 1, 9);
 	};
 	dxx_route::route_snapshot bound_snapshot;
 	assert(dxx_route::build_route_snapshot(bound_view, bound_snapshot, nullptr));

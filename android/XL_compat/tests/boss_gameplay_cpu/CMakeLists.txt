@@ -23,6 +23,15 @@ foreach(boss_table IN
 endforeach()
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/boss_collision_tables.h" "${boss_configuration}")
 
+# Use the engine's weapon-to-pickup mapping for object-removal eligibility.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${repo_root}/d2/main/weapon.c")
+file(READ "${repo_root}/d2/main/weapon.c" weapon_source)
+string(REGEX MATCH "const ubyte Primary_weapon_to_powerup[^;]*;" weapon_pickups "${weapon_source}")
+if(NOT weapon_pickups)
+    message(FATAL_ERROR "Missing production primary weapon pickup table")
+endif()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/weapon_pickup_table.h" "${weapon_pickups}\n")
+
 # The intact geometry unit retains this production side table through teleport link closure. Solid
 # fluid fixtures do not execute classic lighting geometry.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${repo_root}/d2/main/mglobal.c")

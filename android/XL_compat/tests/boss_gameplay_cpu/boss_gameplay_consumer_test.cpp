@@ -2696,7 +2696,7 @@ void forcefield_controls(int selector = 0)
 	std::cout << "Actual player forcefield: " << cases << " torque,damage,scope,early-return,output-order and RNG cases passed\n";
 }
 
-void robot_removal_opening_controls()
+void object_removal_opening_controls()
 {
 	Difficulty_level = 2;
 	reset();
@@ -2725,10 +2725,11 @@ void robot_removal_opening_controls()
 	using openings = std::vector<std::array<int, 2>>;
 	const auto inspect = [] {
 		openings result;
-		xl_visit_robot_removal_openings([](void *out, int owner, int wall) {
+		xl_visit_object_removal_openings([](void *out, int owner, int wall, int action) {
+			require(action == TT_OPEN_WALL, "native open wall action");
 			static_cast<openings *>(out)->push_back({ owner, wall });
 		},
-		                                &result);
+		                                 &result);
 		return result;
 	};
 	const openings expected = { { owner_a, 0 } };
@@ -4751,7 +4752,7 @@ int main(int argc, char **argv)
 			{ "smart-stun", [] { smart_stun_controls(); } },
 			{ "self-splash", [] { self_splash_controls(); } },
 			{ "splash", [] { splash_controls(); } },
-			{ "robot-removal-opening", robot_removal_opening_controls },
+			{ "robot-removal-opening", object_removal_opening_controls },
 			{ "master-forcefield", [] { master_forcefield_controls(); } },
 			{ "master-chain", [] { master_chain_controls(); } },
 			{ "boost-motion", [] { boost_contact_controls(true); } },
@@ -4831,6 +4832,8 @@ int Buddy_objnum = -1;
 fix64 Last_gate_time;
 fix Gate_interval;
 #include "boss_collision_tables.h"
+#include "powerup.h"
+#include "weapon_pickup_table.h"
 matcen_info RobotCenters[MAX_ROBOT_CENTERS];
 int Num_robot_centers;
 vclip Vclip[VCLIP_MAXNUM];

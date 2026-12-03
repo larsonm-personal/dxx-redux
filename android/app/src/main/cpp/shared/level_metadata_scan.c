@@ -103,6 +103,7 @@ const char *level_metadata_route_step_kind_name(int kind)
 			return "hidden_door";
 		case LEVEL_METADATA_ROUTE_UNEXPLORED:
 			return "unexplored";
+		case LEVEL_METADATA_ROUTE_POWERUP: return "powerup";
 		case LEVEL_METADATA_ROUTE_BLASTABLE_WALL:
 			return "blastable_wall";
 		default:
@@ -137,6 +138,7 @@ const char *level_metadata_route_activation_kind_name(int kind)
 			return "destroy_key_carrier";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER:
 			return "unresolved_trigger";
+		case LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP: return "pickup_powerup";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT:
 			return "enter_teleport";
 		default:

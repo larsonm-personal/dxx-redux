@@ -3007,20 +3007,18 @@ class dependency_planner
 		finish_step(step);
 		if (step.activation == route_activation_kind::unresolved_trigger)
 			step.activation_position = {};
-		if (step.activation == route_activation_kind::destroy_boss ||
+		if (step.activation == route_activation_kind::pickup_powerup || step.activation == route_activation_kind::destroy_boss ||
 		    step.activation == route_activation_kind::destroy_key_carrier) {
-			route_topology_trigger removal;
-			for (const auto &opening : snapshot_.state.robot_removal_openings) {
+			for (const auto &opening : snapshot_.state.object_removal_openings) {
 				if (opening.owner != step.key_carrier_object || !valid_wall(snapshot_, opening.wall))
 					continue;
 				const auto &wall = snapshot_.topology.walls[opening.wall];
 				route_topology_trigger_link link;
 				link.segment = wall.segment;
 				link.side = wall.side;
+				route_topology_trigger removal;
 				removal.links.push_back(link);
-			}
-			if (!removal.links.empty()) {
-				removal.actions.push_back(route_trigger_kind::open_wall);
+				removal.actions.push_back(opening.action);
 				apply_navigation_wall_actions(snapshot_, state_.progress, removal, -1);
 			}
 		}
@@ -3709,8 +3707,43 @@ class dependency_planner
 		return true;
 	}
 
+	bool try_primary_pickup_access(const route_target &target)
+	{
+		std::vector<int> owners;
+		for (const auto &opening : snapshot_.state.object_removal_openings) {
+			if (opening.owner < 0 || static_cast<std::size_t>(opening.owner) >= snapshot_.state.objects.size() ||
+			    !valid_wall(snapshot_, opening.wall)) continue;
+			const auto &item = snapshot_.state.objects[opening.owner];
+			const auto &wall = snapshot_.topology.walls[opening.wall];
+			if (item.kind != route_object_kind::powerup || item.should_be_dead || !item.position.valid ||
+			    !valid_segment(snapshot_, item.segment) || !valid_segment(snapshot_, wall.segment) ||
+			    wall.side < 0 || wall.side >= LEVEL_METADATA_MAX_SIDES) continue;
+			if (wall.segment != target.segment && snapshot_.topology.segments[wall.segment].sides[wall.side].child != target.segment)
+				continue;
+			if (std::find(owners.begin(), owners.end(), opening.owner) == owners.end()) owners.push_back(opening.owner);
+		}
+		if (owners.empty() || path_to_position(target.segment, target.position, false, false).reached) return false;
+		const auto initial = state_;
+		for (int owner : owners) {
+			state_ = initial;
+			const auto &item = snapshot_.state.objects[owner];
+			if (!move_to_target(item.segment, item.position, 0) || state_.unresolved_action) continue;
+			route_semantic_step step;
+			step.kind = route_semantic_step_kind::powerup;
+			step.activation = route_activation_kind::pickup_powerup;
+			step.label = "Collect weapon";
+			step.segment = item.segment;
+			step.key_carrier_object = owner;
+			step.aim_position = step.label_position = item.position;
+			if (append_step(step) && move_primary_with_key_recovery_impl(target)) return true;
+		}
+		state_ = initial;
+		return false;
+	}
+
 	bool move_primary_with_key_recovery(const route_target &target)
 	{
+		if (try_primary_pickup_access(target)) return true;
 		if (!allow_guided_shots_)
 			return move_primary_with_key_recovery_impl(target);
 		/* A guided door shot must not preempt an ordinary firing pose outside
