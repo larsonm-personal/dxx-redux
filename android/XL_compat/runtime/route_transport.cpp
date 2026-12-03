@@ -19,7 +19,9 @@ extern "C" {
 #include "player.h"
 #include "powerup.h"
 #include "robot.h"
+#include "secretarea.h"
 #include "switch.h"
+#include "vecmat.h"
 #include "wall.h"
 #include "weapon.h"
 }
@@ -182,8 +184,8 @@ static bool xl_route_transport_available()
 
 extern "C" int xl_route_continuation_available(void)
 {
-	return xl_route_transport_available() || (!(Game_mode & GM_MULTI) && reactor_countdown_is_active() &&
-	                                          Countdown_timer > 0 && xl_object_trigger_count());
+	return xl_level_extensions_active() && !(Game_mode & GM_MULTI) &&
+	       (Num_triggers || (reactor_countdown_is_active() && Countdown_timer > 0 && xl_object_trigger_count()));
 }
 
 std::optional<xl_route_gate> xl_route_find_pending_access(
@@ -379,6 +381,86 @@ bool find_guided_switch(const route_snapshot &snapshot, const route_query &query
 	}
 	return false;
 }
+
+bool find_switch_for_required_key(const route_snapshot &snapshot, const route_query &query,
+                                  const route_search_result &search, int goal, const route_target_inventory &targets,
+                                  level_metadata_route_step &step)
+{
+	const int missing_keys = targets.required_key_mask & ~query.progression.key_mask;
+	if (!missing_keys || goal < 0 || search.nodes[goal].reachable)
+		return false;
+	auto with_keys = query;
+	with_keys.progression.key_mask |= missing_keys;
+	if (!xl_route_search_authored_gates(snapshot, with_keys).nodes[goal].reachable)
+		return false;
+	const auto behind_switches = xl_route_search_authored_gates(snapshot, query);
+	int rays_remaining = 128;
+	for (std::size_t index = 0; index < targets.keys.size(); ++index) {
+		const int key = 1 << index;
+		if (!(missing_keys & key))
+			continue;
+		for (const auto &target : targets.keys[index]) {
+			if (target.contained || search.nodes[target.segment].reachable)
+				continue;
+			const auto path = build_route_path(behind_switches, target.segment);
+			route_effect_link boundary;
+			for (std::size_t n = 0; n < path.sides.size(); ++n) {
+				const int room = path.segments[n], side = path.sides[n];
+				const auto edge = evaluate_route_edge(snapshot, query, room, side);
+				if (edge.progress_cost == LEVEL_METADATA_ROUTE_EDGE_PASSABLE)
+					continue;
+				if (boundary.segment >= 0 || edge.wall < 0) {
+					boundary = {};
+					break;
+				}
+				boundary = { room, side, edge.wall };
+			}
+			if (boundary.segment < 0)
+				continue;
+			// The native effect must release the only closed edge on the approach to the key
+			for (const auto &gate : xl_route_wall_gates(boundary.segment, boundary.side)) {
+				const int wall = snapshot.topology.segments[gate.source_segment].sides[gate.source_side].wall;
+				if (gate.kind != xl_route_gate_kind::shoot || gate.unlock_only || wall < 0 ||
+				    !snapshot.topology.walls[wall].shootable_trigger)
+					continue;
+				vms_vector panel;
+				compute_center_point_on_side(&panel, &Segments[gate.source_segment], gate.source_side);
+				for (const int room : search.visit_order) {
+					const auto &center = snapshot.topology.segments[room].center;
+					if (!center.valid)
+						continue;
+					const vms_vector from = { center.value[0], center.value[1], center.value[2] };
+					if (vm_vec_dist_quick(&from, &panel) > i2f(256))
+						continue;
+					if (--rays_remaining < 0)
+						return false;
+					if (!level_metadata_wall_shootable_from_position(room, center.value.data(), wall))
+						continue;
+					step = {};
+					step.kind = LEVEL_METADATA_ROUTE_TRIGGER;
+					step.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
+					step.seg = gate.source_segment;
+					step.side = gate.source_side;
+					step.wall_num = wall;
+					step.trigger_num = gate.trigger;
+					step.trigger_type = snapshot.topology.triggers[gate.trigger].raw_type;
+					step.key_carrier_objnum = -1;
+					step.key_index = static_cast<int>(index);
+					step.path_terminal_segment = room;
+					step.activation_pos_valid = 1;
+					std::copy(center.value.begin(), center.value.end(), step.activation_pos);
+					step.opened_link_count = 1;
+					step.opened_link_seg[0] = boundary.segment;
+					step.opened_link_side[0] = boundary.side;
+					step.opened_link_wall[0] = boundary.wall;
+					std::snprintf(step.label, sizeof(step.label), "Open the way to a key");
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
 } // namespace
 
 extern "C" int xl_route_continuation_step_current(const level_metadata_scan_view *view,
@@ -405,8 +487,9 @@ extern "C" int xl_route_continuation_step_current(const level_metadata_scan_view
 	const auto search = search_routes(snapshot, query, false);
 	const int countdown = xl_route_countdown_target(snapshot);
 	const int countdown_segment = countdown >= 0 ? Objects[countdown].segnum : -1;
+	const auto targets = discover_route_targets(snapshot);
 	bool landing_reachable = false;
-	for (const auto &exit : discover_route_targets(snapshot).exits) {
+	for (const auto &exit : targets.exits) {
 		if (exit.side < 0)
 			continue;
 		const auto action = xl_route_action_at(exit.segment, exit.side);
@@ -459,6 +542,8 @@ extern "C" int xl_route_continuation_step_current(const level_metadata_scan_view
 		return 1;
 	}
 	// A stranded compiled route can still have a useful live step in a different component
-	return landing_reachable && failed_start >= 0 && failed_start < Num_segments &&
-	       !search.nodes[failed_start].reachable && find_guided_switch(snapshot, query, search, *step);
+	if (landing_reachable && failed_start >= 0 && failed_start < Num_segments &&
+	    !search.nodes[failed_start].reachable && find_guided_switch(snapshot, query, search, *step))
+		return 1;
+	return find_switch_for_required_key(snapshot, query, search, countdown_segment, targets, *step);
 }
