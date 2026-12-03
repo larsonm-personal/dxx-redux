@@ -3,6 +3,10 @@
 
 #include <vector>
 
+struct trigger;
+bool xl_action_can_disable_trigger(const trigger &action, int target);
+bool xl_object_actions_can_disable_trigger(int target);
+
 enum class xl_route_action_kind { none,
 	                              boost,
 	                              release,

@@ -1110,6 +1110,29 @@ int main()
 	assert(first.topology.triggers[0].has_action(dxx_route::route_trigger_kind::open_door));
 	assert(first.topology.triggers[0].links[0].segment == 1);
 	// D1 runs illusion-on before illusion-off on the same linked surfaces
+	// Qualified XL masters retain the physical trigger identity while their
+	// opening is indexed on both faces of the child's target.
+	auto master_view = view;
+	master_view.num_triggers = 2;
+	master_view.wall_trigger = [](void *, int wall) { return wall; };
+	master_view.trigger_type = [](void *, int trigger) { return trigger == 0 ? 31 : 75; };
+	master_view.trigger_flags = [](void *, int) { return 0; };
+	master_view.trigger_link_count = [](void *, int trigger) { return trigger == 1 ? 1 : 0; };
+	master_view.triggered_side_opener_count = [](void *, int, int) { return 0; };
+	dxx_route::route_snapshot master_snapshot;
+	assert(dxx_route::build_route_snapshot(master_view, master_snapshot, nullptr));
+	const auto ordinary_hash = master_snapshot.topology.hash;
+	assert(!master_snapshot.topology.triggers[0].has_action(dxx_route::route_trigger_kind::open_wall));
+	master_view.master_opening_child = [](void *, int root) { return root == 0 ? 1 : -1; };
+	assert(dxx_route::build_route_snapshot(master_view, master_snapshot, nullptr));
+	assert(master_snapshot.topology.hash != ordinary_hash && master_snapshot.topology.triggers[0].raw_type == 31);
+	assert(master_snapshot.topology.triggers[0].has_action(dxx_route::route_trigger_kind::open_wall));
+	for (const auto &segment : master_snapshot.topology.segments)
+		assert(segment.sides[0].opener_walls == std::vector<int>{ 0 });
+	auto master_progress = dxx_route::initial_route_progress_state(master_snapshot, {});
+	assert(dxx_route::route_progress_apply_trigger(master_snapshot, master_progress, 0));
+	assert(dxx_route::route_progress_wall_kind(master_snapshot, master_progress, 0) == dxx_route::route_wall_kind::open);
+	assert(dxx_route::route_progress_wall_kind(master_snapshot, master_progress, 1) == dxx_route::route_wall_kind::open);
 	auto compound_view = view;
 	compound_view.trigger_action_types = [](void *, int, int types[16]) {
 		types[0] = 77;

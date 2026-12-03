@@ -620,6 +620,47 @@ std::uint64_t hash_state(const route_state &state)
 	return hasher.value();
 }
 
+void link_master_openings(const level_metadata_scan_view &view, route_snapshot &snapshot)
+{
+	if (!view.master_opening_child)
+		return;
+	auto &topology = snapshot.topology;
+	for (int root = 0; root < view.num_triggers; ++root) {
+		const int child = view.master_opening_child(view.user, root);
+		if (child < 0 || child >= view.num_triggers || child == root)
+			continue;
+		auto &master = topology.triggers[root];
+		const auto &opening = topology.triggers[child];
+		if (!opening.has_action(route_trigger_kind::open_wall))
+			continue;
+		// Preserve the authored master ID and flags for activation. Its
+		// physical source opens the child's target walls, including the back face.
+		master.actions = opening.actions;
+		master.links = opening.links;
+		for (int source = 0; source < view.num_walls; ++source) {
+			if (snapshot.state.walls[source].trigger != root)
+				continue;
+			for (const auto &link : master.links) {
+				if (link.segment < 0 || link.segment >= view.num_segments ||
+				    link.side < 0 || link.side >= LEVEL_METADATA_MAX_SIDES)
+					continue;
+				auto &side = topology.segments[link.segment].sides[link.side];
+				if (side.wall < 0)
+					continue;
+				auto add_source = [source](route_topology_side &target) {
+					auto &sources = target.opener_walls;
+					if (std::find(sources.begin(), sources.end(), source) == sources.end())
+						sources.push_back(source);
+				};
+				add_source(side);
+				if (side.child >= 0 && side.child < view.num_segments &&
+				    side.reverse_side >= 0 && side.reverse_side < LEVEL_METADATA_MAX_SIDES)
+					add_source(topology.segments[side.child].sides[side.reverse_side]);
+			}
+		}
+	}
+}
+
 bool fail(std::string *problem, const char *message)
 {
 	if (problem)
@@ -858,6 +899,7 @@ bool build_route_snapshot(const level_metadata_scan_view &view,
 		                          view.wall_flag_buddy_proof) != 0;
 	}
 
+	link_master_openings(view, next);
 	for (int source_wall = 0;
 	     source_wall < static_cast<int>(next.topology.walls.size()) &&
 	     !next.topology.has_switch_reveal_pattern;
