@@ -101,10 +101,15 @@ nlohmann::ordered_json flight_prerequisite(const route_confirmation_prerequisite
 		result["firing_segment"] = entry.firing_segment;
 	if (entry.target_wall_flags_before >= 0)
 		result["target_wall_flags"] = { { "before", entry.target_wall_flags_before }, { "after", entry.target_wall_flags_after } };
-	if (entry.shot_frame)
-		result["operating_shot"] = {
-			{ "frame", entry.shot_frame }, { "weapon", entry.shot_weapon }, { "aim_fixed", entry.shot_aim }, { "impact_fixed", entry.shot_impact }
-		};
+	if (entry.shot_frame) {
+		auto &shot = result["operating_shot"];
+		shot = { { "frame", entry.shot_frame }, { "weapon", entry.shot_weapon } };
+		if (entry.shot_during_approach)
+			shot["during_approach"] = true;
+		else
+			shot["aim_fixed"] = entry.shot_aim;
+		shot["impact_fixed"] = entry.shot_impact;
+	}
 	if (entry.guided_wall_count) {
 		auto &walls = result["guided_wall_effects"] = nlohmann::ordered_json::array();
 		for (int i = 0; i < entry.guided_wall_count; ++i) {

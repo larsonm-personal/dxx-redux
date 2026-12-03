@@ -74,7 +74,7 @@ typedef struct route_confirmation_prerequisite {
 	int acquired_key_flag;
 	int firing_segment;
 	unsigned int shot_frame;
-	int shot_weapon, shot_aim[3], shot_impact[3];
+	int shot_weapon, shot_aim[3], shot_impact[3], shot_during_approach;
 	int target_wall_flags_before, target_wall_flags_after;
 	unsigned int crossing_frame;
 	int crossing_destination;
