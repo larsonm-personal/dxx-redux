@@ -172,6 +172,12 @@ nlohmann::ordered_json serialize_result(const route_confirmation_summary &summar
 		result["method"] = {
 			{ "actor", "player" }, { "execution", "ordinary_input" }, { "discovery", summary.flight_destination != 0 || summary.flight_boost ? "live_route_search" : "live_portal_geometry" }, { "zero_thrust", summary.flight_zero_thrust != 0 }, { "level_intro", "runner_skip" }, { "assists", nlohmann::ordered_json::array() }
 		};
+		if (summary.flight_observe_combat) {
+			const auto &combat = summary.flight_combat;
+			result["combat"] = {
+				{ "projectiles_launched", combat.launches }, { "projectiles_damaging_robots", combat.projectiles_damaging_robots }, { "robot_damage_fixed", combat.robot_damage_fixed }, { "robot_kills", combat.robot_kills }, { "first_robot_damage_frame", combat.first_hit_frame }
+			};
+		}
 		if (summary.flight_respawn_limit)
 			result["method"]["native_respawn_limit"] = summary.flight_respawn_limit;
 		if (summary.flight_death_count) {

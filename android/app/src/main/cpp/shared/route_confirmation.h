@@ -174,6 +174,11 @@ typedef struct route_confirmation_summary {
 	int actor_position[3];
 	int player_flight;
 	int flight_zero_thrust;
+	int flight_observe_combat;
+	struct {
+		unsigned int launches, projectiles_damaging_robots, robot_kills, first_hit_frame;
+		int64_t robot_damage_fixed;
+	} flight_combat;
 	int flight_actor_object;
 	int flight_actor_signature;
 	int flight_from_segment;
@@ -263,7 +268,7 @@ int route_confirmation_configure_segment_goal(const char *segment);
 int route_confirmation_commit_player_position(void);
 int route_confirmation_configure_exit_goal(const char *trigger);
 int route_confirmation_configure_player_flight(int enabled, int zero_thrust,
-                                               const char *destination, const char *difficulty, int boost, int boost_control, const char *respawns);
+                                               const char *destination, const char *difficulty, int boost, int boost_control, const char *respawns, int observe_combat);
 int route_confirmation_player_flight_difficulty(void);
 int route_confirmation_configure_advice_observer(int mode);
 int route_confirmation_configure_player_prefix(const char *count);
