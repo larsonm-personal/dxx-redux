@@ -41,6 +41,7 @@
 #include "prepared_ham.h"
 #include "retained_resource.h"
 #include "target_sources.h"
+#include "metadata_addon_scope.h"
 #include "level_requirements.h"
 #include "scoped_texture_resources.h"
 #include "scoped_texture_playback.h"
@@ -488,6 +489,18 @@ DecodedHxm validate_hxm_dependencies(PHYSFS_file *file, MissionDefinitions &defi
 	return decoded;
 }
 
+std::optional<std::vector<unsigned char>> metadata_addon_bytes(const std::string &name)
+{
+	const auto path = xl_compat::metadata_addon_path(name);
+	if (path.empty()) return std::nullopt;
+	File file(PHYSFS_openRead(path.c_str()), PHYSFS_close);
+	const auto length = file ? PHYSFS_fileLength(file.get()) : -1;
+	if (length <= 0 || length > 64 * 1024 * 1024) throw std::runtime_error("Invalid selected XL resource: " + name);
+	std::vector<unsigned char> bytes(static_cast<std::size_t>(length));
+	if (PHYSFS_readBytes(file.get(), bytes.data(), length) != length) throw std::runtime_error("Cannot read selected XL resource: " + name);
+	return bytes;
+}
+
 struct CameraAddonFile {
 	static constexpr const char *mount = "__xl_camera_resources__.hog";
 	File file{ nullptr, PHYSFS_close };
@@ -522,7 +535,8 @@ struct CameraAddonFile {
 			path = "data/d2x-xl.hog";
 			if (!owned(path)) {
 				path = "d2x-xl.hog";
-				if (!owned(path)) throw std::runtime_error("Missing owned cambot.hxm or data/d2x-xl.hog camera addon. Import your XL resources and enable the XL resources mod in the launcher");
+				if (!owned(path)) path = xl_compat::metadata_addon_path("d2x-xl.hog");
+				if (path.empty()) throw std::runtime_error("Missing owned cambot.hxm or data/d2x-xl.hog camera addon. Import your XL resources and enable the XL resources mod in the launcher");
 			}
 			if (PHYSFS_getMountPoint(mount)) throw std::runtime_error("Camera addon private mount is already active");
 			File archive(PHYSFS_openRead(path.c_str()), PHYSFS_close);
@@ -643,6 +657,7 @@ extern "C" int xl_resource_load_vertigo(void)
 				break;
 			}
 		}
+		if (path.empty()) path = xl_compat::metadata_addon_path("d2x.ham");
 		if (path.empty()) return 0;
 		{
 			File file(PHYSFSX_openReadBuffered(path.c_str()), PHYSFS_close);
@@ -1605,6 +1620,10 @@ std::unique_ptr<XlPreparedResources> XlPreparedResources::prepare_mission(missio
 				origin = std::string(path) + "/d2x.ham";
 				break;
 			}
+		if (!vertigo) {
+			vertigo = metadata_addon_bytes("d2x.ham");
+			if (vertigo) origin = "d2x.ham";
+		}
 		if (vertigo) {
 			if (picosha2::hash256_hex_string(*vertigo) != original_vertigo_hash)
 				throw std::runtime_error("Incoming XL requires the qualified original Vertigo d2x.ham");
@@ -2072,6 +2091,7 @@ void XlPreparedResources::prepare_level_resources(const char *level_filename, co
 				for (const char *path : { "data/d2x-xl.hog", "d2x-xl.hog" }) {
 					auto archive = target->directory_bytes(path, 64 * 1024 * 1024);
 					if (!archive) archive = target->directory_bytes(path, 64 * 1024 * 1024, true);
+					if (!archive && !std::strcmp(path, "d2x-xl.hog")) archive = metadata_addon_bytes(path);
 					if (!archive) continue;
 					camera = xl_find_archive_resource(*archive, ".hog", "cambot.hxm", 64 * 1024 * 1024);
 					if (!camera) throw std::runtime_error("Incoming camera addon lacks cambot.hxm");

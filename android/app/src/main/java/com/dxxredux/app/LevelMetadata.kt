@@ -1363,7 +1363,29 @@ internal object LevelMetadataAnalyzer {
             progress("Checking metadata cache", 0)
             val resultCacheRoot = File(appContext.filesDir, "level_metadata_results")
             val identityStartedAt = SystemClock.elapsedRealtime()
-            val resultCacheIdentity = if (moviesOnly) null else LevelMetadataResultCache.identify(target)
+            val addons =
+                try {
+                    val set = target.dataDir?.let(::File)
+                    val setsRoot = File(ImportLocationManager(appContext.filesDir).getActiveRoot(), "sets")
+                    if (!moviesOnly && target.game == "d2" && target.contentGame == "d2" &&
+                        target.sourceType != "active_level" &&
+                        set?.parentFile?.canonicalFile == setsRoot.canonicalFile &&
+                        File(set, ".content/mods").isDirectory
+                    ) {
+                        FileSetContentManager.withContentLock {
+                            ModManager(appContext.filesDir, appContext, set).enabledXlMetadataAddons()
+                        }
+                    } else {
+                        emptyList()
+                    }
+                } catch (e: Exception) {
+                    return@withContext LevelMetadataResult.failed(
+                        target.displayName,
+                        target.game,
+                        e.message ?: e.javaClass.simpleName,
+                    )
+                }
+            val resultCacheIdentity = if (moviesOnly) null else LevelMetadataResultCache.identify(target, addons)
             val cachedResult =
                 resultCacheIdentity?.let {
                     LevelMetadataResultCache.read(resultCacheRoot, it, target, expectedLevelCount)
@@ -1411,6 +1433,11 @@ internal object LevelMetadataAnalyzer {
                             cpuDutyControlFile,
                             totalTimeoutMs,
                         ).also { request ->
+                            if (addons.isNotEmpty()) {
+                                val directory = File(workDir, "selected_xl_resources")
+                                ResourceModStore.stageMetadataAddons(addons, directory)
+                                request.put("xl_resource_directory", directory.absolutePath)
+                            }
                             if (moviesOnly) {
                                 request.put("movies_only", true)
                                 // Include enabled global media from the same file set as gameplay

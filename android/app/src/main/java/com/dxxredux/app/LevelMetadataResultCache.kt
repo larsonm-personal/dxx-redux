@@ -18,7 +18,10 @@ internal object LevelMetadataResultCache {
         val sourceBytes: Long,
     )
 
-    fun identify(target: LevelMetadataTarget): Identity? {
+    fun identify(
+        target: LevelMetadataTarget,
+        addons: List<ResourceModStore.MetadataAddon> = emptyList(),
+    ): Identity? {
         // Explicit mission bundles include their complete source tree and ordered HOG mounts
         // Generic loose-file targets still lack a complete description of their mount scope
         val sourceDirectory = target.sourcePath?.let(::File)?.takeIf(File::isDirectory)
@@ -42,6 +45,15 @@ internal object LevelMetadataResultCache {
                     .put("sha256", hash),
             )
         }
+        for (addon in addons) {
+            totalBytes += addon.size
+            fileIdentities.put(
+                JSONObject()
+                    .put("role", "enabled-xl:${addon.file.name}")
+                    .put("size", addon.size)
+                    .put("sha256", addon.sha256),
+            )
+        }
         val definition =
             JSONObject()
                 .put("schema", LEVEL_METADATA_RESULT_CACHE_SCHEMA)
@@ -63,7 +75,7 @@ internal object LevelMetadataResultCache {
                 .put("archive_entries", JSONArray(target.archiveEntries))
                 .put("provenance_file_dates", provenanceDatesJson(target.provenanceDates))
                 .put("files", fileIdentities)
-        return Identity(sha256(definition.toString().toByteArray(Charsets.UTF_8)), files.size, totalBytes)
+        return Identity(sha256(definition.toString().toByteArray(Charsets.UTF_8)), files.size + addons.size, totalBytes)
     }
 
     fun read(

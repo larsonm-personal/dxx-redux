@@ -33,6 +33,17 @@ class LevelMetadataResultCacheTest {
                 normalLevelFiles = listOf("uneasy4.rl2"),
             )
         val firstIdentity = checkNotNull(LevelMetadataResultCache.identify(target))
+        val addonFile = temporaryFolder.root.resolve("d2x.ham").apply { writeText("selected") }
+        val addon =
+            ResourceModStore.MetadataAddon(
+                addonFile,
+                addonFile.length(),
+                MissionContentIdentity.compute(addonFile).sha256,
+            )
+        val enabledIdentity = checkNotNull(LevelMetadataResultCache.identify(target, listOf(addon)))
+        assertNotEquals(firstIdentity.key, enabledIdentity.key)
+        assertEquals(firstIdentity.sourceFiles + 1, enabledIdentity.sourceFiles)
+        assertEquals(firstIdentity.sourceBytes + addonFile.length(), enabledIdentity.sourceBytes)
         val importedIdentity = checkNotNull(LevelMetadataResultCache.identify(target.copy(contentGame = "d1")))
         assertNotEquals(firstIdentity.key, importedIdentity.key)
         val resultText = resultJson("d2")

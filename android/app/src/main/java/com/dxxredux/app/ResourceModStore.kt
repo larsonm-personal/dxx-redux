@@ -80,6 +80,35 @@ internal object ResourceModStore {
         return result
     }
 
+    data class MetadataAddon(
+        val file: File,
+        val size: Long,
+        val sha256: String,
+    )
+
+    fun metadataAddons(root: File): List<MetadataAddon> =
+        inventory(root, verifyHashes = false)
+            .filter { it.path == "d2x.ham" || it.path == "d2x-xl.hog" }
+            .sortedBy { it.path }
+            .map { entry ->
+                val file = File(root, entry.path)
+                require(sha256(file) == entry.sha256) { "Imported resource changed: ${entry.path}" }
+                MetadataAddon(file, entry.size, entry.sha256)
+            }
+
+    fun stageMetadataAddons(
+        addons: List<MetadataAddon>,
+        destination: File,
+    ) {
+        require(destination.mkdir()) { "Cannot create selected XL resource directory" }
+        for (addon in addons) {
+            val file = addon.file.copyTo(File(destination, addon.file.name))
+            require(file.length() == addon.size && sha256(file) == addon.sha256) {
+                "Selected XL resource changed during metadata preparation: ${file.name}"
+            }
+        }
+    }
+
     fun valid(root: File): Boolean = runCatching { inventory(root).isNotEmpty() }.getOrDefault(false)
 
     fun revision(root: File): String {
