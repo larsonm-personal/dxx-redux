@@ -9,6 +9,9 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#if defined(DXX_XL_RUNTIME)
+#include <filesystem>
+#endif
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -59,6 +62,9 @@ extern "C" {
 #ifdef DXX_BUILD_DESCENT_II
 #include "d1_in_d2/d1_in_d2.h"
 #include "movie.h"
+#ifdef DXX_XL_RUNTIME
+#include "preview.h"
+#endif
 #endif
 }
 
@@ -77,6 +83,9 @@ extern "C" {
 #include "mission_movie_scan.hpp"
 
 #ifdef DXX_BUILD_DESCENT_II
+#ifdef DXX_XL_RUNTIME
+#include "../../../../XL_compat/inventory.h"
+#endif
 #include "level_metadata_replacements.hpp"
 static level_metadata_base_definitions Level_metadata_base_definitions = {};
 #endif
@@ -788,8 +797,39 @@ static std::vector<std::string> json_string_array(const json &request, const cha
 	return values;
 }
 
+#ifdef DXX_XL_RUNTIME
+// Acquire the descriptor's companion at its position in the requested mount
+// order. The mission loader owns this HOG until free_mission().
+static std::string staged_companion_descriptor(const json &request, const std::string &hog_path)
+{
+	const auto stage = request.value("extra_data_dir", "");
+	const auto mission = request.value("mission_name", "");
+	// Vertigo has its own required-HAM check in load_requested_mission().
+	if (stage.empty() || mission.empty() || !d_stricmp(mission.c_str(), "d2x") || levelmeta_content_game != "d2")
+		return {};
+	for (const std::string &directory : { std::string(), std::string(MISSION_DIR) }) {
+		const auto stem = directory + mission;
+		char descriptor[PATH_MAX], companion[PATH_MAX], real_hog[PATH_MAX];
+		if (stem.size() + 5 > sizeof(descriptor))
+			continue;
+		snprintf(descriptor, sizeof(descriptor), "%s.mn2", stem.c_str());
+		snprintf(companion, sizeof(companion), "%s.hog", stem.c_str());
+		PHYSFSEXT_locateCorrectCase(descriptor);
+		PHYSFSEXT_locateCorrectCase(companion);
+		const char *descriptor_root = PHYSFS_getRealDir(descriptor);
+		const char *archive_root = PHYSFS_getRealDir(companion);
+		std::error_code error;
+		if (descriptor_root && archive_root && stage == descriptor_root && stage == archive_root &&
+		    PHYSFSX_getRealPath(companion, real_hog) &&
+		    std::filesystem::equivalent(real_hog, hog_path, error))
+			return descriptor;
+	}
+	return {};
+}
+#endif
+
 static int mount_requested_hogs(const json &request, LevelMetadataRequestMounts &mounts,
-                                int require_hog, char *error, size_t error_size)
+                                int require_hog, char *error, size_t error_size, bool load_descriptor = false)
 {
 	std::vector<std::string> hog_paths = json_string_array(request, "hog_paths");
 
@@ -802,14 +842,29 @@ static int mount_requested_hogs(const json &request, LevelMetadataRequestMounts 
 		snprintf(error, error_size, "%s", "missing HOG path");
 		return 0;
 	}
+	bool mission_loaded = false;
 	for (const std::string &hog_path : hog_paths) {
+#ifdef DXX_XL_RUNTIME
+		if (load_descriptor && !mission_loaded) {
+			auto descriptor = staged_companion_descriptor(request, hog_path);
+			if (!descriptor.empty()) {
+				mission_loaded = load_mission_from_current_dir(descriptor.data()) != 0;
+				mounts.set_mission_loaded(mission_loaded);
+				if (!mission_loaded) {
+					snprintf(error, error_size, "could not load staged mission %s", descriptor.c_str());
+					return 0;
+				}
+				continue;
+			}
+		}
+#endif
 		write_checkpoint(request, "mount", hog_path.c_str());
 		if (!mounts.mount(hog_path)) {
 			snprintf(error, error_size, "could not mount HOG: %s", physfs_last_error());
 			return 0;
 		}
 	}
-	return 1;
+	return !load_descriptor || mission_loaded || load_mission_if_descriptor_available(request, mounts, error, error_size);
 }
 
 struct LevelObjectCounts {
@@ -1273,8 +1328,7 @@ static LevelScanStatus scan_level(const json &request, json &levels,
 		    level_num, level_file, "level file is missing", "missing"));
 		return LEVEL_SCAN_MISSING;
 	}
-	// Metadata inputs include newer D2X-XL levels that the legacy loader cannot parse
-	// Keep these limits synchronized with LEVEL_FILE_VERSION in d1/d2 gamesave.c
+	// Classic readers share these limits with LEVEL_FILE_VERSION in gamesave.c.
 #ifdef DXX_BUILD_DESCENT_II
 	constexpr int maximum_level_version = 8;
 #else
@@ -1287,19 +1341,31 @@ static LevelScanStatus scan_level(const json &request, json &levels,
 	                         signature == MAKE_SIG('P', 'L', 'V', 'L');
 	if (header)
 		PHYSFS_close(header);
-	if (!valid_header || version < 1 || version > maximum_level_version) {
+	const bool unsupported_version = version > maximum_level_version
+#ifdef DXX_XL_RUNTIME
+	                                 && !xl_compat::recognized_extended_level_version(version)
+#endif
+	    ;
+	if (!valid_header || version < 1 || unsupported_version) {
 		char problem[128];
-		if (valid_header && version > maximum_level_version)
-			snprintf(problem, sizeof(problem), "unsupported level version %d (maximum %d)",
-			         static_cast<int>(version), maximum_level_version);
+		if (valid_header && unsupported_version)
+			snprintf(problem, sizeof(problem), "unsupported level version %d", static_cast<int>(version));
 		else
 			snprintf(problem, sizeof(problem), "%s", "invalid level header");
 		levels.push_back(failed_level_row(level_num, level_file, problem,
-		                                  valid_header && version > maximum_level_version
+		                                  valid_header && unsupported_version
 		                                      ? "unsupported_format"
 		                                      : "invalid_input"));
 		return LEVEL_SCAN_FAILED;
 	}
+#ifdef DXX_XL_RUNTIME
+	if (version > maximum_level_version && !Current_mission) {
+		levels.push_back(failed_level_row(level_num, level_file,
+		                                  "extended level analysis requires its mission descriptor and resources",
+		                                  "unsupported_format"));
+		return LEVEL_SCAN_FAILED;
+	}
+#endif
 #ifdef DXX_BUILD_DESCENT_II
 	level_metadata_set_switch_projectile_radius_override(0);
 	std::string writable_level_file(level_file);
@@ -1308,11 +1374,21 @@ static LevelScanStatus scan_level(const json &request, json &levels,
 	const int base_switch_projectile_radius =
 	    level_metadata_get_switch_projectile_radius();
 #endif
+#ifdef DXX_XL_RUNTIME
+	if (xl_preview_load_level_at(level_file, level_num)) {
+		const char *reason = xl_level_rejection();
+		levels.push_back(failed_level_row(level_num, level_file,
+		                                  *reason ? reason : "could not load level",
+		                                  version > maximum_level_version ? "unsupported_format" : "invalid_input"));
+		return LEVEL_SCAN_FAILED;
+	}
+#else
 	if (load_level(level_file)) {
 		levels.push_back(failed_level_row(
 		    level_num, level_file, "could not load level", "invalid_input"));
 		return LEVEL_SCAN_FAILED;
 	}
+#endif
 	Current_level_num = level_num;
 #ifdef DXX_BUILD_DESCENT_II
 	base_player_ship_radius = load_level_robots_file(level_file);
@@ -1543,19 +1619,8 @@ static json analyze_request(levelmeta_env env, levelmeta_context context, const 
 			                                failed_result(request, "could not mount mission asset archive"), error, sizeof(error));
 	if (!asset_archives.empty())
 		mounts.activate_assets();
-	if (source_type == "hog") {
-		if (!mount_requested_hogs(request, mounts, 1, error, sizeof(error)))
-			return finish_levelmeta_request(mounts, request, failed_result(request, error), error, sizeof(error));
-		if (!load_mission_if_descriptor_available(request, mounts, error, sizeof(error)))
-			return finish_levelmeta_request(mounts, request, failed_result(request, error), error, sizeof(error));
-		if (request.value("movies_only", false))
-			return finish_levelmeta_request(mounts, request, { { "status", "ok" } }, error, sizeof(error));
-		return finish_levelmeta_request(mounts, request, analyze_hog_entries(request), error, sizeof(error));
-	}
-	if (source_type == "mission_files") {
-		if (!mount_requested_hogs(request, mounts, 0, error, sizeof(error)))
-			return finish_levelmeta_request(mounts, request, failed_result(request, error), error, sizeof(error));
-		if (!load_mission_if_descriptor_available(request, mounts, error, sizeof(error)))
+	if (source_type == "hog" || source_type == "mission_files") {
+		if (!mount_requested_hogs(request, mounts, source_type == "hog", error, sizeof(error), true))
 			return finish_levelmeta_request(mounts, request, failed_result(request, error), error, sizeof(error));
 		if (request.value("movies_only", false))
 			return finish_levelmeta_request(mounts, request, { { "status", "ok" } }, error, sizeof(error));

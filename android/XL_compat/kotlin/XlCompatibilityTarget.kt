@@ -5,7 +5,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 internal suspend fun xlCompatibilityAnalysisFailure(target: LevelMetadataTarget): LevelMetadataResult? {
-    // Metadata analysis has no XL runtime/assets; feature eligibility is not analysis support
+    // The OpenGL D2 worker checks the selected member and its mounted resources.
+    if (target.game == "d2" && target.contentGame == "d2" && BuildConfig.RENDERER == "OpenGL ES") return null
     val blockers = inspectXlCompatibilityTarget(target).analysisBlockers()
     if (blockers.isEmpty()) return null
     return LevelMetadataResult.failed(

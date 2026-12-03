@@ -50,9 +50,11 @@ try {
         }
         $worker = New-MetadataWorker -Executable $executable
         try {
-            foreach ($case in @('future', 'truncated', 'signature', 'zero')) {
+            $cases = @('future', 'truncated', 'signature', 'zero')
+            if ($engine -eq 'd2') { $cases += 'packaged' }
+            foreach ($case in $cases) {
                 $file = "$case.$extension"
-                $bytes = [Text.Encoding]::ASCII.GetBytes('LVLP') + [BitConverter]::GetBytes([int]23)
+                $bytes = [Text.Encoding]::ASCII.GetBytes('LVLP') + [BitConverter]::GetBytes([int]99)
                 if ($case -eq 'truncated') { $bytes = [Text.Encoding]::ASCII.GetBytes('LVLP') }
                 if ($case -eq 'signature') { $bytes[0] = 0 }
                 if ($case -eq 'zero') { $bytes = [Text.Encoding]::ASCII.GetBytes('LVLP') + [BitConverter]::GetBytes([int]0) }
@@ -63,19 +65,30 @@ try {
                     data_dir = $dataPath
                     extra_data_dir = $root; level_file = $file; level_num = 1
                 }
+                if ($case -eq 'packaged') {
+                    # The descriptor must acquire its own HOG, including mixed-case archive names.
+                    $request.source_type = 'mission_files'
+                    $request.mission_name = 'fixture'
+                    $request.normal_level_files = @('inside.rl2')
+                    $request.hog_paths = @(Join-Path $root 'FIXTURE.HOG')
+                    [IO.File]::WriteAllText((Join-Path $root 'fixture.mn2'), "name = Metadata fixture`ntype = normal`nnum_levels = 1`ninside.rl2`n")
+                    $entry = [Text.Encoding]::ASCII.GetBytes('inside.rl2'.PadRight(13, [char]0))
+                    [IO.File]::WriteAllBytes($request.hog_paths[0], [Text.Encoding]::ASCII.GetBytes('DHF') + $entry + [BitConverter]::GetBytes([int]$bytes.Length) + $bytes)
+                }
                 $result = Invoke-MetadataWorker -Worker $worker -Request $request `
                     -RawOutputPath (Join-Path $root "$engine-$case.json") -LogPath (Join-Path $root "$engine-$case.log") -TimeoutSeconds 10
                 $healthyPid = $worker.Process.Id
-                $expected = if ($case -eq 'future') { 'unsupported_format' } else { 'invalid_input' }
+                $expected = if ($case -in @('future', 'packaged')) { 'unsupported_format' } else { 'invalid_input' }
                 if ($result.status -ne 'failed' -or @($result.levels).Count -ne 1 -or $result.levels[0].failure_kind -ne $expected) {
                     throw "Incorrect $engine result for ${case}: $($result | ConvertTo-Json -Depth 6 -Compress)"
                 }
-                if ($case -eq 'future' -and ($result.levels[0].problems -join ' ') -notmatch 'unsupported level version 23') {
+                if ($expected -eq 'unsupported_format' -and ($result.levels[0].problems -join ' ') -notmatch 'unsupported level version 99') {
                     throw 'Unsupported format must identify the rejected version'
                 }
                 # Invalid level data must not poison or retire the initialized worker
                 $request.request_id = [guid]::NewGuid().ToString('N')
                 $request.source_name = "valid-after-$case"
+                $request.source_type = 'level'
                 $request.level_file = $validLevel
                 $request.extra_data_dir = ''
                 $recovered = Invoke-MetadataWorker -Worker $worker -Request $request `

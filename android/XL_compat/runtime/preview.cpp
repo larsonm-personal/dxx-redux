@@ -66,6 +66,11 @@ extern "C" {
 #include "texture_brightness.h"
 #include <cstring>
 #include <cstdlib>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -183,7 +188,25 @@ bool loading_extended_triggers = false;
 bool admitted_pilot = false, completed_pilot = false, admitted_water_arena = false;
 std::string rejection;
 std::array<bool, DXX_XL_MAX_TRIGGERS> activated_triggers{};
-constexpr const char *translated_path = "xl_preview_cache/pilot.rl2";
+// Game and metadata workers may share a PhysFS write directory.
+const char *translated_path()
+{
+#ifdef _WIN32
+	const auto pid = _getpid();
+#else
+	const auto pid = getpid();
+#endif
+	static const auto path = "xl_preview_cache/pilot-" + std::to_string(pid) + ".rl2";
+	return path.c_str();
+}
+
+struct TranslationFile {
+	bool created = false;
+	~TranslationFile()
+	{
+		if (created) PHYSFS_delete(translated_path());
+	}
+};
 // XL palette.h uses 31; stock GR_FADE_LEVELS is 34 and cannot be reused
 constexpr int xl_fade_levels = 31;
 constexpr int colored_wall_default_transparency = (5 * xl_fade_levels + 5) / 10;
@@ -1125,13 +1148,15 @@ extern "C" int xl_preview_load_level_at(const char *filename, int ordinal)
 #endif
 		if (!resources) resources = std::make_unique<XlPreparedResources>(filename, &probe.source, ordinal);
 		validate_requirements(probe.source, (Game_mode & GM_MULTI) != 0, arena, resources->dependencies(), nullptr, nullptr, resources->has_scoped_textures(), resources->mission_replaces_robots());
+		TranslationFile translation_file;
 		if (original) {
 			if (!PHYSFS_mkdir("xl_preview_cache")) throw std::runtime_error("cannot create private pilot translation directory");
-			std::unique_ptr<PHYSFS_file, decltype(&PHYSFS_close)> output(PHYSFS_openWrite(translated_path), PHYSFS_close);
+			std::unique_ptr<PHYSFS_file, decltype(&PHYSFS_close)> output(PHYSFS_openWrite(translated_path()), PHYSFS_close);
+			translation_file.created = static_cast<bool>(output);
 			if (!output || PHYSFS_write(output.get(), probe.stock_level.data(), 1, PHYSFS_uint32(probe.stock_level.size())) != PHYSFS_sint64(probe.stock_level.size())) throw std::runtime_error("cannot write private pilot translation");
 			if (!PHYSFS_close(output.release())) throw std::runtime_error("cannot close private pilot translation");
 		}
-		std::unique_ptr<PHYSFS_file, decltype(&PHYSFS_close)> loaded(PHYSFS_openRead(original ? translated_path : filename), PHYSFS_close);
+		std::unique_ptr<PHYSFS_file, decltype(&PHYSFS_close)> loaded(PHYSFS_openRead(original ? translated_path() : filename), PHYSFS_close);
 		if (!loaded || PHYSFS_fileLength(loaded.get()) != PHYSFS_sint64(probe.stock_level.size()))
 			throw std::runtime_error("loaded fixture is not the source translation");
 		xl_compat::Bytes loaded_bytes(probe.stock_level.size());
@@ -1385,7 +1410,7 @@ extern "C" int xl_preview_fluid_loop(int object_index, int sound, int playing)
 
 extern "C" const char *xl_preview_level_path(const char *filename)
 {
-	return !pending_level.empty() && pending_level == filename ? translated_path : filename;
+	return !pending_level.empty() && pending_level == filename ? translated_path() : filename;
 }
 
 extern "C" int xl_loading_extended_triggers(void)
