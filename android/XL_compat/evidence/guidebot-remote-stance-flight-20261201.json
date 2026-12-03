@@ -1,0 +1,83 @@
+{
+    "schema": "dxx-xl-guidebot-flights-v1",
+    "archives": {
+        "konflict": {
+            "path": "assets/kkr.7z",
+            "sha256": "f0b2858b5991af1c64ecf40facc7b6cbfbd3d2c333899379b238666fa1e21232",
+            "size": 18166368
+        },
+        "sphere": {
+            "path": "assets/missions/d2xxl_downloads/sphere-1.6.zip",
+            "sha256": "f462882ab7488c14648249675964db3c25c33a6a1b7207d8b62643bf6cdac234",
+            "size": 3955475
+        }
+    },
+    "cases": [
+        {
+            "archive": "sphere",
+            "container": {
+                "path": "missions/single/sphere.hog",
+                "sha256": "01e1e33899c90fd8d820604b323252bc205956e4050fbec58eb32bcc96cd86fb"
+            },
+            "descriptor": "missions/single/sphere.mn2",
+            "descriptor_sha256": "2b2739aacce1cef3c539c46ef2c87a4456f9c68016df8dd024a1b326a94a66fa",
+            "destination": 4,
+            "id": "sphere-3",
+            "member": "sp-03.rl2",
+            "member_sha256": "c92bb9e1f0d45b0b2857c9852247f600709f056950dceac9355684b5c48dbd38",
+            "ordinal": 3,
+            "expected_switches": [
+                {
+                    "trigger": 4,
+                    "source_segment": 1419,
+                    "source_side": 0,
+                    "firing_segment": 1413,
+                    "target_segment": 409,
+                    "target_side": 4,
+                    "unlock_only": true,
+                    "activation_frame": 1727,
+                    "effect_frame": 1727,
+                    "target_wall_flags": { "before": 24, "after": 16 }
+                }
+            ]
+        },
+        {
+            "archive": "konflict",
+            "container": {
+                "path": "missions/kruel/kkr-xl.hog",
+                "sha256": "156f4eabca71dd9b97c75aae19f578622a80c59e8514d23d3731748404099634"
+            },
+            "descriptor": "missions/kruel/kkr-xl.mn2",
+            "descriptor_sha256": "e3439ef5500aa5be5812a642ef2e4b5c0ce2f54f2fddd2df0d5cd268b33a8c92",
+            "id": "konflict-2",
+            "member": "kk2.rl2",
+            "member_sha256": "eb0f6d32ad23a844315b1b59b1c60999fa3e923732097310cb30d00800489f75",
+            "ordinal": 2,
+            "expected_switches": [
+                {
+                    "trigger": 0,
+                    "source_segment": 317,
+                    "source_side": 2,
+                    "firing_segment": 253,
+                    "target_segment": 315,
+                    "target_side": 2,
+                    "unlock_only": true,
+                    "activation_frame": 1974,
+                    "effect_frame": 1974,
+                    "target_wall_flags": { "before": 24, "after": 16 }
+                },
+                {
+                    "trigger": 2,
+                    "source_segment": 324,
+                    "source_side": 0,
+                    "firing_segment": 324,
+                    "target_segment": 230,
+                    "target_side": 0,
+                    "unlock_only": false,
+                    "activation_frame": 2371,
+                    "effect_frame": 2432
+                }
+            ]
+        }
+    ]
+}

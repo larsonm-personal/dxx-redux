@@ -50,6 +50,7 @@ extern "C" {
 #include "physfsx.h"
 #include "powerup.h"
 #include "robot.h"
+#include "route_collision.h"
 #include "secretarea.h"
 #include "segment.h"
 #include "state.h"
@@ -69,6 +70,13 @@ struct flight_weapon_launch {
 };
 
 constexpr int PORTAL_BYPASS_STAGING = 3;
+
+#ifdef DXX_XL_RUNTIME
+struct flight_firing_pose {
+	int segment;
+	vms_vector position;
+};
+#endif
 
 struct player_flight_state {
 	route_confirmation_summary *summary;
@@ -96,6 +104,7 @@ struct player_flight_state {
 	bool gate_active, gate_aim;
 	bool gate_texture_aim;
 	bool gate_uses_narrow_route;
+	bool gate_uses_advised_pose;
 	int pickup_approach_departures;
 	std::vector<std::pair<int, int>> deferred_shields;
 	bool pending_exit_contact;
@@ -606,10 +615,10 @@ bool portal_has_narrow_opposite_edges(int segment, int side, fix diameter)
 
 bool prepare_flight_gate(object &player, const xl_route_gate &gate,
                          const dxx_route::route_search_result &search,
-                         int acquired_key_flag = 0, bool allow_remote = false)
+                         int acquired_key_flag = 0, bool allow_remote = false, const flight_firing_pose *pose = nullptr)
 {
-	int approach = gate.source_segment;
-	vms_vector position = {};
+	int approach = pose ? pose->segment : gate.source_segment;
+	vms_vector position = pose ? pose->position : vms_vector{};
 	const bool guided = Flight.guided_route.point_count && gate.kind == xl_route_gate_kind::shoot;
 	if (guided) {
 		const auto &launch = Flight.guided_route.launch;
@@ -655,10 +664,10 @@ bool prepare_flight_gate(object &player, const xl_route_gate &gate,
 		if (robot->contains_type != OBJ_POWERUP || robot->contains_count < 1 || key < 0 || key >= 3)
 			return false;
 		acquired_key_flag = KEY_BLUE << key;
-	} else if (!guided && (gate.kind == xl_route_gate_kind::open_door || (!path.reached && allow_remote))) {
+	} else if (!guided && !pose && (gate.kind == xl_route_gate_kind::open_door || (!path.reached && allow_remote))) {
 		approach = find_remote_switch_approach(player, gate, search, position);
 		path = dxx_route::build_route_path(search, approach);
-	} else if (!guided && gate.kind == xl_route_gate_kind::shoot && !path.sides.empty()) {
+	} else if (!guided && !pose && gate.kind == xl_route_gate_kind::shoot && !path.sides.empty()) {
 		const int from = path.segments[path.segments.size() - 2], side = path.sides.back();
 		if (portal_has_narrow_opposite_edges(from, side, 2 * player.size)) {
 			const int remote = find_remote_switch_approach(player, gate, search, position, true);
@@ -679,6 +688,7 @@ bool prepare_flight_gate(object &player, const xl_route_gate &gate,
 	Flight.gate = gate;
 	Flight.gate_active = true;
 	Flight.gate_uses_narrow_route = false;
+	Flight.gate_uses_advised_pose = pose != nullptr;
 	Flight.pickup_approach_departures = 0;
 	Flight.gate_path_sides = std::move(path.sides);
 	Flight.gate_path_index = 0;
@@ -997,6 +1007,8 @@ bool repath_flight_gate(object &player)
 	const auto started_ticks = Flight.gate_started_ticks;
 	const unsigned int contact_frame = Flight.gate_contact_frame;
 	const bool remote = Flight.gate_approach_segment != gate.source_segment;
+	const bool advised_pose = Flight.gate_uses_advised_pose;
+	const flight_firing_pose pose = { Flight.gate_approach_segment, Flight.gate_approach_position };
 	const bool narrow = Flight.gate_uses_narrow_route;
 	const int pickup_departures = Flight.pickup_approach_departures;
 	dxx_route::route_snapshot snapshot;
@@ -1005,7 +1017,10 @@ bool repath_flight_gate(object &player)
 		return false;
 	if (narrow)
 		query.navigator.radius = 0;
-	if (!prepare_flight_gate(player, gate, dxx_route::search_routes(snapshot, query, false), receipt.acquired_key_flag, remote))
+	if (advised_pose)
+		add_robot_exposure_costs(snapshot, query, 1.0);
+	if (!prepare_flight_gate(player, gate, dxx_route::search_routes(snapshot, query, false), receipt.acquired_key_flag,
+	                         remote, advised_pose ? &pose : nullptr))
 		return false;
 	Flight.gate_uses_narrow_route = narrow;
 	Flight.pickup_approach_departures = pickup_departures;
@@ -1905,7 +1920,21 @@ bool prepare_advised_trigger(object &player, const route_confirmation_flight_adv
 			if (gate.kind != activation || gate.trigger != advice.trigger ||
 			    gate.source_segment != advice.segment || gate.source_side != advice.side)
 				continue;
-			if (prepare_flight_gate(player, gate, search)) {
+			bool prepared = prepare_flight_gate(player, gate, search);
+			if (!prepared && shoot && step.activation_pos_valid && advice.approach >= 0 && advice.approach < Num_segments &&
+			    advice.approach != gate.source_segment && search.nodes[advice.approach].reachable) {
+				const flight_firing_pose pose = { advice.approach, { step.activation_pos[0], step.activation_pos[1], step.activation_pos[2] } };
+				auto tested = player;
+				tested.segnum = pose.segment;
+				tested.pos = pose.position;
+				if (find_point_seg(&tested.pos, pose.segment) == pose.segment && !route_object_intersects_blocking_wall(&tested) &&
+				    level_metadata_wall_shootable_from_position(pose.segment, step.activation_pos, advice.wall)) {
+					auto exposed_route = query;
+					add_robot_exposure_costs(snapshot, exposed_route, 1.0);
+					prepared = prepare_flight_gate(player, gate, search_routes(snapshot, exposed_route, false), 0, false, &pose);
+				}
+			}
+			if (prepared) {
 				fprintf(stderr, "ROUTE-FLIGHT following advised trigger %d at %d:%d for %d:%d frame=%u\n",
 				        gate.trigger, gate.source_segment, gate.source_side, gate.target_segment,
 				        gate.target_side, Flight.summary->frame_count);
@@ -2418,17 +2447,19 @@ void evade_incoming_fire(const object &player)
 	const bool exposed_cloaked_reactor = summary.flight_reactor_object >= 0 && !summary.flight_reactor_is_boss && !Control_center_destroyed &&
 	                                     started_cloaked && summary.flight_start_lives == 1 && summary.flight_start_primary_weapon == PLASMA_INDEX;
 	const bool defending_guided_launch = Flight.guided_route.point_count && Flight.gate_aim;
+	const bool defending_remote_approach = Flight.gate_active && Flight.gate_uses_advised_pose;
 	const int transit_shield_limit = exposed_cloaked_reactor ? 40 : exposed_boss_approach ? approach_limit
 	                                                                                      : 15;
-	const int shield_limit = defending_guided_launch ? 90 : defending_boss_stance ? 60
-	                                                                              : (seeking_cloak || seeking_shields_after_boss_hit ? 55 : transit_shield_limit);
+	const int shield_limit = defending_guided_launch || defending_remote_approach ? 90 : defending_boss_stance ? 60
+	                                                                                                           : (seeking_cloak || seeking_shields_after_boss_hit ? 55 : transit_shield_limit);
 	if (Configured_zero_thrust || summary.flight_destination == 0 || Players[Player_num].shields >= i2f(shield_limit) ||
 	    player.segnum != summary.flight_from_segment)
 		return;
 	const int wall = summary.flight_side >= 0 ? Segments[player.segnum].sides[summary.flight_side].wall_num : -1;
 	const bool aiming_at_door = Flight.gate_active && Flight.gate.kind == xl_route_gate_kind::open_door && Flight.gate_aim;
 	const bool escaping_without_homing = summary.flight_countdown_at_start > 0 && summary.flight_start_homing_ammo == 0;
-	if (!defending_guided_launch && !seeking_cloak && !Flight.flight_reactor_aim && !aiming_at_door && Flight.timed_door_segment < 0 &&
+	if (!defending_guided_launch && !defending_remote_approach && !seeking_cloak && !Flight.flight_reactor_aim &&
+	    !aiming_at_door && Flight.timed_door_segment < 0 &&
 	    !escaping_without_homing && !exposed_boss_approach && !exposed_cloaked_reactor && !seeking_shields_after_boss_hit &&
 	    (wall < 0 || wall >= Num_walls || Walls[wall].type != WALL_DOOR))
 		return;
@@ -2788,6 +2819,9 @@ void drive_player_flight(const object &player)
 		speed = 100.0;
 	else if (Flight.contact_evasion_frame && Flight.flight_staging == PORTAL_BYPASS_STAGING)
 		speed = (std::min) (55.0, 3 * distance);
+	else if (Flight.gate_active && Flight.gate_uses_advised_pose && Flight.flight_direct_approach &&
+	         !Flight.flight_staging && summary.flight_side >= 0)
+		speed = (std::min) (75.0, 3 * distance);
 	else if (settling_for_pickup)
 		speed = (std::min) (14.0, 1.6 * distance);
 	else if (Flight.gate_active && !Flight.gate.unlock_only && summary.flight_side >= 0 && !Flight.flight_staging)
