@@ -159,6 +159,10 @@ inline bool modern_level_version(int version)
 {
 	return (version >= 21 && version <= 23) || (version >= 25 && version <= 27) || version == 30;
 }
+inline bool recognized_extended_level_version(int version)
+{
+	return version == 10 || version == 11 || version == 15 || (version >= 17 && version <= 19) || modern_level_version(version);
+}
 inline bool modern_runtime_layout(const Inventory &level)
 {
 	return level.game_version == 40 && modern_level_version(level.level_version);
