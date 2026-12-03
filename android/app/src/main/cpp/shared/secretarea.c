@@ -29,6 +29,9 @@
 #include "route_snapshot_c.h"
 #include "route_analysis_cache.h"
 #include "route_confirmation.h"
+#ifdef DXX_XL_RUNTIME
+#include "route_transport.h"
+#endif
 #include "secret_area_item_names.h"
 #include "textures.h"
 #include "segment.h"
@@ -5236,18 +5239,43 @@ int level_metadata_prepare_route_step_current(int start_objnum, level_metadata_r
 	return guidebot_route_prepare_compiled_step_current(&Level_metadata_scan_view, step, &summary);
 }
 
+int level_metadata_get_xl_transport_current(level_metadata_route_step *step)
+{
+#ifdef DXX_XL_RUNTIME
+	if (!step || !ConsoleObject || !xl_route_transport_available())
+		return 0;
+	const int previous_start = Level_metadata_game_context.start_objnum;
+	const int pilot = Players[Player_num].objnum;
+	const int selected = xl_route_transport_step_current(level_metadata_refresh_scan_view(pilot), step);
+	if (previous_start != pilot)
+		level_metadata_refresh_scan_view(previous_start);
+	return selected;
+#else
+	(void) step;
+	return 0;
+#endif
+}
+
 int level_metadata_get_exit_route_step_current(
     int start_objnum,
     level_metadata_route_step *step,
     int *step_index,
     int *target_segment)
 {
-	if (!Level_metadata_live_route_state_valid ||
-	    !level_metadata_refresh_scan_view(start_objnum))
+	if (!step || !level_metadata_refresh_scan_view(start_objnum))
 		return 0;
-	return guidebot_route_select_exit_step_current_state(
-	    &Level_metadata_scan_view, &Level_metadata_live_route_state, step,
-	    step_index, target_segment);
+	if (Level_metadata_live_route_state_valid &&
+	    guidebot_route_select_exit_step_current_state(
+	        &Level_metadata_scan_view, &Level_metadata_live_route_state, step,
+	        step_index, target_segment))
+		return 1;
+	if (!level_metadata_get_xl_transport_current(step))
+		return 0;
+	if (step_index)
+		*step_index = -1;
+	if (target_segment)
+		*target_segment = step->seg;
+	return 1;
 }
 
 int level_metadata_guidebot_side_passable_current(int segment, int side)

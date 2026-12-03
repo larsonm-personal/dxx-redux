@@ -215,7 +215,7 @@ nlohmann::ordered_json serialize_result(const route_confirmation_summary &summar
 				};
 			if (summary.flight_teleport_count)
 				result["native_teleport"] = {
-					{ "count", summary.flight_teleport_count }, { "frame", summary.flight_teleport_frame }, { "source_segment", summary.flight_teleport_from_segment }, { "source_side", summary.flight_teleport_from_side }, { "trigger", summary.flight_teleport_trigger }, { "arrival_segment", summary.flight_teleport_arrival_segment }
+					{ "count", summary.flight_teleport_count }, { "frame", summary.flight_teleport_frame }, { "source_segment", summary.flight_teleport_from_segment }, { "source_side", summary.flight_teleport_from_side }, { "trigger", summary.flight_teleport_trigger }, { "arrival_segment", summary.flight_teleport_arrival_segment }, { "arrival_side", summary.flight_teleport_arrival_side }
 				};
 			result["last_controls"] = summary.flight_last_controls;
 			result["last_steering"] = { { "target_fixed", summary.flight_last_steering_target }, { "staging", summary.flight_last_steering_staging } };

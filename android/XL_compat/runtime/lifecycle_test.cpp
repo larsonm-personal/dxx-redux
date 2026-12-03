@@ -1,6 +1,7 @@
 // Exercise the real loader wrapper; no renderer or gameplay certification
 // The fixture codec has C++ linkage and types; include before packed C engine headers
 #include "input_demo_fixture.h"
+#include "route_transport.h"
 #include "../pog.h"
 #include "../afterburner_emission.h"
 #include "resource_validation.h"

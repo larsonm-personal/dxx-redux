@@ -229,7 +229,7 @@ typedef struct route_confirmation_summary {
 	int flight_stalled_reactor_alive;
 	int flight_stalled_return_segment;
 	int flight_teleport_count, flight_teleport_from_segment, flight_teleport_from_side;
-	int flight_teleport_trigger, flight_teleport_arrival_segment;
+	int flight_teleport_trigger, flight_teleport_arrival_segment, flight_teleport_arrival_side;
 	unsigned int flight_teleport_frame;
 	int flight_prerequisite_count;
 	int flight_advice_count, flight_advice_omitted;
@@ -255,6 +255,7 @@ int route_confirmation_configure_advice_observer(int mode);
 int route_confirmation_configure_player_prefix(const char *count);
 int route_confirmation_finish_player_prefix(void);
 void route_confirmation_note_player_crossing(const struct object *player, int from, int side, int to, int after_trigger);
+void route_confirmation_note_player_teleport(const struct object *player, int trigger, int segment, int side);
 void route_confirmation_note_player_collision(const struct object *player, int fate, int segment, int side, int object);
 void route_confirmation_note_player_damage(const struct object *player, const struct object *source, int before, int after);
 void route_confirmation_note_player_pickup(const struct object *player, const struct object *pickup, int shields_before, int energy_before,
