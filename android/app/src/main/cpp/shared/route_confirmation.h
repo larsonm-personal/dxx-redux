@@ -267,6 +267,7 @@ void route_confirmation_note_blastable_wall_damage(const struct object *weapon, 
 void route_confirmation_note_weapon_created(const struct object *weapon, const struct object *immediate_parent);
 void route_confirmation_note_reactor_damage(const struct object *player, const struct object *reactor, const struct object *projectile, int shields_before);
 int route_confirmation_native_mission_end(int destination);
+int route_confirmation_secret_return_pending(void);
 int route_confirmation_handle_requested_exit_trigger(int objnum, int trigger);
 int route_confirmation_run_exit_transition(void);
 int route_confirmation_set_time_limit_seconds(unsigned int seconds);

@@ -96,8 +96,8 @@ def stage_and_check(args, case, archive, area, stages):
     destination = case.get("destination", case["ordinal"] + 1)
     if case["ordinal"] <= 0 and "destination" not in case:
         raise ValueError("Secret starts require an explicitly attributable destination")
-    if type(destination) is not int or destination <= 0:
-        raise ValueError("The ordinary flight CLI cannot request this signed destination")
+    if type(destination) is not int or destination == 0:
+        raise ValueError("The native destination must be a nonzero signed ordinal")
     if destination in advertised:
         name = advertised[destination]
         target = {"kind": "member", "ordinal": destination, "file": name, "sha256": owned_member(missions, owner, name)}
