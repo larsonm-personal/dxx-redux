@@ -59,25 +59,15 @@ morph_data *find_morph_data(object *obj)
 }
 
 
-//takes pm, fills in min & max
-void find_min_max(polymodel *pm,int submodel_num,vms_vector *minv,vms_vector *maxv)
+static int submodel_points(polymodel *pm, int submodel, g3_morph_point_span *span)
 {
-	ushort nverts;
-	vms_vector *vp;
-	ushort *data,type;
+	return g3_get_morph_points(pm->model_data, pm->model_data_size, pm->submodel_ptrs[submodel], MAX_VECS, span);
+}
 
-	data = (ushort *) &pm->model_data[pm->submodel_ptrs[submodel_num]];
-
-	type = *data++;
-
-	Assert(type == 7 || type == 1);
-
-	nverts = *data++;
-
-	if (type==7)
-		data+=2;		//skip start & pad
-
-	vp = (vms_vector *) data;
+static void find_min_max(const g3_morph_point_span *span, vms_vector *minv, vms_vector *maxv)
+{
+	int nverts = span->count;
+	const vms_vector *vp = span->points;
 
 	*minv = *maxv = *vp++; nverts--;
 
@@ -99,35 +89,12 @@ void find_min_max(polymodel *pm,int submodel_num,vms_vector *minv,vms_vector *ma
 
 fix morph_rate = MORPH_RATE;
 
-void init_points(polymodel *pm,vms_vector *box_size,int submodel_num,morph_data *md)
+static void init_points(const g3_morph_point_span *span, vms_vector *box_size, int submodel_num, morph_data *md)
 {
-	ushort nverts;
-	vms_vector *vp;
-	ushort *data,type;
-	int i;
-
-	data = (ushort *) &pm->model_data[pm->submodel_ptrs[submodel_num]];
-
-	type = *data++;
-
-	Assert(type == 7 || type == 1);
-
-	nverts = *data++;
-
+	int nverts = span->count, i = span->first;
+	const vms_vector *vp = span->points;
 	md->n_morphing_points[submodel_num] = 0;
-
-	if (type==7) {
-		i = *data++;		//get start point number
-		data++;				//skip pad
-	}
-	else
-		i = 0;				//start at zero
-
-	Assert(i+nverts < MAX_VECS);
-
 	md->submodel_startpoints[submodel_num] = i;
-
-	vp = (vms_vector *) data;
 
 	while (nverts--) {
 		fix k,dist;
@@ -164,29 +131,10 @@ void init_points(polymodel *pm,vms_vector *box_size,int submodel_num,morph_data 
 
 }
 
-void update_points(polymodel *pm,int submodel_num,morph_data *md)
+static void update_points(const g3_morph_point_span *span, int submodel_num, morph_data *md)
 {
-	ushort nverts;
-	vms_vector *vp;
-	ushort *data,type;
-	int i;
-
-	data = (ushort *) &pm->model_data[pm->submodel_ptrs[submodel_num]];
-
-	type = *data++;
-
-	Assert(type == 7 || type == 1);
-
-	nverts = *data++;
-
-	if (type==7) {
-		i = *data++;		//get start point number
-		data++;				//skip pad
-	}
-	else
-		i = 0;				//start at zero
-
-	vp = (vms_vector *) data;
+	int nverts = span->count, i = span->first;
+	const vms_vector *vp = span->points;
 
 	while (nverts--) {
 
@@ -207,6 +155,18 @@ void update_points(polymodel *pm,int submodel_num,morph_data *md)
 }
 
 
+static void finish_morph(morph_data *md)
+{
+	md->obj->control_type = md->morph_save_control_type;
+	md->obj->movement_type = md->morph_save_movement_type;
+
+	md->obj->render_type = RT_POLYOBJ;
+
+	md->obj->mtype.phys_info = md->morph_save_phys_info;
+
+	md->obj = NULL;
+}
+
 //process the morphing object for one frame
 void do_morph_frame(object *obj)
 {
@@ -226,7 +186,13 @@ void do_morph_frame(object *obj)
 	for (i=0;i<pm->n_models;i++)
 		if (md->submodel_active[i]==1) {
 
-			update_points(pm,i,md);
+			g3_morph_point_span points;
+			if (!submodel_points(pm, i, &points) || md->submodel_startpoints[i] != points.first) {
+				/* An older save may have initialized this submodel from its sort header. */
+				finish_morph(md);
+				return;
+			}
+			update_points(&points,i,md);
 
 			if (md->n_morphing_points[i] == 0) {		//maybe start submodel
 				int t;
@@ -238,7 +204,11 @@ void do_morph_frame(object *obj)
 				for (t=0;t<pm->n_models;t++)
 					if (pm->submodel_parents[t] == i) {		//start this one
 
-						init_points(pm,NULL,t,md);
+						if (!submodel_points(pm, t, &points)) {
+							finish_morph(md);
+							return;
+						}
+						init_points(&points,NULL,t,md);
 						md->n_submodels_active++;
 						md->submodel_active[t] = 1;
 
@@ -247,17 +217,8 @@ void do_morph_frame(object *obj)
 
 		}
 
-	if (!md->n_submodels_active) {			//done morphing!
-
-		md->obj->control_type = md->morph_save_control_type;
-		md->obj->movement_type = md->morph_save_movement_type;
-
-		md->obj->render_type = RT_POLYOBJ;
-
-		md->obj->mtype.phys_info = md->morph_save_phys_info;
-
-		md->obj = NULL;
-	}
+	if (!md->n_submodels_active)
+		finish_morph(md);
 
 }
 
@@ -280,6 +241,7 @@ void morph_start(object *obj)
 	vms_vector box_size;
 	int i;
 	morph_data *md;
+	g3_morph_point_span points;
 
 	for (i=0;i<MAX_MORPH_OBJECTS;i++)
 		if (morph_objects[i].obj == NULL || morph_objects[i].obj->type==OBJ_NONE  || morph_objects[i].obj->signature!=morph_objects[i].Morph_sig)
@@ -293,6 +255,18 @@ void morph_start(object *obj)
 	memset(md, 0, sizeof(*md));
 
 	Assert(obj->render_type == RT_POLYOBJ);
+
+	pm = &Polygon_models[obj->rtype.pobj_info.model_num];
+	/* Use the normal robot presentation if the model has no single morphable vertex block. */
+	if (pm->n_models < 1 || pm->n_models > MAX_SUBMODELS)
+		return;
+	for (int child = 1; child < pm->n_models; ++child) {
+		g3_morph_point_span child_points;
+		if (!submodel_points(pm, child, &child_points))
+			return;
+	}
+	if (!submodel_points(pm, 0, &points))
+		return;
 
 	md->obj = obj;
 	md->Morph_sig = obj->signature;
@@ -309,9 +283,7 @@ void morph_start(object *obj)
 
 	obj->mtype.phys_info.rotvel = morph_rotvel;
 
-	pm = &Polygon_models[obj->rtype.pobj_info.model_num];
-
-	find_min_max(pm,0,&pmmin,&pmmax);
+	find_min_max(&points,&pmmin,&pmmax);
 
 	box_size.x = max(-pmmin.x,pmmax.x) / 2;
 	box_size.y = max(-pmmin.y,pmmax.y) / 2;
@@ -323,7 +295,7 @@ void morph_start(object *obj)
 
 	//now, project points onto surface of box
 
-	init_points(pm,&box_size,0,md);
+	init_points(&points,&box_size,0,md);
 
 }
 
