@@ -20,6 +20,7 @@ param(
     [switch]$Producer,
     [switch]$PayloadsOnly,
     [switch]$TemporaryOnly,
+    [switch]$VSCodeJavaDumpsOnly,
     [switch]$GitTemporaryPacksOnly,
     [ValidateRange(1, 3650)][int]$GitTemporaryPackDays = 7,
     [string[]]$ExcludePaths = @(),
@@ -37,7 +38,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'helpers/host_processes.ps1')
 if ($Producer -and (-not $BuildsOnly -or -not $BuildRoots)) { throw 'Producer cleanup requires BuildsOnly and explicit BuildRoots' }
-if (@($BuildsOnly, $PayloadsOnly, $TemporaryOnly, $GitTemporaryPacksOnly | Where-Object { $_ }).Count -gt 1) { throw 'Cleanup-only modes are mutually exclusive' }
+if (@($BuildsOnly, $PayloadsOnly, $TemporaryOnly, $GitTemporaryPacksOnly, $VSCodeJavaDumpsOnly | Where-Object { $_ }).Count -gt 1) { throw 'Cleanup-only modes are mutually exclusive' }
 if ($GitTemporaryPacksOnly -and ($BuildRoots -or $Producer -or $IncludeWorktreeBuilds)) { throw 'GitTemporaryPacksOnly requires an unscoped idle checkout' }
 if ($PreserveEmulatorWorkspaces -and -not ($TemporaryOnly -or $BuildsOnly -or $GitTemporaryPacksOnly)) { throw 'PreserveEmulatorWorkspaces requires TemporaryOnly, BuildsOnly or GitTemporaryPacksOnly' }
 if ($IncludeWorktreeBuilds -and ($TemporaryOnly -or $PayloadsOnly -or $Producer -or $BuildRoots)) { throw 'IncludeWorktreeBuilds requires an unscoped normal or BuildsOnly cleanup' }
@@ -50,6 +51,66 @@ $comparison = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Unix) {
 $comparer = if ($comparison -eq [StringComparison]::Ordinal) {
     [StringComparer]::Ordinal
 } else { [StringComparer]::OrdinalIgnoreCase }
+function Remove-VSCodeJavaDumps {
+    if (-not $env:APPDATA) { return }
+    $storage = Join-Path $env:APPDATA 'Code/User/workspaceStorage'
+    if (-not [IO.Directory]::Exists($storage)) { return }
+
+    function Test-PlainPath([string]$Path) {
+        while ($Path) {
+            if ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) { return $false }
+            $Path = [IO.Path]::GetDirectoryName($Path)
+        }
+        return $true
+    }
+
+    $count = 0
+    $removedBytes = 0L
+    $removed = 0
+    $bytes = 0L
+    foreach ($workspace in Get-ChildItem -LiteralPath $storage -Directory) {
+        if ($workspace.Name -notmatch '^[0-9a-f]{32}$') { continue }
+        $metadata = Join-Path $workspace.FullName 'workspace.json'
+        $java = Join-Path $workspace.FullName 'redhat.java'
+        if (-not [IO.File]::Exists($metadata) -or -not [IO.Directory]::Exists($java)) { continue }
+        if (-not (Test-PlainPath $metadata) -or -not (Test-PlainPath $java)) { continue }
+        try {
+            $uri = [uri]((Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json).folder)
+            if (-not $uri.IsAbsoluteUri -or -not $uri.IsFile -or $uri.Host) { continue }
+            # VS Code also writes file:///c%3A/... where LocalPath has a leading slash
+            $folder = $uri.LocalPath -replace '^/(?=[A-Za-z]:/)', ''
+            if (-not [IO.Path]::GetFullPath($folder).TrimEnd('\').Equals($RepositoryRoot, $comparison)) { continue }
+        } catch { Write-Verbose "Skipping invalid workspace metadata: $metadata"; continue }
+        foreach ($dump in Get-ChildItem -LiteralPath $java -File -Filter 'java_pid*.hprof') {
+            if ($dump.Name -cnotmatch '^java_pid[0-9]+\.hprof$' -or -not (Test-PlainPath $dump.FullName)) { continue }
+            Write-Verbose "$($dump.Length) bytes: $($dump.FullName)"
+            $count++
+            $bytes += $dump.Length
+            if ($Preview -or -not $PSCmdlet.ShouldProcess($dump.FullName, 'Remove Java heap dump')) { continue }
+            try {
+                # An active writer prevents this open. Keep the guard until deletion
+                $guard = [IO.File]::Open($dump.FullName, 'Open', 'Read', 'Delete')
+                try {
+                    $size = $guard.Length
+                    [IO.File]::Delete($dump.FullName)
+                    $removedBytes += $size
+                    $removed++
+                } finally { $guard.Dispose() }
+            } catch [IO.IOException] { Write-Warning "Preserving busy or inaccessible dump: $($dump.FullName)" }
+        }
+    }
+    Write-Host ("Matched {0} Java heap dumps ({1:N2} GiB); removed {2}" -f $count, ($bytes / 1GB), $removed)
+    [pscustomobject]@{ Count = $removed; Bytes = $removedBytes }
+}
+if ($VSCodeJavaDumpsOnly) {
+    if ($BuildRoots -or $Producer -or $IncludeWorktreeBuilds -or $TargetFreeSpaceGB -or $ExcludePaths) {
+        throw 'VSCodeJavaDumpsOnly operates only on the selected folder workspace'
+    }
+    if (-not $IsWindows) { throw 'VSCodeJavaDumpsOnly currently supports Windows VS Code' }
+    if (-not (Test-Path -LiteralPath (Join-Path $RepositoryRoot '.git'))) { throw 'Expected a checkout root' }
+    $null = Remove-VSCodeJavaDumps
+    return
+}
 # Published store captures are persistent, including their logs and source workspaces
 $excludedTrees = @(@('android/store-assets') + $ExcludePaths | Where-Object { $_ } | ForEach-Object {
         $path = if ([IO.Path]::IsPathRooted($_)) { $_ } else { Join-Path $RepositoryRoot $_ }
@@ -767,6 +828,11 @@ if ($TargetFreeSpaceGB -gt 0 -and (Get-CleanupFreeBytes) -ge $TargetFreeSpaceGB 
 # Scoped producer discovery is read-only and may find nothing to delete
 # Every deletion below still requires idle processes and a fresh path check
 if (-not $dryRun -and -not $Producer) { Assert-CleanupIdle }
+$javaCleanup = $null
+# A space-targeted run accounts for its repository volume and stops at its target
+if ($IsWindows -and -not ($BuildsOnly -or $BuildRoots -or $TemporaryOnly -or $PayloadsOnly -or $GitTemporaryPacksOnly -or $TargetFreeSpaceGB)) {
+    try { $javaCleanup = Remove-VSCodeJavaDumps } catch { Write-Warning "Could not finish VS Code heap dump cleanup: $($_.Exception.Message)" }
+}
 if ($GitTemporaryPacksOnly) { Find-GitTemporaryPacks }
 if ($PayloadsOnly) { Find-RegressionPayloads }
 if (-not $BuildsOnly -and -not $PayloadsOnly -and -not $GitTemporaryPacksOnly) { Find-TemporaryFiles }
@@ -934,6 +1000,10 @@ foreach ($candidate in $ordered) {
 }
 Write-Progress -Activity 'Removing generated artifacts' -Completed
 if ($dryRun) { Write-Host 'Preview only: no files deleted and no prompts answered' }
+if ($javaCleanup) {
+    $removed += $javaCleanup.Count
+    $reclaimed += $javaCleanup.Bytes
+}
 Write-Host "Removed $removed artifacts ($(Format-CleanupBytes $reclaimed)); sizes are logical bytes, not guaranteed disk savings"
 if ($TargetFreeSpaceGB -gt 0) {
     $free = Get-CleanupFreeBytes

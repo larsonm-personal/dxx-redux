@@ -42,6 +42,43 @@ function Assert-CleanupExists {
 
 try {
     New-Item -ItemType Directory -Path $fixture -Force | Out-Null
+    if ($IsWindows) {
+        $previousAppData = $env:APPDATA
+        try {
+            $env:APPDATA = Join-Path $fixture 'appdata'
+            $checkout = Join-Path $fixture 'checkout with space'
+            $helpers = [IO.Directory]::CreateDirectory("$checkout/android/helpers")
+            Copy-Item -LiteralPath $helper -Destination "$checkout/android/clean-workspace.ps1"
+            Copy-Item -LiteralPath "$repoRoot/android/helpers/host_processes.ps1" -Destination $helpers.FullName
+            $defaultCleaner = "$checkout/android/clean-workspace.ps1"
+            & git -C $checkout init --quiet
+            if ($LASTEXITCODE) { throw 'Cannot initialize default cleanup fixture' }
+            $storage = Join-Path $env:APPDATA 'Code/User/workspaceStorage'
+            $owned = Join-Path $storage ('a' * 32)
+            $other = Join-Path $storage ('b' * 32)
+            $folderUri = ([uri]$checkout).AbsoluteUri -replace '(?i)^file:///([a-z]):', 'file:///$1%3A'
+            foreach ($workspace in @($owned, $other)) {
+                [IO.Directory]::CreateDirectory("$workspace/redhat.java") | Out-Null
+                $folder = if ($workspace -eq $owned) { $folderUri } else { "$folderUri-other" }
+                @{ folder = $folder } | ConvertTo-Json | Set-Content -LiteralPath "$workspace/workspace.json"
+                [IO.File]::WriteAllText("$workspace/redhat.java/java_pid10.hprof", 'fixture')
+            }
+            $target = "$owned/redhat.java/java_pid10.hprof"
+            $unrelated = "$owned/redhat.java/java_pidnotes.hprof"
+            [IO.File]::WriteAllText($unrelated, 'preserve')
+            & $defaultCleaner -Preview
+            & $helper -RepositoryRoot $checkout -VSCodeJavaDumpsOnly -WhatIf
+            if (-not [IO.File]::Exists($target)) { throw 'Preview removed a dump' }
+            $writer = [IO.File]::Open($target, 'Open', 'Write', 'ReadWrite')
+            try { & $defaultCleaner } finally { $writer.Dispose() }
+            if (-not [IO.File]::Exists($target)) { throw 'Active dump removed' }
+            & $defaultCleaner -TemporaryOnly
+            if (-not [IO.File]::Exists($target)) { throw 'TemporaryOnly removed a VS Code dump' }
+            & $defaultCleaner
+            if ([IO.File]::Exists($target) -or -not [IO.File]::Exists($unrelated) -or
+                -not [IO.File]::Exists("$other/redhat.java/java_pid10.hprof")) { throw 'Incorrect dump cleanup scope' }
+        } finally { $env:APPDATA = $previousAppData }
+    }
     & git -C $fixture init --quiet
     if ($LASTEXITCODE -ne 0) { throw 'Fixture git init failed' }
     [IO.File]::WriteAllText((Join-Path $fixture '.gitignore'), "temp/`nandroid/temp/`nandroid/store-assets/`nbuild*/`ndownloads/`nserver/target/`nandroid/tools/code-quality/python/`nandroid/tools/code-quality/node-path.txt`n")
