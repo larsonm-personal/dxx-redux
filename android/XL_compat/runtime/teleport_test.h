@@ -251,6 +251,27 @@ static int teleport_test(int argc, char **argv)
 		require(single.kind == xl_route_action_kind::teleport && single.destination == 1 && single.target_side == 0 &&
 		            single.landings.size() == 1,
 		        "single teleport lost its authored landing");
+		{
+			const auto saved_type = Walls[0].type;
+			const auto saved_child = Segments[segment].children[side];
+			Walls[0].type = WALL_OPEN;
+			Segments[segment].children[side] = 1;
+			require(xl_route_contact_transport_destination(0) == single.destination, "compiled teleport disagreed with native landing");
+			check_trigger(&Segments[segment], side, player, 0);
+			require(ConsoleObject->segnum == single.destination, "compiled source did not transport the ordinary player");
+			trigger.num_links = 2;
+			require(xl_route_contact_transport_destination(0) == -2, "random arrival reported a single landing");
+			trigger.num_links = 1;
+			trigger.flags = TF_DISABLED;
+			require(xl_route_contact_transport_destination(0) == -1, "disabled native source reported an arrival");
+			trigger.flags = TF_ONE_SHOT;
+			require(xl_route_contact_transport_destination(0) == -2, "consumable source reported a repeatable crossing");
+			trigger.flags = 0;
+			Walls[0].type = WALL_CLOSED;
+			require(xl_route_contact_transport_destination(0) == -2, "closed source reported a contact crossing");
+			Walls[0].type = saved_type;
+			Segments[segment].children[side] = saved_child;
+		}
 		trigger.type = 28;
 		require(xl_route_action_at(segment, side).kind == xl_route_action_kind::none, "spawn-point trigger surfaced as a teleport");
 		trigger.type = 14;

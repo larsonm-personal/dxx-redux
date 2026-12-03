@@ -204,6 +204,7 @@ enum class route_semantic_step_kind {
 
 enum class route_activation_kind {
 	none = LEVEL_METADATA_ROUTE_ACTIVATION_NONE,
+	enter_teleport = LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT,
 	pickup_key = LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY,
 	shoot_switch = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH,
 	fly_through_trigger = LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER,

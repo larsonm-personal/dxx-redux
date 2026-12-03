@@ -259,6 +259,8 @@ route_state_fingerprints fingerprint_state(const route_state &state)
 		navigation.add_bool(wall.opened);
 		navigation.add_bool(wall.hidden);
 		navigation.add_bool(wall.buddy_proof);
+		if (wall.contact_destination != -1)
+			navigation.add_int(wall.contact_destination);
 	}
 	result.navigation = navigation.value();
 
@@ -385,6 +387,9 @@ bool fingerprint_view_domain(
 				hasher.add_bool(
 				    view.wall_flag_buddy_proof != 0 &&
 				    (flags & view.wall_flag_buddy_proof) != 0);
+				const int destination = view.contact_transport_destination ? view.contact_transport_destination(view.user, wall) : -1;
+				if (destination != -1)
+					hasher.add_int(destination);
 				work_units++;
 			}
 			break;
@@ -588,6 +593,8 @@ std::uint64_t hash_state(const route_state &state)
 		hasher.add_int(static_cast<int>(wall.key));
 		hasher.add_int(wall.clip_flags);
 		hasher.add_int(wall.trigger);
+		if (wall.contact_destination != -1)
+			hasher.add_int(wall.contact_destination);
 		hasher.add_bool(wall.locked);
 		hasher.add_bool(wall.opened);
 		hasher.add_bool(wall.hidden);
@@ -876,6 +883,8 @@ bool build_route_snapshot(const level_metadata_scan_view &view,
 		if (view.wall_type)
 			state_wall.type = view.wall_type(view.user, wall_index);
 		state_wall.kind = normalize_wall_kind(view, state_wall.type);
+		if (view.contact_transport_destination)
+			state_wall.contact_destination = view.contact_transport_destination(view.user, wall_index);
 		if (view.wall_flags)
 			state_wall.flags = view.wall_flags(view.user, wall_index);
 		if (view.wall_keys)
@@ -1067,6 +1076,15 @@ std::string serialize_route_replay_fixture(
 		if (trigger)
 			out << ", ";
 		out << (fixture.state.triggers[trigger].disabled ? 1 : 0);
+	}
+	bool first_transport = true;
+	for (std::size_t wall = 0; wall < fixture.state.walls.size(); ++wall) {
+		const int destination = fixture.state.walls[wall].contact_destination;
+		if (destination == -1)
+			continue;
+		out << (first_transport ? "],\n  \"contact_transports\": [" : ", ");
+		first_transport = false;
+		out << '[' << wall << ", " << destination << ']';
 	}
 	if (!fixture.state.robot_removal_openings.empty()) {
 		out << "],\n  \"robot_removal_openings\": [";

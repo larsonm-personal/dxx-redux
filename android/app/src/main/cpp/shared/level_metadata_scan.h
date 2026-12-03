@@ -239,6 +239,7 @@ typedef struct level_metadata_scan_view {
 	int (*triggered_side_opener_count)(void *user, int seg, int side);
 	int (*triggered_side_opener_wall_num)(void *user, int seg, int side, int index);
 	int (*trigger_type)(void *user, int trigger_num);
+	int (*contact_transport_destination)(void *user, int wall);
 	int (*master_opening_child)(void *user, int trigger_num);
 	/* Optional ordered action list; single-action views use trigger_type */
 	int (*trigger_action_types)(void *user, int trigger_num, int types[LEVEL_METADATA_MAX_TRIGGER_ACTIONS]);
