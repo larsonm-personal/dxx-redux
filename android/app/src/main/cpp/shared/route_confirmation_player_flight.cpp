@@ -3976,10 +3976,9 @@ extern "C" void route_confirmation_note_player_pickup(const object *player, cons
 	const bool gained_ammo = ammunition && pilot.secondary_ammo[ammo_index] > ammo_before;
 	const bool gained_energy = pickup->id == POW_ENERGY && pilot.energy > energy_before;
 	const bool gained_cloak = pickup->id == POW_CLOAK && (new_flags & PLAYER_FLAGS_CLOAKED);
-	const bool gained_plasma = pickup->id == POW_PLASMA_WEAPON &&
-	                           ((pilot.primary_weapon_flags & ~primary_flags_before) & (1 << PLASMA_INDEX));
+	const bool gained_primary = (pilot.primary_weapon_flags & ~primary_flags_before) != 0;
 	const bool pickup_completed = key_flag ? (new_flags & key_flag) != 0
-	                                       : Flight.gate.trigger >= 0 || gained_ammo || gained_energy || gained_cloak || gained_plasma ||
+	                                       : Flight.gate.trigger >= 0 || gained_ammo || gained_energy || gained_cloak || gained_primary ||
 	                                             (pickup->id == POW_SHIELD_BOOST && pilot.shields > shields_before);
 	if (pickup_completed) {
 		Flight.gate_pickup_frame = Flight.summary->frame_count + 1;
@@ -3996,7 +3995,7 @@ extern "C" void route_confirmation_note_player_pickup(const object *player, cons
 			receipt.pickup_energy_before = energy_before;
 			receipt.pickup_energy_after = pilot.energy;
 		}
-		if (gained_plasma) {
+		if (gained_primary) {
 			receipt.pickup_primary_flags_before = primary_flags_before;
 			receipt.pickup_primary_flags_after = pilot.primary_weapon_flags;
 		}

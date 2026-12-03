@@ -24,6 +24,8 @@ extern "C" {
 #include "inferno.h"
 #include "object.h"
 #include "player.h"
+#include "powerup.h"
+#include "weapon.h"
 #include "game.h"
 #include "gameseq.h"
 #include "gameseg.h"
@@ -151,19 +153,36 @@ bool xl_object_actions_can_disable_trigger(int target)
 	});
 }
 
-extern "C" void xl_visit_robot_removal_openings(void (*visit)(void *, int, int), void *context)
+static bool accessible_removal_owner(const object &object)
+{
+	if (object.type == OBJ_ROBOT) return true;
+	if (object.type != OBJ_POWERUP || (Game_mode & GM_MULTI) || Player_num < 0 || Player_num >= MAX_PLAYERS || object.id == POW_LASER) return false;
+	for (int weapon = 0; weapon < MAX_PRIMARY_WEAPONS; ++weapon)
+		if (object.id == Primary_weapon_to_powerup[weapon] && !(Players[Player_num].primary_weapon_flags & (1 << weapon)))
+			return std::none_of(Objects, Objects + Highest_object_index + 1, [&](const auto &other) {
+				return &other != &object && other.type == OBJ_POWERUP && other.id == object.id && !(other.flags & OF_SHOULD_BE_DEAD);
+			});
+	return false;
+}
+
+extern "C" void xl_visit_object_removal_openings(void (*visit)(void *, int, int, int), void *context)
 {
 	if (!xl_level_extensions_active() || !visit || actions.empty())
 		return;
-	// A close, master or other action on the same removal can reverse an opening.
+	// A competing removal action can reverse a projected opening. The named
+	// sound on a weapon pickup does not alter either side of its door.
 	std::vector<unsigned char> ambiguous(Highest_object_index + 1);
-	for (const auto &entry : actions)
-		if (bound(entry) && !(entry.action.flags & TF_DISABLED) && entry.action.type != TT_OPEN_WALL)
-			ambiguous[entry.owner] = 1;
+	for (const auto &entry : actions) {
+		if (!bound(entry) || (entry.action.flags & TF_DISABLED)) continue;
+		const auto type = entry.action.type;
+		if (type == TT_OPEN_WALL) continue;
+		if (Objects[entry.owner].type == OBJ_POWERUP && (type == TT_OPEN_DOOR || type == 30)) continue;
+		ambiguous[entry.owner] = 1;
+	}
 	for (const auto &entry : actions) {
 		const auto &action = entry.action;
-		if (action.type != TT_OPEN_WALL || (action.flags & ~TF_ONE_SHOT) ||
-		    !bound(entry) || ambiguous[entry.owner] || Objects[entry.owner].type != OBJ_ROBOT ||
+		if ((action.type != TT_OPEN_WALL && action.type != TT_OPEN_DOOR) || (action.flags & ~TF_ONE_SHOT) ||
+		    !bound(entry) || ambiguous[entry.owner] || !accessible_removal_owner(Objects[entry.owner]) ||
 		    (Objects[entry.owner].flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) ||
 		    action.num_links < 0 || action.num_links > MAX_WALLS_PER_LINK)
 			continue;
@@ -173,8 +192,13 @@ extern "C" void xl_visit_robot_removal_openings(void (*visit)(void *, int, int),
 				continue;
 			const auto &source = Segments[segment];
 			const int wall = source.sides[side].wall_num;
-			if (source.children[side] >= 0 && wall >= 0 && wall < Num_walls)
-				visit(context, entry.owner, wall);
+			if (source.children[side] < 0 || wall < 0 || wall >= Num_walls)
+				continue;
+			const auto &target = Walls[wall];
+			if (action.type == TT_OPEN_DOOR && (target.type != WALL_DOOR || target.state != WALL_DOOR_CLOSED ||
+			                                    (target.flags & WALL_DOOR_AUTO) || target.linked_wall >= 0))
+				continue;
+			visit(context, entry.owner, wall, action.type);
 		}
 	}
 }

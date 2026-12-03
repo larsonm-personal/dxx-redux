@@ -5,6 +5,8 @@ extern "C" {
 #include "collide.h"
 #include "cntrlcen.h"
 #include "fireball.h"
+#include "powerup.h"
+#include "weapon.h"
 void obj_delete_all_that_should_be_dead(void);
 void collide_robot_and_weapon(object *, object *, vms_vector *);
 int xl_object_master_action(const trigger *action, int object_index);
@@ -114,6 +116,12 @@ static void write_object_event_fixture(const std::filesystem::path &root, bool e
 			const auto wall_target = [&](int wall) { return std::array<int, 2>{ inventory.walls[wall].segment, inventory.walls[wall].side }; };
 			std::array<int, 2> empty_target{ -1, -1 };
 			if (empty_door_targets) {
+				// Bind a unique weapon so a native collision can consume the door owner.
+				for (const int slot : powerups) {
+					const auto id_offset = inventory.objects[slot].source_offset + 1;
+					if (slot == powerups.front()) patch(id_offset, POW_FUSION_WEAPON, 1);
+					else if (member.bytes.at(id_offset) == POW_FUSION_WEAPON) patch(id_offset, POW_ENERGY, 1);
+				}
 				for (std::size_t segment = 0; segment < inventory.segments.size() && empty_target[0] < 0; ++segment)
 					for (int side = 0; side < 6; ++side)
 						if (inventory.segments[segment].sides[side].wall == -1) {
@@ -479,7 +487,37 @@ static int object_trigger_test(int argc, char **argv)
 		const int empty_door = find(powerups[0], TT_OPEN_DOOR, TF_ONE_SHOT);
 		require(Num_open_doors == 0 && Walls[0].state == WALL_DOOR_CLOSED && Walls[1].state == WALL_DOOR_CLOSED,
 		        "mixed empty-door control did not start closed");
-		Objects[powerups[0]].flags |= OF_SHOULD_BE_DEAD;
+		using opening = std::array<int, 3>;
+		const auto openings = [] {
+			std::vector<opening> result;
+			xl_visit_object_removal_openings([](void *out, int owner, int wall, int action) {
+				static_cast<std::vector<opening> *>(out)->push_back({ owner, wall, action });
+			},
+			                                 &result);
+			return result;
+		};
+		const std::vector<opening> expected{ { powerups[0], 0, TT_OPEN_DOOR } };
+		require(openings() == expected, "unique unowned weapon must expose its bound door");
+		auto &pilot = Players[Player_num];
+		pilot.primary_weapon_flags |= 1 << FUSION_INDEX;
+		require(openings().empty(), "owned weapon cannot guarantee removal");
+		pilot.primary_weapon_flags &= ~(1 << FUSION_INDEX);
+		auto &second = Objects[powerups[1]];
+		const auto previous = second.id;
+		second.id = POW_FUSION_WEAPON;
+		require(openings().empty(), "another copy of the weapon makes future ownership ambiguous");
+		second.id = previous;
+		Walls[0].flags |= WALL_DOOR_AUTO;
+		require(openings().empty(), "an automatic door cannot certify persistent access");
+		Walls[0].flags &= ~WALL_DOOR_AUTO;
+		auto &item = Objects[powerups[0]];
+		++item.signature;
+		require(openings().empty(), "recycled weapon slot must lose the binding");
+		--item.signature;
+		require(openings() == expected, "eligibility inspection changed the binding");
+		collide_player_and_powerup(ConsoleObject, &item, &item.pos);
+		require((pilot.primary_weapon_flags & (1 << FUSION_INDEX)) && (item.flags & OF_SHOULD_BE_DEAD) && openings().empty(),
+		        "native pickup must grant the weapon and retire its route before removal");
 		obj_delete_all_that_should_be_dead();
 		require(state(empty_door).owner == -1 && state(empty_door).operated && (state(empty_door).flags & TF_DISABLED) &&
 		            Num_open_doors == 1 && Walls[0].state == WALL_DOOR_OPENING && Walls[1].state == WALL_DOOR_OPENING,
@@ -496,6 +534,7 @@ static int object_trigger_test(int argc, char **argv)
 		xl_object_trigger_event(powerups[0], 0);
 		require(Num_open_doors == 1 && ActiveDoors[0].time == clock && state(empty_door).owner == -1,
 		        "consumed empty-door action fired again after restore");
+		std::cout << "Weapon acquisition and bound removal opened both door faces\n";
 		std::cout << "Mixed empty/real/empty object door links preserve dispatch, one-shot removal and stock-to-save restoration\n";
 		std::cout << "XL object event controls passed\n";
 		return 0;

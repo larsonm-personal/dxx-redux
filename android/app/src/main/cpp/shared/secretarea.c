@@ -1744,10 +1744,10 @@ static int secret_area_master_opening_child(void *user, int root)
 	return xl_route_master_opening_child(root);
 }
 
-static void secret_area_visit_robot_removal_openings(void *user, void (*visit)(void *, int, int), void *context)
+static void secret_area_visit_object_removal_openings(void *user, void (*visit)(void *, int, int, int), void *context)
 {
 	(void) user;
-	xl_visit_robot_removal_openings(visit, context);
+	xl_visit_object_removal_openings(visit, context);
 }
 #endif
 
@@ -3031,7 +3031,7 @@ static void level_metadata_initialize_scan_view(void)
 #ifdef DXX_XL_RUNTIME
 	view->contact_transport_destination = secret_area_contact_transport_destination;
 	view->master_opening_child = secret_area_master_opening_child;
-	view->visit_robot_removal_openings = secret_area_visit_robot_removal_openings;
+	view->visit_object_removal_openings = secret_area_visit_object_removal_openings;
 #endif
 	view->object_is_boss = secret_area_object_is_boss;
 	view->object_is_fleeing = secret_area_object_is_fleeing;

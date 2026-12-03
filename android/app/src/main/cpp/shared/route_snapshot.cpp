@@ -118,6 +118,17 @@ route_trigger_kind normalize_trigger_kind(
 	return route_trigger_kind::other;
 }
 
+template <typename Visitor>
+void visit_removal_openings(const level_metadata_scan_view &view, Visitor visitor)
+{
+	if (!view.visit_object_removal_openings)
+		return;
+	auto receive = [&](int owner, int wall, int raw_type) {
+		visitor(owner, wall, normalize_trigger_kind(view, raw_type));
+	};
+	view.visit_object_removal_openings(view.user, [](void *context, int owner, int wall, int raw_type) { (*static_cast<decltype(receive) *>(context))(owner, wall, raw_type); }, &receive);
+}
+
 route_wall_kind normalize_wall_kind(const level_metadata_scan_view &view,
                                     int raw_type)
 {
@@ -291,9 +302,10 @@ route_state_fingerprints fingerprint_state(const route_state &state)
 		objects.add_bool(object.companion);
 		objects.add_bool(object.fleeing);
 	}
-	for (const auto &opening : state.robot_removal_openings) {
+	for (const auto &opening : state.object_removal_openings) {
 		objects.add_int(opening.owner);
 		objects.add_int(opening.wall);
+		objects.add_int(static_cast<int>(opening.action));
 	}
 	result.objects = objects.value();
 
@@ -554,12 +566,12 @@ bool fingerprint_view_domain(
 			break;
 		default: return false;
 	}
-	if ((domain == ROUTE_SNAPSHOT_DOMAIN_OBJECTS || domain == ROUTE_SNAPSHOT_DOMAIN_PROGRESSION_OBJECTS) &&
-	    view.visit_robot_removal_openings)
-		view.visit_robot_removal_openings(view.user, [](void *data, int owner, int wall) {
-			auto &hash = *static_cast<stable_hasher *>(data);
-			hash.add_int(owner);
-			hash.add_int(wall); }, &hasher);
+	if (domain == ROUTE_SNAPSHOT_DOMAIN_OBJECTS || domain == ROUTE_SNAPSHOT_DOMAIN_PROGRESSION_OBJECTS)
+		visit_removal_openings(view, [&](int owner, int wall, route_trigger_kind action) {
+			hasher.add_int(owner);
+			hasher.add_int(wall);
+			hasher.add_int(static_cast<int>(action));
+		});
 	result = hasher.value();
 	return true;
 }
@@ -620,9 +632,10 @@ std::uint64_t hash_state(const route_state &state)
 		hasher.add_bool(object.companion);
 		hasher.add_bool(object.fleeing);
 	}
-	for (const auto &opening : state.robot_removal_openings) {
+	for (const auto &opening : state.object_removal_openings) {
 		hasher.add_int(opening.owner);
 		hasher.add_int(opening.wall);
+		hasher.add_int(static_cast<int>(opening.action));
 	}
 	return hasher.value();
 }
@@ -710,8 +723,9 @@ bool build_route_snapshot(const level_metadata_scan_view &view,
 	next.state.walls.resize(static_cast<std::size_t>(view.num_walls));
 	next.state.triggers.resize(static_cast<std::size_t>(view.num_triggers));
 	next.state.objects.resize(static_cast<std::size_t>(object_count));
-	if (view.visit_robot_removal_openings)
-		view.visit_robot_removal_openings(view.user, [](void *context, int owner, int wall) { static_cast<route_state *>(context)->robot_removal_openings.push_back({ owner, wall }); }, &next.state);
+	visit_removal_openings(view, [&](int owner, int wall, route_trigger_kind action) {
+		next.state.object_removal_openings.push_back({ owner, wall, action });
+	});
 
 	for (int segment_index = 0; segment_index < view.num_segments;
 	     ++segment_index) {
@@ -1086,12 +1100,17 @@ std::string serialize_route_replay_fixture(
 		first_transport = false;
 		out << '[' << wall << ", " << destination << ']';
 	}
-	if (!fixture.state.robot_removal_openings.empty()) {
-		out << "],\n  \"robot_removal_openings\": [";
+	for (const bool pickup : { false, true }) {
 		bool first = true;
-		for (const auto &opening : fixture.state.robot_removal_openings) {
-			if (!first) out << ", ";
-			out << '[' << opening.owner << ", " << opening.wall << ']';
+		for (const auto &opening : fixture.state.object_removal_openings) {
+			const bool weapon = opening.owner >= 0 && static_cast<std::size_t>(opening.owner) < fixture.state.objects.size() &&
+			                    fixture.state.objects[opening.owner].kind == route_object_kind::powerup;
+			if (weapon != pickup) continue;
+			if (first) out << (pickup ? "],\n  \"pickup_removal_openings\": [" : "],\n  \"robot_removal_openings\": [");
+			else out << ", ";
+			out << '[' << opening.owner << ", " << opening.wall;
+			if (pickup) out << ", " << static_cast<int>(opening.action);
+			out << ']';
 			first = false;
 		}
 	}
