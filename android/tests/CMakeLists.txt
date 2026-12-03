@@ -471,6 +471,10 @@ target_compile_features(test_route_snapshot PRIVATE cxx_std_11)
 target_link_libraries(test_route_snapshot PRIVATE ${DXX_TARGET_PREFIX}maths)
 target_include_directories(test_route_snapshot PRIVATE "${DXX_TEST_SHARED_SOURCE_DIR}")
 
+add_executable(test_pilot_controls test_pilot_controls.cpp)
+target_compile_features(test_pilot_controls PRIVATE cxx_std_17)
+target_include_directories(test_pilot_controls PRIVATE "${DXX_TEST_SHARED_SOURCE_DIR}")
+
 add_executable(test_route_analysis_cache test_route_analysis_cache.c
                                          "${DXX_TEST_SHARED_SOURCE_DIR}/route_analysis_cache.c")
 target_include_directories(test_route_analysis_cache PRIVATE "${DXX_TEST_SHARED_SOURCE_DIR}")
@@ -689,6 +693,7 @@ set(DXX_HOST_TEST_TARGETS
     test_mission_descriptor_safe
     test_d1_custom_validation
     test_route_snapshot
+    test_pilot_controls
     test_route_analysis_cache
     test_guidebot_route_decision
     test_guidebot_route_certifier
