@@ -507,6 +507,8 @@ bool enter_flight_gate_source(object &player, const xl_route_gate &gate)
 		if (!flight_key_carrier(gate))
 			return false;
 		Flight.target_pos = Flight.gate_approach_position;
+	} else if (gate.kind == xl_route_gate_kind::wait_for_object_removal) {
+		Flight.target_pos = player.pos;
 	} else {
 		compute_center_point_on_side(&Flight.gate_shot_center, &Segments[gate.source_segment], gate.source_side);
 		Flight.gate_shot_target = Flight.gate_shot_center;
@@ -621,6 +623,8 @@ bool prepare_flight_gate(object &player, const xl_route_gate &gate,
 	int approach = pose ? pose->segment : gate.source_segment;
 	vms_vector position = pose ? pose->position : vms_vector{};
 	const bool guided = Flight.guided_route.point_count && gate.kind == xl_route_gate_kind::shoot;
+	if (gate.kind == xl_route_gate_kind::wait_for_object_removal)
+		approach = player.segnum;
 	if (guided) {
 		const auto &launch = Flight.guided_route.launch;
 		approach = launch.segment;
@@ -733,6 +737,10 @@ bool prepare_flight_gate(object &player, const xl_route_gate &gate,
 	receipt.firing_segment = approach;
 	receipt.target_wall_flags_before = wall_flags;
 	receipt.target_wall_flags_after = -1;
+	if (gate.kind == xl_route_gate_kind::wait_for_object_removal) {
+		receipt.wait_wall_type_before = Walls[target_wall].type;
+		receipt.wait_countdown_before = Countdown_timer;
+	}
 	receipt.crossing_destination = -1;
 	receipt.pickup_powerup = powerup;
 	fprintf(stderr, "ROUTE-FLIGHT prerequisite kind=%d source=%d:%d trigger=%d target=%d:%d frame=%u\n",
@@ -1693,6 +1701,9 @@ bool plan_independent_flight_action(object &player)
 				if (matching_exit_segment < static_cast<int>(escape.nodes.size()) && escape.nodes[matching_exit_segment].reachable)
 					return plan_flight_reactor(player, snapshot, query, search, countdown_target);
 			}
+			if (const auto pending = xl_route_find_pending_access(snapshot, query, search, matching_exit_segment))
+				if (prepare_flight_gate(player, *pending, search))
+					return true;
 			if (plan_flight_teleport(player, snapshot, query, search, matching_exit_segment, countdown_target))
 				return true;
 			if (plan_flight_dependency(player, snapshot, query, search, matching_exit_segment, Control_center_destroyed || countdown_target >= 0))
@@ -1996,6 +2007,9 @@ void compare_advice_to_flight(route_confirmation_flight_advice &advice, bool pla
 			advice.executor_agrees =
 			    (advice.activation == LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY && gate.kind == xl_route_gate_kind::pickup) ||
 			    (advice.activation == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_KEY_CARRIER && gate.kind == xl_route_gate_kind::key_carrier);
+		} else if (advice.activation == LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_OBJECT_REMOVAL) {
+			advice.executor_agrees = gate.kind == xl_route_gate_kind::wait_for_object_removal &&
+			                         advice.object == gate.source_object && advice.side == gate.source_side;
 		} else if (advice.kind == LEVEL_METADATA_ROUTE_TRIGGER && advice.trigger >= 0 &&
 		           advice.trigger == gate.trigger && advice.side == gate.source_side) {
 			advice.executor_agrees =
@@ -2083,6 +2097,11 @@ bool update_flight_gate(object &player)
 	const auto &gate = Flight.gate;
 	auto &summary = *Flight.summary;
 	auto &receipt = summary.flight_pending_prerequisite;
+	const bool waiting_for_removal = gate.kind == xl_route_gate_kind::wait_for_object_removal;
+	if (waiting_for_removal && (summary.elapsed_ticks - Flight.gate_started_ticks >= i2f(4) || Countdown_timer <= 0)) {
+		fail(ROUTE_CONFIRMATION_UNSUPPORTED, "the pending object removal did not make the selected passage flyable in time");
+		return true;
+	}
 	if (gate.kind == xl_route_gate_kind::key_carrier) {
 		if (const auto *robot = flight_key_carrier(gate)) {
 			if (summary.flight_side < 0 && robot->segnum != gate.source_segment &&
@@ -2110,7 +2129,10 @@ bool update_flight_gate(object &player)
 		return true;
 	}
 	if (!receipt.activation_frame) {
-		if (gate.kind == xl_route_gate_kind::pickup) {
+		if (waiting_for_removal) {
+			if (xl_route_object_removal_gate_operated(gate))
+				receipt.activation_frame = summary.frame_count;
+		} else if (gate.kind == xl_route_gate_kind::pickup) {
 			if (Flight.gate_pickup_frame && (gate.trigger < 0 || xl_route_pickup_gate_operated(gate)))
 				receipt.activation_frame = Flight.gate_pickup_frame;
 			else if (Flight.gate_pickup_frame)
@@ -2153,7 +2175,12 @@ bool update_flight_gate(object &player)
 			receipt.target_wall_flags_after = Walls[wall].flags;
 	}
 	if (!effect)
-		return true;
+		return !waiting_for_removal;
+	if (waiting_for_removal) {
+		const int wall = Segments[gate.target_segment].sides[gate.target_side].wall_num;
+		receipt.wait_wall_type_after = wall >= 0 && wall < Num_walls ? Walls[wall].type : -1;
+		receipt.wait_countdown_after = Countdown_timer;
+	}
 	if (Flight.guided_route.point_count) {
 		if (!std::all_of(Flight.guided_targets.begin(), Flight.guided_targets.end(), guided_target_open))
 			return true;

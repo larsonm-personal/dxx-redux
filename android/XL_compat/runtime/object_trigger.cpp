@@ -179,6 +179,51 @@ bool xl_route_pickup_gate_operated(const xl_route_gate &gate)
 	return entry.signature == gate.source_signature && entry.operated;
 }
 
+std::vector<xl_route_gate> xl_route_pending_object_gates()
+{
+	std::vector<xl_route_gate> result;
+	if (!xl_level_extensions_active())
+		return result;
+	for (int index = 0; index < static_cast<int>(actions.size()); ++index) {
+		const auto &entry = actions[index];
+		const auto &action = entry.action;
+		if (entry.operated || action.type != TT_ILLUSORY_WALL || (action.flags & TF_DISABLED) || !bound(entry))
+			continue;
+		const auto &owner = Objects[entry.owner];
+		if (owner.type != OBJ_ROBOT || owner.shields >= 0 || !(owner.flags & OF_EXPLODING) || (owner.flags & OF_DESTROYED))
+			continue;
+		const bool removal_pending = (owner.flags & OF_SHOULD_BE_DEAD) ||
+		                             std::any_of(Objects, Objects + Highest_object_index + 1, [&](const object &effect) {
+			                             return effect.type == OBJ_FIREBALL && effect.control_type == CT_EXPLOSION &&
+			                                    effect.ctype.expl_info.delete_objnum == entry.owner &&
+			                                    (effect.ctype.expl_info.spawn_time >= 0 || effect.ctype.expl_info.delete_time >= 0);
+		                             });
+		if (!removal_pending)
+			continue;
+		for (int link = 0; link < action.num_links; ++link) {
+			const int segment = action.seg[link], side = action.side[link];
+			if (segment < 0 || segment >= Num_segments || side < 0 || side >= MAX_SIDES_PER_SEGMENT)
+				continue;
+			const int wall = Segments[segment].sides[side].wall_num;
+			if (wall < 0 || wall >= Num_walls || Walls[wall].type != WALL_CLOSED ||
+			    Segments[segment].children[side] < 0 || (WALL_IS_DOORWAY(&Segments[segment], side) & WID_FLY_FLAG))
+				continue;
+			result.push_back({ xl_route_gate_kind::wait_for_object_removal, segment, side, entry.owner, entry.signature,
+			                   index, segment, side, false });
+		}
+	}
+	return result;
+}
+
+bool xl_route_object_removal_gate_operated(const xl_route_gate &gate)
+{
+	if (gate.trigger < 0 || gate.trigger >= xl_object_trigger_count())
+		return false;
+	const auto &entry = actions[gate.trigger];
+	return entry.authored_owner == gate.source_object && entry.signature == gate.source_signature &&
+	       entry.operated && entry.owner < 0;
+}
+
 extern "C" int xl_object_teleport_action(const trigger *action, int object_index, int *destination)
 {
 	if (!xl_level_extensions_active() || !action || !destination || !xl_wall_teleport_actor(object_index) || action->num_links < 0 || action->num_links > MAX_WALLS_PER_LINK) return 1;

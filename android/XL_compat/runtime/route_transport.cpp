@@ -3,6 +3,7 @@
 #include "blocked.h"
 #include "boss_profile.h"
 #include "guided_missile_route.h"
+#include "object_trigger.h"
 #include "preview.h"
 #include <algorithm>
 #include <array>
@@ -10,7 +11,9 @@
 #include <utility>
 
 extern "C" {
+#include "cntrlcen.h"
 #include "game.h"
+#include "gameseq.h"
 #include "inferno.h"
 #include "object.h"
 #include "player.h"
@@ -169,12 +172,54 @@ xl_route_transport_source find_transport_chain(const route_snapshot &snapshot, c
 }
 } // namespace
 
-extern "C" int xl_route_transport_available(void)
+static bool xl_route_transport_available()
 {
 	return xl_level_extensions_active() && !(Game_mode & GM_MULTI) &&
 	       std::any_of(Triggers, Triggers + Num_triggers, [](const trigger &action) {
 		       return !(action.flags & TF_DISABLED) && xl_wall_teleport_target_count(&action) > 0;
 	       });
+}
+
+extern "C" int xl_route_continuation_available(void)
+{
+	return xl_route_transport_available() || (!(Game_mode & GM_MULTI) && reactor_countdown_is_active() &&
+	                                          Countdown_timer > 0 && xl_object_trigger_count());
+}
+
+std::optional<xl_route_gate> xl_route_find_pending_access(
+    const route_snapshot &snapshot, const route_query &query,
+    const route_search_result &search, int exit_segment)
+{
+	if ((Game_mode & GM_MULTI) || !reactor_countdown_is_active() || Countdown_timer <= 0 || exit_segment < 0 ||
+	    exit_segment >= static_cast<int>(search.nodes.size()) || search.nodes[exit_segment].reachable)
+		return {};
+	const auto gates = xl_route_pending_object_gates();
+	if (gates.empty())
+		return {};
+
+	// Project only the access expected from the live removal. Approach on the real topology
+	auto projected = snapshot;
+	for (const auto &gate : gates) {
+		const auto &edge = projected.topology.segments[gate.target_segment].sides[gate.target_side];
+		auto &wall = projected.state.walls[edge.wall];
+		wall.kind = route_wall_kind::open;
+		wall.opened = true;
+		wall.locked = false;
+		auto &side = projected.state.segments[gate.target_segment].sides[gate.target_side];
+		side.flyable = true;
+		side.hard_blocked = false;
+	}
+	const auto path = build_route_path(search_routes(projected, query, false), exit_segment);
+	for (std::size_t i = 0; i < path.sides.size(); ++i) {
+		const int segment = path.segments[i], side = path.sides[i];
+		const auto gate = std::find_if(gates.begin(), gates.end(), [&](const auto &candidate) {
+			return candidate.source_segment == segment && candidate.source_side == side &&
+			       search.nodes[segment].reachable;
+		});
+		if (gate != gates.end())
+			return *gate;
+	}
+	return {};
 }
 
 xl_route_transport_frontier xl_route_find_transport(
@@ -333,8 +378,8 @@ bool find_guided_unlock(const route_snapshot &snapshot, const route_query &query
 }
 } // namespace
 
-extern "C" int xl_route_transport_step_current(const level_metadata_scan_view *view,
-                                               int failed_start, level_metadata_route_step *step)
+extern "C" int xl_route_continuation_step_current(const level_metadata_scan_view *view,
+                                                  int failed_start, level_metadata_route_step *step)
 {
 	if (!view || !step)
 		return 0;
@@ -359,9 +404,40 @@ extern "C" int xl_route_transport_step_current(const level_metadata_scan_view *v
 	const int countdown_segment = countdown >= 0 ? Objects[countdown].segnum : -1;
 	bool landing_reachable = false;
 	for (const auto &exit : discover_route_targets(snapshot).exits) {
-		if (exit.side < 0 || search.nodes[exit.segment].reachable ||
-		    xl_route_action_at(exit.segment, exit.side).kind != xl_route_action_kind::exit)
+		if (exit.side < 0)
 			continue;
+		const auto action = xl_route_action_at(exit.segment, exit.side);
+		if (action.kind != xl_route_action_kind::exit)
+			continue;
+		if (search.nodes[exit.segment].reachable) {
+			if (!reactor_countdown_is_active() || Countdown_timer <= 0 || Current_level_num <= 0 ||
+			    action.destination != Current_level_num + 1 || Segments[exit.segment].children[exit.side] < 0 ||
+			    (blocked_sides[exit.segment] & (1u << exit.side)))
+				continue;
+			*step = {};
+			step->kind = LEVEL_METADATA_ROUTE_EXIT;
+			step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_EXIT;
+			step->seg = step->path_terminal_segment = exit.segment;
+			step->side = exit.side;
+			step->wall_num = snapshot.topology.segments[exit.segment].sides[exit.side].wall;
+			step->trigger_num = action.trigger;
+			step->trigger_type = snapshot.topology.triggers[action.trigger].raw_type;
+			step->key_carrier_objnum = step->key_index = -1;
+			std::snprintf(step->label, sizeof(step->label), "Exit");
+			return 1;
+		}
+		if (const auto gate = xl_route_find_pending_access(snapshot, query, search, exit.segment)) {
+			*step = {};
+			step->kind = LEVEL_METADATA_ROUTE_TRIGGER;
+			step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_OBJECT_REMOVAL;
+			step->seg = step->path_terminal_segment = gate->source_segment;
+			step->side = gate->source_side;
+			step->wall_num = snapshot.topology.segments[gate->target_segment].sides[gate->target_side].wall;
+			step->trigger_num = step->trigger_type = step->key_index = -1;
+			step->key_carrier_objnum = gate->source_object;
+			std::snprintf(step->label, sizeof(step->label), "Wait for the passage to open");
+			return 1;
+		}
 		const auto frontier = xl_route_find_transport(snapshot, query, search, exit.segment, countdown_segment);
 		landing_reachable |= frontier.landing_reachable;
 		const auto &transport = frontier.transport;

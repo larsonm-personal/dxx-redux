@@ -31,7 +31,8 @@ enum class xl_route_gate_kind { pickup,
 	                            shoot,
 	                            contact,
 	                            open_door,
-	                            key_carrier };
+	                            key_carrier,
+	                            wait_for_object_removal };
 
 struct xl_route_gate {
 	xl_route_gate_kind kind;
@@ -42,6 +43,8 @@ struct xl_route_gate {
 
 std::vector<xl_route_gate> xl_route_pickup_gates(int target_segment);
 bool xl_route_pickup_gate_operated(const xl_route_gate &gate);
+std::vector<xl_route_gate> xl_route_pending_object_gates();
+bool xl_route_object_removal_gate_operated(const xl_route_gate &gate);
 std::vector<xl_route_gate> xl_route_wall_gates(int target_segment, int target_side);
 std::vector<xl_route_gate> xl_route_flight_gates(int segment, int side);
 
