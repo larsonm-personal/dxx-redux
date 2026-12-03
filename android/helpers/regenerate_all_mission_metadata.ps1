@@ -11,11 +11,15 @@ param(
     [switch]$IncludeBuiltInFirstStrike,
     [switch]$RoutingDevelopmentSet,
     [switch]$NoBuild,
-    [switch]$MissingOnly
+    [switch]$MissingOnly,
+    [string]$XlResourceDirectory
 )
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = "Stop"
+if ($XlResourceDirectory -and $Engine -eq 'Emulator') {
+    throw 'For emulator scans, select XL resources in the launcher file set'
+}
 
 $scriptDir = Split-Path -Parent $PSCommandPath
 $androidRoot = Split-Path -Parent $scriptDir
@@ -73,6 +77,7 @@ if ($MissingOnly -and $eligibleArchiveCount -eq 0) {
 
 if ($Engine -in @('Host', 'Windows')) {
     $hostArgs = @{ MaxParallel = $MaxParallel }
+    if ($XlResourceDirectory) { $hostArgs.XlResourceDirectory = $XlResourceDirectory }
     if ($IncludeBuiltInCounterstrike) { $hostArgs.IncludeBuiltInCounterstrike = $true }
     if ($IncludeBuiltInFirstStrike) { $hostArgs.IncludeBuiltInFirstStrike = $true }
     if ($NoBuild) { $hostArgs.NoBuild = $true }

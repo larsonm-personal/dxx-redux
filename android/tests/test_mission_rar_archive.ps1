@@ -1,5 +1,5 @@
 #!/usr/bin/env pwsh
-param([string]$ArchivePath)
+param([string]$ArchivePath, [string]$MissionStem = 'ffyl')
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path (Split-Path $PSScriptRoot)
 $helpers = Join-Path $repoRoot 'android/helpers'
@@ -28,9 +28,14 @@ function Import-RunnerFunction {
 }
 foreach ($definition in @(Import-RunnerFunction 'run_mission_zip_batch.ps1' @('Get-MissionArchiveEntryNames', 'Add-MissionZipGameHints', 'Get-MissionZipGameHint'))) { . $definition }
 $entries = @(Get-MissionArchiveEntryNames -ArchivePath $archive.FullName)
-if ($entries -notcontains 'ffyl.MN2' -or $entries -notcontains 'ffyl.HOG') { throw 'FFYL listing is missing its mission files' }
+$entries = @($entries | ForEach-Object { $_.Replace('\', '/') })
+$descriptorPath = "$MissionStem.MN2"
+$hogPath = "$MissionStem.HOG"
+if ($entries -notcontains $descriptorPath -or $entries -notcontains $hogPath) { throw "RAR listing is missing mission $MissionStem" }
+$descriptorPath = $entries | Where-Object { $_ -eq $descriptorPath } | Select-Object -First 1
+$hogPath = $entries | Where-Object { $_ -eq $hogPath } | Select-Object -First 1
 $hint = Get-MissionZipGameHint -ZipPath $archive.FullName
-if ($hint.Game -ne 'd2') { throw 'FFYL should be detected as D2' }
+if ($hint.Game -ne 'd2') { throw "$MissionStem should be detected as D2" }
 foreach ($runner in @(
         @{ Script = 'regenerate_all_mission_metadata_host.ps1'; Function = 'Expand-MissionArchive'; Destination = 'RawArchiveDir' },
         @{ Script = 'regenerate_all_guidebot_simulations.ps1'; Function = 'Expand-GuidebotMissionArchive'; Destination = 'Destination' }
@@ -40,9 +45,12 @@ foreach ($runner in @(
     $arguments = @{ Archive = $archive }
     $arguments[$runner.Destination] = $destination
     & $runner.Function @arguments
-    if ((Get-Content -LiteralPath (Join-Path $destination 'ffyl.MN2') -Raw) -notmatch '(?i)name\s*=') { throw 'Missing mission descriptor' }
-    $hog = [IO.File]::ReadAllBytes((Join-Path $destination 'ffyl.HOG'))
-    if ([Text.Encoding]::ASCII.GetString($hog, 0, 3) -ne 'DHF') { throw 'Invalid extracted HOG' }
+    if ((Get-Content -LiteralPath (Join-Path $destination $descriptorPath) -Raw) -notmatch '(?i)name\s*=') { throw 'Missing mission descriptor' }
+    $hog = [IO.File]::OpenRead((Join-Path $destination $hogPath))
+    try {
+        $header = [byte[]]::new(3)
+        if ($hog.Read($header, 0, 3) -ne 3 -or [Text.Encoding]::ASCII.GetString($header) -ne 'DHF') { throw 'Invalid extracted HOG' }
+    } finally { $hog.Dispose() }
 }
 Assert-CallerOptionalProperties
 Write-Host 'RAR regression listing, game detection, both extraction paths, and caller scope passed'

@@ -18,7 +18,8 @@ param(
     [ValidateRange(1, [int]::MaxValue)][int]$ArchiveTimeoutSeconds = 360,
     [ValidateRange(0, 128)][int]$MaxParallel = 0,
     [string]$OutputRoot,
-    [switch]$InternalWorker
+    [switch]$InternalWorker,
+    [string]$XlResourceDirectory
 )
 
 Set-StrictMode -Version 3.0
@@ -39,6 +40,11 @@ $repoRoot = Split-Path -Parent $androidRoot
 . (Join-Path $scriptDir "headless_process_pool.ps1")
 Initialize-RegressionProcessLifetime
 $zipDir = Join-Path $repoRoot "game_data\mission_files"
+if ($XlResourceDirectory) {
+    $resources = Get-Item -LiteralPath $XlResourceDirectory -ErrorAction Stop
+    if (-not $resources.PSIsContainer) { throw "Expected an XL resource directory: $XlResourceDirectory" }
+    $XlResourceDirectory = $resources.FullName
+}
 if (-not $FlyoutMovieLibrary) {
     $candidateMovieLibrary = Join-Path $repoRoot 'game_data/d2 1.1 data tracks from cd image tool/OTHER-H.MVL'
     if (Test-Path -LiteralPath $candidateMovieLibrary -PathType Leaf) { $FlyoutMovieLibrary = $candidateMovieLibrary }
@@ -594,6 +600,7 @@ function Invoke-HeadlessScan {
         level_file = ''; level_num = 0; hog_path = ''; hog_paths = @($missionHogs)
         normal_level_files = @($descriptorInfo.NormalLevelFiles); secret_level_files = @($descriptorInfo.SecretLevelFiles)
     }
+    if ($game -eq 'd2' -and $XlResourceDirectory) { $request.xl_resource_directory = $XlResourceDirectory }
     $dateManifest = Join-Path $StageDir '.provenance-dates.json'
     if (Test-Path -LiteralPath $dateManifest) { $request.provenance_file_dates = @([IO.File]::ReadAllText($dateManifest) | ConvertFrom-Json) }
     return Invoke-MetadataWorker -Worker $Executables[$game] -Request $request -RawOutputPath $RawOutputPath -LogPath $LogPath -TimeoutSeconds $TimeoutSeconds
@@ -617,6 +624,7 @@ function Invoke-BuiltinHeadlessScan {
         hog_path = ''; hog_paths = @(); normal_level_files = @(); secret_level_files = @()
     }
     if ($Game -eq 'd2' -and $FlyoutMovieLibrary) { $request.flyout_movie_library = $FlyoutMovieLibrary }
+    if ($Game -eq 'd2' -and $XlResourceDirectory) { $request.xl_resource_directory = $XlResourceDirectory }
     return Invoke-MetadataWorker -Worker $Executables[$Game] -Request $request -RawOutputPath $RawOutputPath -LogPath $LogPath
 }
 
@@ -658,6 +666,7 @@ try {
     }
 
     Write-Status "Host mission metadata output: $outDir"
+    if ($XlResourceDirectory) { Write-Status "Selected XL resources: $XlResourceDirectory" }
     Write-Status "D1 data: $($dataDirs.d1)"
     Write-Status "D1 hashes: $(($dataSelections.d1.Hashes.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', ')"
     Write-Status "D2 data: $($dataDirs.d2)"
@@ -851,6 +860,7 @@ try {
                             '-ArchiveTimeoutSeconds', [string]$ArchiveTimeoutSeconds, '-OutputRoot', $workerRoot
                         )
                         if ($NoRegressionCopy) { $arguments += '-NoRegressionCopy' }
+                        if ($XlResourceDirectory) { $arguments += @('-XlResourceDirectory', $XlResourceDirectory) }
                         if ($D1Executable) { $arguments += @('-D1Executable', $D1Executable, '-D2Executable', $D2Executable) }
                         $workerTasks.Add([pscustomobject]@{
                                 FilePath = $powershell; Arguments = $arguments; TimeoutSeconds = 0; WorkingDirectory = $repoRoot

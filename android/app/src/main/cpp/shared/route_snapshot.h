@@ -132,6 +132,7 @@ struct route_topology_trigger {
 	std::vector<route_trigger_kind> actions;
 	bool one_shot = false;
 	std::vector<route_topology_trigger_link> links;
+	std::vector<int> master_navigation_children;
 	bool has_action(route_trigger_kind action) const
 	{
 		return std::find(actions.begin(), actions.end(), action) != actions.end();

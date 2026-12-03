@@ -219,6 +219,11 @@ std::uint64_t hash_topology(const route_topology &topology)
 		hasher.add_bool(wall.shootable_trigger);
 	}
 	for (const auto &trigger : topology.triggers) {
+		if (!trigger.master_navigation_children.empty()) {
+			hasher.add_int(-31);
+			hasher.add_int(static_cast<int>(trigger.master_navigation_children.size()));
+			for (int child : trigger.master_navigation_children) hasher.add_int(child);
+		}
 		hasher.add_int(trigger.raw_type);
 		hasher.add_int(static_cast<int>(trigger.actions.size()));
 		for (const auto action : trigger.actions)
@@ -664,10 +669,23 @@ void link_master_openings(const level_metadata_scan_view &view, route_snapshot &
 			continue;
 		auto &master = topology.triggers[root];
 		const auto &opening = topology.triggers[child];
-		if (!opening.has_action(route_trigger_kind::open_wall))
+		if (!opening.has_action(route_trigger_kind::open_wall) && !opening.has_action(route_trigger_kind::unlock_door))
 			continue;
-		// Preserve the authored master ID and flags for activation. Its
-		// physical source opens the child's target walls, including the back face.
+		// Keep the physical master as the activation source. Replay any lock
+		// siblings in authored order on their own one-sided targets.
+		std::vector<int> children;
+		bool has_lock = false;
+		for (const auto &link : master.links) {
+			if (link.segment < 0 || link.segment >= view.num_segments || link.side < 0 || link.side >= LEVEL_METADATA_MAX_SIDES) continue;
+			const auto wall = topology.segments[link.segment].sides[link.side].wall;
+			if (wall < 0 || wall >= view.num_walls) continue;
+			const auto operation = snapshot.state.walls[wall].trigger;
+			if (operation < 0 || operation >= view.num_triggers) continue;
+			const bool lock = topology.triggers[operation].has_action(route_trigger_kind::lock_door);
+			if (lock || operation == child) children.push_back(operation);
+			has_lock |= lock;
+		}
+		if (has_lock) master.master_navigation_children = std::move(children);
 		master.actions = opening.actions;
 		master.links = opening.links;
 		for (int source = 0; source < view.num_walls; ++source) {
@@ -686,7 +704,7 @@ void link_master_openings(const level_metadata_scan_view &view, route_snapshot &
 						sources.push_back(source);
 				};
 				add_source(side);
-				if (side.child >= 0 && side.child < view.num_segments &&
+				if (opening.has_action(route_trigger_kind::open_wall) && side.child >= 0 && side.child < view.num_segments &&
 				    side.reverse_side >= 0 && side.reverse_side < LEVEL_METADATA_MAX_SIDES)
 					add_source(topology.segments[side.child].sides[side.reverse_side]);
 			}

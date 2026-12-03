@@ -53,10 +53,16 @@ try {
         }
         function Invoke-MetadataWorker { param($Worker, $Request, $RawOutputPath, $LogPath, $TimeoutSeconds); return $Request }
         $script:metadataKotlinWorker = 'synthetic-worker'
+        $XlResourceDirectory = ''
         $request = Invoke-HeadlessScan -Descriptor $descriptors[0] -StageDir $cdStage -Executables @{d2 = 'synthetic-worker' } -DataDirs @{d2 = 'synthetic-data' } -RawOutputPath (Join-Path $root 'unused.json') -LogPath (Join-Path $root 'unused.log')
         if ($request.mission_filename -cne 'FIXTURE.MN2' -or @($request.hog_paths).Count -ne 1) { throw 'Metadata worker request duplicated aliases or changed descriptor identity' }
+        if ($request.Contains('xl_resource_directory')) { throw 'Default request selected XL resources' }
+        $XlResourceDirectory = Join-Path $root 'selected XL resources'
         $request = Invoke-HeadlessScan -Descriptor $descriptors[0] -StageDir $cdStage -Executables @{d2 = 'synthetic-worker' } -DataDirs @{d2 = 'synthetic-data' } -RawOutputPath (Join-Path $root 'unused.json') -LogPath (Join-Path $root 'unused.log') -DescriptorHogOnly
         if (@($request.hog_paths).Count -ne 0) { throw 'Descriptor-only HOG resolution was not preserved' }
+        if ($request.xl_resource_directory -cne $XlResourceDirectory) { throw 'D2 request lost the selected XL resources' }
+        $request = Invoke-HeadlessScan -Descriptor $descriptors[1] -StageDir $cdStage -Executables @{d1 = 'synthetic-worker' } -DataDirs @{d1 = 'synthetic-data' } -RawOutputPath (Join-Path $root 'unused.json') -LogPath (Join-Path $root 'unused.log')
+        if ($request.Contains('xl_resource_directory')) { throw 'D1 request selected D2 XL resources' }
         $source = Join-Path $stage 'FIXTURE.HOG'
         $alias = Join-Path $stage 'fixture.hog'
         [IO.File]::WriteAllText($source, 'updated source')

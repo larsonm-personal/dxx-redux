@@ -428,44 +428,114 @@ extern "C" int xl_route_contact_transport_destination(int wall)
 	return action.landings.front().segment;
 }
 
+namespace
+{
+constexpr int xl_permanent_trigger = 8;
+
+bool route_trigger_can_be_disabled(int target)
+{
+	for (int i = 0; i < Num_triggers; ++i)
+		if (xl_action_can_disable_trigger(Triggers[i], target))
+			return true;
+	return xl_object_actions_can_disable_trigger(target);
+}
+
+bool route_door_links_valid(const trigger &action)
+{
+	for (int i = 0; i < action.num_links; ++i) {
+		const int segment = action.seg[i], side = action.side[i];
+		if (segment < 0 || segment > Highest_segment_index || side < 0 || side >= 6)
+			return false;
+		const int wall = Segments[segment].sides[side].wall_num;
+		if (wall < 0 || wall >= Num_walls || Walls[wall].type != WALL_DOOR ||
+		    (action.type == TT_UNLOCK_DOOR && Walls[wall].keys != KEY_NONE))
+			return false;
+	}
+	return true;
+}
+
+bool route_exterior_textures_only(const trigger &action)
+{
+	if (!xl_trigger_texture_valid(&action))
+		return false;
+	for (int i = 0; i < action.num_links; ++i) {
+		const auto &segment = Segments[action.seg[i]];
+		const int side = action.side[i];
+		if (segment.children[side] != -1 || segment.sides[side].wall_num >= 0)
+			return false;
+	}
+	return true;
+}
+
+// A lock and an opening on the same face require a final-state analysis.
+// Keep them out of the single-opening index, including paired open-wall effects.
+bool route_lock_overlaps_opening(const trigger &lock, const trigger &opening)
+{
+	for (int i = 0; i < opening.num_links; ++i) {
+		const int segment = opening.seg[i], side = opening.side[i];
+		if (segment < 0 || segment > Highest_segment_index || side < 0 || side >= 6)
+			return true;
+		const int front = Segments[segment].sides[side].wall_num;
+		const int back = opening.type == TT_OPEN_WALL ? route_gate_reverse_wall(segment, side) : -1;
+		for (int j = 0; j < lock.num_links; ++j) {
+			const auto wall = Segments[lock.seg[j]].sides[lock.side[j]].wall_num;
+			if (wall == front || wall == back)
+				return true;
+		}
+	}
+	return false;
+}
+} // namespace
+
 extern "C" int xl_route_master_opening_child(int root)
 {
 	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) || root < 0 || root >= Num_triggers)
 		return -1;
 	const auto &master = Triggers[root];
-	if (master.type != 31 || (master.flags & ~(TF_ONE_SHOT | TF_NO_MESSAGE)) ||
+	if (master.type != 31 || delayed(master) || (master.flags & ~(TF_ONE_SHOT | TF_NO_MESSAGE | xl_permanent_trigger)) ||
 	    master.num_links < 1 || master.num_links > MAX_WALLS_PER_LINK)
 		return -1;
-	int opening = -1;
+	int opening = -1, lock_count = 0;
+	std::array<int, MAX_WALLS_PER_LINK> locks{};
 	for (int link = 0; link < master.num_links; ++link) {
 		const int child = linked_trigger(master, link);
 		if (child < 0 || child >= Num_triggers)
 			return -1;
 		const auto &action = Triggers[child];
-		// A separately consumed, disabled or alternating leaf cannot promise a
-		// later opening. Only the physical master may be one-shot.
-		if ((action.flags & ~TF_NO_MESSAGE) || action.num_links < 0 || action.num_links > MAX_WALLS_PER_LINK)
+		if (delayed(action) || (action.flags & ~(TF_NO_MESSAGE | xl_permanent_trigger)) ||
+		    action.num_links < 0 || action.num_links > MAX_WALLS_PER_LINK)
 			return -1;
-		if (action.type == TT_OPEN_WALL) {
-			if (opening >= 0 && opening != child)
+		switch (action.type) {
+			case TT_UNLOCK_DOOR:
+				if (!route_door_links_valid(action)) return -1;
+				[[fallthrough]];
+			case TT_OPEN_WALL:
+				if (opening >= 0 && opening != child) return -1;
+				opening = child;
+				break;
+			case TT_LOCK_DOOR:
+				if (!route_door_links_valid(action)) return -1;
+				locks[lock_count++] = child;
+				break;
+			case 19: // Texture changes on exterior faces cannot alter a passage or switch.
+				if (!route_exterior_textures_only(action)) return -1;
+				break;
+			case 33: // Object-only disable has no wall-trigger target.
+				for (int i = 0; i < action.num_links; ++i)
+					if (action.side[i] >= 0) return -1;
+				break;
+			case 29: // Message
+			case 30: // Sound
+				break;
+			default:
 				return -1;
-			opening = child;
-		} else if (action.type == 33) {
-			// An object-only disable affects ambient objects. A wall target
-			// could disable the opening itself or a later required switch.
-			for (int i = 0; i < action.num_links; ++i)
-				if (action.side[i] >= 0)
-					return -1;
-		} else if (action.type != 29 && action.type != 30)
-			return -1;
+		}
 	}
-	if (opening < 0)
+	if (opening < 0 || route_trigger_can_be_disabled(root) || route_trigger_can_be_disabled(opening))
 		return -1;
-	for (int i = 0; i < Num_triggers; ++i)
-		if (xl_action_can_disable_trigger(Triggers[i], opening) || xl_action_can_disable_trigger(Triggers[i], root))
+	for (int i = 0; i < lock_count; ++i)
+		if (route_trigger_can_be_disabled(locks[i]) || route_lock_overlaps_opening(Triggers[locks[i]], Triggers[opening]))
 			return -1;
-	if (xl_object_actions_can_disable_trigger(opening) || xl_object_actions_can_disable_trigger(root))
-		return -1;
 	return opening;
 }
 
@@ -679,7 +749,7 @@ extern "C" int xl_wall_has_permanent_trigger(int wall_index)
 	if (!xl_level_extensions_active() || wall_index < 0 || wall_index >= Num_walls) return 0;
 	const int index = wall_trigger_index(Walls[wall_index].trigger);
 	// Pinned XL TF_PERMANENT preserves a shootable panel and its light
-	return index >= 0 && index < Num_triggers && (Triggers[index].flags & 8);
+	return index >= 0 && index < Num_triggers && (Triggers[index].flags & xl_permanent_trigger);
 }
 extern "C" uint64_t xl_wall_trigger_generation(void)
 {
