@@ -341,20 +341,30 @@ extern "C" int xl_boss_spawn_count(void)
 	prune_generated(bosses);
 	return xl_level_extensions_active() ? static_cast<int>(bosses.size()) : 0;
 }
-extern "C" int xl_level_objectives_remaining(void)
+extern "C" int xl_visit_level_objectives(void (*visit)(void *, int), void *context)
 {
-	if (!xl_level_extensions_active()) return 0;
+	if (!xl_level_extensions_active()) return -1;
 	int remaining = 0;
 	// The authored sign retains the reference bEndsLevel bit
 	// Count through the death roll, until xl_boss_deaths_frame retires the owner
 	for (const auto &boss : bosses)
-		if (bound(boss) && boss.dying != 2 && xl_compat::boss_ends_level(Robot_info[boss.id].boss_flag)) ++remaining;
+		if (bound(boss) && boss.dying != 2 && xl_compat::boss_ends_level(Robot_info[boss.id].boss_flag)) {
+			++remaining;
+			if (visit) visit(context, boss.owner);
+		}
 	for (int i = 0; i <= Highest_object_index; ++i) {
 		const auto &object = Objects[i];
 		if (object.type == OBJ_CNTRLCEN && object.shields >= 0 &&
-		    !(object.flags & (OF_EXPLODING | OF_DESTROYED | OF_SHOULD_BE_DEAD))) ++remaining;
+		    !(object.flags & (OF_EXPLODING | OF_DESTROYED | OF_SHOULD_BE_DEAD))) {
+			++remaining;
+			if (visit) visit(context, i);
+		}
 	}
 	return remaining;
+}
+extern "C" int xl_level_objectives_remaining(void)
+{
+	return (std::max) (0, xl_visit_level_objectives(nullptr, nullptr));
 }
 extern "C" int xl_boss_spawn_state_get(int index, xl_boss_spawn_state *state)
 {

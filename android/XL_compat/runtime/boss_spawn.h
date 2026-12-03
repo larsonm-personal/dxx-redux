@@ -34,6 +34,7 @@ void xl_boss_restore_robotmakers_commit(void);
 void xl_boss_restore_robotmakers_abort(void);
 /* Live required bosses include their death roll; destroyed reactors do not */
 int xl_level_objectives_remaining(void);
+int xl_visit_level_objectives(void (*visit)(void *, int), void *context);
 int xl_boss_spawn_state_get(int index, xl_boss_spawn_state *state);
 int xl_boss_spawn_restore(const xl_boss_spawn_state *states, int count, int apply);
 int xl_boss_spawn_robot(int owner, int type, const struct vms_vector *position, int attached);

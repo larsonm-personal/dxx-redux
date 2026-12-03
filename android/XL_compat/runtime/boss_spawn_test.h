@@ -120,12 +120,31 @@ static void boss_reactor_controls(const std::vector<int> &owners, char *baseline
 		require(Objects[reactor].type == OBJ_CNTRLCEN && Objects[reactor].render_type == RT_POLYOBJ && Control_center_present &&
 		            Objects[reactor].shields > 0 && xl_level_objectives_remaining() == 3,
 		        "XL reactor hidden or missing beside bosses");
+		const auto required_objects = [] {
+			std::vector<int> objects;
+			const auto count = xl_visit_level_objectives([](void *out, int slot) {
+				static_cast<std::vector<int> *>(out)->push_back(slot);
+			},
+			                                             &objects);
+			require(count == static_cast<int>(objects.size()) && count == xl_level_objectives_remaining(),
+			        "objective inspection must match the native countdown");
+			std::sort(objects.begin(), objects.end());
+			return objects;
+		};
+		auto expected = owners;
+		expected.push_back(reactor);
+		std::sort(expected.begin(), expected.end());
+		require(required_objects() == expected, "all required boss and reactor slots must be reported");
 		const auto destroy_reactor = [&] {
 			apply_damage_to_controlcen(&Objects[reactor], Objects[reactor].shields + F1_0, ConsoleObject - Objects);
 			sample(1);
 			require(Objects[reactor].shields < 0 && Dead_controlcen_object_num == reactor, "reactor combat did not record destruction");
 		};
-		if (reactor_first) destroy_reactor();
+		if (reactor_first) {
+			destroy_reactor();
+			const auto remaining = required_objects();
+			require(std::find(remaining.begin(), remaining.end(), reactor) == remaining.end(), "destroyed reactor must leave the objective set");
+		}
 		for (int owner : owners) {
 			require(apply_damage_to_robot(&Objects[owner], Objects[owner].shields + F1_0, ConsoleObject - Objects), "mixed objective boss combat failed");
 			require(!Control_center_destroyed, "mixed objectives started countdown before completion");

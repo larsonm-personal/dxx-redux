@@ -2449,6 +2449,8 @@ class dependency_planner
 		bool progressed = false;
 		if (!progress_primary(progressed))
 			return finish_partial("route incomplete");
+		if (!state_.steps.empty() && state_.steps.back().kind == route_semantic_step_kind::exit)
+			return make_plan_result(route_plan_status::ok);
 		const auto before_exit = state_;
 		auto remaining_exits = targets_.exits;
 		route_plan_result first_partial;
@@ -3889,11 +3891,110 @@ class dependency_planner
 			}
 	}
 
+	bool prepare_exit_before_countdown()
+	{
+		if (state_.unresolved_action) return false;
+		const auto prefix = state_;
+		dependency_state prepared_access;
+		bool have_prepared_access = false;
+		const auto used_transport = [&] {
+			return crosses_transport(state_.pending_path) ||
+			       std::any_of(state_.steps.begin() + prefix.steps.size(), state_.steps.end(),
+			                   [&](const route_semantic_step &entry) { return crosses_transport(entry.path); });
+		};
+		for (const auto &exit : targets_.exits) {
+			state_ = prefix;
+			if (!side_is_route_exit(exit.segment, exit.side)) continue;
+			const auto destination = exit_activation_position(snapshot_, exit);
+			if (!move_to_target(exit.segment, destination, 0) || state_.unresolved_action || used_transport()) continue;
+			const auto approach = state_;
+			const bool access_prepared = std::any_of(approach.steps.begin() + prefix.steps.size(), approach.steps.end(),
+			                                         [&](const route_semantic_step &entry) {
+				                                         return entry.kind == route_semantic_step_kind::trigger && valid_trigger(snapshot_, entry.trigger) &&
+				                                                snapshot_.topology.triggers[entry.trigger].has_action(route_trigger_kind::open_wall);
+			                                         });
+			const auto &side = snapshot_.topology.segments[exit.segment].sides[exit.side];
+			bool open = prepare_exit_access(exit) && !state_.unresolved_action;
+			if (open && valid_wall(snapshot_, side.wall)) {
+				const auto kind = route_progress_wall_kind(snapshot_, state_.progress, side.wall);
+				open = kind == route_wall_kind::open || kind == route_wall_kind::illusion ||
+				       route_progress_wall_opened(snapshot_, state_.progress, side.wall);
+			}
+			if (!open) {
+				if (access_prepared && !have_prepared_access) {
+					prepared_access = approach;
+					have_prepared_access = true;
+				}
+				continue;
+			}
+			if (!move_to_target(exit.segment, destination, 0) || state_.unresolved_action || used_transport()) continue;
+			if (append_target_step(route_semantic_step_kind::exit, exit, "Exit") && !state_.unresolved_action)
+				return true;
+		}
+		// Keep an earned opening on the escape path while the ship deals
+		// with the remaining objectives. Only a physically usable exit ends the route.
+		state_ = have_prepared_access ? std::move(prepared_access) : prefix;
+		return false;
+	}
+
+	bool progress_independent_objectives(bool &progressed)
+	{
+		std::vector<route_target> remaining;
+		for (int owner : snapshot_.state.required_objectives) {
+			if (owner < 0 || static_cast<std::size_t>(owner) >= snapshot_.state.objects.size())
+				return false;
+			const auto &object = snapshot_.state.objects[owner];
+			if (!valid_segment(snapshot_, object.segment) || !object.position.valid ||
+			    (object.kind != route_object_kind::control_center && object.kind != route_object_kind::robot))
+				return false;
+			route_target target;
+			target.object = owner;
+			target.segment = object.segment;
+			target.position = object.position;
+			target.kind = object.kind == route_object_kind::robot ? route_target_kind::boss : route_target_kind::reactor;
+			remaining.push_back(target);
+		}
+		while (!remaining.empty()) {
+			const auto before = state_;
+			auto choices = remaining;
+			bool reached = false;
+			while (!choices.empty()) {
+				state_ = before;
+				// Keep authored order when every goal still needs preparation.
+				// A directly approachable objective takes precedence over a detour.
+				const auto direct = std::find_if(choices.begin(), choices.end(), [&](const route_target &entry) {
+					return path_to_position(entry.segment, entry.position, false, false).reached;
+				});
+				const auto index = direct == choices.end() ? 0 : direct - choices.begin();
+				const auto target = choices[index];
+				if (move_primary_with_key_recovery(target)) {
+					const bool boss = target.kind == route_target_kind::boss;
+					if (!append_target_step(boss ? route_semantic_step_kind::boss : route_semantic_step_kind::reactor,
+					                        target, boss ? "Boss robot" : "Reactor")) return false;
+					remaining.erase(std::find_if(remaining.begin(), remaining.end(),
+					                             [&](const route_target &entry) { return entry.object == target.object; }));
+					progressed = true;
+					reached = true;
+					break;
+				}
+				choices.erase(choices.begin() + index);
+			}
+			if (!reached) return false;
+			// A normal exit trigger can operate before the countdown. Certify only
+			// an already traversable exit, without releasing any reactor links.
+			if (!remaining.empty() && prepare_exit_before_countdown()) return true;
+		}
+		if (progressed) destroy_control_center();
+		return true;
+	}
+
 	bool progress_primary(bool &progressed)
 	{
 		progressed = false;
 		if (state_.progress.control_center_destroyed)
 			return true;
+		if (snapshot_.state.independent_objectives)
+			return progress_independent_objectives(progressed);
 		if (!targets_.bosses.empty()) {
 			/* Any boss death opens the exit; an earlier sealed boss must not
 			 * hide a reachable encounter. Never substitute the ghost reactor */

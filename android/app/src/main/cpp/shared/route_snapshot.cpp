@@ -307,6 +307,10 @@ route_state_fingerprints fingerprint_state(const route_state &state)
 		objects.add_int(opening.wall);
 		objects.add_int(static_cast<int>(opening.action));
 	}
+	if (state.independent_objectives) {
+		objects.add_int(static_cast<int>(state.required_objectives.size()));
+		for (int owner : state.required_objectives) objects.add_int(owner);
+	}
 	result.objects = objects.value();
 
 	stable_hasher automap;
@@ -572,6 +576,11 @@ bool fingerprint_view_domain(
 			hasher.add_int(wall);
 			hasher.add_int(static_cast<int>(action));
 		});
+	if ((domain == ROUTE_SNAPSHOT_DOMAIN_OBJECTS || domain == ROUTE_SNAPSHOT_DOMAIN_PROGRESSION_OBJECTS) &&
+	    view.visit_level_objectives) {
+		const int count = view.visit_level_objectives(view.user, [](void *context, int owner) { static_cast<stable_hasher *>(context)->add_int(owner); }, &hasher);
+		if (count >= 0) hasher.add_int(count);
+	}
 	result = hasher.value();
 	return true;
 }
@@ -636,6 +645,10 @@ std::uint64_t hash_state(const route_state &state)
 		hasher.add_int(opening.owner);
 		hasher.add_int(opening.wall);
 		hasher.add_int(static_cast<int>(opening.action));
+	}
+	if (state.independent_objectives) {
+		hasher.add_int(static_cast<int>(state.required_objectives.size()));
+		for (int owner : state.required_objectives) hasher.add_int(owner);
 	}
 	return hasher.value();
 }
@@ -723,6 +736,10 @@ bool build_route_snapshot(const level_metadata_scan_view &view,
 	next.state.walls.resize(static_cast<std::size_t>(view.num_walls));
 	next.state.triggers.resize(static_cast<std::size_t>(view.num_triggers));
 	next.state.objects.resize(static_cast<std::size_t>(object_count));
+	if (view.visit_level_objectives) {
+		const int count = view.visit_level_objectives(view.user, [](void *context, int owner) { static_cast<std::vector<int> *>(context)->push_back(owner); }, &next.state.required_objectives);
+		next.state.independent_objectives = count >= 0;
+	}
 	visit_removal_openings(view, [&](int owner, int wall, route_trigger_kind action) {
 		next.state.object_removal_openings.push_back({ owner, wall, action });
 	});
@@ -1111,6 +1128,15 @@ std::string serialize_route_replay_fixture(
 			out << '[' << opening.owner << ", " << opening.wall;
 			if (pickup) out << ", " << static_cast<int>(opening.action);
 			out << ']';
+			first = false;
+		}
+	}
+	if (fixture.state.independent_objectives) {
+		out << "],\n  \"required_objectives\": [";
+		bool first = true;
+		for (int owner : fixture.state.required_objectives) {
+			if (!first) out << ", ";
+			out << owner;
 			first = false;
 		}
 	}
