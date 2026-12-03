@@ -1188,6 +1188,31 @@ int main()
 	assert(dxx_route::route_progress_apply_trigger(master_snapshot, master_progress, 0));
 	assert(dxx_route::route_progress_wall_kind(master_snapshot, master_progress, 0) == dxx_route::route_wall_kind::open);
 	assert(dxx_route::route_progress_wall_kind(master_snapshot, master_progress, 1) == dxx_route::route_wall_kind::open);
+	auto interlock_view = master_view;
+	interlock_view.num_triggers = interlock_view.num_walls = 3;
+	interlock_view.wall_num = [](void *, int seg, int side) { return side == 0 ? seg : (seg == 0 && side == 1 ? 2 : -1); };
+	interlock_view.wall_segment = [](void *, int wall) { return wall == 1 ? 1 : 0; };
+	interlock_view.wall_side = [](void *, int wall) { return wall == 2 ? 1 : 0; };
+	interlock_view.wall_keys = [](void *, int) { return 0; };
+	interlock_view.wall_trigger = [](void *, int wall) { return 2 - wall; };
+	interlock_view.trigger_type_unlock_door = 78;
+	interlock_view.trigger_type = [](void *, int trigger) { return trigger == 0 ? 31 : (trigger == 1 ? 78 : 74); };
+	interlock_view.trigger_link_count = [](void *, int trigger) { return trigger == 0 ? 2 : 1; };
+	interlock_view.trigger_link_segment = [](void *, int trigger, int link) { return trigger == 0 ? link : (trigger == 1 ? 1 : 0); };
+	dxx_route::route_snapshot interlock;
+	assert(dxx_route::build_route_snapshot(interlock_view, interlock, nullptr));
+	assert((interlock.topology.triggers[0].master_navigation_children == std::vector<int>{ 2, 1 }));
+	assert(interlock.topology.segments[0].sides[0].opener_walls.empty());
+	assert(interlock.topology.segments[1].sides[0].opener_walls == std::vector<int>{ 2 });
+	auto interlock_progress = dxx_route::initial_route_progress_state(interlock, {});
+	interlock_progress.wall_locked[0] = 0;
+	interlock_progress.wall_locked[1] = 1;
+	interlock.state.triggers[2].disabled = true;
+	assert(!dxx_route::route_progress_apply_trigger(interlock, interlock_progress, 0));
+	assert(!interlock_progress.wall_locked[0] && interlock_progress.wall_locked[1]);
+	interlock.state.triggers[2].disabled = false;
+	assert(dxx_route::route_progress_apply_trigger(interlock, interlock_progress, 0));
+	assert(interlock_progress.wall_locked[0] && !interlock_progress.wall_locked[1]);
 	auto compound_view = view;
 	compound_view.trigger_action_types = [](void *, int, int types[16]) {
 		types[0] = 77;
@@ -2397,6 +2422,34 @@ int main()
 	assert(physical_exit.status == dxx_route::route_plan_status::ok && physical_exit.steps.size() == 3 &&
 	       physical_exit.steps[1].kind == dxx_route::route_semantic_step_kind::boss &&
 	       physical_exit.steps.back().kind == dxx_route::route_semantic_step_kind::exit);
+	// A separate traversable normal exit is usable with a live, inaccessible
+	// objective. A linked, closed or disabled passage cannot provide this route.
+	auto alternate = make_fleeing_carrier_snapshot(false);
+	alternate.state.control_center_destroyed = false;
+	auto &unreachable = alternate.state.objects.front();
+	unreachable.kind = dxx_route::route_object_kind::control_center;
+	unreachable.segment = 2;
+	unreachable.position = alternate.topology.segments[2].center;
+	unreachable.contains_count = 0;
+	alternate.topology.triggers.resize(1);
+	alternate.state.triggers.resize(1);
+	alternate.topology.triggers[0].actions = { dxx_route::route_trigger_kind::exit };
+	alternate.state.walls[0].trigger = 0;
+	alternate.state.walls[0].kind = alternate.state.walls[1].kind = dxx_route::route_wall_kind::illusion;
+	alternate.state.walls[1].locked = false;
+	auto &exit_face = alternate.state.segments[0].sides[0];
+	exit_face.exit_trigger = exit_face.flyable = true;
+	const auto alternate_plan = dxx_route::plan_route(alternate, removal_query, {});
+	assert(alternate_plan.status == dxx_route::route_plan_status::ok &&
+	       alternate_plan.steps.size() == 2 && alternate_plan.steps.back().activation == dxx_route::route_activation_kind::enter_exit);
+	alternate.state.segments[1].sides[0].control_center_link = true;
+	assert(dxx_route::plan_route(alternate, removal_query, {}).status != dxx_route::route_plan_status::ok);
+	alternate.state.segments[1].sides[0].control_center_link = false;
+	exit_face.flyable = false;
+	assert(dxx_route::plan_route(alternate, removal_query, {}).status != dxx_route::route_plan_status::ok);
+	exit_face.flyable = true;
+	alternate.state.triggers[0].disabled = true;
+	assert(dxx_route::plan_route(alternate, removal_query, {}).status != dxx_route::route_plan_status::ok);
 	// A narrow ordinary firing line need not remain clear a ship radius away
 	auto precise_boss_visibility = gated_boss_visibility;
 	precise_boss_visibility.target_visible_with_open_wall = [](

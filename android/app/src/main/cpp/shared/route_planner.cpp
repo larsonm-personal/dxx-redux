@@ -1109,7 +1109,17 @@ bool route_progress_apply_trigger(
 	const auto &actions = snapshot.topology.triggers[trigger];
 	if (!route_trigger_changes_navigation(actions))
 		return route_progress_fire_trigger(progress, trigger);
-	apply_navigation_wall_actions(snapshot, progress, actions, trigger);
+	if (actions.master_navigation_children.empty()) {
+		apply_navigation_wall_actions(snapshot, progress, actions, trigger);
+	} else {
+		for (const int child : actions.master_navigation_children) {
+			if (!valid_trigger(snapshot, child) || snapshot.state.triggers[child].disabled ||
+			    state_flag(progress.consumed_one_shot_triggers, child))
+				return false;
+		}
+		for (const int child : actions.master_navigation_children)
+			apply_navigation_wall_actions(snapshot, progress, snapshot.topology.triggers[child], trigger);
+	}
 	progress.fired_triggers[trigger] = 1;
 	if (snapshot.topology.triggers[trigger].one_shot)
 		progress.consumed_one_shot_triggers[trigger] = 1;
@@ -2447,7 +2457,7 @@ class dependency_planner
 			}
 		}
 		bool progressed = false;
-		if (!progress_primary(progressed))
+		if (!progress_primary_or_alternate_exit(progressed))
 			return finish_partial("route incomplete");
 		if (!state_.steps.empty() && state_.steps.back().kind == route_semantic_step_kind::exit)
 			return make_plan_result(route_plan_status::ok);
@@ -3891,7 +3901,7 @@ class dependency_planner
 			}
 	}
 
-	bool prepare_exit_before_countdown()
+	bool prepare_exit_before_countdown(const std::vector<route_target> &exits)
 	{
 		if (state_.unresolved_action) return false;
 		const auto prefix = state_;
@@ -3902,7 +3912,7 @@ class dependency_planner
 			       std::any_of(state_.steps.begin() + prefix.steps.size(), state_.steps.end(),
 			                   [&](const route_semantic_step &entry) { return crosses_transport(entry.path); });
 		};
-		for (const auto &exit : targets_.exits) {
+		for (const auto &exit : exits) {
 			state_ = prefix;
 			if (!side_is_route_exit(exit.segment, exit.side)) continue;
 			const auto destination = exit_activation_position(snapshot_, exit);
@@ -3982,10 +3992,39 @@ class dependency_planner
 			if (!reached) return false;
 			// A normal exit trigger can operate before the countdown. Certify only
 			// an already traversable exit, without releasing any reactor links.
-			if (!remaining.empty() && prepare_exit_before_countdown()) return true;
+			if (!remaining.empty() && prepare_exit_before_countdown(targets_.exits)) return true;
 		}
 		if (progressed) destroy_control_center();
 		return true;
+	}
+
+	// A normal fly-through exit can operate while a separately placed boss is
+	// still alive. Prefer the primary route, then try only actual independent
+	// exit triggers on initially traversable two-sided passages.
+	bool progress_primary_or_alternate_exit(bool &progressed)
+	{
+		std::vector<route_target> alternatives;
+		for (const auto &exit : targets_.exits) {
+			const auto &side = snapshot_.topology.segments[exit.segment].sides[exit.side];
+			const auto &state = snapshot_.state.segments[exit.segment].sides[exit.side];
+			if (!state.exit_trigger || !state.flyable || state.control_center_link || !valid_wall(snapshot_, side.wall) ||
+			    !valid_segment(snapshot_, side.child) || side.reverse_side < 0 || side.reverse_side >= LEVEL_METADATA_MAX_SIDES ||
+			    snapshot_.state.segments[side.child].sides[side.reverse_side].control_center_link)
+				continue;
+			const int trigger = snapshot_.state.walls[side.wall].trigger;
+			if (valid_trigger(snapshot_, trigger) && !snapshot_.state.triggers[trigger].disabled &&
+			    snapshot_.topology.triggers[trigger].has_action(route_trigger_kind::exit))
+				alternatives.push_back(exit);
+		}
+		if (alternatives.empty()) return progress_primary(progressed);
+		auto prefix = state_;
+		if (progress_primary(progressed)) return true;
+		if (visibility_.analysis_budget && visibility_.analysis_budget->exhausted) return false;
+		auto failed = std::move(state_);
+		state_ = std::move(prefix);
+		if (prepare_exit_before_countdown(alternatives)) return true;
+		state_ = std::move(failed);
+		return false;
 	}
 
 	bool progress_primary(bool &progressed)

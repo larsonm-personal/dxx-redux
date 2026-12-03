@@ -2861,6 +2861,38 @@ void master_forcefield_controls()
 			require(xl_route_master_opening_child(0) == -1, "wall-targeted disable changes navigation");
 			ambient.side[0] = -1;
 			ambient.seg[0] = 4;
+			const auto saved_opening = opening, saved_ambient = ambient;
+			const auto front = Walls[0], reverse = Walls[1];
+			Walls[0].type = Walls[1].type = WALL_DOOR;
+			Walls[0].keys = Walls[1].keys = KEY_NONE;
+			root.flags |= 8; // Permanent shootable overlay.
+			ambient.type = TT_LOCK_DOOR;
+			ambient.seg[0] = 0;
+			ambient.side[0] = 4;
+			opening.type = TT_UNLOCK_DOOR;
+			opening.num_links = 1;
+			opening.seg[0] = 1;
+			opening.side[0] = 5;
+			require(xl_route_master_opening_child(0) == 2, "directional locks on separate faces permit the opening");
+			opening.time = 3000;
+			require(xl_route_master_opening_child(0) < 0, "delayed unlock cannot promise immediate access");
+			opening.time = -1;
+			Walls[1].keys = KEY_BLUE;
+			require(xl_route_master_opening_child(0) < 0, "directional unlock does not supply a colored key");
+			Walls[1].keys = KEY_NONE;
+			opening.type = TT_OPEN_WALL;
+			require(xl_route_master_opening_child(0) < 0, "paired open overlaps the lock on the reverse face");
+			require(master_forcefield_connections == 1, "qualification looked up the reciprocal wall once");
+			master_forcefield_connections = 0; // Measure the subsequent native dispatch separately.
+			opening.type = TT_UNLOCK_DOOR;
+			ambient.seg[0] = 1;
+			ambient.side[0] = 5;
+			require(xl_route_master_opening_child(0) < 0, "a lock and unlock on the same face are ambiguous");
+			ambient = saved_ambient;
+			opening = saved_opening;
+			root.flags = TF_ONE_SHOT;
+			Walls[0] = front;
+			Walls[1] = reverse;
 			const auto original = authored_level(false);
 			auto controlled = original;
 			controlled.object_trigger_records[0].action.type = 33;
