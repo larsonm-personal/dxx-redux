@@ -208,6 +208,11 @@ struct route_state_fingerprints {
 	std::uint64_t automap = 0;
 };
 
+struct route_robot_removal_opening {
+	int owner;
+	int wall;
+};
+
 struct route_state {
 	int start_segment = -1;
 	route_position start_position;
@@ -217,6 +222,7 @@ struct route_state {
 	std::vector<route_state_wall> walls;
 	std::vector<route_state_trigger> triggers;
 	std::vector<route_state_object> objects;
+	std::vector<route_robot_removal_opening> robot_removal_openings;
 	route_state_fingerprints fingerprints;
 	std::uint64_t hash = 0;
 };

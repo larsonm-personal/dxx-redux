@@ -1033,36 +1033,10 @@ bool route_progress_fire_trigger(route_progress_state &progress, int trigger)
 	return true;
 }
 
-bool route_progress_apply_trigger(
-    const route_snapshot &snapshot,
-    route_progress_state &progress,
-    int trigger)
+static void apply_navigation_wall_actions(
+    const route_snapshot &snapshot, route_progress_state &progress,
+    const route_topology_trigger &actions, int trigger)
 {
-	if (progress.fired_triggers.size() != snapshot.state.triggers.size())
-		progress.fired_triggers.resize(snapshot.state.triggers.size());
-	if (progress.consumed_one_shot_triggers.size() !=
-	    snapshot.state.triggers.size())
-		progress.consumed_one_shot_triggers.resize(
-		    snapshot.state.triggers.size());
-	if (progress.wall_kinds.size() != snapshot.state.walls.size() ||
-	    progress.wall_locked.size() != snapshot.state.walls.size() ||
-	    progress.wall_opened.size() != snapshot.state.walls.size()) {
-		progress.wall_kinds.clear();
-		progress.wall_locked.clear();
-		progress.wall_opened.clear();
-		for (const auto &wall : snapshot.state.walls) {
-			progress.wall_kinds.push_back(wall.kind);
-			progress.wall_locked.push_back(wall.locked ? 1 : 0);
-			progress.wall_opened.push_back(wall.opened ? 1 : 0);
-		}
-	}
-	if (!valid_trigger(snapshot, trigger) ||
-	    snapshot.state.triggers[trigger].disabled ||
-	    state_flag(progress.consumed_one_shot_triggers, trigger))
-		return false;
-	const auto &actions = snapshot.topology.triggers[trigger];
-	if (!route_trigger_changes_navigation(actions))
-		return route_progress_fire_trigger(progress, trigger);
 	std::vector<int> changed_walls;
 	auto apply_wall = [&](int wall, bool paired) {
 		if (!valid_wall(snapshot, wall)) return;
@@ -1103,6 +1077,39 @@ bool route_progress_apply_trigger(
 		        }))
 			progress.fired_triggers[candidate] = 0;
 	}
+}
+
+bool route_progress_apply_trigger(
+    const route_snapshot &snapshot,
+    route_progress_state &progress,
+    int trigger)
+{
+	if (progress.fired_triggers.size() != snapshot.state.triggers.size())
+		progress.fired_triggers.resize(snapshot.state.triggers.size());
+	if (progress.consumed_one_shot_triggers.size() !=
+	    snapshot.state.triggers.size())
+		progress.consumed_one_shot_triggers.resize(
+		    snapshot.state.triggers.size());
+	if (progress.wall_kinds.size() != snapshot.state.walls.size() ||
+	    progress.wall_locked.size() != snapshot.state.walls.size() ||
+	    progress.wall_opened.size() != snapshot.state.walls.size()) {
+		progress.wall_kinds.clear();
+		progress.wall_locked.clear();
+		progress.wall_opened.clear();
+		for (const auto &wall : snapshot.state.walls) {
+			progress.wall_kinds.push_back(wall.kind);
+			progress.wall_locked.push_back(wall.locked ? 1 : 0);
+			progress.wall_opened.push_back(wall.opened ? 1 : 0);
+		}
+	}
+	if (!valid_trigger(snapshot, trigger) ||
+	    snapshot.state.triggers[trigger].disabled ||
+	    state_flag(progress.consumed_one_shot_triggers, trigger))
+		return false;
+	const auto &actions = snapshot.topology.triggers[trigger];
+	if (!route_trigger_changes_navigation(actions))
+		return route_progress_fire_trigger(progress, trigger);
+	apply_navigation_wall_actions(snapshot, progress, actions, trigger);
 	progress.fired_triggers[trigger] = 1;
 	if (snapshot.topology.triggers[trigger].one_shot)
 		progress.consumed_one_shot_triggers[trigger] = 1;
@@ -2932,6 +2939,23 @@ class dependency_planner
 		finish_step(step);
 		if (step.activation == route_activation_kind::unresolved_trigger)
 			step.activation_position = {};
+		if (step.activation == route_activation_kind::destroy_boss ||
+		    step.activation == route_activation_kind::destroy_key_carrier) {
+			route_topology_trigger removal;
+			for (const auto &opening : snapshot_.state.robot_removal_openings) {
+				if (opening.owner != step.key_carrier_object || !valid_wall(snapshot_, opening.wall))
+					continue;
+				const auto &wall = snapshot_.topology.walls[opening.wall];
+				route_topology_trigger_link link;
+				link.segment = wall.segment;
+				link.side = wall.side;
+				removal.links.push_back(link);
+			}
+			if (!removal.links.empty()) {
+				removal.actions.push_back(route_trigger_kind::open_wall);
+				apply_navigation_wall_actions(snapshot_, state_.progress, removal, -1);
+			}
+		}
 		state_.steps.push_back(std::move(step));
 		return true;
 	}

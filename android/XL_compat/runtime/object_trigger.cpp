@@ -144,6 +144,34 @@ float remaining_shields(const object &object)
 }
 } // namespace
 
+extern "C" void xl_visit_robot_removal_openings(void (*visit)(void *, int, int), void *context)
+{
+	if (!xl_level_extensions_active() || !visit || actions.empty())
+		return;
+	// A close, master or other action on the same removal can reverse an opening.
+	std::vector<unsigned char> ambiguous(Highest_object_index + 1);
+	for (const auto &entry : actions)
+		if (bound(entry) && !(entry.action.flags & TF_DISABLED) && entry.action.type != TT_OPEN_WALL)
+			ambiguous[entry.owner] = 1;
+	for (const auto &entry : actions) {
+		const auto &action = entry.action;
+		if (action.type != TT_OPEN_WALL || (action.flags & ~TF_ONE_SHOT) ||
+		    !bound(entry) || ambiguous[entry.owner] || Objects[entry.owner].type != OBJ_ROBOT ||
+		    (Objects[entry.owner].flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) ||
+		    action.num_links < 0 || action.num_links > MAX_WALLS_PER_LINK)
+			continue;
+		for (int i = 0; i < action.num_links; ++i) {
+			const int segment = action.seg[i], side = action.side[i];
+			if (segment < 0 || segment >= Num_segments || side < 0 || side >= MAX_SIDES_PER_SEGMENT)
+				continue;
+			const auto &source = Segments[segment];
+			const int wall = source.sides[side].wall_num;
+			if (source.children[side] >= 0 && wall >= 0 && wall < Num_walls)
+				visit(context, entry.owner, wall);
+		}
+	}
+}
+
 std::vector<xl_route_gate> xl_route_pickup_gates(int target_segment)
 {
 	std::vector<xl_route_gate> result;
