@@ -118,6 +118,7 @@ void xl_wall_trigger_frame(void);
 void xl_object_trigger_event(int object_index, int damage);
 int xl_wall_trigger_stock_active(void);
 struct trigger;
+int xl_wall_teleport_target_count(const struct trigger *action);
 int xl_trigger_cue_enabled(const struct trigger *action, int sound);
 int xl_trigger_illusion_action(const struct trigger *action);
 int xl_trigger_texture_action(const struct trigger *action);

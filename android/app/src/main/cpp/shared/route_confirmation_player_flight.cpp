@@ -1614,7 +1614,8 @@ bool plan_independent_flight_action(object &player)
 				continue;
 			const auto action = xl_route_action_at(seg, side);
 			if (summary.flight_destination > 0 && action.kind == xl_route_action_kind::teleport) {
-				teleports.push_back({ seg, side, action });
+				if (action.landings.size() == 1)
+					teleports.push_back({ seg, side, action });
 				continue;
 			}
 			if (!(summary.flight_destination > 0

@@ -1,4 +1,5 @@
 #include "geometry.h"
+#include "route_wall_action.h"
 // Dispatch controls on original geometry; source admission is tested separately
 static int teleport_test(int argc, char **argv)
 {
@@ -71,7 +72,24 @@ static int teleport_test(int argc, char **argv)
 		trigger.num_links = 2;
 		trigger.seg[0] = 1;
 		trigger.seg[1] = 2;
-		trigger.side[1] = 0;
+		trigger.side[1] = 1;
+		const auto multiple = xl_route_action_at(segment, side);
+		require(multiple.kind == xl_route_action_kind::teleport && multiple.trigger == 0 &&
+		            multiple.destination == -1 && multiple.target_side == -1 && multiple.landings.size() == 2 &&
+		            multiple.landings[0].segment == 1 && multiple.landings[0].side == 0 &&
+		            multiple.landings[1].segment == 2 && multiple.landings[1].side == 1,
+		        "route must expose the entire native landing set in authored order");
+		trigger.side[1] = 6;
+		require(xl_route_action_at(segment, side).kind == xl_route_action_kind::none &&
+		            xl_wall_trigger(0, player, 0) == 1,
+		        "a malformed landing must invalidate the entire route and native action");
+		trigger.side[1] = 1;
+		trigger.flags = TF_DISABLED;
+		require(xl_route_action_at(segment, side).kind == xl_route_action_kind::none, "disabled teleport surfaced in route");
+		trigger.flags = 0;
+		trigger.time = 100;
+		require(xl_route_action_at(segment, side).kind == xl_route_action_kind::none, "delayed teleport surfaced as immediate");
+		trigger.time = -1;
 		int destinations = 0;
 		for (int i = 0; i < 64; ++i) {
 			require(xl_wall_trigger(0, player, 0) == 0, "repeat teleport was debounced");
@@ -81,6 +99,13 @@ static int teleport_test(int argc, char **argv)
 		require(destinations == 6, "multiple teleport destinations were not exercised");
 		d_rand_set_state(saved_rng);
 		trigger.num_links = 1;
+		const auto single = xl_route_action_at(segment, side);
+		require(single.kind == xl_route_action_kind::teleport && single.destination == 1 && single.target_side == 0 &&
+		            single.landings.size() == 1,
+		        "single teleport lost its authored landing");
+		trigger.type = 28;
+		require(xl_route_action_at(segment, side).kind == xl_route_action_kind::none, "spawn-point trigger surfaced as a teleport");
+		trigger.type = 14;
 		// Test actor restrictions without conflating them with AI navigation
 		const int old_type = ConsoleObject->type;
 		for (const int type : { OBJ_ROBOT, OBJ_DEBRIS, OBJ_CNTRLCEN, OBJ_HOSTAGE, OBJ_POWERUP, OBJ_WEAPON, OBJ_CLUTTER }) {

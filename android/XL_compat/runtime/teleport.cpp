@@ -49,6 +49,15 @@ extern "C" int xl_wall_teleport_actor(int object_index)
 	return type == OBJ_ROBOT || type == OBJ_DEBRIS || type == OBJ_CNTRLCEN || type == OBJ_HOSTAGE || type == OBJ_POWERUP;
 }
 
+// A malformed link invalidates the entire native random choice
+extern "C" int xl_wall_teleport_target_count(const trigger *action)
+{
+	if (action->type != 14 || action->num_links < 0 || action->num_links > MAX_WALLS_PER_LINK) return -1;
+	for (int i = 0; i < action->num_links; ++i)
+		if (action->seg[i] < 0 || action->seg[i] > Highest_segment_index || action->side[i] < 0 || action->side[i] >= 6) return -1;
+	return action->num_links;
+}
+
 // Return -1 for stock dispatch, otherwise the ordinary trigger result convention
 extern "C" int xl_wall_teleport_action(int trigger_index, int object_index, int shot)
 {
@@ -60,13 +69,12 @@ extern "C" int xl_wall_teleport_action(int trigger_index, int object_index, int 
 	if (player) {
 		if (object_index != Players[Player_num].objnum || Players[Player_num].shields < 0 || Player_is_dead) return 1;
 	} else if (object.type != OBJ_ROBOT && object.type != OBJ_DEBRIS && object.type != OBJ_CNTRLCEN && object.type != OBJ_HOSTAGE && object.type != OBJ_POWERUP) return 1;
-	if (trigger.num_links < 0 || trigger.num_links > MAX_WALLS_PER_LINK) return 1;
-	for (int i = 0; i < trigger.num_links; ++i)
-		if (trigger.seg[i] < 0 || trigger.seg[i] > Highest_segment_index || trigger.side[i] < 0 || trigger.side[i] >= 6) return 1;
-	if (trigger.num_links) {
+	const int landing_count = xl_wall_teleport_target_count(&trigger);
+	if (landing_count < 0) return 1;
+	if (landing_count) {
 		xl_speed_boost_stop(object_index);
 		// XL selects rand() % links; use the engine's simulation stream for replay
-		const int destination = d_rand() % trigger.num_links;
+		const int destination = d_rand() % landing_count;
 		const int segment = trigger.seg[destination], side = trigger.side[destination];
 		const auto geometry = xl_compat::compile_classic_lighting_side(segment, side);
 		vms_vector direction;

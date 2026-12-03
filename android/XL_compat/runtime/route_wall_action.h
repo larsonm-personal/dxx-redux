@@ -9,12 +9,18 @@ enum class xl_route_action_kind { none,
 	                              exit,
 	                              teleport };
 
+struct xl_route_teleport_landing {
+	int segment;
+	int side;
+};
+
 struct xl_route_wall_action {
 	xl_route_action_kind kind = xl_route_action_kind::none;
 	int trigger = -1;
 	int destination = -1;
 	int target_side = -1;
 	int value = 0;
+	std::vector<xl_route_teleport_landing> landings{};
 };
 
 xl_route_wall_action xl_route_action_at(int segment, int side);

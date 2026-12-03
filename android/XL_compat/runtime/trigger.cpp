@@ -289,9 +289,18 @@ xl_route_wall_action xl_route_action_at(int segment, int side)
 		if (action.seg[0] >= 0 && action.seg[0] < Num_segments && action.side[0] >= 0 && action.side[0] < 6)
 			return { xl_route_action_kind::boost, index, action.seg[0], action.side[0], action.value };
 	}
-	if ((action.type == 14 || action.type == 28) && action.num_links == 1 &&
-	    action.seg[0] >= 0 && action.seg[0] < Num_segments && action.side[0] >= 0 && action.side[0] < 6)
-		return { xl_route_action_kind::teleport, index, action.seg[0], action.side[0], action.value };
+	const int landing_count = xl_wall_teleport_target_count(&action);
+	if (landing_count > 0 && !(Game_mode & GM_MULTI) && !(action.flags & ~supported_flags)) {
+		xl_route_wall_action result{ xl_route_action_kind::teleport, index, -1, -1, action.value };
+		result.landings.reserve(landing_count);
+		for (int i = 0; i < landing_count; ++i)
+			result.landings.push_back({ action.seg[i], action.side[i] });
+		if (landing_count == 1) {
+			result.destination = result.landings.front().segment;
+			result.target_side = result.landings.front().side;
+		}
+		return result;
+	}
 	return { xl_route_action_kind::none, index, -1, -1, action.value };
 }
 
