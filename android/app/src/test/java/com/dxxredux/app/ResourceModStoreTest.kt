@@ -35,6 +35,7 @@ class ResourceModStoreTest {
         manager.setEnabled(first.filename, false)
         val updated = add("d2x.ham", "vertigo")
         assertFalse(updated.enabled)
+        assertTrue(manager.enabledXlMetadataAddons().isEmpty())
         assertEquals(first.order, updated.order)
         assertEquals(1, manager.listMods().size)
         assertEquals(ModManager.MOD_KIND_RESOURCES, updated.kind)
@@ -45,6 +46,12 @@ class ResourceModStoreTest {
         val publication = files.resolve("d2x-redux/.mission_assets.json")
         assertEquals(0, JSONObject(publication.readText()).getJSONArray("installation_mounts").length())
         manager.setEnabled(first.filename, true)
+        val addons = manager.enabledXlMetadataAddons()
+        assertEquals(listOf("d2x-xl.hog", "d2x.ham"), addons.map { it.file.name })
+        val staged = files.resolve("selected")
+        ResourceModStore.stageMetadataAddons(addons, staged)
+        assertEquals("camera", staged.resolve("d2x-xl.hog").readText())
+        assertEquals("vertigo", staged.resolve("d2x.ham").readText())
         manager.writeEnabledModPaths("d2")
         val mounts = JSONObject(publication.readText()).getJSONArray("installation_mounts")
         assertEquals(1, mounts.length())
@@ -53,6 +60,18 @@ class ResourceModStoreTest {
         manager.writeEnabledModPaths("d1")
         val d1 = JSONObject(files.resolve("d1x-redux/.mission_assets.json").readText())
         assertEquals(0, d1.getJSONArray("installation_mounts").length())
+    }
+
+    @Test
+    fun sameSizeReplacementCannotEnterASelectedMetadataRequest() {
+        val root = temporary.root.resolve("selected-owner")
+        ResourceModStore.update(XL_RESOURCE_MOD, root, listOf(source("d2x.ham", "vertigo")))
+        val addons = ResourceModStore.metadataAddons(root)
+        root.resolve("d2x.ham").writeText("changed")
+        assertThrows(IllegalArgumentException::class.java) { ResourceModStore.metadataAddons(root) }
+        assertThrows(IllegalArgumentException::class.java) {
+            ResourceModStore.stageMetadataAddons(addons, temporary.root.resolve("staged"))
+        }
     }
 
     @Test

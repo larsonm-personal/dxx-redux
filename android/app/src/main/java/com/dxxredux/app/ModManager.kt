@@ -373,6 +373,14 @@ class ModManager(
 
     internal fun modFile(filename: String): File = File(modsDir, filename)
 
+    internal fun enabledXlMetadataAddons(): List<ResourceModStore.MetadataAddon> {
+        val mod =
+            mods.singleOrNull {
+                it.kind == MOD_KIND_RESOURCES && it.filename == XL_RESOURCE_MOD.id && it.enabledForLaunch("d2", false)
+            } ?: return emptyList()
+        return ResourceModStore.metadataAddons(modFile(mod.filename))
+    }
+
     internal fun importDirectory(): File = modsDir
 
     internal fun extractionStore(): MissionZipExtractionStore = MissionZipExtractionStore(supportDir)

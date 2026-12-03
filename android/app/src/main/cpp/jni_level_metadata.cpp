@@ -85,6 +85,7 @@ extern "C" {
 #ifdef DXX_BUILD_DESCENT_II
 #ifdef DXX_XL_RUNTIME
 #include "../../../../XL_compat/inventory.h"
+#include "../../../../XL_compat/runtime/metadata_addon_scope.h"
 #endif
 #include "level_metadata_replacements.hpp"
 static level_metadata_base_definitions Level_metadata_base_definitions = {};
@@ -661,6 +662,15 @@ class LevelMetadataRequestMounts
 			return 0;
 		return 1;
 	}
+
+#if defined(DXX_BUILD_DESCENT_II) && defined(DXX_XL_RUNTIME)
+	int mount_selected_addons(const std::string &path)
+	{
+		return original_paths_valid && search_path_contains(path) == 0 &&
+		       std::filesystem::is_directory(std::filesystem::u8path(path)) &&
+		       PHYSFS_mount(path.c_str(), xl_compat::metadata_addon_mount, 0);
+	}
+#endif
 
 	void set_mission_loaded(int loaded)
 	{
@@ -1642,6 +1652,11 @@ static json analyze_request(levelmeta_env env, levelmeta_context context, const 
 		                                failed_result(request, "could not mount fly-out movie library"), error, sizeof(error));
 	if (!mount_request_extra_dir(request, mounts, error, sizeof(error)))
 		return finish_levelmeta_request(mounts, request, failed_result(request, error), error, sizeof(error));
+#if defined(DXX_BUILD_DESCENT_II) && defined(DXX_XL_RUNTIME)
+	const auto addon_directory = request.value("xl_resource_directory", "");
+	if (!addon_directory.empty() && !mounts.mount_selected_addons(addon_directory))
+		return finish_levelmeta_request(mounts, request, failed_result(request, "could not mount selected XL resources"), error, sizeof(error));
+#endif
 	const auto asset_archives = json_string_array(request, "asset_archive_paths");
 	for (const std::string &path : asset_archives)
 		if (!mounts.mount(path))
