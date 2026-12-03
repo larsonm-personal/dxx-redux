@@ -2370,6 +2370,33 @@ int main()
 	assert(pickup_plan.steps[2].activation == dxx_route::route_activation_kind::destroy_reactor && pickup_plan.steps[3].activation == dxx_route::route_activation_kind::enter_exit);
 	item.should_be_dead = true;
 	assert(dxx_route::plan_route(weapon, removal_query, {}).status != dxx_route::route_plan_status::ok);
+	// Boss removal opens the approach. An independent reactor controls the
+	// physical exit door and must appear as its own combat objective.
+	auto independent = removal_snapshot;
+	independent.state.independent_objectives = true;
+	independent.state.required_objectives = { 0, 1 };
+	auto &reactor = independent.state.objects[1];
+	reactor.kind = dxx_route::route_object_kind::control_center;
+	reactor.segment = 2;
+	reactor.position = independent.topology.segments[2].center;
+	independent.topology.segments[2].sides[1].wall = 4;
+	independent.topology.walls.resize(5);
+	independent.topology.walls[4].segment = 2;
+	independent.topology.walls[4].side = 1;
+	independent.state.walls.resize(5);
+	independent.state.walls[4].kind = dxx_route::route_wall_kind::door;
+	independent.state.walls[4].locked = true;
+	independent.state.segments[2].sides[1].control_center_link = true;
+	const auto independent_plan = dxx_route::plan_route(independent, removal_query, {});
+	assert(independent_plan.status == dxx_route::route_plan_status::ok && independent_plan.steps.size() == 4);
+	assert(independent_plan.steps[1].kind == dxx_route::route_semantic_step_kind::boss &&
+	       independent_plan.steps[2].kind == dxx_route::route_semantic_step_kind::reactor &&
+	       independent_plan.steps.back().kind == dxx_route::route_semantic_step_kind::exit);
+	independent.state.walls[4].kind = dxx_route::route_wall_kind::illusion;
+	const auto physical_exit = dxx_route::plan_route(independent, removal_query, {});
+	assert(physical_exit.status == dxx_route::route_plan_status::ok && physical_exit.steps.size() == 3 &&
+	       physical_exit.steps[1].kind == dxx_route::route_semantic_step_kind::boss &&
+	       physical_exit.steps.back().kind == dxx_route::route_semantic_step_kind::exit);
 	// A narrow ordinary firing line need not remain clear a ship radius away
 	auto precise_boss_visibility = gated_boss_visibility;
 	precise_boss_visibility.target_visible_with_open_wall = [](
@@ -3095,6 +3122,20 @@ int main()
 	unsigned long long uncertain_hash = 0;
 	assert(route_snapshot_build_domain_hash(&transport_view, ROUTE_SNAPSHOT_DOMAIN_NAVIGATION, &uncertain_hash, nullptr));
 	assert(uncertain_hash != contact_hash);
+	auto objective_view = view;
+	objective_view.visit_level_objectives = [](void *, void (*visit)(void *, int), void *context) {
+		visit(context, 0);
+		return 1;
+	};
+	dxx_route::route_snapshot objective_snapshot;
+	assert(dxx_route::build_route_snapshot(objective_view, objective_snapshot, nullptr));
+	assert(objective_snapshot.state.independent_objectives && objective_snapshot.state.required_objectives == std::vector<int>{ 0 });
+	assert(objective_snapshot.state.fingerprints.objects != first.state.fingerprints.objects);
+	for (int domain : { ROUTE_SNAPSHOT_DOMAIN_OBJECTS, ROUTE_SNAPSHOT_DOMAIN_PROGRESSION_OBJECTS }) {
+		unsigned long long old_hash = 0, objective_hash = 0;
+		assert(route_snapshot_build_domain_hash(&view, domain, &old_hash, nullptr));
+		assert(route_snapshot_build_domain_hash(&objective_view, domain, &objective_hash, nullptr) && old_hash != objective_hash);
+	}
 	auto bound_view = view;
 	bound_view.visit_object_removal_openings = [](void *, void (*visit)(void *, int, int, int), void *context) {
 		visit(context, 0, 1, 9);

@@ -226,6 +226,8 @@ struct route_state {
 	std::vector<route_state_trigger> triggers;
 	std::vector<route_state_object> objects;
 	std::vector<route_object_removal_opening> object_removal_openings;
+	bool independent_objectives = false;
+	std::vector<int> required_objectives;
 	route_state_fingerprints fingerprints;
 	std::uint64_t hash = 0;
 };
