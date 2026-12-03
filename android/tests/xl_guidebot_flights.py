@@ -195,6 +195,36 @@ def matches_switches(receipt, expected, zero, guided):
     )
 
 
+def matches_transport_followup(receipt, expected, zero):
+    teleport = receipt.get("native_teleport") or {}
+    pickups = [event for event in (receipt.get("prerequisites") or []) if event.get("kind") == "pickup"]
+    if zero:
+        return not teleport.get("count") and not pickups and receipt.get("frames", 0) > 0
+    if any(teleport.get(key) != value for key, value in expected["teleport"].items()):
+        return False
+    pickup = next(
+        (
+            event
+            for event in pickups
+            if all(event.get(key) == value for key, value in expected["pickup"].items())
+            and all(event.get("native_pickup", {}).get(key) == value for key, value in expected["inventory"].items())
+        ),
+        None,
+    )
+    if not pickup or pickup["effect_frame"] <= teleport["frame"]:
+        return False
+    return any(
+        item.get("status") == "ready"
+        and item.get("frame") == teleport["frame"]
+        and item.get("pilot_segment") == teleport["arrival_segment"]
+        and all(item.get("step", {}).get(key) == value for key, value in expected["step"].items())
+        and item.get("executor", {}).get("selected_from_advice")
+        and item.get("executor", {}).get("object") == pickup["object"]
+        and item.get("executor", {}).get("segment") == pickup["source_segment"]
+        for item in receipt.get("guidebot_advice", [])
+    )
+
+
 def run_flight(args, case, extra, mission, target, area, engine_sha256):
     user = area / "user"
     user.mkdir()
@@ -265,13 +295,17 @@ def run_flight(args, case, extra, mission, target, area, engine_sha256):
             frame=receipt.get("frames"),
             outcome=problem or inspect_receipt(receipt, case, mission, target, args.zero),
         )
+        authentic_flight = not problem and outcome["outcome"] not in {
+            "invalid flight contract",
+            "unexpected authored start or member",
+        }
         for expectation, check, guided in SWITCH_EXPECTATIONS:
             if expected := case.get(expectation):
-                outcome[check] = (
-                    not problem
-                    and outcome["outcome"] not in {"invalid flight contract", "unexpected authored start or member"}
-                    and matches_switches(receipt, expected, args.zero, guided)
-                )
+                outcome[check] = authentic_flight and matches_switches(receipt, expected, args.zero, guided)
+        if expected := case.get("expected_transport_followup"):
+            outcome["transport_followup_expectation_met"] = authentic_flight and matches_transport_followup(
+                receipt, expected, args.zero
+            )
     else:
         outcome["outcome"] = problem or "engine produced no flight receipt"
     return outcome
@@ -331,6 +365,9 @@ def main():
             if case.get(expectation) and not outcome.get(check):
                 print(case["id"], expectation, "did not match the observed effects", flush=True)
                 expectation_failed = True
+        if case.get("expected_transport_followup") and not outcome.get("transport_followup_expectation_met"):
+            print(case["id"], "transport follow-up did not match the observed effects", flush=True)
+            expectation_failed = True
     if verify_resources(args.data) != resources or digest(args.engine) != engine_sha256:
         raise ValueError("Engine or runtime resources changed during the batch")
     if expectation_failed:

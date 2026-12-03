@@ -149,6 +149,7 @@ struct player_flight_state {
 	guided_missile_route guided_route;
 	std::vector<xl_route_gate> guided_targets;
 	int guided_waypoint, guided_projectile;
+	bool guided_nearby;
 #endif
 };
 player_flight_state Flight = {};
@@ -1794,7 +1795,7 @@ route_confirmation_flight_advice request_flight_advice(object &player)
 
 bool prepare_guided_switch(object &player, const route_confirmation_flight_advice &advice,
                            const level_metadata_route_step &step, const dxx_route::route_snapshot &snapshot,
-                           const dxx_route::route_query &query, const dxx_route::route_search_result &search)
+                           const dxx_route::route_query &query, const dxx_route::route_search_result &search, bool nearby)
 {
 	static_assert(ROUTE_CONFIRMATION_MAX_GUIDED_WALLS >= MAX_WALLS_PER_LINK);
 	static_assert(ROUTE_CONFIRMATION_MAX_GUIDED_WALLS >= LEVEL_METADATA_MAX_ROUTE_LINKS);
@@ -1868,8 +1869,9 @@ bool prepare_guided_switch(object &player, const route_confirmation_flight_advic
 	const auto charge = [](void *work) { return ++*static_cast<int *>(work) <= 1000000 ? 1 : 0; };
 	int work = 0;
 	guided_missile_route fallback = {};
-	if (!guided_missile_route_find(wall, launch_rooms.data(), static_cast<int>(launch_rooms.size()), player.size,
-	                               charge, &work, &fallback))
+	const auto find_route = nearby ? guided_missile_route_find_nearby : guided_missile_route_find;
+	if (!find_route(wall, launch_rooms.data(), static_cast<int>(launch_rooms.size()), player.size,
+	                charge, &work, &fallback))
 		return false;
 	const int marked_room = advice.approach;
 	bool prepared = false;
@@ -1877,7 +1879,7 @@ bool prepare_guided_switch(object &player, const route_confirmation_flight_advic
 	if (marked_room != fallback.launch.segment &&
 	    std::find(launch_rooms.begin(), launch_rooms.end(), marked_room) != launch_rooms.end()) {
 		work = 0;
-		if (guided_missile_route_find(wall, &marked_room, 1, player.size, charge, &work, &Flight.guided_route)) {
+		if (find_route(wall, &marked_room, 1, player.size, charge, &work, &Flight.guided_route)) {
 			auto protected_query = query;
 			add_robot_exposure_costs(snapshot, protected_query, 1.0);
 			const auto &launch = Flight.guided_route.launch;
@@ -1895,6 +1897,7 @@ bool prepare_guided_switch(object &player, const route_confirmation_flight_advic
 	Flight.guided_targets = std::move(targets);
 	Flight.guided_waypoint = 0;
 	Flight.guided_projectile = -1;
+	Flight.guided_nearby = nearby;
 	fprintf(stderr, "ROUTE-FLIGHT following guided trigger %d at %d:%d from %d through %d projectile waypoints\n",
 	        trigger, source, side, Flight.guided_route.launch.segment, Flight.guided_route.point_count);
 	return true;
@@ -1911,7 +1914,8 @@ bool prepare_advised_trigger(object &player, const route_confirmation_flight_adv
 	if (!shoot && !contact)
 		return false;
 	level_metadata_route_step step{};
-	if (!level_metadata_get_exit_route_step_current(advice.actor, &step, nullptr, nullptr) ||
+	int step_index;
+	if (!level_metadata_get_exit_route_step_current(advice.actor, &step, &step_index, nullptr) ||
 	    step.kind != advice.kind || step.activation_kind != advice.activation ||
 	    step.opened_link_count <= 0 || step.opened_link_count > LEVEL_METADATA_MAX_ROUTE_LINKS)
 		return false;
@@ -1930,7 +1934,7 @@ bool prepare_advised_trigger(object &player, const route_confirmation_flight_adv
 		return false;
 	const auto search = search_routes(snapshot, query, false);
 	if (shoot && step.requires_guided_missile)
-		return prepare_guided_switch(player, advice, step, snapshot, query, search);
+		return prepare_guided_switch(player, advice, step, snapshot, query, search, step_index < 0);
 	if (!xl_level_extensions_active())
 		return false;
 	const auto activation = shoot ? xl_route_gate_kind::shoot : xl_route_gate_kind::contact;
@@ -2646,7 +2650,8 @@ bool drive_guided_projectile(const object &player)
 		vms_vector ray, offset;
 		const fix length = vm_vec_normalized_dir(&ray, &aim, &start);
 		vm_vec_sub(&offset, &origin, &start);
-		const fix lookahead = std::clamp(vm_vec_dot(&offset, &ray) + i2f(14), fix{ 0 }, length);
+		// Track the certified line more closely in the narrow recovery approach
+		const fix lookahead = std::clamp(vm_vec_dot(&offset, &ray) + i2f(Flight.guided_nearby ? 5 : 14), fix{ 0 }, length);
 		vm_vec_scale_add(&aim, &start, &ray, lookahead);
 	}
 	vm_vec_normalized_dir(&direction, &aim, &origin);

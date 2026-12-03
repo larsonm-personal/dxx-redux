@@ -20,6 +20,7 @@ struct xl_route_transport_frontier {
 	xl_route_transport_source transport;
 	std::vector<int> approaches;
 	std::vector<int> approaches_needing_progress;
+	bool landing_reachable = false;
 };
 
 dxx_route::route_search_result xl_route_search_authored_gates(
@@ -35,7 +36,7 @@ extern "C" {
 #endif
 int xl_route_transport_available(void);
 int xl_route_transport_step_current(const struct level_metadata_scan_view *view,
-                                    struct level_metadata_route_step *step);
+                                    int failed_start, struct level_metadata_route_step *step);
 #ifdef __cplusplus
 }
 #endif

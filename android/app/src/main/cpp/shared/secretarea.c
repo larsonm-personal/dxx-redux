@@ -5246,7 +5246,12 @@ int level_metadata_get_xl_transport_current(level_metadata_route_step *step)
 		return 0;
 	const int previous_start = Level_metadata_game_context.start_objnum;
 	const int pilot = Players[Player_num].objnum;
-	const int selected = xl_route_transport_step_current(level_metadata_refresh_scan_view(pilot), step);
+	const int failed_start = Level_metadata_canonical_state.route_status == LEVEL_METADATA_ROUTE_FAILED &&
+	                                 Level_metadata_canonical_state.route_step_count == 1 &&
+	                                 Level_metadata_canonical_state.route_steps[0].kind == LEVEL_METADATA_ROUTE_START
+	                             ? Level_metadata_canonical_state.route_steps[0].seg
+	                             : -1;
+	const int selected = xl_route_transport_step_current(level_metadata_refresh_scan_view(pilot), failed_start, step);
 	if (previous_start != pilot)
 		level_metadata_refresh_scan_view(previous_start);
 	return selected;
@@ -5274,7 +5279,7 @@ int level_metadata_get_exit_route_step_current(
 	if (step_index)
 		*step_index = -1;
 	if (target_segment)
-		*target_segment = step->seg;
+		*target_segment = step->path_terminal_segment;
 	return 1;
 }
 

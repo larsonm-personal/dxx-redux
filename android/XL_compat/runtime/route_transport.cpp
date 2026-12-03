@@ -2,6 +2,7 @@
 
 #include "blocked.h"
 #include "boss_profile.h"
+#include "guided_missile_route.h"
 #include "preview.h"
 #include <algorithm>
 #include <array>
@@ -13,8 +14,11 @@ extern "C" {
 #include "inferno.h"
 #include "object.h"
 #include "player.h"
+#include "powerup.h"
 #include "robot.h"
 #include "switch.h"
+#include "wall.h"
+#include "weapon.h"
 }
 
 using namespace dxx_route;
@@ -213,6 +217,7 @@ xl_route_transport_frontier xl_route_find_transport(
 				chain_sources.push_back({ segment, side, action });
 			bool reaches_exit = true, reaches_future_exit = true, reaches_countdown = countdown_segment >= 0;
 			for (const auto &landing : action.landings) {
+				result.landing_reachable |= search.nodes[landing.segment].reachable;
 				auto &continuation = landings[landing.segment];
 				if (!continuation.measured) {
 					landing_snapshot.state.start_segment = landing.segment;
@@ -257,8 +262,79 @@ xl_route_transport_frontier xl_route_find_transport(
 	return result;
 }
 
+namespace
+{
+bool reachable_guided_ammo(const route_search_result &search)
+{
+	if (Players[Player_num].secondary_ammo[GUIDED_INDEX])
+		return true;
+	for (int slot = 0; slot <= Highest_object_index; ++slot) {
+		const auto &item = Objects[slot];
+		if (item.type == OBJ_POWERUP && !(item.flags & OF_SHOULD_BE_DEAD) &&
+		    (item.id == POW_GUIDED_MISSILE_1 || item.id == POW_GUIDED_MISSILE_4) &&
+		    item.segnum >= 0 && item.segnum < Num_segments && search.nodes[item.segnum].reachable)
+			return true;
+	}
+	return false;
+}
+
+bool find_guided_unlock(const route_snapshot &snapshot, const route_query &query,
+                        const route_search_result &search, level_metadata_route_step &step)
+{
+	if (!reachable_guided_ammo(search))
+		return false;
+	const auto take_work = [](void *remaining) { return --*static_cast<int *>(remaining) >= 0 ? 1 : 0; };
+	int remaining_work = 300000;
+	std::vector<bool> tried(snapshot.topology.walls.size());
+	for (const int segment : search.visit_order) {
+		for (int side = 0; side < LEVEL_METADATA_MAX_SIDES; ++side) {
+			const auto &edge = snapshot.topology.segments[segment].sides[side];
+			if (edge.wall < 0 || edge.child < 0 || edge.child >= Num_segments || search.nodes[edge.child].reachable ||
+			    !snapshot.state.walls[edge.wall].locked)
+				continue;
+			for (const auto &gate : xl_route_wall_gates(segment, side)) {
+				if (gate.kind != xl_route_gate_kind::shoot || !gate.unlock_only)
+					continue;
+				const auto &source = snapshot.topology.segments[gate.source_segment].sides[gate.source_side];
+				if (source.wall < 0 || tried[source.wall] || !snapshot.topology.walls[source.wall].shootable_trigger)
+					continue;
+				tried[source.wall] = true;
+				guided_missile_route shot;
+				if (!guided_missile_route_find_nearby(source.wall, search.visit_order.data(), static_cast<int>(search.visit_order.size()),
+				                                      query.navigator.radius, take_work, &remaining_work, &shot)) {
+					if (remaining_work < 0)
+						return false;
+					continue;
+				}
+				step = {};
+				step.kind = LEVEL_METADATA_ROUTE_TRIGGER;
+				step.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
+				step.requires_guided_missile = 1;
+				step.guided_missile_point_count = shot.point_count;
+				step.seg = gate.source_segment;
+				step.side = gate.source_side;
+				step.wall_num = source.wall;
+				step.trigger_num = gate.trigger;
+				step.trigger_type = snapshot.topology.triggers[gate.trigger].raw_type;
+				step.key_carrier_objnum = step.key_index = -1;
+				step.path_terminal_segment = shot.launch.segment;
+				step.activation_pos_valid = 1;
+				std::copy_n(shot.launch.position, 3, step.activation_pos);
+				step.opened_link_count = 1;
+				step.opened_link_seg[0] = segment;
+				step.opened_link_side[0] = side;
+				step.opened_link_wall[0] = edge.wall;
+				std::snprintf(step.label, sizeof(step.label), "Shoot using guided missile");
+				return true;
+			}
+		}
+	}
+	return false;
+}
+} // namespace
+
 extern "C" int xl_route_transport_step_current(const level_metadata_scan_view *view,
-                                               level_metadata_route_step *step)
+                                               int failed_start, level_metadata_route_step *step)
 {
 	if (!view || !step)
 		return 0;
@@ -281,11 +357,13 @@ extern "C" int xl_route_transport_step_current(const level_metadata_scan_view *v
 	const auto search = search_routes(snapshot, query, false);
 	const int countdown = xl_route_countdown_target(snapshot);
 	const int countdown_segment = countdown >= 0 ? Objects[countdown].segnum : -1;
+	bool landing_reachable = false;
 	for (const auto &exit : discover_route_targets(snapshot).exits) {
 		if (exit.side < 0 || search.nodes[exit.segment].reachable ||
 		    xl_route_action_at(exit.segment, exit.side).kind != xl_route_action_kind::exit)
 			continue;
 		const auto frontier = xl_route_find_transport(snapshot, query, search, exit.segment, countdown_segment);
+		landing_reachable |= frontier.landing_reachable;
 		const auto &transport = frontier.transport;
 		if (transport.segment < 0)
 			continue;
@@ -301,5 +379,7 @@ extern "C" int xl_route_transport_step_current(const level_metadata_scan_view *v
 		snprintf(step->label, sizeof(step->label), "Teleporter");
 		return 1;
 	}
-	return 0;
+	// A stranded compiled route can still have a useful live step in a different component
+	return landing_reachable && failed_start >= 0 && failed_start < Num_segments &&
+	       !search.nodes[failed_start].reachable && find_guided_unlock(snapshot, query, search, *step);
 }
