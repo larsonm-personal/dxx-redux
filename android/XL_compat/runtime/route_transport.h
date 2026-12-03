@@ -13,6 +13,7 @@ struct xl_route_transport_source {
 	int side = -1;
 	xl_route_wall_action action;
 	bool toward_countdown = false;
+	int approach_side = -1;
 };
 
 struct xl_route_transport_frontier {

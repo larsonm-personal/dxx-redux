@@ -1552,9 +1552,7 @@ bool plan_flight_teleport(object &player, const dxx_route::route_snapshot &snaps
 		if (plan_flight_shield_pickup(player, search, -1, 15, 450.0))
 			return true;
 		Flight.planned_teleport = std::move(frontier.transport);
-		const auto &transport = Flight.planned_teleport;
-		const auto path = build_route_path(search, transport.segment);
-		return prepare_flight_step(player, path.sides.empty() ? transport.side : path.sides.front());
+		return prepare_flight_step(player, Flight.planned_teleport.approach_side);
 	}
 	for (int source : frontier.approaches)
 		if (plan_flight_dependency(player, snapshot, query, search, source, false))
