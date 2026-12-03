@@ -67,6 +67,13 @@ MissionLightingCompanions load_mission_lighting_companions(const std::string &le
 	return result;
 }
 
+StartupTextureColors decode_default_colors_from_hog(const std::vector<unsigned char> &archive)
+{
+	const auto member = xl_find_archive_resource(archive, ".hog", "descent2.clr", companion_texture_count * 13);
+	if (!member) throw std::runtime_error("Startup XL addon lacks descent2.clr");
+	return { "d2x-xl.hog/descent2.clr", picosha2::hash256_hex_string(*member), decode_texture_colors(member->data(), member->size()) };
+}
+
 std::optional<StartupTextureColors> read_startup_texture_colors()
 {
 	// PiggyInit resolves the edition defaults once, before any mission HOG is mounted
@@ -79,15 +86,9 @@ std::optional<StartupTextureColors> read_startup_texture_colors()
 		File file(PHYSFS_openRead(name.c_str()), PHYSFS_close);
 		const bool archive = name.compare(name.size() - 4, 4, ".hog") == 0;
 		if (!archive && (!file || PHYSFS_fileLength(file.get()) != size)) throw std::runtime_error("Invalid startup texture color length: " + name);
-		auto bytes = xl_retain_resource(file.get());
-		std::string identity = "descent2.clr";
-		if (archive) {
-			auto member = xl_find_archive_resource(bytes, ".hog", "descent2.clr", size);
-			if (!member) throw std::runtime_error("Startup XL addon lacks descent2.clr");
-			bytes = std::move(*member);
-			identity = "d2x-xl.hog/descent2.clr";
-		}
-		return StartupTextureColors{ identity, picosha2::hash256_hex_string(bytes), decode_texture_colors(bytes.data(), bytes.size()) };
+		const auto bytes = xl_retain_resource(file.get());
+		if (archive) return decode_default_colors_from_hog(bytes);
+		return StartupTextureColors{ "descent2.clr", picosha2::hash256_hex_string(bytes), decode_texture_colors(bytes.data(), bytes.size()) };
 	}
 	return std::nullopt;
 }
