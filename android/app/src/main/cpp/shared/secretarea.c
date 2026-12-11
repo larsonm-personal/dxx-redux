@@ -2936,6 +2936,170 @@ int level_metadata_door_shot_aim_from_position(int seg, const int from_pos[3], i
 }
 
 #if defined(DXX_BUILD_DESCENT_II)
+/* Trace a stock bolt from its emitter, stopping at the first native contact
+ * that consumes it. Both ordinary Phoenix rebounds fit within its lifetime. */
+static int secret_area_phoenix_hits_door(int room, const vms_vector *from,
+                                       const vms_vector *direction, const vms_matrix *inverse,
+                                       int gun, int door, const weapon_info *weapon, fix radius, int *transient_objects, int reflectors[2])
+{
+	if (reflectors)
+		reflectors[0] = reflectors[1] = -1;
+	vms_vector offset, position, heading = *direction;
+	vm_vec_rotate(&offset, &Player_ship->gun_points[gun], inverse);
+	vm_vec_add(&position, from, &offset);
+	fvi_query ray = { 0 };
+	fvi_info hit = { 0 };
+	ray.p0 = from;
+	ray.p1 = &position;
+	ray.startseg = room;
+	ray.thisobjnum = Players[Player_num].objnum;
+	if (!level_metadata_analysis_consume_fvi() ||
+	    find_vector_intersection(&ray, &hit) != HIT_NONE || hit.hit_seg < 0)
+		return 0;
+	ray.startseg = hit.hit_seg;
+	ray.ignore_obj_list = transient_objects;
+	ray.flags = FQ_TRANSPOINT | FQ_CHECK_OBJS | FQ_IGNORE_POWERUPS;
+	ray.rad = radius;
+	fix remaining = fixmul(weapon->speed[Difficulty_level], weapon->lifetime);
+	for (int bounce = 0; bounce <= 2 && remaining > 0; ++bounce) {
+		vms_vector end;
+		vm_vec_scale_add(&end, &position, &heading, remaining);
+		ray.p0 = &position;
+		ray.p1 = &end;
+		if (!level_metadata_analysis_consume_fvi() ||
+		    find_vector_intersection(&ray, &hit) != HIT_WALL || hit.hit_side_seg < 0 || hit.hit_side < 0)
+			return 0;
+		const side *surface = &Segments[hit.hit_side_seg].sides[hit.hit_side];
+		if (surface->wall_num == door)
+			return bounce > 0;
+		const int overlay = surface->tmap_num2 & 0x3fff;
+		if (surface->tmap_num < 0 || surface->tmap_num >= NumTextures || overlay >= NumTextures)
+			return 0;
+		const int flags = TmapInfo[surface->tmap_num].flags | (overlay ? TmapInfo[overlay].flags : 0);
+		const fix incidence = vm_vec_dot(&heading, &hit.hit_wallnorm);
+		if (bounce == 2 || incidence >= 0 || (flags & (TMI_VOLATILE | TMI_WATER | TMI_FORCE_FIELD)))
+			return 0;
+		if (reflectors)
+			reflectors[bounce] = surface->wall_num;
+		remaining -= vm_vec_dist(&position, &hit.hit_pnt) + F1_0 / 16;
+		vm_vec_scale_add2(&heading, &hit.hit_wallnorm, -2 * incidence);
+		vm_vec_normalize(&heading);
+		vm_vec_scale_add(&position, &hit.hit_pnt, &heading, F1_0 / 16);
+		ray.startseg = find_point_seg(&position, hit.hit_seg);
+		if (ray.startseg < 0)
+			return 0;
+	}
+	return 0;
+}
+
+static int secret_area_find_phoenix_shot(int wall, int room, int from[3], int aim[3], int *transient_objects, int reflectors[2])
+{
+	if (!Player_ship || !ConsoleObject || !secret_area_wall_index_valid(wall) ||
+	    room < 0 || room >= Num_segments || Walls[wall].type != WALL_DOOR ||
+	    (Walls[wall].flags & WALL_DOOR_LOCKED))
+		return 0;
+	const int gate = find_connect_side(&Segments[Walls[wall].segnum], &Segments[room]);
+	if (gate < 0 || !(WALL_IS_DOORWAY(&Segments[room], gate) & WID_RENDPAST_FLAG))
+		return 0;
+	const int weapon_id = Primary_weapon_to_weapon_info[PHOENIX_INDEX];
+	if (weapon_id >= N_weapon_types || Weapon_info[weapon_id].bounce != 2)
+		return 0;
+	const weapon_info *weapon = &Weapon_info[weapon_id];
+	const fix radius = level_metadata_get_weapon_projectile_radius(weapon_id);
+	vms_vector center;
+	compute_segment_center(&center, &Segments[room]);
+	if (!secret_area_position_occupiable_cached(room, &center, secret_area_player_radius()))
+		return 0;
+	int corners[4];
+	get_side_verts(corners, room, gate);
+	static const int offsets[] = {0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5};
+	for (size_t x = 0; x < sizeof(offsets)/sizeof(offsets[0]); ++x)
+		for (size_t y = 0; y < sizeof(offsets)/sizeof(offsets[0]); ++y) {
+			if (Level_metadata_analysis_budget_exhausted || Level_metadata_analysis_cancelled)
+				return 0;
+			vms_vector low = Vertices[corners[0]], high = Vertices[corners[3]], delta, point, direction;
+			const fix fraction = F1_0 * (12 + offsets[x]) / 24;
+			vm_vec_sub(&delta, &Vertices[corners[1]], &low);
+			vm_vec_scale_add2(&low, &delta, fraction);
+			vm_vec_sub(&delta, &Vertices[corners[2]], &high);
+			vm_vec_scale_add2(&high, &delta, fraction);
+			vm_vec_sub(&delta, &high, &low);
+			vm_vec_scale_add(&point, &low, &delta, F1_0 * (12 + offsets[y]) / 24);
+			if (!vm_vec_normalized_dir(&direction, &point, &center))
+				continue;
+			vms_matrix orientation, inverse;
+			vm_vector_2_matrix(&orientation, &direction, NULL, NULL);
+			vm_copy_transpose_matrix(&inverse, &orientation);
+			for (int gun = 0; gun <= 1; ++gun)
+				if (secret_area_phoenix_hits_door(room, &center, &direction, &inverse, gun, wall, weapon, radius, transient_objects, reflectors)) {
+					from[0] = center.x; from[1] = center.y; from[2] = center.z;
+					aim[0] = point.x; aim[1] = point.y; aim[2] = point.z;
+					return 1;
+				}
+		}
+	return 0;
+}
+
+static int secret_area_phoenix_door_aim(void *user, int wall, int room, int from[3], int aim[3])
+{
+	(void) user;
+	return secret_area_find_phoenix_shot(wall, room, from, aim, NULL, NULL);
+}
+
+static int secret_area_phoenix_door_guidance(void *user, int wall, int room, int from[3], int aim[3])
+{
+	(void) user;
+	static int certified_wall = -1, certified_room = -1;
+	static unsigned long long certified_topology;
+	static int saved_from[3], saved_aim[3], saved_reflectors[2];
+	static fix64 certified_time;
+	int hit_walls[2];
+	if (!Level_metadata_live_snapshot_valid)
+		return 0;
+	const unsigned long long topology = Level_metadata_live_snapshot.topology_hash;
+	if (secret_area_find_phoenix_shot(wall, room, from, aim, NULL, hit_walls)) {
+		memcpy(saved_from, from, sizeof(saved_from));
+		memcpy(saved_aim, aim, sizeof(saved_aim));
+		memcpy(saved_reflectors, hit_walls, sizeof(saved_reflectors));
+		certified_time = GameTime64;
+		certified_topology = topology;
+		certified_wall = wall;
+		certified_room = room;
+		return 1;
+	}
+	if (wall != certified_wall || room != certified_room || topology != certified_topology)
+		return 0;
+	/* A ship can hover motionless in the approach and a volley can fill it.
+	 * Retain an already verified order while the same solid geometry permits it. */
+	int ignore[MAX_OBJECTS + 1], count = 0;
+	for (int objnum = 0; objnum <= Highest_object_index; ++objnum) {
+		const object *obj = &Objects[objnum];
+		if (obj->type == OBJ_WEAPON || obj->type == OBJ_DEBRIS || obj->type == OBJ_FIREBALL ||
+		    (obj->type == OBJ_ROBOT && obj->id < N_robot_types && !Robot_info[obj->id].boss_flag))
+			ignore[count++] = objnum;
+	}
+	ignore[count] = -1;
+	if (secret_area_find_phoenix_shot(wall, room, from, aim, ignore, NULL))
+		return 1;
+	/* The first impact can itself open the door that reflected the next bolt.
+	 * Use the recorded stance only during a normal automatic door cycle. */
+	if (GameTime64 < certified_time || GameTime64 - certified_time > 3 * DOOR_WAIT_TIME)
+		return 0;
+	for (int i = 0; i < 2; ++i) {
+		const int reflector = saved_reflectors[i];
+		if (!secret_area_wall_index_valid(reflector) || Walls[reflector].type != WALL_DOOR ||
+		    !(Walls[reflector].flags & WALL_DOOR_AUTO))
+			continue;
+		const int state = Walls[reflector].state;
+		if (state != WALL_DOOR_OPENING && state != WALL_DOOR_WAITING && state != WALL_DOOR_CLOSING)
+			continue;
+		memcpy(from, saved_from, sizeof(saved_from));
+		memcpy(aim, saved_aim, sizeof(saved_aim));
+		return 2;
+	}
+	return 0;
+}
+
 static int secret_area_vulcan_pickup_ammo(void *user, int object_num)
 {
 	(void) user;
@@ -3913,6 +4077,22 @@ static level_metadata_scan_view *level_metadata_refresh_scan_view(int start_objn
 	view->initial_key_mask = secret_area_current_key_mask();
 #if defined(DXX_BUILD_DESCENT_II)
 	view->guided_rounds = Players[Player_num].secondary_ammo[GUIDED_INDEX];
+	view->phoenix_door_aim = NULL;
+	view->phoenix_door_guidance = NULL;
+	view->boss_replaces_reactor = controlcen_boss_replaces_reactor();
+	view->phoenix_equipped = 0;
+	const int phoenix = Primary_weapon_to_weapon_info[PHOENIX_INDEX];
+	const fix available = Players[Player_num].energy;
+	const fix one_boost = 3 * F1_0 * (1 + NDL - Difficulty_level);
+	if (Current_mission && !EMULATING_D1 && !(Game_mode & GM_MULTI) && phoenix >= 0 && phoenix < N_weapon_types &&
+	    (long long) available + one_boost >= Weapon_info[phoenix].energy_usage) {
+		view->energy_powerup_id = POW_ENERGY;
+		view->phoenix_needs_energy = available < Weapon_info[phoenix].energy_usage;
+		view->phoenix_door_aim = secret_area_phoenix_door_aim;
+		view->phoenix_door_guidance = secret_area_phoenix_door_guidance;
+		view->phoenix_powerup_id = POW_PHOENIX_WEAPON;
+		view->phoenix_equipped = !!(Players[Player_num].primary_weapon_flags & HAS_FLAG(PHOENIX_INDEX));
+	}
 	view->vulcan_ammo = Players[Player_num].primary_weapon_flags & HAS_FLAG(VULCAN_INDEX) ? Players[Player_num].primary_ammo[VULCAN_INDEX] : 0;
 #endif
 	view->initial_control_center_destroyed = Control_center_destroyed != 0;
@@ -3979,6 +4159,8 @@ static unsigned long long level_metadata_analysis_profile_hash(
 	    analysis_profile_hash, view->control_center_countdown_seconds);
 	analysis_profile_hash = level_metadata_visibility_hash_int(
 	    analysis_profile_hash, view->normal_player_speed);
+	analysis_profile_hash = level_metadata_visibility_hash_int(
+	    analysis_profile_hash, view->phoenix_door_aim ? 1 + view->phoenix_equipped + 2 * view->phoenix_needs_energy : 0);
 	return analysis_profile_hash ? analysis_profile_hash : 1;
 }
 
@@ -6729,6 +6911,110 @@ static int level_metadata_countdown_exit_current(int start_objnum, level_metadat
 }
 #endif
 
+#ifdef DXX_BUILD_DESCENT_II
+static int level_metadata_phoenix_exit_continuation(int start_objnum, level_metadata_route_step *step)
+{
+	static int cached, found, room, key_mask, equipped, powered;
+	static route_snapshot_summary world;
+	static level_metadata_route_step crossing;
+	const int pilot = Players[Player_num].objnum;
+	if (!Level_metadata_live_snapshot_valid || !ConsoleObject || !Current_mission || EMULATING_D1 ||
+	    (Game_mode & GM_MULTI))
+		return 0;
+#ifdef DXX_XL_RUNTIME
+	if (xl_level_extensions_active())
+		return 0;
+#endif
+	const route_snapshot_summary *now = &Level_metadata_live_snapshot;
+	const int owns_gun = !!(Players[Player_num].primary_weapon_flags & HAS_FLAG(PHOENIX_INDEX));
+	const int gun = Primary_weapon_to_weapon_info[PHOENIX_INDEX];
+	const int has_energy = gun < N_weapon_types && Players[Player_num].energy >= Weapon_info[gun].energy_usage;
+	if (!cached || equipped != owns_gun || powered != has_energy || room != ConsoleObject->segnum || key_mask != now->key_mask ||
+	    world.topology_hash != now->topology_hash || world.navigation_hash != now->navigation_hash ||
+	    world.trigger_hash != now->trigger_hash || world.progression_hash != now->progression_hash ||
+	    world.object_hash != now->object_hash) {
+		const level_metadata_scan_view *view = level_metadata_refresh_scan_view(pilot);
+		found = view && route_planner_phoenix_exit_continuation(view, &crossing);
+		if (start_objnum != pilot)
+			level_metadata_refresh_scan_view(start_objnum);
+		room = ConsoleObject->segnum;
+		key_mask = now->key_mask;
+		world = *now;
+		cached = 1;
+		equipped = owns_gun;
+		powered = has_energy;
+	}
+	if (found)
+		*step = crossing;
+	return found;
+}
+
+static int level_metadata_phoenix_key_continuation(int start_objnum, level_metadata_route_step *step)
+{
+	static int cached, found, room, key_mask, equipped, powered;
+	static route_snapshot_summary world;
+	static level_metadata_route_step crossing;
+	const int pilot = Players[Player_num].objnum;
+	if (!Level_metadata_live_snapshot_valid || !ConsoleObject || !Players[Player_num].flags ||
+	    !(Players[Player_num].flags & (KEY_BLUE | KEY_RED | KEY_GOLD)))
+		return 0;
+	const route_snapshot_summary *now = &Level_metadata_live_snapshot;
+	const int owns_gun = !!(Players[Player_num].primary_weapon_flags & HAS_FLAG(PHOENIX_INDEX));
+	const int gun = Primary_weapon_to_weapon_info[PHOENIX_INDEX];
+	const int has_energy = gun < N_weapon_types && Players[Player_num].energy >= Weapon_info[gun].energy_usage;
+	if (!cached || equipped != owns_gun || powered != has_energy || room != ConsoleObject->segnum || key_mask != now->key_mask ||
+	    world.topology_hash != now->topology_hash || world.navigation_hash != now->navigation_hash ||
+	    world.trigger_hash != now->trigger_hash || world.progression_hash != now->progression_hash ||
+	    world.object_hash != now->object_hash) {
+		const level_metadata_scan_view *view = level_metadata_refresh_scan_view(pilot);
+		found = view && route_planner_phoenix_key_continuation(view, &crossing);
+		if (start_objnum != pilot)
+			level_metadata_refresh_scan_view(start_objnum);
+		room = ConsoleObject->segnum;
+		key_mask = now->key_mask;
+		world = *now;
+		cached = 1;
+		equipped = owns_gun;
+		powered = has_energy;
+	}
+	if (found)
+		*step = crossing;
+	return found;
+}
+
+#endif
+
+static int level_metadata_paid_reactor_continuation(int start_objnum, level_metadata_route_step *step, int exit_segment, int exit_side)
+{
+	static int cached, found, room, key_mask, previous_exit, previous_side;
+	static route_snapshot_summary world;
+	static level_metadata_route_step crossing;
+	const int pilot = Players[Player_num].objnum;
+	if (!Level_metadata_live_snapshot_valid || !ConsoleObject || !Players[Player_num].flags ||
+	    (Players[Player_num].flags & (KEY_BLUE | KEY_RED | KEY_GOLD)) != (KEY_BLUE | KEY_RED | KEY_GOLD))
+		return 0;
+	const route_snapshot_summary *now = &Level_metadata_live_snapshot;
+	if (!cached || previous_exit != exit_segment || previous_side != exit_side || room != ConsoleObject->segnum || key_mask != now->key_mask ||
+	    world.topology_hash != now->topology_hash || world.navigation_hash != now->navigation_hash ||
+	    world.trigger_hash != now->trigger_hash || world.progression_hash != now->progression_hash ||
+	    world.object_hash != now->object_hash) {
+		const level_metadata_scan_view *view = level_metadata_refresh_scan_view(pilot);
+		found = view && route_planner_paid_reactor_continuation(view, &crossing, exit_segment, exit_side);
+		if (start_objnum != pilot)
+			level_metadata_refresh_scan_view(start_objnum);
+		room = ConsoleObject->segnum;
+		key_mask = now->key_mask;
+		previous_exit = exit_segment;
+		previous_side = exit_side;
+		world = *now;
+		cached = 1;
+	}
+	if (found)
+		*step = crossing;
+	return found;
+}
+
+
 int level_metadata_get_exit_route_step_current(
     int start_objnum,
     level_metadata_route_step *step,
@@ -6760,6 +7046,15 @@ int level_metadata_get_exit_route_step_current(
 			}
 			return 0;
 		}
+	}
+#endif
+#if defined(DXX_BUILD_DESCENT_II) && defined(DXX_XL_RUNTIME)
+	if (level_metadata_phoenix_exit_continuation(start_objnum, step)) {
+		if (step_index)
+			*step_index = -1;
+		if (target_segment)
+			*target_segment = step->path_terminal_segment;
+		return 1;
 	}
 #endif
 	if (Level_metadata_live_route_state_valid &&
@@ -6809,6 +7104,20 @@ int level_metadata_get_exit_route_step_current(
 				level_metadata_refresh_scan_view(start_objnum);
 		}
 #endif
+#ifdef DXX_BUILD_DESCENT_II
+		if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_EXIT &&
+		    !Control_center_destroyed &&
+		    level_metadata_paid_reactor_continuation(start_objnum, step, step->seg, step->side)) {
+			// A cached terminal step may become current as the reactor door opens.
+			// Publish the reachable prerequisite for this same ordinary exit.
+			index = -1;
+			if (target_segment)
+				*target_segment = step->seg;
+		}
+#endif
+		if (step->requires_phoenix &&
+		    (!Level_metadata_scan_view.phoenix_equipped || Level_metadata_scan_view.phoenix_needs_energy))
+			return 0;
 		if (step_index)
 			*step_index = index;
 		return 1;
@@ -6826,6 +7135,8 @@ int level_metadata_get_exit_route_step_current(
 #ifdef DXX_BUILD_DESCENT_II
 	    && !level_metadata_countdown_exit_current(start_objnum, step)
 	    && !level_metadata_reactor_supply_current(start_objnum, step)
+	    && !level_metadata_phoenix_key_continuation(start_objnum, step)
+	    && !level_metadata_paid_reactor_continuation(start_objnum, step, -1, -1)
 #endif
 	)
 		return 0;
