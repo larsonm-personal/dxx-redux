@@ -76,9 +76,19 @@ int main(void)
 	const size_t lengths[] = { 0, 1, 8, size / 2, size - 1, size + 1 };
 	CHECK(live && frozen && decoded && before && original && encoded && bad && size);
 	populate(live);
+	const size_t legacy = guidebot_metadata_snapshot_base_size();
+	CHECK(legacy > 0 && legacy < size);
+	CHECK(guidebot_metadata_snapshot_encode(live, original, legacy, 1234567));
+	CHECK(guidebot_metadata_snapshot_decode(decoded, original, legacy, 1234567));
+	CHECK(decoded->canonical_state.landing_departure_count == 0);
+	live->canonical_state.landing_departure_count = 1;
+	live->canonical_state.landing_departure_step[0] = 3;
+	live->canonical_state.landing_departures[0] = (level_metadata_landing_departure) { 1, 4, 7, 2, 5, 9 };
+	CHECK(!guidebot_metadata_snapshot_encode(live, encoded, legacy, 1234567));
 	memcpy(frozen, live, sizeof(*live));
 	memcpy(before, frozen, sizeof(*frozen));
 	CHECK(guidebot_metadata_snapshot_encode(frozen, original, size, 1234567));
+	CHECK(!guidebot_metadata_snapshot_decode(decoded, original, legacy, 1234567));
 	CHECK(!memcmp(frozen, before, sizeof(*frozen)));
 	/* Simulate the game changing immediately after capture */
 	memset(live, 0x5a, sizeof(*live));
@@ -87,6 +97,9 @@ int main(void)
 	for (i = 0; i < 32; ++i) {
 		CHECK(guidebot_metadata_snapshot_decode(decoded, encoded, size, 1234567));
 		CHECK(decoded->canonical_state.route_steps[3].seg == 9);
+		CHECK(decoded->canonical_state.landing_departure_count == 1);
+		CHECK(decoded->canonical_state.landing_departure_step[0] == 3);
+		CHECK(decoded->canonical_state.landing_departures[0].outside == 9);
 		CHECK(decoded->live_route_state.route_steps[1].seg == 71);
 		CHECK(decoded->route_certifier_workspace.strategic_distance[101] == 1313);
 		CHECK(decoded->canonical_snapshot.topology_hash == UINT64_C(0xfedcba9876543210));

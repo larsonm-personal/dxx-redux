@@ -2,6 +2,55 @@
 #include "route_wall_action.h"
 #include "route_transport.h"
 
+static void check_compound_transport_source(int wall)
+{
+	const int root = Num_triggers;
+	require(root + 3 < MAX_TRIGGERS && root + 3 < 255 && Num_walls >= 3, "compound transport fixture lacks three free triggers or walls");
+	const int first = wall == 0 ? 1 : 0;
+	const int second = wall <= 1 ? 2 : 1;
+	const int walls[] = { wall, first, second };
+	const auto saved_root = Walls[wall].trigger;
+	const auto saved_travel = Walls[first].trigger;
+	const auto saved_spawn = Walls[second].trigger;
+	const auto restore = [&] {
+		Walls[wall].trigger = saved_root;
+		Walls[first].trigger = saved_travel;
+		Walls[second].trigger = saved_spawn;
+		Num_triggers = root;
+	};
+	Num_triggers += 3;
+	for (int i = 0; i < 3; ++i) {
+		Triggers[root + i] = {};
+		Triggers[root + i].time = -1;
+		Walls[walls[i]].trigger = root + i;
+	}
+	auto &master = Triggers[root], &travel = Triggers[root + 1], &spawn = Triggers[root + 2];
+	master.type = 31;
+	master.num_links = 2;
+	for (int i = 0; i < 2; ++i) {
+		master.seg[i] = Walls[walls[i + 1]].segnum;
+		master.side[i] = Walls[walls[i + 1]].sidenum;
+	}
+	travel.type = 14;
+	spawn.type = 28;
+	travel.num_links = spawn.num_links = 1;
+	travel.seg[0] = spawn.seg[0] = 1;
+	travel.side[0] = spawn.side[0] = 0;
+	int opening = -1, disabled = -1;
+	require(xl_route_contact_master_transport_trigger(wall, &opening, &disabled, nullptr, 0) == root + 1 &&
+	            opening == -1 && disabled == -1,
+	        "compound source lost its native teleport child");
+	require(xl_route_scan_contact_destination(wall) == 1, "compound source lost its repeatable fixed arrival");
+	spawn.side[0] = 6;
+	require(xl_route_contact_master_transport_trigger(wall, &opening, &disabled, nullptr, 0) < 0,
+	        "invalid native spawn marker was accepted");
+	spawn.side[0] = 0;
+	travel.time = 1000;
+	require(xl_route_contact_master_transport_trigger(wall, &opening, &disabled, nullptr, 0) < 0,
+	        "delayed teleport was projected as an immediate arrival");
+	restore();
+}
+
 static void teleport_route_controls(trigger &action, int source, int side)
 {
 	using namespace dxx_route;
@@ -270,7 +319,9 @@ static int teleport_test(int argc, char **argv)
 			require(ConsoleObject->segnum == single.destination, "illusion source did not transport the ordinary player");
 			trigger.num_links = 2;
 			require(xl_route_contact_transport_destination(0) == -2, "random arrival reported a single landing");
+			require(xl_route_scan_contact_destination(0) == LEVEL_METADATA_ROUTE_MULTIPLE_LANDINGS, "scan lost the authored landing set");
 			trigger.num_links = 1;
+			check_compound_transport_source(0);
 			trigger.flags = TF_DISABLED;
 			require(xl_route_contact_transport_destination(0) == -1, "disabled native source reported an arrival");
 			trigger.flags = TF_ONE_SHOT;

@@ -2192,6 +2192,7 @@ int escort_save_runtime(guidebot_save_stream *s)
 		guidebot_save_stream field;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 		if (s->writing) {
+			s->omit_landing_departures = !level_metadata_has_landing_departures();
 			guidebot_save_stream measure = *s;
 			measure.writing = 2;
 			measure.bytes = 0;
@@ -2222,10 +2223,19 @@ int escort_save_runtime(guidebot_save_stream *s)
 				measure.writing = 2;
 				measure.bytes = 0;
 				measure.trigger_capacity = 0;
+				measure.omit_landing_departures = 0;
 				escort_route_save_runtime(&measure);
 				level_metadata_save_runtime(&measure);
 				if (!measure.ok) return s->ok = 0;
 				s->trigger_capacity = 0;
+				s->omit_landing_departures = 0;
+				const size_t old_trigger_delta = MAX_TRIGGERS - DXX_CLASSIC_MAX_TRIGGERS;
+				if (route_bytes != measure.bytes && route_bytes + old_trigger_delta != measure.bytes) {
+					const size_t extension = level_metadata_landing_payload_size();
+					if (extension > measure.bytes) return s->ok = 0;
+					measure.bytes -= extension;
+					s->omit_landing_departures = 1;
+				}
 				if (route_bytes != measure.bytes) {
 					if (MAX_TRIGGERS > DXX_CLASSIC_MAX_TRIGGERS &&
 					    route_bytes + (MAX_TRIGGERS - DXX_CLASSIC_MAX_TRIGGERS) == measure.bytes)

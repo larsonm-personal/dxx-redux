@@ -20,6 +20,7 @@ typedef struct guidebot_metadata_snapshot {
 /* Capture is game-thread only; codec operations use only their arguments */
 void level_metadata_capture_snapshot(guidebot_metadata_snapshot *snapshot);
 size_t guidebot_metadata_snapshot_encoded_size(void);
+size_t guidebot_metadata_snapshot_base_size(void);
 int guidebot_metadata_snapshot_encode(const guidebot_metadata_snapshot *snapshot,
                                       void *data, size_t size, int64_t epoch);
 /* Rejected input leaves the destination unchanged, including on truncation */

@@ -4,6 +4,8 @@
 #include "boss_profile.h"
 #include "guided_missile_route.h"
 #include "object_trigger.h"
+#include "trigger_state.h"
+#include "route_planner_c.h"
 #include "preview.h"
 #include <algorithm>
 #include <array>
@@ -72,6 +74,23 @@ int xl_route_countdown_target(const route_snapshot &snapshot)
 	return boss == targets.bosses.end() ? -1 : boss->object;
 }
 
+int xl_route_reachable_objective(const route_snapshot &snapshot, const route_search_result &search)
+{
+	int best = -1;
+	for (const int slot : snapshot.state.required_objectives) {
+		if (slot < 0 || slot > Highest_object_index)
+			continue;
+		const auto &object = Objects[slot];
+		if ((object.flags & (OF_SHOULD_BE_DEAD | OF_EXPLODING)) || object.shields < 0 ||
+		    (object.type != OBJ_CNTRLCEN && (object.type != OBJ_ROBOT || object.id >= N_robot_types || !Robot_info[object.id].boss_flag)) ||
+		    object.segnum < 0 || object.segnum >= Num_segments || !search.nodes[object.segnum].reachable)
+			continue;
+		if (best < 0 || search.nodes[object.segnum].distance < search.nodes[Objects[best].segnum].distance)
+			best = slot;
+	}
+	return best;
+}
+
 namespace
 {
 enum class continuation_goal { none,
@@ -87,17 +106,15 @@ struct landing_continuation {
 
 struct chain_landing {
 	bool measured = false;
-	std::array<bool, 2> goal_reachable = {};
+	std::vector<bool> goal_reachable;
 	std::vector<std::size_t> reachable_sources;
 };
 
 xl_route_transport_source find_transport_chain(const route_snapshot &snapshot, const route_query &query,
                                                std::vector<xl_route_transport_source> &sources,
-                                               int exit_segment, int countdown_segment)
+                                               const std::vector<int> &goals)
 {
-	if (sources.size() < 2 || std::none_of(sources.begin() + 1, sources.end(), [&](const auto &source) {
-		    return source.action.trigger != sources.front().action.trigger;
-	    }))
+	if (sources.empty())
 		return {};
 	const auto segment_count = snapshot.topology.segments.size();
 	auto walking_query = query;
@@ -122,7 +139,9 @@ xl_route_transport_source find_transport_chain(const route_snapshot &snapshot, c
 			landing_snapshot.state.start_segment = arrival.segment;
 			landing_snapshot.state.start_position = snapshot.topology.segments[arrival.segment].center;
 			const auto walk = search_routes(landing_snapshot, walking_query, false);
-			landing.goal_reachable = { walk.nodes[exit_segment].reachable, countdown_segment >= 0 && walk.nodes[countdown_segment].reachable };
+			landing.goal_reachable.reserve(goals.size());
+			for (const int goal : goals)
+				landing.goal_reachable.push_back(goal >= 0 && walk.nodes[goal].reachable);
 			for (std::size_t next = 0; next < sources.size(); ++next)
 				if (walk.nodes[sources[next].segment].reachable)
 					landing.reachable_sources.push_back(next);
@@ -131,7 +150,7 @@ xl_route_transport_source find_transport_chain(const route_snapshot &snapshot, c
 
 	// Assign a distance only when every possible landing can finish or take a
 	// shorter continuation. A cycle with no way out never acquires a distance.
-	std::vector<std::array<int, 2>> hops(sources.size());
+	std::vector<std::vector<int>> hops(sources.size(), std::vector<int>(goals.size()));
 	for (int depth = 1;; ++depth) {
 		bool advanced = false;
 		for (std::size_t i = 0; i < sources.size(); ++i) {
@@ -158,12 +177,13 @@ xl_route_transport_source find_transport_chain(const route_snapshot &snapshot, c
 		std::size_t best = sources.size();
 		for (std::size_t i = 0; i < sources.size(); ++i) {
 			const auto &node = approach.nodes[sources[i].segment];
-			if (hops[i][goal] > 1 && node.reachable &&
+			if (hops[i][goal] >= (goal < 2 ? 2 : 1) && node.reachable &&
 			    (best == sources.size() || hops[i][goal] < hops[best][goal] ||
 			     (hops[i][goal] == hops[best][goal] && node.distance < approach.nodes[sources[best].segment].distance)))
 				best = i;
 		}
 		if (best != sources.size()) {
+
 			auto &source = sources[best];
 			const auto path = build_route_path(approach, source.segment);
 			source.approach_side = path.sides.empty() ? source.side : path.sides.front();
@@ -300,7 +320,26 @@ xl_route_transport_frontier xl_route_find_transport(
 		}
 	}
 	if (result.transport.segment < 0) {
-		result.transport = find_transport_chain(snapshot, query, chain_sources, exit_segment, countdown_segment);
+		// Direct exit and countdown continuations were checked above. For
+		// other required objectives a single transport can already be useful.
+		std::vector<int> goals{ exit_segment, countdown_segment };
+		const auto add_unreachable = [&](int room) {
+			if (room >= 0 && room < segment_count && !search.nodes[room].reachable &&
+			    std::find(goals.begin(), goals.end(), room) == goals.end())
+				goals.push_back(room);
+		};
+		for (const int owner : snapshot.state.required_objectives)
+			if (owner >= 0 && static_cast<std::size_t>(owner) < snapshot.state.objects.size() &&
+			    !snapshot.state.objects[owner].should_be_dead)
+				add_unreachable(snapshot.state.objects[owner].segment);
+		const auto targets = discover_route_targets(snapshot);
+		const int missing = targets.required_key_mask & ~query.progression.key_mask;
+		for (std::size_t k = 0; k < targets.keys.size(); ++k)
+			if (missing & (1 << k))
+				for (const auto &key : targets.keys[k])
+					if (!key.contained)
+						add_unreachable(key.segment);
+		result.transport = find_transport_chain(snapshot, query, chain_sources, goals);
 	} else {
 		auto &source = result.transport;
 		const auto path = build_route_path(search, source.segment);
@@ -311,24 +350,75 @@ xl_route_transport_frontier xl_route_find_transport(
 
 namespace
 {
-bool reachable_guided_ammo(const route_search_result &search)
+bool is_guided_supply(const route_state_object &item)
 {
-	if (Players[Player_num].secondary_ammo[GUIDED_INDEX])
-		return true;
-	for (int slot = 0; slot <= Highest_object_index; ++slot) {
-		const auto &item = Objects[slot];
-		if (item.type == OBJ_POWERUP && !(item.flags & OF_SHOULD_BE_DEAD) &&
-		    (item.id == POW_GUIDED_MISSILE_1 || item.id == POW_GUIDED_MISSILE_4) &&
-		    item.segnum >= 0 && item.segnum < Num_segments && search.nodes[item.segnum].reachable)
-			return true;
-	}
-	return false;
+	return item.kind == route_object_kind::powerup && !item.should_be_dead && item.position.valid &&
+	       (item.id == POW_GUIDED_MISSILE_1 || item.id == POW_GUIDED_MISSILE_4);
 }
 
-bool find_guided_switch(const route_snapshot &snapshot, const route_query &query,
-                        const route_search_result &search, level_metadata_route_step &step)
+int guided_supply_for_shot(const route_snapshot &snapshot, const route_query &query,
+                           const route_search_result &search, int launch_room)
 {
-	if (!reachable_guided_ammo(search))
+	if (launch_room < 0 || static_cast<size_t>(launch_room) >= search.nodes.size())
+		return -1;
+	int pickup = -1;
+	double distance = 0;
+	for (size_t slot = 0; slot < snapshot.state.objects.size(); ++slot) {
+		const auto &item = snapshot.state.objects[slot];
+		if (!is_guided_supply(item) ||
+		    item.segment < 0 || static_cast<size_t>(item.segment) >= search.nodes.size() ||
+		    !search.nodes[item.segment].reachable)
+			continue;
+		auto collected = initial_route_progress_state(snapshot, query);
+		collected.current_segment = item.segment;
+		collected.current_position = item.position;
+		const auto follow_on = search_routes(snapshot, query, collected, false);
+		if (!follow_on.nodes[launch_room].reachable)
+			continue;
+		const double travel = search.nodes[item.segment].distance + follow_on.nodes[launch_room].distance;
+		if (pickup < 0 || travel < distance) {
+			pickup = static_cast<int>(slot);
+			distance = travel;
+		}
+	}
+	return pickup;
+}
+
+void guide_to_ammunition(int pickup, level_metadata_route_step &step)
+{
+	const auto &item = Objects[pickup];
+	step = {};
+	step.kind = LEVEL_METADATA_ROUTE_POWERUP;
+	step.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP;
+	step.seg = step.path_terminal_segment = item.segnum;
+	step.side = step.wall_num = step.trigger_num = step.trigger_type = step.key_index = -1;
+	step.key_carrier_objnum = pickup;
+	step.label_pos_valid = 1;
+	step.label_pos[0] = item.pos.x;
+	step.label_pos[1] = item.pos.y;
+	step.label_pos[2] = item.pos.z;
+	std::snprintf(step.label, sizeof(step.label), "Collect guided missiles");
+}
+
+bool find_guided_switch(const route_snapshot &snapshot, route_query query, level_metadata_route_step &step)
+{
+	const bool loaded = Players[Player_num].secondary_ammo[GUIDED_INDEX] > 0;
+	if (!loaded && std::none_of(snapshot.state.objects.begin(), snapshot.state.objects.end(), is_guided_supply))
+		return false;
+	// A contact teleporter carries the player away before the next walking edge.
+	// Require ordinary walking routes to the pickup and the firing position.
+	for (size_t i = 0; i < snapshot.topology.walls.size(); ++i) {
+		const auto &wall = snapshot.topology.walls[i];
+		if (snapshot.state.walls[i].contact_destination != -1 && wall.segment >= 0 &&
+		    static_cast<size_t>(wall.segment) < query.navigator.blocked_entry_sides.size() &&
+		    wall.side >= 0 && wall.side < LEVEL_METADATA_MAX_SIDES)
+			query.navigator.blocked_entry_sides[wall.segment] |= 1u << wall.side;
+	}
+	const auto search = search_routes(snapshot, query, false);
+	if (!loaded && std::none_of(snapshot.state.objects.begin(), snapshot.state.objects.end(), [&](const auto &item) {
+		    return is_guided_supply(item) && item.segment >= 0 &&
+		           static_cast<size_t>(item.segment) < search.nodes.size() && search.nodes[item.segment].reachable;
+	    }))
 		return false;
 	const auto take_work = [](void *remaining) { return --*static_cast<int *>(remaining) >= 0 ? 1 : 0; };
 	int remaining_work = 300000;
@@ -354,6 +444,13 @@ bool find_guided_switch(const route_snapshot &snapshot, const route_query &query
 						if (remaining_work < 0)
 							return false;
 						continue;
+					}
+					if (!loaded) {
+						const int pickup = guided_supply_for_shot(snapshot, query, search, shot.launch.segment);
+						if (pickup < 0)
+							continue;
+						guide_to_ammunition(pickup, step);
+						return true;
 					}
 					step = {};
 					step.kind = LEVEL_METADATA_ROUTE_TRIGGER;
@@ -527,6 +624,142 @@ bool follow_counted_gate_prefix(const route_snapshot &snapshot, const route_quer
 }
 } // namespace
 
+extern "C" int xl_route_transport_has_arrived(const level_metadata_scan_view *view, int segment, int side, int trigger)
+{
+	if (!view || !ConsoleObject)
+		return 0;
+	xl_trigger_state root{};
+	const int pilot = Players[Player_num].objnum;
+	if (!xl_wall_trigger_state(trigger, &root) || !root.operated || root.object != pilot ||
+	    root.signature != ConsoleObject->signature)
+		return 0;
+	const auto action = xl_route_action_at(segment, side);
+	xl_trigger_state travel{};
+	if (action.kind != xl_route_action_kind::teleport || action.trigger != trigger ||
+	    !xl_wall_trigger_state(action.transport_trigger, &travel) || !travel.operated ||
+	    travel.object != pilot || travel.signature != ConsoleObject->signature ||
+	    route_planner_segment_physically_reachable_view(view, segment))
+		return 0;
+	for (const auto &landing : action.landings)
+		if (route_planner_segment_physically_reachable_view(view, landing.segment))
+			return 1;
+	return 0;
+}
+
+static route_query transport_query(const route_snapshot &snapshot, const level_metadata_scan_view &view)
+{
+	route_query query;
+	query.progression.key_mask = snapshot.state.key_mask;
+	const int pilot = Players[Player_num].objnum;
+	query.navigator.radius = pilot >= 0 && pilot <= Highest_object_index ? Objects[pilot].size : view.navigator_radius;
+	query.navigator.opens_hidden_doors_by_contact = true;
+	query.navigator.traverses_open_locked_doors = true;
+	auto &blocked_sides = query.navigator.blocked_entry_sides;
+	blocked_sides.resize(snapshot.topology.segments.size());
+	for (int segment = 0; segment < static_cast<int>(blocked_sides.size()); ++segment)
+		for (int side = 0; side < LEVEL_METADATA_MAX_SIDES; ++side)
+			if (xl_blocked_entry(pilot, segment, side))
+				blocked_sides[segment] |= 1u << side;
+
+	return query;
+}
+
+static void current_objective_step(int owner, level_metadata_route_step &step)
+{
+	const auto &object = Objects[owner];
+	const bool boss = object.type == OBJ_ROBOT;
+	step = {};
+	step.kind = boss ? LEVEL_METADATA_ROUTE_BOSS : LEVEL_METADATA_ROUTE_REACTOR;
+	step.activation_kind = boss ? LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BOSS : LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_REACTOR;
+	step.seg = step.path_terminal_segment = object.segnum;
+	step.side = step.wall_num = step.trigger_num = step.trigger_type = step.key_index = -1;
+	step.key_carrier_objnum = owner;
+	std::snprintf(step.label, sizeof(step.label), "%s", boss ? "Boss robot" : "Reactor");
+}
+
+extern "C" int xl_route_current_sector_objective(const level_metadata_scan_view *view, level_metadata_route_step *step)
+{
+	if (!view || !step || !ConsoleObject || !view->recurring_firing_windows || !view->recurring_door_shot)
+		return 0;
+	const int pilot = Players[Player_num].objnum;
+	std::vector<int> windows(Num_walls);
+	bool running = false;
+	for (int root = 0; root < Num_triggers; ++root) {
+		xl_trigger_state operated{};
+		if (Triggers[root].type == 31 && xl_wall_trigger_state(root, &operated) && operated.operated &&
+		    operated.object == pilot && operated.signature == ConsoleObject->signature &&
+		    view->recurring_firing_windows(view->user, root, windows.data(), Num_walls))
+			running = true;
+	}
+	if (!running)
+		return 0;
+	route_snapshot snapshot;
+	if (!build_route_snapshot(*view, snapshot))
+		return 0;
+	auto query = transport_query(snapshot, *view);
+	// Reach the firing station without counting a temporarily open door as
+	// a safe crossing, or traversing an entrance that transports the pilot.
+	for (const auto &wall : snapshot.topology.walls) {
+		if (wall.segment < 0 || wall.segment >= Num_segments || wall.side < 0 || wall.side >= MAX_SIDES_PER_SEGMENT)
+			continue;
+		const int number = Segments[wall.segment].sides[wall.side].wall_num;
+		if (number >= 0 && number < Num_walls &&
+		    (windows[number] || snapshot.state.walls[number].contact_destination != -1))
+			query.navigator.blocked_entry_sides[wall.segment] |= 1u << wall.side;
+	}
+	const auto search = search_routes(snapshot, query, false);
+	for (const auto &opening : snapshot.state.object_removal_openings) {
+		if (opening.action != route_trigger_kind::unlock_door || opening.countdown_seconds ||
+		    opening.owner < 0 || opening.owner > Highest_object_index || opening.wall < 0 || opening.wall >= Num_walls)
+			continue;
+		const auto &robot = snapshot.state.objects[opening.owner];
+		const auto &gate = snapshot.topology.walls[opening.wall];
+		if (robot.kind != route_object_kind::robot || robot.boss || robot.companion || robot.should_be_dead ||
+		    robot.segment < 0 || robot.segment >= Num_segments || !robot.position.valid ||
+		    gate.segment < 0 || gate.segment >= Num_segments || gate.side < 0 || gate.side >= MAX_SIDES_PER_SEGMENT)
+			continue;
+		const int next = Segments[gate.segment].children[gate.side];
+		if (next < 0 || next >= Num_segments || search.nodes[gate.segment].reachable == search.nodes[next].reachable)
+			continue;
+		for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+			const auto &door = snapshot.topology.segments[robot.segment].sides[side];
+			if (door.wall < 0 || door.wall >= Num_walls || !windows[door.wall] || door.child < 0 ||
+			    door.child >= Num_segments || !search.nodes[door.child].reachable ||
+			    !view->recurring_door_shot(view->user, door.child, door.reverse_side, robot.segment,
+			                               robot.position.value.data(), windows[door.wall]))
+				continue;
+			// Remove the sector's mandatory objective before chasing its
+			// gate guards when its defeat cannot start the exit countdown.
+			const int primary = xl_route_reachable_objective(snapshot, search);
+			if (primary >= 0 && Objects[primary].type == OBJ_ROBOT && snapshot.state.required_objectives.size() > 1 &&
+			    view->robot_removal_countdown_seconds && view->robot_removal_countdown_seconds(view->user, primary) <= 0) {
+				current_objective_step(primary, *step);
+				return 1;
+			}
+			*step = {};
+			step->kind = LEVEL_METADATA_ROUTE_TRIGGER;
+			step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_CHECK_ROBOT_FIRING_LANE;
+			step->seg = robot.segment;
+			step->side = side;
+			step->wall_num = door.wall;
+			step->trigger_num = step->key_index = -1;
+			step->trigger_type = view->trigger_type_unlock_door;
+			step->key_carrier_objnum = opening.owner;
+			step->path_terminal_segment = door.child;
+			step->opened_link_count = 1;
+			step->opened_link_seg[0] = gate.segment;
+			step->opened_link_side[0] = gate.side;
+			step->opened_link_wall[0] = opening.wall;
+			step->aim_pos_valid = step->label_pos_valid = 1;
+			std::copy(robot.position.value.begin(), robot.position.value.end(), step->aim_pos);
+			std::copy(robot.position.value.begin(), robot.position.value.end(), step->label_pos);
+			std::snprintf(step->label, sizeof(step->label), "Fire on the marked robot when the doorway opens");
+			return 1;
+		}
+	}
+	return 0;
+}
+
 extern "C" int xl_route_continuation_step_current(const level_metadata_scan_view *view,
                                                   int failed_start, int counted_prefix_finished,
                                                   level_metadata_route_step *step)
@@ -536,18 +769,8 @@ extern "C" int xl_route_continuation_step_current(const level_metadata_scan_view
 	route_snapshot snapshot;
 	if (!build_route_snapshot(*view, snapshot))
 		return 0;
-	route_query query;
-	query.progression.key_mask = snapshot.state.key_mask;
-	const int pilot = Players[Player_num].objnum;
-	query.navigator.radius = pilot >= 0 && pilot <= Highest_object_index ? Objects[pilot].size : view->navigator_radius;
-	query.navigator.opens_hidden_doors_by_contact = true;
-	query.navigator.traverses_open_locked_doors = true;
-	auto &blocked_sides = query.navigator.blocked_entry_sides;
-	blocked_sides.resize(snapshot.topology.segments.size());
-	for (int segment = 0; segment < static_cast<int>(blocked_sides.size()); ++segment)
-		for (int side = 0; side < LEVEL_METADATA_MAX_SIDES; ++side)
-			if (xl_blocked_entry(pilot, segment, side))
-				blocked_sides[segment] |= 1u << side;
+	auto query = transport_query(snapshot, *view);
+	const auto &blocked_sides = query.navigator.blocked_entry_sides;
 
 	const auto search = search_routes(snapshot, query, false);
 	const int countdown = xl_route_countdown_target(snapshot);
@@ -610,7 +833,14 @@ extern "C" int xl_route_continuation_step_current(const level_metadata_scan_view
 	}
 	// A stranded compiled route can still have a useful live step in a different component
 	if (landing_reachable && failed_start >= 0 && failed_start < Num_segments &&
-	    !search.nodes[failed_start].reachable && find_guided_switch(snapshot, query, search, *step))
+	    !search.nodes[failed_start].reachable && find_guided_switch(snapshot, query, *step))
 		return 1;
+	if (landing_reachable && failed_start >= 0 && failed_start < Num_segments && !search.nodes[failed_start].reachable) {
+		const int owner = xl_route_reachable_objective(snapshot, search);
+		if (owner >= 0) {
+			current_objective_step(owner, *step);
+			return 1;
+		}
+	}
 	return find_switch_for_required_key(snapshot, query, search, countdown_segment, targets, *step);
 }
