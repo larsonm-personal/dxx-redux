@@ -2416,6 +2416,12 @@ static int escort_route_refresh_vulcan_stance(void)
 #ifdef DXX_XL_RUNTIME
 /* A cached hidden door can survive a real opening. Accept an ordinary
  * solution only when its marked shot opens the entrance to its transport. */
+static int escort_transport_opening_child(void *user, int root)
+{
+	(void) user;
+	return xl_route_transport_opening_child(root);
+}
+
 static int escort_transport_entrance(const level_metadata_scan_view *view,
                                      const level_metadata_route_step *shot,
                                      const level_metadata_route_step *transport)
@@ -2465,7 +2471,13 @@ static int escort_route_finish_by_transport(void)
 		const level_metadata_scan_view *view = level_metadata_route_view_current(Players[Player_num].objnum);
 		route_planner_plan_summary summary = {0};
 		char problem[128] = {0};
-		const int ok = view && route_planner_plan_view(view, ROUTE_PLANNER_ENDPOINT_END_OF_LEVEL, -1,
+		/* Only the live transport handoff confirms the shot and both entrance faces. */
+		level_metadata_scan_view transport_view;
+		if (view) {
+			transport_view = *view;
+			transport_view.master_opening_child = escort_transport_opening_child;
+		}
+		const int ok = view && route_planner_plan_view(&transport_view, ROUTE_PLANNER_ENDPOINT_END_OF_LEVEL, -1,
 		    plan, NULL, &summary, problem, sizeof(problem)) && plan->route_status == LEVEL_METADATA_ROUTE_OK;
 		const int i = summary.first_pending_step;
 		if (ok && i > 0 && i + 3 == plan->route_step_count) {
@@ -2473,7 +2485,7 @@ static int escort_route_finish_by_transport(void)
 			if (steps[0].activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH &&
 			    steps[1].activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT &&
 			    steps[2].kind == LEVEL_METADATA_ROUTE_EXIT) {
-				Escort_transport_wall = escort_transport_entrance(view, steps, steps+1);
+				Escort_transport_wall = escort_transport_entrance(&transport_view, steps, steps+1);
 				if (Escort_transport_wall >= 0) {
 					memcpy(Escort_transport_finish, steps, sizeof(Escort_transport_finish));
 					Escort_transport_first_index = i;
