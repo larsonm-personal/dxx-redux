@@ -1682,6 +1682,13 @@ static int secret_area_player_radius(void)
 	int local_objnum = Players[Player_num].objnum;
 	int model_num = Player_ship ? Player_ship->model_num : -1;
 
+	/* Physics sweeps the local player's collision object. A replacement ship
+	 * model can have a different bounding radius from the loaded ship. */
+	if (local_objnum >= 0 && local_objnum <= Highest_object_index &&
+	    ConsoleObject == &Objects[local_objnum] && ConsoleObject->type == OBJ_PLAYER &&
+	    ConsoleObject->size > 0)
+		return ConsoleObject->size;
+
 	if (model_num >= 0 && model_num < N_polygon_models &&
 	    Polygon_models[model_num].rad > 0)
 		return Polygon_models[model_num].rad;
@@ -3961,6 +3968,8 @@ static unsigned long long level_metadata_analysis_profile_hash(
 #endif
 	analysis_profile_hash = level_metadata_visibility_hash_int(
 	    analysis_profile_hash, view->navigator_radius);
+	analysis_profile_hash = level_metadata_visibility_hash_int(
+	    analysis_profile_hash, secret_area_player_radius());
 	analysis_profile_hash = level_metadata_visibility_hash_int(
 	    analysis_profile_hash, level_metadata_switch_projectile_radius());
 	analysis_profile_hash = level_metadata_visibility_hash_int(
