@@ -213,6 +213,13 @@ route_wall_kind route_progress_wall_kind(
 	           : snapshot.state.walls[wall].kind;
 }
 
+route_key_requirement route_progress_wall_key(const route_snapshot &snapshot, const route_progress_state &progress, int wall)
+{
+	if (!valid_wall(snapshot, wall) || state_flag(progress.cleared_wall_keys, wall))
+		return route_key_requirement::none;
+	return snapshot.state.walls[wall].key;
+}
+
 bool route_progress_wall_locked(
     const route_snapshot &snapshot,
     const route_progress_state &progress,
@@ -341,12 +348,13 @@ route_edge_decision evaluate_route_edge(
 	if (!valid_wall(snapshot, wall))
 		return passable();
 	const auto &wall_state = snapshot.state.walls[wall];
+	const auto wall_key = route_progress_wall_key(snapshot, state, wall);
 	if (wall_opened || wall_kind == route_wall_kind::open ||
 	    wall_kind == route_wall_kind::illusion)
 		return passable(wall);
 	const bool hidden_door = wall_state.kind == route_wall_kind::door &&
 	                         wall_state.hidden && !wall_locked &&
-	                         wall_state.key == route_key_requirement::none;
+	                         wall_key == route_key_requirement::none;
 	if (wall_kind == route_wall_kind::door && state_flag(state.opened_hidden_walls, wall))
 		return passable(wall);
 	if (hidden_door && !query.navigator.opens_hidden_doors_by_contact)
@@ -371,7 +379,7 @@ route_edge_decision evaluate_route_edge(
 		return passable(wall, route_required_action::destroy_blastable_wall);
 	const int key_mask = state.key_mask;
 	if (wall_kind == route_wall_kind::door &&
-	    key_allowed(wall_state.key, key_mask) && !wall_locked)
+	    key_allowed(wall_key, key_mask) && !wall_locked)
 		return passable(wall);
 	if (trigger >= 0 && !state_flag(state.avoided_triggers, trigger))
 		return progress(route_edge_blocker::trigger,
@@ -383,7 +391,7 @@ route_edge_decision evaluate_route_edge(
 		    !state_flag(state.avoided_remote_walls, reverse_wall) &&
 		    route_progress_wall_kind(snapshot, state, reverse_wall) == route_wall_kind::door &&
 		    !route_progress_wall_locked(snapshot, state, reverse_wall)) {
-			const auto reverse_key = snapshot.state.walls[reverse_wall].key;
+			const auto reverse_key = route_progress_wall_key(snapshot, state, reverse_wall);
 			if (key_allowed(reverse_key, key_mask))
 				return progress(route_edge_blocker::remote_door,
 				                route_required_action::open_hidden_door, reverse_wall);
@@ -396,17 +404,17 @@ route_edge_decision evaluate_route_edge(
 		return blocked(route_edge_blocker::locked_door, wall);
 	}
 	if (wall_kind == route_wall_kind::door &&
-	    key_allowed(wall_state.key, key_mask))
+	    key_allowed(wall_key, key_mask))
 		return passable(wall);
 	if (wall_kind == route_wall_kind::door &&
-	    wall_state.key != route_key_requirement::none &&
-	    wall_state.key != route_key_requirement::unknown &&
-	    wall_state.key != forbidden_missing_key &&
+	    wall_key != route_key_requirement::none &&
+	    wall_key != route_key_requirement::unknown &&
+	    wall_key != forbidden_missing_key &&
 	    ((state.avoided_key_mask | state.key_in_progress) &
-	     key_bit(wall_state.key)) == 0)
+	     key_bit(wall_key)) == 0)
 		return progress(route_edge_blocker::missing_key,
 		                route_required_action::acquire_key,
-		                wall, -1, wall_state.key);
+		                wall, -1, wall_key);
 	return blocked(route_edge_blocker::closed_wall, wall);
 }
 

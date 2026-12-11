@@ -53,6 +53,7 @@ struct route_progress_state {
 	std::vector<unsigned char> avoided_remote_walls;
 	std::vector<route_wall_kind> wall_kinds;
 	std::vector<unsigned char> wall_locked;
+	std::vector<unsigned char> cleared_wall_keys;
 	std::vector<unsigned char> wall_opened;
 	std::vector<unsigned char> opened_hidden_walls;
 	std::vector<unsigned char> destroyed_blastable_walls;
@@ -64,6 +65,8 @@ route_wall_kind route_progress_wall_kind(
     const route_snapshot &snapshot,
     const route_progress_state &progress,
     int wall);
+route_key_requirement route_progress_wall_key(const route_snapshot &snapshot, const route_progress_state &progress, int wall);
+
 bool route_progress_wall_locked(
     const route_snapshot &snapshot,
     const route_progress_state &progress,
