@@ -6,21 +6,42 @@
 
 static void snapshot_fields(guidebot_save_stream *s, guidebot_metadata_snapshot *snapshot)
 {
+	gb_save_landing_header(s);
 #define METADATA_STRUCT(type, name, serializer) serializer(s, &snapshot->name);
 #define METADATA_VALUE(type, name, kind)        GB_FIELD(s, snapshot->name, kind);
 #include "guidebot_metadata_save_members.h"
 #undef METADATA_STRUCT
 #undef METADATA_VALUE
+	gb_save_landing_tables(s, &snapshot->canonical_state, &snapshot->live_route_state, &snapshot->live_candidate_state);
 }
 
-size_t guidebot_metadata_snapshot_encoded_size(void)
+static size_t snapshot_size(int omit_landing_departures)
 {
 	static guidebot_metadata_snapshot empty;
 	guidebot_save_stream stream = { 0 };
+	stream.omit_landing_departures = omit_landing_departures;
 	stream.writing = 2;
 	stream.ok = 1;
 	snapshot_fields(&stream, &empty);
 	return stream.ok ? stream.bytes : 0;
+}
+
+size_t guidebot_metadata_snapshot_encoded_size(void)
+{
+	return snapshot_size(0);
+}
+
+size_t guidebot_metadata_snapshot_base_size(void)
+{
+	return snapshot_size(1);
+}
+
+static int select_snapshot_layout(guidebot_save_stream *s, size_t size)
+{
+	if (size == guidebot_metadata_snapshot_encoded_size())
+		return 1;
+	s->omit_landing_departures = 1;
+	return size == guidebot_metadata_snapshot_base_size();
 }
 
 int guidebot_metadata_snapshot_encode(const guidebot_metadata_snapshot *snapshot,
@@ -29,9 +50,13 @@ int guidebot_metadata_snapshot_encode(const guidebot_metadata_snapshot *snapshot
 	rewind_memory_buffer buffer = { 0 };
 	rewind_file file;
 	guidebot_save_stream stream = { 0 };
-	if (!snapshot || !data || size != guidebot_metadata_snapshot_encoded_size()) return 0;
+	if (!snapshot || !data || !select_snapshot_layout(&stream, size)) return 0;
 	buffer.data = data;
 	buffer.capacity = size;
+	if (stream.omit_landing_departures &&
+	    (snapshot->canonical_state.landing_departure_count || snapshot->live_route_state.landing_departure_count ||
+	     snapshot->live_candidate_state.landing_departure_count))
+		return 0;
 	rewind_file_init_memory_write(&file, &buffer);
 	stream.file = &file;
 	stream.writing = stream.ok = 1;
@@ -48,7 +73,15 @@ int guidebot_metadata_snapshot_decode(guidebot_metadata_snapshot *snapshot,
 	rewind_file file;
 	guidebot_save_stream stream = { 0 };
 	int ok;
-	if (!snapshot || !data || size != guidebot_metadata_snapshot_encoded_size()) return 0;
+	if (!snapshot || !data || !select_snapshot_layout(&stream, size)) return 0;
+	/* The legacy stream begins with an ordinary segment count. Distinguish
+	 * a truncated tagged snapshot from a genuine untagged one. */
+	if (stream.omit_landing_departures && size >= 4) {
+		const unsigned char *bytes = data;
+		const uint32_t prefix = (uint32_t) bytes[0] | (uint32_t) bytes[1] << 8 |
+		                        (uint32_t) bytes[2] << 16 | (uint32_t) bytes[3] << 24;
+		if (prefix == GB_LANDING_SCHEMA_TAG) return 0;
+	}
 	decoded = calloc(1, sizeof(*decoded));
 	if (!decoded) return 0;
 	rewind_file_init_memory_read(&file, data, size);

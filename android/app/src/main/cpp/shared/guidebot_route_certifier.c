@@ -856,14 +856,16 @@ static void guidebot_find_removal_gate(void *context, int owner, int wall, int t
 	if (owner != gate->owner || wall < 0 || wall >= view->num_walls)
 		return;
 	const int wall_type = view->wall_type(view->user, wall);
-	const int closed_wall = type == view->trigger_type_open_wall &&
+	const int closed_wall = (type == view->trigger_type_open_wall ||
+	                         (view->trigger_type_illusory_wall > 0 && type == view->trigger_type_illusory_wall)) &&
 	                        wall_type == view->wall_type_closed;
 	const int flags = view->wall_flags ? view->wall_flags(view->user, wall) : 0;
-	const int locked_door = gate->step && type == view->trigger_type_open_door &&
+	const int unlock = view->trigger_type_unlock_door > 0 && type == view->trigger_type_unlock_door;
+	const int locked_door = gate->step && (type == view->trigger_type_open_door || unlock) &&
 	                        wall_type == view->wall_type_door &&
 	                        (flags & view->wall_flag_door_locked) &&
-	                        !(flags & view->wall_flag_door_opened) &&
-	                        (!view->wall_is_opening || !view->wall_is_opening(view->user, wall));
+	                        (unlock || (!(flags & view->wall_flag_door_opened) &&
+	                                    (!view->wall_is_opening || !view->wall_is_opening(view->user, wall))));
 	if (!closed_wall && !locked_door)
 		return;
 	if (!gate->step) {
@@ -890,6 +892,11 @@ int guidebot_route_gate_robot_available(
     const level_metadata_scan_view *view,
     const level_metadata_route_step *step)
 {
+	if (view && step && step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_CHECK_ROBOT_FIRING_LANE) {
+		const int owner = step->key_carrier_objnum;
+		return level_metadata_route_step_required_by_world_state(view, step) &&
+		       guidebot_has_closed_removal_gate(view, owner, step);
+	}
 	if (view && step && step->trigger_num >= 0)
 		return level_metadata_counted_gate_step_pending(view, step);
 	return view && step &&
@@ -900,7 +907,8 @@ static int guidebot_step_usable(
     const level_metadata_scan_view *view,
     const level_metadata_route_step *step)
 {
-	if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT)
+	if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT ||
+	    step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_CHECK_ROBOT_FIRING_LANE)
 		return guidebot_route_gate_robot_available(view, step);
 	if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE)
 		return level_metadata_counted_gate_step_pending(view, step);
@@ -2463,6 +2471,9 @@ int guidebot_route_select_exit_step_current_state(
 		if (candidate.kind == LEVEL_METADATA_ROUTE_START ||
 		    !level_metadata_route_step_required_by_world_state(
 		        view, &candidate))
+			continue;
+		if (candidate.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT &&
+		    view->transport_has_arrived && view->transport_has_arrived(view, candidate.seg, candidate.side, candidate.trigger_num))
 			continue;
 		if (guidebot_step_starts_countdown(&candidate))
 			continue;

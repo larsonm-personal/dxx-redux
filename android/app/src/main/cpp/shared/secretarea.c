@@ -31,6 +31,7 @@
 #include "route_confirmation.h"
 #ifdef DXX_XL_RUNTIME
 #include "route_transport.h"
+#include "resource_validation.h"
 #include "texture_pixels.h"
 #include "object_trigger.h"
 #include "boss_spawn.h"
@@ -1843,7 +1844,31 @@ static int secret_area_object_position(void *user, int objnum, int xyz[3])
 static int secret_area_contact_transport_destination(void *user, int wall)
 {
 	(void) user;
-	return xl_route_contact_transport_destination(wall);
+	return xl_route_scan_contact_destination(wall);
+}
+
+static int secret_area_door_station_mode(void *user, int root)
+{
+	(void) user;
+	return xl_route_door_station_mode(root);
+}
+
+static int secret_area_recurring_firing_windows(void *user, int root, int *milliseconds, int count)
+{
+	(void) user;
+	return xl_route_recurring_firing_windows(root, milliseconds, count);
+}
+
+static int secret_area_robot_placements(void *user, int owner, int *segments, int capacity)
+{
+	(void) user;
+	return xl_route_robot_placements(owner, segments, capacity);
+}
+
+static int secret_area_contact_master_transport_trigger(void *user, int wall, int *opening, int *disabled, unsigned char *avoid, int count)
+{
+	(void) user;
+	return xl_route_contact_master_transport_trigger(wall, opening, disabled, avoid, count);
 }
 
 static int secret_area_master_opening_child(void *user, int root)
@@ -2215,6 +2240,141 @@ static int secret_area_target_visible_with_open_walls(
 	return secret_area_target_visible_with_wall_callback(
 	    seg, from_pos, target_seg, target_pos, secret_area_listed_wall_passable, &open);
 }
+
+#ifdef DXX_XL_RUNTIME
+// From rest an aligned ship can accelerate the length of this straight
+// corridor before the shutters close. Allow a full second for the native
+// wall fade and another physics tick for trigger dispatch.
+static int secret_area_chamber_departure(void *user, int landing, int contact_side, int exit_side)
+{
+	(void) user;
+	if (landing < 0 || landing >= Num_segments || contact_side < 0 || contact_side >= 6 ||
+	    exit_side < 0 || exit_side >= 6 || !Player_ship || Player_ship->mass <= 0 ||
+	    Player_ship->drag <= 0 || Player_ship->drag >= F1_0 || Player_ship->max_thrust <= 0)
+		return 0;
+	const int contact = Segments[landing].sides[contact_side].wall_num;
+	const int peer = Segments[landing].children[contact_side];
+	if (!secret_area_wall_index_valid(contact) || peer < 0 || peer >= Num_segments ||
+	    !(WALL_IS_DOORWAY(&Segments[landing], contact_side) & WID_FLY_FLAG))
+		return 0;
+	const int root = wall_trigger_index(Walls[contact].trigger);
+	int opener = -1, milliseconds = 0;
+	if (!xl_route_temporary_wall_opening(root, &opener, &milliseconds))
+		return 0;
+	const int outside = Segments[peer].children[exit_side];
+	if (outside < 0 || outside >= Num_segments || outside == landing)
+		return 0;
+	const int side_back = find_connect_side(&Segments[peer], &Segments[outside]);
+	if (side_back < 0)
+		return 0;
+	const int walls[] = { Segments[peer].sides[exit_side].wall_num, Segments[outside].sides[side_back].wall_num };
+	int opened = 0;
+	for (int i = 0; i < Triggers[opener].num_links; ++i)
+		opened |= (Triggers[opener].seg[i] == peer && Triggers[opener].side[i] == exit_side) ||
+		          (Triggers[opener].seg[i] == outside && Triggers[opener].side[i] == side_back);
+	if (!opened || !secret_area_wall_index_valid(walls[0]) || !secret_area_wall_index_valid(walls[1]))
+		return 0;
+	vms_vector start, end;
+	compute_segment_center(&start, &Segments[landing]);
+	compute_segment_center(&end, &Segments[outside]);
+	const fix radius = secret_area_player_radius();
+	if (!secret_area_position_occupiable_cached(landing, &start, radius) ||
+	    !secret_area_position_occupiable_cached(outside, &end, radius))
+		return 0;
+	secret_area_open_walls opening = { walls, 2 };
+	fvi_query q = { 0 };
+	q.p0 = &start;
+	q.p1 = &end;
+	q.startseg = landing;
+	q.thisobjnum = -1;
+	q.rad = radius;
+	q.flags = FQ_GET_SEGLIST | FQ_PASSABLE_WALL_CALLBACK;
+	q.wall_is_passable = secret_area_listed_wall_passable;
+	q.wall_is_passable_user = &opening;
+	fvi_info hit = { 0 };
+	if (!level_metadata_analysis_consume_fvi() || find_vector_intersection(&q, &hit) != HIT_NONE ||
+	    hit.hit_seg != outside || hit.n_segs != 3 || hit.seglist[0] != landing ||
+	    hit.seglist[1] != peer || hit.seglist[2] != outside)
+		return 0;
+	const fix acceleration = fixdiv(Player_ship->max_thrust, Player_ship->mass);
+	const fix drag = F1_0 - Player_ship->drag;
+	const fix distance = vm_vec_dist(&start, &end);
+	fix speed = 0;
+	int64_t travelled = 0;
+	const int ticks = ((milliseconds - 1000) * 64) / 1000 - 1;
+	for (int tick = 0; tick < ticks && travelled < distance; ++tick) {
+		if (speed > INT32_MAX - acceleration)
+			return 0;
+		speed = fixmul(speed + acceleration, drag);
+		travelled += speed / 64;
+	}
+	return travelled >= distance;
+}
+
+static int secret_area_recurring_door_shot(void *user, int from, int doorway, int target, const int target_pos[3], int milliseconds)
+{
+	(void) user;
+	if (from < 0 || from >= Num_segments || target < 0 || target >= Num_segments ||
+	    doorway < 0 || doorway >= MAX_SIDES_PER_SEGMENT || Segments[from].children[doorway] != target ||
+	    !target_pos || !Player_ship || !ConsoleObject || milliseconds <= 0 || Difficulty_level < 0 || Difficulty_level >= NDL)
+		return 0;
+	int reverse = find_connect_side(&Segments[from], &Segments[target]);
+	if (reverse < 0)
+		return 0;
+	const int walls[] = { Segments[from].sides[doorway].wall_num, Segments[target].sides[reverse].wall_num };
+	if (!secret_area_wall_index_valid(walls[0]) || !secret_area_wall_index_valid(walls[1]))
+		return 0;
+	secret_area_open_walls opening = { walls, 2 };
+	object probe = *ConsoleObject;
+	probe.segnum = from;
+	compute_segment_center(&probe.pos, &Segments[from]);
+	if (!secret_area_position_occupiable_cached(from, &probe.pos, secret_area_player_radius()))
+		return 0;
+	vms_vector end = { target_pos[0], target_pos[1], target_pos[2] }, direction;
+	vm_vec_sub(&direction, &end, &probe.pos);
+	if (!vm_vec_normalize(&direction))
+		return 0;
+	vm_vector_2_matrix(&probe.orient, &direction, NULL, NULL);
+	vms_matrix transposed;
+	vm_copy_transpose_matrix(&transposed, &probe.orient);
+	int level = Players[Player_num].laser_level;
+	const int id = level <= MAX_LASER_LEVEL ? LASER_ID_L1 + level : SUPER_LASER_ID + level - MAX_LASER_LEVEL - 1;
+	if (level < 0 || id < 0 || id >= N_weapon_types)
+		return 0;
+	const weapon_info *laser = &Weapon_info[id];
+	const fix radius = level_metadata_get_weapon_projectile_radius(id);
+	if (laser->speedvar != 128 || laser->speed[Difficulty_level] <= 0 || radius <= 0)
+		return 0;
+	for (int gun = 0; gun < 2; ++gun) {
+		vms_vector local = Player_ship->gun_points[gun], offset, muzzle;
+		xl_model_gun_point(&probe, gun, &local);
+		vm_vec_rotate(&offset, &local, &transposed);
+		vm_vec_add(&muzzle, &probe.pos, &offset);
+		if (find_point_seg(&muzzle, from) != from)
+			continue;
+		const fix duration = fixdiv(vm_vec_dist(&muzzle, &end), laser->speed[Difficulty_level]);
+		if (duration < 0 || duration >= laser->lifetime ||
+		    (int64_t) duration * 1000 >= (int64_t) milliseconds * F1_0)
+			continue;
+		fvi_query query = { 0 };
+		query.p0 = &muzzle;
+		query.p1 = &end;
+		query.startseg = from;
+		query.thisobjnum = -1;
+		query.rad = radius;
+		query.flags = FQ_TRANSPOINT | FQ_GET_SEGLIST | FQ_PASSABLE_WALL_CALLBACK;
+		query.wall_is_passable = secret_area_listed_wall_passable;
+		query.wall_is_passable_user = &opening;
+		fvi_info hit = { 0 };
+		if (!level_metadata_analysis_consume_fvi())
+			return 0;
+		if (find_vector_intersection(&query, &hit) == HIT_NONE &&
+		    level_metadata_fvi_visibility_credible(&hit, &muzzle, from, &end, target, -1, -1, 0))
+			return 1;
+	}
+	return 0;
+}
+#endif
 
 int level_metadata_target_visible_from_position(
     int seg,
@@ -3361,6 +3521,13 @@ static void level_metadata_initialize_scan_view(void)
 	view->object_position = secret_area_object_position;
 #ifdef DXX_XL_RUNTIME
 	view->contact_transport_destination = secret_area_contact_transport_destination;
+	view->transport_has_arrived = xl_route_transport_has_arrived;
+	view->door_station_mode = secret_area_door_station_mode;
+	view->recurring_firing_windows = secret_area_recurring_firing_windows;
+	view->robot_placements = secret_area_robot_placements;
+	view->recurring_door_shot = secret_area_recurring_door_shot;
+	view->chamber_departure = secret_area_chamber_departure;
+	view->contact_master_transport_trigger = secret_area_contact_master_transport_trigger;
 	view->master_opening_child = secret_area_master_opening_child;
 	view->timed_contact_opening_child = secret_area_timed_contact_opening_child;
 	view->trigger_flag_alternate = xl_level_extensions_active() ? 0x10 : 0;
@@ -5590,7 +5757,8 @@ int level_metadata_validate_live_route_certificate(
 		                  : 1;
 	if (!level_metadata_route_step_required_by_world_state(view, step))
 		return 0;
-	if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT) {
+	if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT ||
+	    step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_CHECK_ROBOT_FIRING_LANE) {
 		if (!guidebot_route_gate_robot_available(view, step))
 			return 0;
 	} else if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE) {
@@ -5783,6 +5951,15 @@ int level_metadata_get_exit_route_step_current(
 			return 1;
 		}
 #endif
+#ifdef DXX_BUILD_DESCENT_II
+		if (xl_level && step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT &&
+		    !route_planner_segment_physically_reachable_view(&Level_metadata_scan_view, step->seg) &&
+		    xl_route_current_sector_objective(&Level_metadata_scan_view, step)) {
+			index = -1;
+			if (target_segment)
+				*target_segment = step->path_terminal_segment;
+		}
+#endif
 		if (step->kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR && ConsoleObject &&
 		    (xl_level || (Current_mission && !EMULATING_D1 &&
 		                  (Players[Player_num].flags & (KEY_BLUE | KEY_RED | KEY_GOLD))))) {
@@ -5799,6 +5976,15 @@ int level_metadata_get_exit_route_step_current(
 			*step_index = index;
 		return 1;
 	}
+#if defined(DXX_BUILD_DESCENT_II) && defined(DXX_XL_RUNTIME)
+	if (xl_level_extensions_active() && xl_route_current_sector_objective(&Level_metadata_scan_view, step)) {
+		if (step_index)
+			*step_index = -1;
+		if (target_segment)
+			*target_segment = step->path_terminal_segment;
+		return 1;
+	}
+#endif
 	if (!level_metadata_get_xl_continuation_current(step))
 		return 0;
 	if (step_index)
@@ -6036,16 +6222,37 @@ void level_metadata_capture_snapshot(guidebot_metadata_snapshot *snapshot)
 #undef METADATA_VALUE
 }
 
+int level_metadata_has_landing_departures(void)
+{
+	return Level_metadata_canonical_state.landing_departure_count ||
+	       Level_metadata_live_route_state.landing_departure_count ||
+	       Level_metadata_live_candidate_state.landing_departure_count;
+}
+
+size_t level_metadata_landing_payload_size(void)
+{
+	guidebot_save_stream measure = { 0 };
+	measure.ok = 1;
+	measure.writing = 2;
+	gb_save_landing_header(&measure);
+	gb_save_landing_tables(&measure, &Level_metadata_canonical_state, &Level_metadata_live_route_state,
+	                       &Level_metadata_live_candidate_state);
+	return measure.bytes;
+}
+
 void level_metadata_save_runtime(guidebot_save_stream *s)
 {
 #ifdef __ANDROID__
 	if (state_checkpoint_defer_metadata(s)) return;
 #endif
+	gb_save_landing_header(s);
 #define METADATA_STRUCT(type, name, serializer) serializer(s, &Level_metadata_##name);
 #define METADATA_VALUE(type, name, kind)        GB_FIELD(s, Level_metadata_##name, kind);
 #include "guidebot_metadata_save_members.h"
 #undef METADATA_STRUCT
 #undef METADATA_VALUE
+	gb_save_landing_tables(s, &Level_metadata_canonical_state, &Level_metadata_live_route_state,
+	                       &Level_metadata_live_candidate_state);
 }
 #ifdef __ANDROID__
 #include "android_metadata_snapshot_probe_impl.h"

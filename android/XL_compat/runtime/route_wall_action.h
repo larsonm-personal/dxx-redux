@@ -5,6 +5,7 @@
 
 struct trigger;
 bool xl_action_can_disable_trigger(const trigger &action, int target);
+bool xl_object_actions_affect_cycle(const int *walls, const unsigned char *timers, const unsigned char *leaves);
 bool xl_object_actions_can_disable_trigger(int target);
 
 struct xl_counted_gate_opening {
@@ -33,6 +34,7 @@ struct xl_route_wall_action {
 	int target_side = -1;
 	int value = 0;
 	std::vector<xl_route_teleport_landing> landings{};
+	int transport_trigger = -1;
 };
 
 xl_route_wall_action xl_route_action_at(int segment, int side);
@@ -43,7 +45,8 @@ enum class xl_route_gate_kind { pickup,
 	                            contact,
 	                            open_door,
 	                            key_carrier,
-	                            wait_for_object_removal };
+	                            wait_for_object_removal,
+	                            shoot_gate_robot };
 
 struct xl_route_gate {
 	xl_route_gate_kind kind;
@@ -55,6 +58,7 @@ struct xl_route_gate {
 std::vector<xl_route_gate> xl_route_pickup_gates(int target_segment);
 bool xl_route_pickup_gate_operated(const xl_route_gate &gate);
 std::vector<xl_route_gate> xl_route_pending_object_gates();
+bool xl_route_robot_unlock_gate(int owner, int target_segment, int target_side, xl_route_gate &gate);
 bool xl_route_object_removal_gate_operated(const xl_route_gate &gate);
 std::vector<xl_route_gate> xl_route_wall_gates(int target_segment, int target_side);
 std::vector<xl_route_gate> xl_route_flight_gates(int segment, int side);

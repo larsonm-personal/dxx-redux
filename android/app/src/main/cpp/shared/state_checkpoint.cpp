@@ -73,6 +73,7 @@ struct checkpoint_engine {
 	std::atomic<bool> stopping{ false };
 	bool started = false;
 	size_t metadata_bytes = 0;
+	size_t metadata_base_bytes = 0;
 	state_checkpoint_stats stats{};
 	/* Only the game thread replaces this pointer; published jobs own generations */
 	std::shared_ptr<const std::vector<unsigned char>> companion;
@@ -212,7 +213,8 @@ int state_checkpoint_initialize(void)
 	});
 #ifdef DXX_BUILD_DESCENT_II
 	candidate->metadata_bytes = guidebot_metadata_snapshot_encoded_size();
-	allocated = allocated && candidate->metadata_bytes;
+	candidate->metadata_base_bytes = guidebot_metadata_snapshot_base_size();
+	allocated = allocated && candidate->metadata_bytes && candidate->metadata_base_bytes;
 #endif
 	if (!allocated || sem_init(&candidate->ready, 0, 0)) {
 		delete candidate;
@@ -431,7 +433,7 @@ int state_checkpoint_defer_metadata(guidebot_save_stream *stream)
 #ifdef DXX_BUILD_DESCENT_II
 	if (!capturing || !stream->writing) return 0;
 	if (!stream->ok) return 1;
-	const size_t bytes = engine->metadata_bytes;
+	const size_t bytes = stream->omit_landing_departures ? engine->metadata_base_bytes : engine->metadata_bytes;
 	if (stream->writing != 2) {
 		auto *file = stream->file;
 		if (!file || !rewind_file_is_memory(file) || !file->memory_buffer ||
