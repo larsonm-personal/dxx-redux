@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdio>
 #include <utility>
+#include <set>
 
 extern "C" {
 #include "cntrlcen.h"
@@ -917,4 +918,94 @@ extern "C" int xl_route_continuation_step_current(const level_metadata_scan_view
 		}
 	}
 	return find_switch_for_required_key(snapshot, query, search, countdown_segment, targets, *step);
+}
+
+namespace {
+std::vector<int> transport_approach;
+
+bool active_transport_guard(const object &enemy)
+{
+	return enemy.type == OBJ_ROBOT && enemy.id < N_robot_types && enemy.segnum >= 0 &&
+	       enemy.segnum < Num_segments && !Robot_info[enemy.id].companion &&
+	       Robot_info[enemy.id].weapon_type >= 0 && enemy.shields > 0 &&
+	       !(enemy.flags & (OF_SHOULD_BE_DEAD | OF_EXPLODING | OF_DESTROYED));
+}
+}
+
+extern "C" void xl_route_prepare_transport_approach(const level_metadata_scan_view *view, int destination)
+{
+	transport_approach.clear();
+	route_snapshot snapshot;
+	if (!view || !ConsoleObject || destination < 0 || destination >= Num_segments ||
+	    !build_route_snapshot(*view, snapshot) || snapshot.state.start_segment != ConsoleObject->segnum)
+		return;
+	route_query query;
+	query.progression.key_mask = snapshot.state.key_mask;
+	query.progression.can_activate_triggers = false;
+	query.progression.can_destroy_blastable_walls = false;
+	query.navigator.radius = ConsoleObject->size;
+	query.navigator.traverses_open_locked_doors = true;
+	const auto reach = search_routes(snapshot, query, false);
+	const auto direct = build_route_path(reach, destination);
+	if (!direct.reached || direct.segments.size() < 3)
+		return;
+
+	std::vector<int> guards;
+	for (int slot = 0; slot <= Highest_object_index; ++slot)
+		if (active_transport_guard(Objects[slot]))
+			guards.push_back(slot);
+	if (guards.empty())
+		return;
+	std::vector<std::vector<int>> visible(Num_segments);
+	auto &cost = query.navigator.segment_entry_penalties;
+	cost.resize(Num_segments);
+	const int range = 120;
+	for (int room : reach.visit_order) {
+		vms_vector center;
+		compute_segment_center(&center, &Segments[room]);
+		int origin[] = {center.x, center.y, center.z};
+		for (int slot : guards) {
+			const object &enemy = Objects[slot];
+			const fix distance = vm_vec_dist_quick(&center, &enemy.pos);
+			if (distance > i2f(range))
+				continue;
+			int target[] = {enemy.pos.x, enemy.pos.y, enemy.pos.z};
+			if (level_metadata_target_visible_from_position(room, origin, enemy.segnum, target)) {
+				visible[room].push_back(slot);
+				cost[room] += 4.0 * (range + 1 - f2fl(distance));
+			}
+		}
+	}
+	const auto alternate = build_route_path(search_routes(snapshot, query, false), destination);
+	if (!alternate.reached || alternate.segments.size() > direct.segments.size() * 2)
+		return;
+	const auto exposure = [&](const std::vector<int> &rooms) {
+		std::set<int> opponents;
+		double total = 0;
+		for (int room : rooms) {
+			opponents.insert(visible[room].begin(), visible[room].end());
+			total += cost[room];
+		}
+		return std::make_pair(opponents.size(), total);
+	};
+	const auto a = exposure(alternate.segments), d = exposure(direct.segments);
+	if (a.first < d.first && a.second < d.second)
+		transport_approach = alternate.segments;
+}
+
+extern "C" int xl_route_player_operated_trigger(int index, int require_shot)
+{
+	xl_trigger_state event{};
+	return ConsoleObject && index >= 0 && index < Num_triggers &&
+	       xl_wall_trigger_state(index, &event) && event.operated && !event.attached &&
+	       event.object == Players[Player_num].objnum && event.signature == ConsoleObject->signature &&
+	       (!require_shot || event.shot);
+}
+
+extern "C" int xl_route_next_transport_waypoint(int room)
+{
+	const auto here = std::find(transport_approach.begin(), transport_approach.end(), room);
+	if (here == transport_approach.end() || here + 1 == transport_approach.end())
+		return -1;
+	return *(here + 1);
 }

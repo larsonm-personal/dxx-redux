@@ -42,6 +42,10 @@
 #include "escort_goal_policy.h"
 #include "escort_owner_policy.h"
 #include "secretarea.h"
+#ifdef DXX_XL_RUNTIME
+#include "route_planner_c.h"
+#include "route_transport.h"
+#endif
 #include "collide.h"
 #include "maths.h"
 #include "switch.h"
@@ -141,6 +145,11 @@ static fix64 Escort_route_audit_next_time;
 static fix64 Escort_route_last_audit_rescan_time;
 static int Escort_route_last_audit_rescan_time_valid;
 static fix64 Escort_route_completion_check_time;
+static level_metadata_route_step Escort_transport_finish[3];
+static int Escort_transport_stage = -1, Escort_transport_wall = -1;
+static fix64 Escort_transport_checked;
+static int Escort_transport_first_index;
+
 static const char *Escort_route_last_replan_reason = "level_start";
 static fix64 Escort_route_cache_poll_time;
 /* Only the bounded remaining wait affects the next cache-poll decision */
@@ -301,6 +310,8 @@ int escort_route_path_recalc_begin(const char *reason)
 
 void escort_route_reset_navigation(void)
 {
+	Escort_transport_stage = Escort_transport_wall = -1;
+	Escort_transport_checked = 0;
 	guidebot_route_reset_recovery_edges();
 	level_metadata_invalidate_live_route_work();
 	escort_route_clear_goal();
@@ -675,8 +686,11 @@ void escort_route_set_target_mode(int target_mode)
 {
 	if (!guidebot_routing_is_enhanced())
 		target_mode = ESCORT_ROUTE_TARGET_END_OF_LEVEL;
-	if (Escort_route_target_mode != target_mode)
+	if (Escort_route_target_mode != target_mode) {
+		level_metadata_set_companion_transport_step(-1, NULL, -1);
+		Escort_transport_stage = -1;
 		level_metadata_invalidate_live_route_work();
+	}
 	Escort_route_target_mode = target_mode;
 	if (target_mode != ESCORT_ROUTE_TARGET_UNEXPLORED)
 		escort_unexplored_route_target_clear(&Escort_unexplored_route_target);
@@ -956,6 +970,7 @@ static void escort_route_consume_cache_improvement(void)
 
 void escort_route_clear_goal(void)
 {
+	level_metadata_set_companion_transport_step(-1, NULL, -1);
 	Escort_hostage_object = -1;
 	Escort_hostage_signature = -1;
 	Escort_hostage_next_plan = 0;
@@ -1038,6 +1053,8 @@ const char *escort_get_route_goal_instruction(void)
 
 int escort_route_select_next_goal(escort_route_goal *candidate, int *selected_index);
 void escort_route_refresh_metadata(void);
+#endif
+
 void escort_route_monitor_completion(void);
 int escort_valid_segment(int segnum);
 static int escort_route_goal_semantic_equal(
@@ -1726,6 +1743,8 @@ int escort_route_trigger_was_activated(int trigger_num)
 
 void escort_route_reset_activated_triggers(void)
 {
+	Escort_transport_stage = Escort_transport_wall = -1;
+	Escort_transport_checked = 0;
 	memset(Escort_route_activated_triggers, 0,
 	       sizeof(Escort_route_activated_triggers));
 }
@@ -2176,6 +2195,7 @@ static int escort_route_goal_object_for_goal(const escort_route_goal *goal)
 
 static void escort_route_publish_goal(const escort_route_goal *candidate)
 {
+	level_metadata_set_companion_transport_step(-1, NULL, -1);
 	if (Escort_route_avoid_seg >= 0 &&
 	    (Escort_route_avoid_trigger != candidate->objective_trigger ||
 	     Escort_route_avoid_wall != candidate->objective_wall)) {
@@ -2395,6 +2415,122 @@ static int escort_route_refresh_vulcan_stance(void)
 	return 1;
 }
 
+#ifdef DXX_XL_RUNTIME
+/* A cached hidden door can survive a real opening. Accept an ordinary
+ * solution only when its marked shot opens the entrance to its transport. */
+static int escort_transport_entrance(const level_metadata_scan_view *view,
+                                     const level_metadata_route_step *shot,
+                                     const level_metadata_route_step *transport)
+{
+	if (!view->master_opening_child || shot->trigger_num < 0 || shot->trigger_num >= Num_triggers ||
+	    !(Triggers[shot->trigger_num].flags & TF_ONE_SHOT) || !escort_valid_segment(transport->seg))
+		return -1;
+	const int child = view->master_opening_child(view->user, shot->trigger_num);
+	if (child < 0 || child >= Num_triggers || Triggers[child].type != TT_OPEN_WALL)
+		return -1;
+	const trigger *opening = &Triggers[child];
+	for (int link = 0; link < opening->num_links; ++link) {
+		const int room = opening->seg[link], side = opening->side[link];
+		if (room != transport->seg || side < 0 || side >= 6)
+			continue;
+		const int wallnum = Segments[room].sides[side].wall_num;
+		if (escort_valid_wall(wallnum) && Walls[wallnum].type == WALL_CLOSED)
+			return wallnum;
+	}
+	return -1;
+}
+
+static int escort_route_finish_by_transport(void)
+{
+	if (!ConsoleObject || Player_is_dead || (Game_mode & GM_MULTI) ||
+	    Escort_route_target_mode != ESCORT_ROUTE_TARGET_EXIT || !Escort_route_goal.active) {
+		Escort_transport_stage = -1;
+		return 0;
+	}
+	if (Escort_transport_stage < 0) {
+		if (Escort_route_goal.objective_kind != LEVEL_METADATA_ROUTE_HIDDEN_DOOR ||
+		    (Escort_transport_checked && GameTime64 >= Escort_transport_checked &&
+		     GameTime64 - Escort_transport_checked < 5 * F1_0))
+			return 0;
+		Escort_transport_checked = GameTime64;
+		/* Only reconsider after an actual one-shot wall opening. */
+		int paid = 0;
+		for (int t = 0; t < Num_triggers && !paid; ++t)
+			paid = Triggers[t].type == TT_OPEN_WALL &&
+			       (Triggers[t].flags & (TF_DISABLED | TF_ONE_SHOT)) == (TF_DISABLED | TF_ONE_SHOT) &&
+			       escort_route_trigger_was_activated(t);
+		if (!paid)
+			return 0;
+		level_metadata_state *plan = calloc(1, sizeof(*plan));
+		if (!plan)
+			return 0;
+		const level_metadata_scan_view *view = level_metadata_route_view_current(Players[Player_num].objnum);
+		route_planner_plan_summary summary = {0};
+		char problem[128] = {0};
+		const int ok = view && route_planner_plan_view(view, ROUTE_PLANNER_ENDPOINT_END_OF_LEVEL, -1,
+		    plan, NULL, &summary, problem, sizeof(problem)) && plan->route_status == LEVEL_METADATA_ROUTE_OK;
+		const int i = summary.first_pending_step;
+		if (ok && i > 0 && i + 3 == plan->route_step_count) {
+			const level_metadata_route_step *steps = &plan->route_steps[i];
+			if (steps[0].activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH &&
+			    steps[1].activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT &&
+			    steps[2].kind == LEVEL_METADATA_ROUTE_EXIT) {
+				Escort_transport_wall = escort_transport_entrance(view, steps, steps+1);
+				if (Escort_transport_wall >= 0) {
+					memcpy(Escort_transport_finish, steps, sizeof(Escort_transport_finish));
+					Escort_transport_first_index = i;
+					xl_route_prepare_transport_approach(view, steps[0].seg);
+					Escort_transport_stage = 0;
+				}
+			}
+		}
+		free(plan);
+		level_metadata_route_view_current(Buddy_objnum);
+		if (Escort_transport_stage < 0)
+			return 0;
+	}
+	if (!escort_valid_wall(Escort_transport_wall)) {
+		Escort_transport_stage = -1;
+		return 0;
+	}
+	const wall *entrance = &Walls[Escort_transport_wall];
+	if (Escort_transport_stage == 0 && (escort_route_trigger_was_activated(Escort_transport_finish[0].trigger_num) ||
+	    xl_route_player_operated_trigger(Escort_transport_finish[0].trigger_num, 1)) &&
+	    (WALL_IS_DOORWAY(&Segments[entrance->segnum], entrance->sidenum) & WID_FLY_FLAG)) {
+		Escort_transport_stage = 1;
+		const level_metadata_scan_view *view = level_metadata_route_view_current(Players[Player_num].objnum);
+		xl_route_prepare_transport_approach(view, Escort_transport_finish[1].seg);
+		level_metadata_route_view_current(Buddy_objnum);
+	}
+	if (Escort_transport_stage == 1 && (escort_route_trigger_was_activated(Escort_transport_finish[1].trigger_num) ||
+	    xl_route_player_operated_trigger(Escort_transport_finish[1].trigger_num, 0)) &&
+	    level_metadata_player_can_approach_current(Escort_transport_finish[2].seg))
+		Escort_transport_stage = 2;
+	const level_metadata_route_step *next = &Escort_transport_finish[Escort_transport_stage];
+	const int via = Escort_transport_stage < 2 ? xl_route_next_transport_waypoint(ConsoleObject->segnum) : -1;
+	if (Escort_route_goal.objective_kind == next->kind && Escort_route_goal.objective_trigger == next->trigger_num &&
+	    Escort_route_goal.objective_wall == next->wall_num) {
+		const int target = via >= 0 ? via : next->path_terminal_segment;
+		if (target >= 0 && target != Escort_route_goal.target_seg) {
+			Escort_route_goal.guidance_seg = Escort_route_goal.target_seg = target;
+			Escort_last_path_created = 0;
+		}
+		level_metadata_set_companion_transport_step(Buddy_objnum, next, Escort_transport_first_index + Escort_transport_stage);
+		return 1;
+	}
+	escort_route_goal goal;
+	if (escort_route_build_goal_for_step(next, &goal) == ESCORT_GOAL_UNSPECIFIED) {
+		Escort_transport_stage = -1;
+		return 0;
+	}
+	if (via >= 0) goal.guidance_seg = goal.target_seg = via;
+	escort_route_publish_goal(&goal);
+	level_metadata_set_companion_transport_step(Buddy_objnum, next, Escort_transport_first_index + Escort_transport_stage);
+	Escort_goal_object = ESCORT_GOAL_UNSPECIFIED;
+	Escort_last_path_created = 0;
+	return 1;
+}
+
 void escort_route_monitor_completion(void)
 {
 	if (!guidebot_routing_is_enhanced())
@@ -2431,6 +2567,10 @@ void escort_route_monitor_completion(void)
 	    GameTime64 - Escort_route_completion_check_time < F1_0 / 4)
 		return;
 	Escort_route_completion_check_time = GameTime64;
+#ifdef DXX_XL_RUNTIME
+	if (!level_metadata_live_route_work_pending() && escort_route_finish_by_transport())
+		return;
+#endif
 	if (!level_metadata_live_route_work_pending() && escort_route_refresh_vulcan_stance())
 		return;
 	/* The incumbent certificate is expected to be stale while its replacement

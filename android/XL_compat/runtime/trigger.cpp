@@ -1062,7 +1062,14 @@ static int route_master_opening_child(int root, bool timed_contact, int *pending
 		if (child < 0 || child >= Num_triggers)
 			return -1;
 		const auto &action = Triggers[child];
-		if (delayed(action) || (action.flags & ~(TF_NO_MESSAGE | xl_permanent_trigger)) ||
+		// A disabled, unlinked sound or message cannot change a passage.
+		if (!timed_contact && (action.flags & TF_DISABLED) && !action.num_links &&
+		    (action.type == 29 || action.type == 30))
+			continue;
+		// The first dispatch of an enabled one-shot wall opening still opens it.
+		const int allowed = TF_NO_MESSAGE | xl_permanent_trigger |
+		    ((!timed_contact && action.type == TT_OPEN_WALL) ? TF_ONE_SHOT : 0);
+		if (delayed(action) || (action.flags & ~allowed) ||
 		    action.num_links < 0 || action.num_links > MAX_WALLS_PER_LINK)
 			return -1;
 		switch (action.type) {

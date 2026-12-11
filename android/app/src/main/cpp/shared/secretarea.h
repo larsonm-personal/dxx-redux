@@ -99,6 +99,7 @@ int level_metadata_validate_live_route_certificate(
 int level_metadata_prepare_guidebot_path_view(int start_objnum);
 const level_metadata_scan_view *level_metadata_route_view_current(int start_objnum);
 int level_metadata_prepare_route_step_current(int start_objnum, level_metadata_route_step *step);
+void level_metadata_set_companion_transport_step(int actor, const level_metadata_route_step *step, int index);
 int level_metadata_get_exit_route_step_current(
     int start_objnum,
     level_metadata_route_step *step,
