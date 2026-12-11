@@ -1053,8 +1053,6 @@ const char *escort_get_route_goal_instruction(void)
 
 int escort_route_select_next_goal(escort_route_goal *candidate, int *selected_index);
 void escort_route_refresh_metadata(void);
-#endif
-
 void escort_route_monitor_completion(void);
 int escort_valid_segment(int segnum);
 static int escort_route_goal_semantic_equal(
@@ -2530,6 +2528,8 @@ static int escort_route_finish_by_transport(void)
 	Escort_last_path_created = 0;
 	return 1;
 }
+
+#endif
 
 void escort_route_monitor_completion(void)
 {
