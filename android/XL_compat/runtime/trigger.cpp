@@ -1043,7 +1043,7 @@ xl_counted_gate_opening xl_route_counted_master_opening(int root)
 	return result;
 }
 
-static int route_master_opening_child(int root, bool timed_contact, int *pending)
+static int route_master_opening_child(int root, bool timed_contact, int *pending, bool live_transport = false)
 {
 	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) || root < 0 || root >= Num_triggers)
 		return -1;
@@ -1062,7 +1062,14 @@ static int route_master_opening_child(int root, bool timed_contact, int *pending
 		if (child < 0 || child >= Num_triggers)
 			return -1;
 		const auto &action = Triggers[child];
-		if (delayed(action) || (action.flags & ~(TF_NO_MESSAGE | xl_permanent_trigger)) ||
+		// A disabled, unlinked sound or message cannot change a passage.
+		if (!timed_contact && (action.flags & TF_DISABLED) && !action.num_links &&
+		    (action.type == 29 || action.type == 30))
+			continue;
+		// The first dispatch of an enabled one-shot wall opening still opens it.
+		const int allowed = TF_NO_MESSAGE | xl_permanent_trigger |
+		    ((live_transport && action.type == TT_OPEN_WALL) ? TF_ONE_SHOT : 0);
+		if (delayed(action) || (action.flags & ~allowed) ||
 		    action.num_links < 0 || action.num_links > MAX_WALLS_PER_LINK)
 			return -1;
 		switch (action.type) {
@@ -1120,6 +1127,11 @@ static int route_master_opening_child(int root, bool timed_contact, int *pending
 extern "C" int xl_route_master_opening_child(int root)
 {
 	return route_master_opening_child(root, false, nullptr);
+}
+
+extern "C" int xl_route_transport_opening_child(int root)
+{
+	return route_master_opening_child(root, false, nullptr, true);
 }
 
 extern "C" int xl_route_timed_contact_opening_child(int root, int *pending)
