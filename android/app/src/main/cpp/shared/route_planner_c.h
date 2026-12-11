@@ -40,6 +40,9 @@ int route_planner_plan_view(
     char *problem,
     int problem_capacity);
 
+int route_planner_segment_physically_reachable_view(
+    const level_metadata_scan_view *view, int target_segment);
+
 int route_planner_segment_reachable_view(
     const level_metadata_scan_view *view,
     int target_segment);

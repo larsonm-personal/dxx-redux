@@ -30,7 +30,9 @@
 #include "route_analysis_cache.h"
 #include "route_confirmation.h"
 #ifdef DXX_XL_RUNTIME
+#include "preview.h"
 #include "route_transport.h"
+#include "texture_pixels.h"
 #include "object_trigger.h"
 #include "boss_spawn.h"
 #endif
@@ -419,6 +421,8 @@ static void level_metadata_apply_planned_route(
 
 typedef struct level_metadata_game_context {
 	int start_objnum;
+	unsigned int fvi_count_before_recovery;
+	int budget_exhausted_before_recovery;
 } level_metadata_game_context;
 
 static level_metadata_game_context Level_metadata_game_context;
@@ -469,6 +473,25 @@ static void level_metadata_analysis_budget_reset(void)
 	Level_metadata_analysis_fvi_count = 0;
 	Level_metadata_analysis_budget_exhausted = 0;
 	Level_metadata_analysis_cancelled = 0;
+}
+
+static int level_metadata_route_recovery_collision_budget(void *user, int begin)
+{
+	level_metadata_game_context *context = (level_metadata_game_context *) user;
+	if (begin) {
+		/* Explicit diagnostic limits and cancellation still apply to the analysis */
+		if (Level_metadata_analysis_fvi_limit != LEVEL_METADATA_ANALYSIS_FVI_LIMIT ||
+		    Level_metadata_analysis_cancelled)
+			return 0;
+		context->fvi_count_before_recovery = Level_metadata_analysis_fvi_count;
+		context->budget_exhausted_before_recovery = Level_metadata_analysis_budget_exhausted;
+		level_metadata_analysis_budget_reset();
+		return 1;
+	}
+	const int completed = !Level_metadata_analysis_budget_exhausted && !Level_metadata_analysis_cancelled;
+	Level_metadata_analysis_fvi_count = context->fvi_count_before_recovery;
+	Level_metadata_analysis_budget_exhausted = context->budget_exhausted_before_recovery;
+	return completed;
 }
 
 static int level_metadata_analysis_consume_fvi(void)
@@ -554,7 +577,9 @@ enum level_metadata_visibility_target_kind {
 	LEVEL_METADATA_VISIBILITY_TARGET_WALL_POTENTIAL = 5,
 	LEVEL_METADATA_VISIBILITY_TARGET_WALL_CONDITIONAL = 6,
 	LEVEL_METADATA_VISIBILITY_DOOR_AIM_REJECTED = 7,
-	LEVEL_METADATA_VISIBILITY_TARGET_WALL_CONDITIONAL_COUNTDOWN = 8
+	LEVEL_METADATA_VISIBILITY_TARGET_WALL_CONDITIONAL_COUNTDOWN = 8,
+	LEVEL_METADATA_VISIBILITY_TARGET_WALL_LINKED_DOOR = 9,
+	LEVEL_METADATA_VISIBILITY_TARGET_WALL_LINKED_DOOR_COUNTDOWN = 10
 };
 
 #define LEVEL_METADATA_SWITCH_SHOT_MODEL_VERSION 3
@@ -1226,6 +1251,89 @@ static int secret_area_position_occupiable(
 	return !object_intersects_wall(&probe);
 }
 
+#if defined(DXX_BUILD_DESCENT_II) && defined(DXX_XL_RUNTIME)
+static int secret_area_trigger_contact_poses(void *user, int seg, int side, int start_xyz[3], int finish_xyz[3])
+{
+	const int radius = Level_metadata_clearance_radius;
+	int child, wall, trigger, corners[4], u, v;
+	vms_vector from_center, to_center;
+	(void) user;
+	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) ||
+	    seg < 0 || seg >= Num_segments || side < 0 || side >= MAX_SIDES_PER_SEGMENT || radius <= 0)
+		return 0;
+	child = Segments[seg].children[side];
+	if (child < 0 || child >= Num_segments ||
+	    !(WALL_IS_DOORWAY(&Segments[seg], side) & WID_FLY_FLAG) || get_side_verts(corners, seg, side) != 4)
+		return 0;
+	wall = Segments[seg].sides[side].wall_num;
+	if (wall < 0 || wall >= Num_walls)
+		return 0;
+	trigger = wall_trigger_index(Walls[wall].trigger);
+	if (trigger < 0 || trigger >= Num_triggers || Triggers[trigger].type != TT_OPEN_WALL ||
+	    (Triggers[trigger].flags & ~TF_NO_MESSAGE) || Triggers[trigger].time > 0)
+		return 0;
+	compute_segment_center(&from_center, &Segments[seg]);
+	compute_segment_center(&to_center, &Segments[child]);
+	for (u = 1; u < 16; ++u) {
+		for (v = 1; v < 16; ++v) {
+			const int weights[4] = { (16 - u) * (16 - v), u * (16 - v), u * v, (16 - u) * v };
+			long long x = 0, y = 0, z = 0;
+			int vertex;
+			vms_vector point, start, finish, delta;
+			object probe;
+			fvi_query query;
+			fvi_info hit;
+			for (vertex = 0; vertex < 4; ++vertex) {
+				const vms_vector *corner = &Vertices[corners[vertex]];
+				x += (long long) corner->x * weights[vertex];
+				y += (long long) corner->y * weights[vertex];
+				z += (long long) corner->z * weights[vertex];
+			}
+			point.x = (fix) (x / 256);
+			point.y = (fix) (y / 256);
+			point.z = (fix) (z / 256);
+			vm_vec_sub(&delta, &from_center, &point);
+			vm_vec_scale_add(&start, &point, &delta, F1_0 / 4);
+			vm_vec_sub(&delta, &to_center, &point);
+			vm_vec_scale_add(&finish, &point, &delta, F1_0 / 4);
+			if (find_point_seg(&start, seg) != seg || find_point_seg(&finish, child) != child)
+				continue;
+			if (!level_metadata_analysis_consume_fvi())
+				return 0;
+			memset(&probe, 0, sizeof(probe));
+			probe.size = radius;
+			probe.segnum = seg;
+			probe.pos = start;
+			if (route_object_intersects_blocking_wall(&probe))
+				continue;
+			probe.segnum = child;
+			probe.pos = finish;
+			if (route_object_intersects_blocking_wall(&probe))
+				continue;
+			memset(&query, 0, sizeof(query));
+			memset(&hit, 0, sizeof(hit));
+			query.startseg = seg;
+			query.p0 = &start;
+			query.p1 = &finish;
+			query.rad = radius;
+			query.thisobjnum = -1;
+			query.flags = FQ_GET_SEGLIST;
+			if (find_vector_intersection(&query, &hit) != HIT_NONE || hit.hit_seg != child ||
+			    hit.n_segs != 2 || hit.seglist[0] != seg || hit.seglist[1] != child)
+				continue;
+			start_xyz[0] = start.x;
+			start_xyz[1] = start.y;
+			start_xyz[2] = start.z;
+			finish_xyz[0] = finish.x;
+			finish_xyz[1] = finish.y;
+			finish_xyz[2] = finish.z;
+			return 1;
+		}
+	}
+	return 0;
+}
+#endif
+
 static int secret_area_position_occupiable_cached(
     int seg, const vms_vector *position, int radius)
 {
@@ -1745,6 +1853,12 @@ static int secret_area_master_opening_child(void *user, int root)
 	return xl_route_master_opening_child(root);
 }
 
+static int secret_area_timed_contact_opening_child(void *user, int root, int *pending)
+{
+	(void) user;
+	return xl_route_timed_contact_opening_child(root, pending);
+}
+
 static int secret_area_visit_level_objectives(void *user, void (*visit)(void *, int), void *context)
 {
 	(void) user;
@@ -1755,6 +1869,12 @@ static void secret_area_visit_object_removal_openings(void *user, void (*visit)(
 {
 	(void) user;
 	xl_visit_object_removal_openings(visit, context);
+}
+
+static int secret_area_robot_removal_countdown_seconds(void *user, int owner)
+{
+	(void) user;
+	return xl_route_robot_removal_countdown(owner);
 }
 #endif
 
@@ -1768,6 +1888,17 @@ static int secret_area_object_is_boss(void *user, int objnum)
 	if (Objects[objnum].id < 0 || Objects[objnum].id >= N_robot_types)
 		return 0;
 	return Robot_info[Objects[objnum].id].boss_flag != 0;
+}
+
+static void secret_area_visit_counted_gate_openings(void *user, void (*visit)(void *, int, int, int, const int *, int), void *context)
+{
+	(void) user;
+#ifdef DXX_XL_RUNTIME
+	xl_visit_counted_gate_openings(visit, context);
+#else
+	(void) visit;
+	(void) context;
+#endif
 }
 
 static int secret_area_object_is_fleeing(void *user, int objnum)
@@ -2001,19 +2132,16 @@ static int secret_area_planned_wall_passable(void *user, int seg, int side)
 	        Segments[seg].children[side] == source_seg);
 }
 
-static int secret_area_target_visible_with_open_wall(
-    void *user, int seg, const int from_pos[3], int target_seg,
-    const int target_pos[3], int wall_num)
+static int secret_area_target_visible_with_wall_callback(
+    int seg, const int from_pos[3], int target_seg, const int target_pos[3],
+    int (*wall_is_passable)(void *user, int seg, int side), void *wall_user)
 {
 	fvi_info hit_data;
 	fvi_query query;
 	vms_vector from;
 	vms_vector target;
-	(void) user;
-	if (!secret_area_wall_index_valid(wall_num) || seg < 0 || seg >= Num_segments ||
-	    target_seg < 0 || target_seg >= Num_segments || !from_pos || !target_pos ||
-	    Walls[wall_num].segnum < 0 || Walls[wall_num].segnum >= Num_segments ||
-	    Walls[wall_num].sidenum < 0 || Walls[wall_num].sidenum >= MAX_SIDES_PER_SEGMENT)
+	if (seg < 0 || seg >= Num_segments || target_seg < 0 || target_seg >= Num_segments ||
+	    !from_pos || !target_pos)
 		return 0;
 	from.x = from_pos[0];
 	from.y = from_pos[1];
@@ -2027,10 +2155,9 @@ static int secret_area_target_visible_with_open_wall(
 	query.p1 = &target;
 	query.startseg = seg;
 	query.thisobjnum = -1;
-	query.flags = FQ_TRANSPOINT | FQ_GET_SEGLIST;
-	query.wall_is_passable = secret_area_planned_wall_passable;
-	query.flags |= FQ_PASSABLE_WALL_CALLBACK;
-	query.wall_is_passable_user = &wall_num;
+	query.flags = FQ_TRANSPOINT | FQ_GET_SEGLIST | FQ_PASSABLE_WALL_CALLBACK;
+	query.wall_is_passable = wall_is_passable;
+	query.wall_is_passable_user = wall_user;
 	if (!level_metadata_analysis_consume_fvi())
 		return 0;
 	const int fate = find_vector_intersection(&query, &hit_data);
@@ -2038,6 +2165,56 @@ static int secret_area_target_visible_with_open_wall(
 		return 0;
 	return level_metadata_fvi_visibility_credible(
 	    &hit_data, &from, seg, &target, target_seg, -1, -1, 0);
+}
+
+static int secret_area_target_visible_with_open_wall(
+    void *user, int seg, const int from_pos[3], int target_seg,
+    const int target_pos[3], int wall_num)
+{
+	(void) user;
+	if (!secret_area_wall_index_valid(wall_num) ||
+	    Walls[wall_num].segnum < 0 || Walls[wall_num].segnum >= Num_segments ||
+	    Walls[wall_num].sidenum < 0 || Walls[wall_num].sidenum >= MAX_SIDES_PER_SEGMENT)
+		return 0;
+	return secret_area_target_visible_with_wall_callback(
+	    seg, from_pos, target_seg, target_pos, secret_area_planned_wall_passable, &wall_num);
+}
+
+typedef struct secret_area_open_walls {
+	const int *walls;
+	int count;
+} secret_area_open_walls;
+
+static int secret_area_listed_wall_passable(void *user, int seg, int side)
+{
+	const secret_area_open_walls *open = (const secret_area_open_walls *) user;
+	const int wall = secret_area_wall_num(NULL, seg, side);
+	for (int i = 0; i < open->count; ++i)
+		if (wall == open->walls[i])
+			return 1;
+	return 0;
+}
+
+static int secret_area_target_visible_with_open_walls(
+    void *user, int seg, const int from_pos[3], int target_seg,
+    const int target_pos[3], const int *walls, int wall_count)
+{
+	(void) user;
+	/* Leave collision work for ordinary route recovery and certification. */
+	if (Level_metadata_analysis_fvi_count >= Level_metadata_analysis_fvi_limit - Level_metadata_analysis_fvi_limit / 4 ||
+	    seg < 0 || seg >= Num_segments || !from_pos || !walls || wall_count < 1)
+		return 0;
+	object probe = { 0 };
+	probe.pos.x = from_pos[0];
+	probe.pos.y = from_pos[1];
+	probe.pos.z = from_pos[2];
+	probe.segnum = seg;
+	probe.size = secret_area_player_radius();
+	if (find_point_seg(&probe.pos, seg) != seg || route_object_intersects_blocking_wall(&probe))
+		return 0;
+	secret_area_open_walls open = { walls, wall_count };
+	return secret_area_target_visible_with_wall_callback(
+	    seg, from_pos, target_seg, target_pos, secret_area_listed_wall_passable, &open);
 }
 
 int level_metadata_target_visible_from_position(
@@ -2086,6 +2263,7 @@ typedef struct level_metadata_route_shot_context {
 	int conditional_multiple;
 	int first_blocker;
 	int control_center_destroyed;
+	int allow_linked_door;
 } level_metadata_route_shot_context;
 
 static int secret_area_side_opener_source_wall_at(int seg, int side, int wanted_index, int allow_keyed_target);
@@ -2114,7 +2292,9 @@ static int level_metadata_route_shot_wall_is_passable(
 		    (context->control_center_destroyed && Walls[wall_num].type == WALL_DOOR &&
 		     secret_area_side_is_control_center_link(NULL, seg, side)) ||
 		    (Walls[wall_num].type == WALL_DOOR && Walls[wall_num].keys != KEY_NONE && !(Walls[wall_num].flags & WALL_DOOR_LOCKED) && wall_num == context->first_blocker) ||
-		    (Walls[wall_num].type == WALL_CLOSED && wall_num == context->first_blocker &&
+		    ((Walls[wall_num].type == WALL_CLOSED ||
+		      (context->allow_linked_door && Walls[wall_num].type == WALL_DOOR && (Walls[wall_num].flags & WALL_DOOR_LOCKED))) &&
+		     wall_num == context->first_blocker &&
 		     secret_area_side_opener_source_wall_at(seg, side, 0, 1) >= 0) ||
 		    (Walls[wall_num].type == WALL_DOOR &&
 		     Walls[wall_num].keys == KEY_NONE &&
@@ -2196,14 +2376,15 @@ static int secret_area_door_flare_steps_clear(const vms_vector *from, int start_
 	return 1;
 }
 
-int level_metadata_door_shot_aim_from_position(int seg, const int from_pos[3], int wall_num, int aim_pos[3])
+static int secret_area_scenery_shot_aim(
+    int seg, const int from_pos[3], int wall_num, int aim_pos[3], int vulcan)
 {
 	fvi_query query;
 	fvi_info hit;
 	vms_vector from, center, point, end, direction;
 	int wall_seg, wall_side;
 	if (seg < 0 || seg >= Num_segments || !from_pos || !aim_pos ||
-	    !secret_area_wall_index_valid(wall_num) || Walls[wall_num].type != WALL_DOOR)
+	    !secret_area_wall_index_valid(wall_num) || Walls[wall_num].type != (vulcan ? WALL_BLASTABLE : WALL_DOOR))
 		return 0;
 	wall_seg = Walls[wall_num].segnum;
 	wall_side = Walls[wall_num].sidenum;
@@ -2216,7 +2397,7 @@ int level_metadata_door_shot_aim_from_position(int seg, const int from_pos[3], i
 	memcpy(key.from_pos, from_pos, sizeof(key.from_pos));
 	key.target_id = wall_num;
 	key.clearance_radius = secret_area_player_radius();
-	if (level_metadata_visibility_cache_lookup(&key, &cached)) return 0;
+	if (!vulcan && level_metadata_visibility_cache_lookup(&key, &cached)) return 0;
 	from.x = from_pos[0];
 	from.y = from_pos[1];
 	from.z = from_pos[2];
@@ -2235,8 +2416,15 @@ int level_metadata_door_shot_aim_from_position(int seg, const int from_pos[3], i
 	query.p1 = &end;
 	query.startseg = seg;
 	query.thisobjnum = -1;
-	query.rad = level_metadata_get_weapon_projectile_radius(FLARE_ID);
+	query.rad = level_metadata_get_weapon_projectile_radius(vulcan ? VULCAN_ID : FLARE_ID);
 	query.flags = FQ_TRANSPOINT;
+	if (vulcan) {
+		query.thisobjnum = ConsoleObject ? ConsoleObject - Objects : -1;
+		query.flags |= FQ_CHECK_OBJS;
+#ifdef DXX_BUILD_DESCENT_II
+		query.flags |= FQ_IGNORE_POWERUPS;
+#endif
+	}
 	// Retain the ordinary center shot before sampling the face around it
 	for (int sample = 0; sample < 62; ++sample) {
 		// Reserve visibility work for alternatives after ordinary aim sampling
@@ -2274,18 +2462,55 @@ int level_metadata_door_shot_aim_from_position(int seg, const int from_pos[3], i
 			return 0;
 		if (find_vector_intersection(&query, &hit) == HIT_WALL && hit.hit_side_seg == wall_seg && hit.hit_side == wall_side &&
 		    level_metadata_fvi_segmented_visibility(&from, seg, &end, wall_seg, wall_seg, wall_side, query.rad, F1_0, 1) &&
-		    secret_area_door_flare_steps_clear(&from, seg, &point, wall_seg, wall_side, query.rad)) {
+		    (vulcan || secret_area_door_flare_steps_clear(&from, seg, &point, wall_seg, wall_side, query.rad))) {
 			aim_pos[0] = point.x;
 			aim_pos[1] = point.y;
 			aim_pos[2] = point.z;
 			return 1;
 		}
 	}
-	if (!Level_metadata_analysis_budget_exhausted && !Level_metadata_analysis_cancelled) level_metadata_visibility_cache_store(&key, 0);
+	if (!vulcan && !Level_metadata_analysis_budget_exhausted && !Level_metadata_analysis_cancelled)
+		level_metadata_visibility_cache_store(&key, 0);
 	return 0;
 }
 
+int level_metadata_door_shot_aim_from_position(int seg, const int from_pos[3], int wall_num, int aim_pos[3])
+{
+	return secret_area_scenery_shot_aim(seg, from_pos, wall_num, aim_pos, 0);
+}
+
 #if defined(DXX_BUILD_DESCENT_II)
+static int secret_area_vulcan_pickup_ammo(void *user, int object_num)
+{
+	(void) user;
+	if (Game_mode & GM_MULTI || object_num < 0 || object_num > Highest_object_index)
+		return 0;
+	const object *item = &Objects[object_num];
+	if (item->type != OBJ_POWERUP || item->id != POW_VULCAN_WEAPON || (item->flags & OF_SHOULD_BE_DEAD))
+		return 0;
+	return item->ctype.powerup_info.count;
+}
+
+static int secret_area_blastable_vulcan_ammo(void *user, int wall_num)
+{
+	(void) user;
+	if (Game_mode & GM_MULTI || !secret_area_wall_index_valid(wall_num) ||
+	    Walls[wall_num].type != WALL_BLASTABLE || Walls[wall_num].hps < 0 || VULCAN_ID >= N_weapon_types)
+		return 0;
+	const weapon_info *weapon = &Weapon_info[VULCAN_ID];
+	const int damage = weapon->strength[Difficulty_level];
+	if (damage <= 0 || !weapon->ammo_usage || weapon->energy_usage || weapon->damage_radius)
+		return 0;
+	const long long rounds = ((long long) Walls[wall_num].hps / damage + 1) * weapon->ammo_usage;
+	return rounds <= VULCAN_AMMO_MAX ? (int) rounds : 0;
+}
+
+static int secret_area_blastable_vulcan_aim(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3])
+{
+	(void) user;
+	return secret_area_scenery_shot_aim(seg, from_pos, wall_num, aim_pos, 1);
+}
+
 static int secret_area_guided_work(void *user)
 {
 	(void) user;
@@ -2296,6 +2521,12 @@ static int secret_area_guided_route(void *user, int wall, const int *segments, i
 {
 	(void) user;
 	return guided_missile_route_find(wall, segments, count, secret_area_player_radius(), secret_area_guided_work, NULL, result);
+}
+
+static int secret_area_guided_route_nearby_interior(void *user, int wall, const int *segments, int count, guided_missile_route *result)
+{
+	(void) user;
+	return guided_missile_route_find_nearby_interior(wall, segments, count, secret_area_player_radius(), secret_area_guided_work, NULL, result);
 }
 #endif
 
@@ -2310,7 +2541,7 @@ static int level_metadata_wall_shootable_from_position_impl(
     const int from_pos[3],
     int wall_num,
     int allow_transparency,
-    int control_center_destroyed)
+    int conditional_flags)
 {
 	level_metadata_visibility_key key;
 	fvi_info hit_data;
@@ -2344,15 +2575,21 @@ static int level_metadata_wall_shootable_from_position_impl(
 		return 0;
 	}
 	memset(&key, 0, sizeof(key));
-	key.kind = allow_transparency == 3 && control_center_destroyed
-	               ? LEVEL_METADATA_VISIBILITY_TARGET_WALL_CONDITIONAL_COUNTDOWN
-	           : allow_transparency == 3
-	               ? LEVEL_METADATA_VISIBILITY_TARGET_WALL_CONDITIONAL
-	           : allow_transparency == 2
-	               ? LEVEL_METADATA_VISIBILITY_TARGET_WALL_POTENTIAL
-	           : allow_transparency
-	               ? LEVEL_METADATA_VISIBILITY_TARGET_WALL
-	               : LEVEL_METADATA_VISIBILITY_TARGET_WALL_STRICT;
+	if (allow_transparency == 3) {
+		if (conditional_flags & LEVEL_METADATA_CONDITIONAL_SHOT_LINKED_DOOR)
+			key.kind = (conditional_flags & LEVEL_METADATA_CONDITIONAL_SHOT_COUNTDOWN)
+			               ? LEVEL_METADATA_VISIBILITY_TARGET_WALL_LINKED_DOOR_COUNTDOWN
+			               : LEVEL_METADATA_VISIBILITY_TARGET_WALL_LINKED_DOOR;
+		else
+			key.kind = (conditional_flags & LEVEL_METADATA_CONDITIONAL_SHOT_COUNTDOWN)
+			               ? LEVEL_METADATA_VISIBILITY_TARGET_WALL_CONDITIONAL_COUNTDOWN
+			               : LEVEL_METADATA_VISIBILITY_TARGET_WALL_CONDITIONAL;
+	} else
+		key.kind = allow_transparency == 2
+		               ? LEVEL_METADATA_VISIBILITY_TARGET_WALL_POTENTIAL
+		           : allow_transparency
+		               ? LEVEL_METADATA_VISIBILITY_TARGET_WALL
+		               : LEVEL_METADATA_VISIBILITY_TARGET_WALL_STRICT;
 	key.from_seg = seg;
 	memcpy(key.from_pos, from_pos, sizeof(key.from_pos));
 	key.target_id = wall_num;
@@ -2397,7 +2634,8 @@ static int level_metadata_wall_shootable_from_position_impl(
 	memset(&route_shot_context, 0, sizeof(route_shot_context));
 	route_shot_context.target_wall = wall_num;
 	route_shot_context.allow_transparency = allow_transparency;
-	route_shot_context.control_center_destroyed = control_center_destroyed;
+	route_shot_context.control_center_destroyed = conditional_flags & LEVEL_METADATA_CONDITIONAL_SHOT_COUNTDOWN;
+	route_shot_context.allow_linked_door = conditional_flags & LEVEL_METADATA_CONDITIONAL_SHOT_LINKED_DOOR;
 	route_shot_context.conditional_wall = -1;
 	// Closed walls only need a prerequisite when the ray actually hits them
 	route_shot_context.first_blocker = allow_transparency == 3
@@ -2509,10 +2747,10 @@ int level_metadata_wall_potentially_shootable_from_position(
 }
 
 int level_metadata_wall_conditionally_shootable_from_position(
-    int seg, const int from_pos[3], int wall_num, int control_center_destroyed)
+    int seg, const int from_pos[3], int wall_num, int flags)
 {
 	return level_metadata_wall_shootable_from_position_impl(
-	    seg, from_pos, wall_num, 3, control_center_destroyed);
+	    seg, from_pos, wall_num, 3, flags);
 }
 
 int level_metadata_wall_first_shot_blocker_from_position(
@@ -2568,6 +2806,74 @@ int level_metadata_wall_first_shot_blocker_from_position(
 	return Segments[blocker_seg].sides[blocker_side].wall_num;
 }
 
+#ifdef DXX_XL_RUNTIME
+static int secret_area_opaque_switch_aim(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3])
+{
+	const vms_vector from = { from_pos[0], from_pos[1], from_pos[2] };
+	int corners[4];
+	const int divisions = 32;
+	(void) user;
+	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) ||
+	    seg < 0 || seg >= Num_segments || !secret_area_wall_is_shootable_trigger(NULL, wall_num) ||
+	    !secret_area_position_occupiable_cached(seg, &from, secret_area_player_radius()))
+		return 0;
+	const int room = Walls[wall_num].segnum;
+	const int side = Walls[wall_num].sidenum;
+	const unsigned int overlay = (unsigned short) Segments[room].sides[side].tmap_num2;
+	if (get_side_verts(corners, room, side) != 4)
+		return 0;
+	fvi_query query = { 0 };
+	query.p0 = &from;
+	query.startseg = seg;
+	query.thisobjnum = -1;
+	query.rad = level_metadata_switch_projectile_radius();
+	query.flags = FQ_TRANSPOINT;
+	for (int ring = 0; ring < divisions / 2; ++ring) {
+		for (int row = divisions / 2 - ring; row <= divisions / 2 + ring; ++row) {
+			for (int column = divisions / 2 - ring; column <= divisions / 2 + ring; ++column) {
+				if (abs(row - divisions / 2) != ring && abs(column - divisions / 2) != ring)
+					continue;
+				const int weights[4] = { (divisions - column) * (divisions - row), column * (divisions - row),
+					                     column * row, (divisions - column) * row };
+				long long xyz[3] = { 0 };
+				for (int i = 0; i < 4; ++i) {
+					xyz[0] += (long long) Vertices[corners[i]].x * weights[i];
+					xyz[1] += (long long) Vertices[corners[i]].y * weights[i];
+					xyz[2] += (long long) Vertices[corners[i]].z * weights[i];
+				}
+				vms_vector point = { (fix) (xyz[0] / (divisions * divisions)),
+					                 (fix) (xyz[1] / (divisions * divisions)),
+					                 (fix) (xyz[2] / (divisions * divisions)) };
+				fix u, v;
+				find_hitpoint_uv(&u, &v, NULL, &point, &Segments[room], side, 0);
+				if (xl_texture_pixel_transparency(overlay & 0x3fff, overlay >> 14, u, v))
+					continue;
+				vms_vector direction, end;
+				vm_vec_sub(&direction, &point, &from);
+				if (!vm_vec_normalize(&direction))
+					continue;
+				vm_vec_scale_add(&end, &point, &direction, F1_0);
+				query.p1 = &end;
+				fvi_info hit = { 0 };
+				if (!level_metadata_analysis_consume_fvi())
+					return 0;
+				if (find_vector_intersection(&query, &hit) != HIT_WALL ||
+				    hit.hit_side_seg != room || hit.hit_side != side)
+					continue;
+				find_hitpoint_uv(&u, &v, NULL, &hit.hit_pnt, &Segments[room], side, 0);
+				if (!xl_texture_pixel_transparency(overlay & 0x3fff, overlay >> 14, u, v)) {
+					aim_pos[0] = point.x;
+					aim_pos[1] = point.y;
+					aim_pos[2] = point.z;
+					return 1;
+				}
+			}
+		}
+	}
+	return 0;
+}
+#endif
+
 static int secret_area_wall_shootable_from_position(
     void *user, int seg, const int from_pos[3], int wall_num)
 {
@@ -2575,6 +2881,22 @@ static int secret_area_wall_shootable_from_position(
 	return level_metadata_wall_shootable_from_position(
 	    seg, from_pos, wall_num);
 }
+
+#ifdef DXX_BUILD_DESCENT_II
+static int secret_area_wall_shootable_from_live_pose(
+    void *user, int seg, const int from_pos[3], int wall_num)
+{
+	object ship = { 0 };
+	if (!secret_area_wall_shootable_from_position(user, seg, from_pos, wall_num))
+		return 0;
+	ship.segnum = seg;
+	ship.size = secret_area_player_radius();
+	ship.pos.x = from_pos[0];
+	ship.pos.y = from_pos[1];
+	ship.pos.z = from_pos[2];
+	return !route_object_intersects_blocking_wall(&ship);
+}
+#endif
 
 static int secret_area_wall_potentially_shootable_from_position(
     void *user, int seg, const int from_pos[3], int wall_num)
@@ -2585,11 +2907,11 @@ static int secret_area_wall_potentially_shootable_from_position(
 }
 
 static int secret_area_wall_conditionally_shootable_from_position(
-    void *user, int seg, const int from_pos[3], int wall_num, int control_center_destroyed)
+    void *user, int seg, const int from_pos[3], int wall_num, int flags)
 {
 	(void) user;
 	return level_metadata_wall_conditionally_shootable_from_position(
-	    seg, from_pos, wall_num, control_center_destroyed);
+	    seg, from_pos, wall_num, flags);
 }
 
 static int secret_area_wall_first_shot_blocker_from_position(
@@ -3009,6 +3331,9 @@ static void level_metadata_initialize_scan_view(void)
 	view->side_is_flyable = secret_area_side_is_flyable;
 	view->side_clearance_radius = secret_area_side_clearance_radius;
 	view->side_is_narrow_portal = secret_area_side_is_narrow_portal;
+#if defined(DXX_BUILD_DESCENT_II) && defined(DXX_XL_RUNTIME)
+	view->trigger_contact_poses = secret_area_trigger_contact_poses;
+#endif
 	view->segment_transit_mask = secret_area_segment_transit_mask;
 	view->side_is_hard_blocked = secret_area_side_is_hard_blocked;
 	view->side_is_control_center_link = secret_area_side_is_control_center_link;
@@ -3038,7 +3363,12 @@ static void level_metadata_initialize_scan_view(void)
 #ifdef DXX_XL_RUNTIME
 	view->contact_transport_destination = secret_area_contact_transport_destination;
 	view->master_opening_child = secret_area_master_opening_child;
+	view->timed_contact_opening_child = secret_area_timed_contact_opening_child;
+	view->trigger_flag_alternate = xl_level_extensions_active() ? 0x10 : 0;
+	view->opaque_switch_aim = secret_area_opaque_switch_aim;
 	view->visit_object_removal_openings = secret_area_visit_object_removal_openings;
+	view->robot_removal_countdown_seconds = secret_area_robot_removal_countdown_seconds;
+	view->visit_counted_gate_openings = secret_area_visit_counted_gate_openings;
 	view->visit_level_objectives = secret_area_visit_level_objectives;
 #endif
 	view->object_is_boss = secret_area_object_is_boss;
@@ -3061,9 +3391,16 @@ static void level_metadata_initialize_scan_view(void)
 	view->target_visible_from_segment = secret_area_target_visible_from_segment;
 	view->wall_shootable_from_position =
 	    secret_area_wall_shootable_from_position;
+#ifdef DXX_BUILD_DESCENT_II
+	view->wall_shootable_from_live_pose = secret_area_wall_shootable_from_live_pose;
+#endif
 	view->door_shot_aim_from_position = secret_area_door_shot_aim_from_position;
 #if defined(DXX_BUILD_DESCENT_II)
+	view->vulcan_pickup_ammo = secret_area_vulcan_pickup_ammo;
+	view->blastable_vulcan_ammo = secret_area_blastable_vulcan_ammo;
+	view->blastable_vulcan_aim = secret_area_blastable_vulcan_aim;
 	view->guided_route = secret_area_guided_route;
+	view->guided_route_nearby_interior = secret_area_guided_route_nearby_interior;
 #endif
 	view->wall_potentially_shootable_from_position =
 	    secret_area_wall_potentially_shootable_from_position;
@@ -3071,7 +3408,9 @@ static void level_metadata_initialize_scan_view(void)
 	    secret_area_wall_shootable_without_transparency_from_position;
 	view->wall_conditionally_shootable_from_position =
 	    secret_area_wall_conditionally_shootable_from_position;
+	view->route_recovery_collision_budget = level_metadata_route_recovery_collision_budget;
 	view->target_visible_with_open_wall = secret_area_target_visible_with_open_wall;
+	view->target_visible_with_open_walls = secret_area_target_visible_with_open_walls;
 	view->wall_first_shot_blocker_from_position =
 	    secret_area_wall_first_shot_blocker_from_position;
 	view->wall_shot_incidence_cosine =
@@ -3099,8 +3438,18 @@ static level_metadata_scan_view *level_metadata_refresh_scan_view(int start_objn
 	view->num_triggers = Num_triggers;
 	view->start_segment = secret_area_metadata_start(&Level_metadata_game_context, &start_segment, NULL) ? start_segment : Player_init[Player_num].segnum;
 	view->initial_key_mask = secret_area_current_key_mask();
+#if defined(DXX_BUILD_DESCENT_II)
+	view->guided_rounds = Players[Player_num].secondary_ammo[GUIDED_INDEX];
+	view->vulcan_ammo = Players[Player_num].primary_weapon_flags & HAS_FLAG(VULCAN_INDEX) ? Players[Player_num].primary_ammo[VULCAN_INDEX] : 0;
+#endif
 	view->initial_control_center_destroyed = Control_center_destroyed != 0;
 	view->navigator_radius = secret_area_navigator_radius(start_objnum);
+	view->normal_player_speed = 0;
+	view->control_center_countdown_seconds = control_center_countdown_duration();
+	if (Player_ship && Player_ship->mass > 0 && Player_ship->drag > 0 && Player_ship->drag < F1_0) {
+		const fix acceleration = fixdiv(Player_ship->max_thrust, Player_ship->mass);
+		view->normal_player_speed = fixdiv(fixmul(acceleration, F1_0 - Player_ship->drag), Player_ship->drag);
+	}
 	view->defer_guidebot_accessibility =
 	    !Level_metadata_expensive_planning_allowed ||
 	    Level_metadata_defer_guidebot_accessibility;
@@ -3150,6 +3499,10 @@ static unsigned long long level_metadata_analysis_profile_hash(
 	    analysis_profile_hash, level_metadata_switch_projectile_radius());
 	analysis_profile_hash = level_metadata_visibility_hash_int(
 	    analysis_profile_hash, LEVEL_METADATA_SWITCH_SHOT_MODEL_VERSION);
+	analysis_profile_hash = level_metadata_visibility_hash_int(
+	    analysis_profile_hash, view->control_center_countdown_seconds);
+	analysis_profile_hash = level_metadata_visibility_hash_int(
+	    analysis_profile_hash, view->normal_player_speed);
 	return analysis_profile_hash ? analysis_profile_hash : 1;
 }
 
@@ -5238,11 +5591,18 @@ int level_metadata_validate_live_route_certificate(
 		                  : 1;
 	if (!level_metadata_route_step_required_by_world_state(view, step))
 		return 0;
-	if (step->kind == LEVEL_METADATA_ROUTE_TRIGGER &&
-	    (step->trigger_num < 0 || step->trigger_num >= view->num_triggers ||
-	     (view->trigger_flags &&
-	      (view->trigger_flags(view->user, step->trigger_num) &
-	       view->trigger_flag_disabled) != 0)))
+	if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT) {
+		if (!guidebot_route_gate_robot_available(view, step))
+			return 0;
+	} else if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE) {
+		if (!level_metadata_counted_gate_step_pending(view, step))
+			return 0;
+	} else if (step->kind == LEVEL_METADATA_ROUTE_TRIGGER &&
+	           step->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING &&
+	           (step->trigger_num < 0 || step->trigger_num >= view->num_triggers ||
+	            (view->trigger_flags &&
+	             (view->trigger_flags(view->user, step->trigger_num) &
+	              view->trigger_flag_disabled) != 0)))
 		return 0;
 	if (Level_metadata_live_certificate.source_object >= 0 &&
 	    view->object_count && view->object_flags &&
@@ -5285,7 +5645,22 @@ int level_metadata_get_xl_continuation_current(level_metadata_route_step *step)
 	                                 Level_metadata_canonical_state.route_steps[0].kind == LEVEL_METADATA_ROUTE_START
 	                             ? Level_metadata_canonical_state.route_steps[0].seg
 	                             : -1;
-	const int selected = xl_route_continuation_step_current(level_metadata_refresh_scan_view(pilot), failed_start, step);
+	const level_metadata_scan_view *view = level_metadata_refresh_scan_view(pilot);
+	int counted_prefix = 0;
+	if (view && Level_metadata_canonical_state.route_status == LEVEL_METADATA_ROUTE_PARTIAL) {
+		for (int index = 1; index < Level_metadata_canonical_state.route_step_count; ++index) {
+			const level_metadata_route_step *saved = &Level_metadata_canonical_state.route_steps[index];
+			if (level_metadata_route_step_required_by_world_state(view, saved)) {
+				counted_prefix = 0;
+				break;
+			}
+			if (saved->trigger_num >= 0 &&
+			    (saved->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT ||
+			     saved->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE))
+				counted_prefix = 1;
+		}
+	}
+	const int selected = xl_route_continuation_step_current(view, failed_start, counted_prefix, step);
 	if (previous_start != pilot)
 		level_metadata_refresh_scan_view(previous_start);
 	return selected;
@@ -5295,19 +5670,136 @@ int level_metadata_get_xl_continuation_current(level_metadata_route_step *step)
 #endif
 }
 
+#if defined(DXX_BUILD_DESCENT_II) && defined(DXX_XL_RUNTIME)
+static int level_metadata_closed_trigger_door_shot(
+    level_metadata_route_step *step, int *target_segment)
+{
+	const int wall = step->wall_num, room = step->seg, side = step->side;
+	if (step->kind != LEVEL_METADATA_ROUTE_TRIGGER ||
+	    (step->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER &&
+	     step->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER) ||
+	    !secret_area_wall_index_valid(wall) || room < 0 || room >= Num_segments ||
+	    side < 0 || side >= MAX_SIDES_PER_SEGMENT || Walls[wall].segnum != room ||
+	    Walls[wall].sidenum != side || Walls[wall].type != WALL_DOOR ||
+	    Walls[wall].state != WALL_DOOR_CLOSED || Walls[wall].keys != KEY_NONE ||
+	    (Walls[wall].flags & WALL_DOOR_LOCKED) ||
+	    wall_trigger_index(Walls[wall].trigger) != step->trigger_num)
+		return 0;
+
+	object probe = { 0 };
+	vms_vector surface, direction, end;
+	probe.segnum = room;
+	probe.size = secret_area_player_radius();
+	compute_segment_center(&probe.pos, &Segments[room]);
+	compute_center_point_on_side(&surface, &Segments[room], side);
+	vm_vec_sub(&direction, &surface, &probe.pos);
+	if (vm_vec_normalize_quick(&direction) && !route_object_intersects_blocking_wall(&probe)) {
+		fvi_query touch = { 0 };
+		fvi_info hit = { 0 };
+		vm_vec_scale_add(&end, &surface, &direction, probe.size);
+		touch.p0 = &probe.pos;
+		touch.p1 = &end;
+		touch.startseg = room;
+		touch.rad = probe.size;
+		touch.thisobjnum = Players[Player_num].objnum;
+		if (find_vector_intersection(&touch, &hit) == HIT_WALL &&
+		    hit.hit_side_seg == room && hit.hit_side == side)
+			return 0;
+	}
+
+	const int previous = Level_metadata_game_context.start_objnum;
+	const int player = Players[Player_num].objnum;
+	const level_metadata_scan_view *view = level_metadata_refresh_scan_view(player);
+	int selected = 0;
+	for (int adjacent = 0; view && adjacent < MAX_SIDES_PER_SEGMENT; ++adjacent) {
+		const int source = Segments[room].children[adjacent];
+		if (adjacent == side || source < 0 || source >= Num_segments ||
+		    !(WALL_IS_DOORWAY(&Segments[room], adjacent) & WID_FLY_FLAG))
+			continue;
+		vms_vector position;
+		int from[3], aim[3];
+		compute_segment_center(&position, &Segments[source]);
+		from[0] = position.x;
+		from[1] = position.y;
+		from[2] = position.z;
+		if (!level_metadata_door_shot_aim_from_position(source, from, wall, aim))
+			continue;
+		vms_vector point = { aim[0], aim[1], aim[2] };
+		vm_vec_sub(&direction, &point, &position);
+		if (!vm_vec_normalize_quick(&direction))
+			continue;
+		vm_vec_scale_add(&end, &point, &direction, F1_0);
+		fvi_query ray = { 0 };
+		fvi_info hit = { 0 };
+		ray.p0 = &position;
+		ray.p1 = &end;
+		ray.startseg = source;
+		ray.rad = level_metadata_get_weapon_projectile_radius(LASER_ID);
+		ray.thisobjnum = player;
+		ray.flags = FQ_TRANSPOINT | FQ_CHECK_OBJS | FQ_IGNORE_POWERUPS;
+		if (find_vector_intersection(&ray, &hit) != HIT_WALL ||
+		    hit.hit_side_seg != room || hit.hit_side != side ||
+		    !route_planner_segment_physically_reachable_view(view, source))
+			continue;
+		step->kind = LEVEL_METADATA_ROUTE_HIDDEN_DOOR;
+		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR;
+		step->seg = source;
+		step->path_terminal_segment = source;
+		step->activation_pos_valid = step->aim_pos_valid = 1;
+		memcpy(step->activation_pos, from, sizeof(from));
+		memcpy(step->aim_pos, aim, sizeof(aim));
+		snprintf(step->label, sizeof(step->label), "Shoot door before crossing");
+		if (target_segment)
+			*target_segment = source;
+		selected = 1;
+		break;
+	}
+	if (previous != player)
+		level_metadata_refresh_scan_view(previous);
+	return selected;
+}
+#endif
+
 int level_metadata_get_exit_route_step_current(
     int start_objnum,
     level_metadata_route_step *step,
     int *step_index,
     int *target_segment)
 {
+	int index = -1;
 	if (!step || !level_metadata_refresh_scan_view(start_objnum))
 		return 0;
 	if (Level_metadata_live_route_state_valid &&
 	    guidebot_route_select_exit_step_current_state(
-	        &Level_metadata_scan_view, &Level_metadata_live_route_state, step,
-	        step_index, target_segment))
+	        &Level_metadata_scan_view, &Level_metadata_live_route_state,
+	        Level_metadata_live_plan_summary_valid ? &Level_metadata_live_plan_summary : NULL,
+	        step, &index, target_segment)) {
+#ifdef DXX_XL_RUNTIME
+		const int xl_level = xl_level_extensions_active();
+#ifdef DXX_BUILD_DESCENT_II
+		if (!xl_level && Current_mission && !EMULATING_D1 && ConsoleObject &&
+		    level_metadata_closed_trigger_door_shot(step, target_segment)) {
+			if (step_index)
+				*step_index = index;
+			return 1;
+		}
+#endif
+		if (step->kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR && ConsoleObject &&
+		    (xl_level || (Current_mission && !EMULATING_D1 &&
+		                  (Players[Player_num].flags & (KEY_BLUE | KEY_RED | KEY_GOLD))))) {
+			const int pilot = Players[Player_num].objnum;
+			const level_metadata_scan_view *pilot_view = level_metadata_refresh_scan_view(pilot);
+			guidebot_route_find_progress_past_hidden_door(
+			    pilot_view, &Level_metadata_live_route_state, index, !xl_level,
+			    &Level_metadata_route_frontier_workspace, step, &index, target_segment);
+			if (start_objnum != pilot)
+				level_metadata_refresh_scan_view(start_objnum);
+		}
+#endif
+		if (step_index)
+			*step_index = index;
 		return 1;
+	}
 	if (!level_metadata_get_xl_continuation_current(step))
 		return 0;
 	if (step_index)
@@ -5332,6 +5824,25 @@ int level_metadata_guidebot_segment_has_player_openable_door_current(
 		return 0;
 	return guidebot_route_segment_has_player_openable_door(
 	    &Level_metadata_scan_view, segment);
+}
+
+int level_metadata_guidebot_frontier_has_player_openable_door_current(int frontier, int destination)
+{
+	if (!Level_metadata_scan_view_initialized)
+		return 0;
+	return guidebot_route_frontier_has_player_openable_door(
+	    &Level_metadata_scan_view, frontier, destination, &Level_metadata_route_frontier_workspace);
+}
+
+int level_metadata_player_can_approach_current(int destination)
+{
+	const int previous_start = Level_metadata_game_context.start_objnum;
+	const int player = Players[Player_num].objnum;
+	const level_metadata_scan_view *view = level_metadata_refresh_scan_view(player);
+	const int reached = route_planner_segment_physically_reachable_view(view, destination);
+	if (previous_start != player)
+		level_metadata_refresh_scan_view(previous_start);
+	return reached;
 }
 
 int level_metadata_guidebot_route_frontier_current(

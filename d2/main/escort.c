@@ -2533,6 +2533,21 @@ void do_buddy_dude_stuff(void)
 
 //	-----------------------------------------------------------------------------
 //	Called every frame (or something).
+static int escort_should_wander_after_goal_path(const ai_static *aip)
+{
+	if (aip->path_length >= 3)
+		return 0;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+	/* Keep a valid one-edge route to the next room and let arrivals start their local patrol */
+	if (guidebot_routing_is_enhanced() && Escort_route_goal.active &&
+	    aip->path_length == 2 && aip->hide_index >= 0 &&
+	    Point_segs[aip->hide_index].segnum != Escort_route_goal.guidance_seg &&
+	    Point_segs[aip->hide_index + 1].segnum == Escort_route_goal.guidance_seg)
+		return 0;
+#endif
+	return 1;
+}
+
 void do_escort_frame(object *objp, fix dist_to_player, int player_visibility)
 {
 	int			objnum = objp-Objects;
@@ -2733,8 +2748,7 @@ void do_escort_frame(object *objp, fix dist_to_player, int player_visibility)
 			input_demo_log_escort_rng_progress("after AIM_GOTO_PLAYER escort_create_path_to_goal", &replay_rng_state, &replay_rng_call_count);
 		aip->path_length = polish_path(objp, &Point_segs[aip->hide_index], aip->path_length);
 			input_demo_log_escort_path_state("AIM_GOTO_PLAYER final", objp);
-		/* Retain the original local wandering when already near the goal */
-		if (aip->path_length < 3) {
+		if (escort_should_wander_after_goal_path(aip)) {
 			create_n_segment_path(objp, 5, Believed_player_seg);
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 			escort_trace_path("short_path_fallback", objp, ailp, aip,
@@ -2761,7 +2775,7 @@ void do_escort_frame(object *objp, fix dist_to_player, int player_visibility)
 				input_demo_log_escort_rng_progress("after unspecified escort_create_path_to_goal", &replay_rng_state, &replay_rng_call_count);
 			aip->path_length = polish_path(objp, &Point_segs[aip->hide_index], aip->path_length);
 			input_demo_log_escort_path_state("unspecified goal final", objp);
-			if (aip->path_length < 3) {
+			if (escort_should_wander_after_goal_path(aip)) {
 				create_n_segment_path(objp, 5, Believed_player_seg);
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 				escort_trace_path("short_path_fallback", objp, ailp, aip,

@@ -7,6 +7,13 @@ struct trigger;
 bool xl_action_can_disable_trigger(const trigger &action, int target);
 bool xl_object_actions_can_disable_trigger(int target);
 
+struct xl_counted_gate_opening {
+	int opening = -1;
+	int timed_master = -1;
+};
+
+xl_counted_gate_opening xl_route_counted_master_opening(int root);
+
 enum class xl_route_action_kind { none,
 	                              boost,
 	                              release,

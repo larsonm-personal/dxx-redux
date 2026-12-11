@@ -155,7 +155,7 @@ bool xl_object_actions_can_disable_trigger(int target)
 
 static bool accessible_removal_owner(const object &object)
 {
-	if (object.type == OBJ_ROBOT) return true;
+	if (object.type == OBJ_ROBOT || object.type == OBJ_CNTRLCEN) return true;
 	if (object.type != OBJ_POWERUP || (Game_mode & GM_MULTI) || Player_num < 0 || Player_num >= MAX_PLAYERS || object.id == POW_LASER) return false;
 	for (int weapon = 0; weapon < MAX_PRIMARY_WEAPONS; ++weapon)
 		if (object.id == Primary_weapon_to_powerup[weapon] && !(Players[Player_num].primary_weapon_flags & (1 << weapon)))
@@ -165,26 +165,94 @@ static bool accessible_removal_owner(const object &object)
 	return false;
 }
 
+extern "C" int xl_route_robot_removal_countdown(int owner)
+{
+	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) || owner < 0 || owner > Highest_object_index ||
+	    Objects[owner].type != OBJ_ROBOT)
+		return 0;
+	int duration = 0;
+	for (const auto &entry : actions) {
+		const auto &action = entry.action;
+		if (entry.owner != owner || action.type != 25 || !bound(entry) || entry.operated || (action.flags & TF_DISABLED))
+			continue;
+		if (duration || action.num_links != 0 || (action.flags & ~TF_ONE_SHOT) || action.time <= 0 || !xl_countdown_valid(&action))
+			return 0;
+		duration = action.time;
+	}
+	return duration;
+}
+
 extern "C" void xl_visit_object_removal_openings(void (*visit)(void *, int, int, int), void *context)
 {
 	if (!xl_level_extensions_active() || !visit || actions.empty())
 		return;
+	const auto safe_illusion_action = [](const trigger &action) {
+		return action.type == TT_ILLUSORY_WALL && !(action.flags & ~TF_ONE_SHOT) &&
+		       action.time <= 0 && action.num_links > 0 && action.num_links <= MAX_WALLS_PER_LINK;
+	};
+	const auto paired_illusion_texture = [&](const ObjectAction &entry) {
+		const auto &texture = entry.action;
+		if (texture.type != 19 || (texture.flags & ~TF_ONE_SHOT) || texture.time > 0 ||
+		    texture.num_links <= 0 || texture.num_links > MAX_WALLS_PER_LINK ||
+		    !xl_trigger_texture_valid(&texture))
+			return false;
+		for (int link = 0; link < texture.num_links; ++link) {
+			if (std::none_of(actions.begin(), actions.end(), [&](const auto &other) {
+				    if (other.owner != entry.owner || !bound(other) || !safe_illusion_action(other.action))
+					    return false;
+				    for (int target = 0; target < other.action.num_links; ++target)
+					    if (texture.seg[link] == other.action.seg[target] &&
+					        texture.side[link] == other.action.side[target])
+						    return true;
+				    return false;
+			    }))
+				return false;
+		}
+		return true;
+	};
 	// A competing removal action can reverse a projected opening. The named
 	// sound on a weapon pickup does not alter either side of its door.
 	std::vector<unsigned char> ambiguous(Highest_object_index + 1);
 	for (const auto &entry : actions) {
 		if (!bound(entry) || (entry.action.flags & TF_DISABLED)) continue;
 		const auto type = entry.action.type;
+		const auto owner_type = Objects[entry.owner].type;
 		if (type == TT_OPEN_WALL) continue;
-		if (Objects[entry.owner].type == OBJ_POWERUP && (type == TT_OPEN_DOOR || type == 30)) continue;
+		if (owner_type == OBJ_ROBOT &&
+		    ((type == TT_UNLOCK_DOOR && !(entry.action.flags & ~TF_ONE_SHOT) && entry.action.time <= 0) ||
+		     xl_compat::legacy_smoke_action(type)))
+			continue;
+		if ((owner_type == OBJ_ROBOT || owner_type == OBJ_CNTRLCEN) &&
+		    (safe_illusion_action(entry.action) || paired_illusion_texture(entry)))
+			continue;
+		if (owner_type == OBJ_CNTRLCEN && type == 25 && entry.action.num_links == 0 &&
+		    !(entry.action.flags & ~TF_ONE_SHOT) && xl_countdown_valid(&entry.action))
+			continue;
+		if (owner_type == OBJ_ROBOT && type == 25 && xl_route_robot_removal_countdown(entry.owner) > 0)
+			continue;
+		// Type 26 spawns a robot on damage and does not alter the removal action's walls.
+		if (owner_type == OBJ_ROBOT && type == 26) continue;
+		// The visitor below only reports ordinary doors that stay open.
+		if (type == TT_OPEN_DOOR &&
+		    (owner_type == OBJ_POWERUP || owner_type == OBJ_CNTRLCEN || owner_type == OBJ_ROBOT))
+			continue;
+		if (owner_type == OBJ_POWERUP && type == 30) continue;
+		// A non-modal message on a robot's removal has no wall effects.
+		if (owner_type == OBJ_ROBOT && type == 29 && entry.action.num_links == 0 &&
+		    entry.action.time >= 0 && !(entry.action.flags & ~TF_ONE_SHOT))
+			continue;
 		ambiguous[entry.owner] = 1;
 	}
 	for (const auto &entry : actions) {
 		const auto &action = entry.action;
-		if ((action.type != TT_OPEN_WALL && action.type != TT_OPEN_DOOR) || (action.flags & ~TF_ONE_SHOT) ||
+		const bool illusory = safe_illusion_action(action);
+		const bool unlock = action.type == TT_UNLOCK_DOOR && action.time <= 0;
+		if ((action.type != TT_OPEN_WALL && action.type != TT_OPEN_DOOR && !illusory && !unlock) || (action.flags & ~TF_ONE_SHOT) ||
 		    !bound(entry) || ambiguous[entry.owner] || !accessible_removal_owner(Objects[entry.owner]) ||
 		    (Objects[entry.owner].flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) ||
 		    action.num_links < 0 || action.num_links > MAX_WALLS_PER_LINK)
+			continue;
+		if (action.type != TT_OPEN_DOOR && xl_route_robot_removal_countdown(entry.owner) > 0)
 			continue;
 		for (int i = 0; i < action.num_links; ++i) {
 			const int segment = action.seg[i], side = action.side[i];
@@ -198,8 +266,72 @@ extern "C" void xl_visit_object_removal_openings(void (*visit)(void *, int, int,
 			if (action.type == TT_OPEN_DOOR && (target.type != WALL_DOOR || target.state != WALL_DOOR_CLOSED ||
 			                                    (target.flags & WALL_DOOR_AUTO) || target.linked_wall >= 0))
 				continue;
+			if (illusory && (target.type != WALL_CLOSED || target.linked_wall >= 0 ||
+			                 (Objects[entry.owner].type != OBJ_ROBOT && Objects[entry.owner].type != OBJ_CNTRLCEN)))
+				continue;
+			if (unlock && (target.type != WALL_DOOR || target.keys != KEY_NONE ||
+			               !(target.flags & WALL_DOOR_LOCKED) || Objects[entry.owner].type != OBJ_ROBOT))
+				continue;
 			visit(context, entry.owner, wall, action.type);
 		}
+	}
+}
+
+extern "C" void xl_visit_counted_gate_openings(void (*visit)(void *, int, int, int, const int *, int), void *context)
+{
+	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) || !visit || actions.empty())
+		return;
+	for (int master = 0; master < Num_triggers; ++master) {
+		const auto gate = xl_route_counted_master_opening(master);
+		const int remaining = Triggers[master].value;
+		if (gate.opening < 0 || remaining > static_cast<int>(actions.size()))
+			continue;
+		if (remaining == 0) {
+			// The regular scheduler owns the transition after the final removal
+			visit(context, master, gate.opening, gate.timed_master, nullptr, 0);
+			continue;
+		}
+		std::vector<int> owners;
+		bool ambiguous = false;
+		for (const auto &entry : actions) {
+			const auto &action = entry.action;
+			if (action.type != 32 || !bound(entry) || (action.flags & TF_DISABLED))
+				continue;
+			int matches = 0;
+			for (int link = 0; link < action.num_links; ++link) {
+				const int segment = action.seg[link], side = action.side[link];
+				if (segment < 0 || segment >= Num_segments || side < 0 || side >= 6)
+					continue;
+				const int wall = Segments[segment].sides[side].wall_num;
+				if (wall >= 0 && wall < Num_walls && wall_trigger_index(Walls[wall].trigger) == master)
+					++matches;
+			}
+			if (matches == 0)
+				continue;
+			const auto &object = Objects[entry.owner];
+			const bool eligible_robot = object.type == OBJ_ROBOT && object.id >= 0 && object.id < N_robot_types &&
+			                            !Robot_info[object.id].boss_flag && !Robot_info[object.id].companion;
+			if (matches != 1 || entry.operated || (action.flags & ~TF_ONE_SHOT) ||
+			    (object.flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED | OF_EXPLODING)) ||
+			    (object.type != OBJ_HOSTAGE && !eligible_robot) ||
+			    std::find(owners.begin(), owners.end(), entry.owner) != owners.end()) {
+				ambiguous = true;
+				break;
+			}
+			if (std::any_of(actions.begin(), actions.end(), [&](const auto &other) {
+				    const bool light_only = other.action.type == TT_LIGHT_OFF || other.action.type == TT_LIGHT_ON;
+				    return other.owner == entry.owner && &other != &entry && bound(other) &&
+				           !(other.action.flags & TF_DISABLED) && other.action.type != 32 &&
+				           !(eligible_robot && other.action.type == 26) &&
+				           !(light_only && !(other.action.flags & ~(TF_ONE_SHOT | TF_NO_MESSAGE)));
+			    })) {
+				ambiguous = true;
+				break;
+			}
+			owners.push_back(entry.owner);
+		}
+		if (!ambiguous && static_cast<int>(owners.size()) == remaining)
+			visit(context, master, gate.opening, gate.timed_master, owners.data(), static_cast<int>(owners.size()));
 	}
 }
 

@@ -135,7 +135,7 @@ struct route_visibility_query {
 	    void *user,
 	    int segment,
 	    const route_position &from,
-	    int wall, int control_center_destroyed) = nullptr;
+	    int wall, int flags) = nullptr;
 	int (*wall_first_shot_blocker)(
 	    void *user,
 	    int segment,
@@ -148,16 +148,25 @@ struct route_visibility_query {
 	bool approximate_shots = false;
 	bool conditional_shots = false;
 	bool control_center_destroyed = false;
+	bool allow_linked_door_shots = false;
 	void *progress_user = nullptr;
 	level_metadata_progress_callback progress = nullptr;
 	void *sample_cache = nullptr;
 	unsigned int sample_cache_namespace = 0;
 	struct route_analysis_budget *analysis_budget = nullptr;
+	const level_metadata_scan_view *native_recovery_view = nullptr;
 	bool (*target_visible_with_open_wall)(void *user, int segment,
 	                                      const route_position &from, int target_segment,
 	                                      const route_position &target, int wall) = nullptr;
+	bool (*target_visible_with_open_walls)(void *user, int segment,
+	                                       const route_position &from, int target_segment,
+	                                       const route_position &target, const int *walls, int wall_count) = nullptr;
 	int (*door_shot_aim)(void *user, int segment, const route_position &from, int wall, route_position &aim) = nullptr;
 	int (*guided_route)(void *user, int wall, const int *segments, int count, guided_missile_route *result) = nullptr;
+	int (*guided_route_nearby_interior)(void *user, int wall, const int *segments, int count, guided_missile_route *result) = nullptr;
+	int guided_rounds = 0;
+	int normal_player_speed = 0;
+	bool (*trigger_contact_poses)(void *user, int seg, int side, route_position &start, route_position &finish) = nullptr;
 };
 
 struct route_analysis_budget {
@@ -219,6 +228,9 @@ enum class route_activation_kind {
 	    LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL,
 	destroy_key_carrier =
 	    LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_KEY_CARRIER,
+	destroy_gate_robot = LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT,
+	rescue_gate_hostage = LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE,
+	wait_for_gate_opening = LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING,
 	unresolved_trigger =
 	    LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER
 };
@@ -239,6 +251,7 @@ struct route_semantic_step {
 	route_key_requirement key = route_key_requirement::none;
 	int key_carrier_object = -1;
 	bool can_be_bypassed = false;
+	bool requires_vulcan = false;
 	bool uses_transparent_surface = false;
 	int switch_shot_quality = LEVEL_METADATA_SWITCH_SHOT_NONE;
 	int switch_shot_incidence_cosine = LEVEL_METADATA_SHOT_COSINE_ONE;

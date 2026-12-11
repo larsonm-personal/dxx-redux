@@ -85,6 +85,7 @@ extern void do_controlcen_destroyed_stuff(object *objp);
 extern void do_controlcen_dead_frame(void);
 
 extern fix Countdown_timer;
+int control_center_countdown_duration(void);
 extern int Control_center_destroyed, Countdown_seconds_left, Total_countdown_time;
 extern int Reactor_countdown_paused;
 int reactor_countdown_is_active(void);

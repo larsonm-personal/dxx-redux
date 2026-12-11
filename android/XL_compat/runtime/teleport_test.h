@@ -257,8 +257,17 @@ static int teleport_test(int argc, char **argv)
 			Walls[0].type = WALL_OPEN;
 			Segments[segment].children[side] = 1;
 			require(xl_route_contact_transport_destination(0) == single.destination, "compiled teleport disagreed with native landing");
+			trigger.flags = 32;
+			require(xl_route_contact_transport_destination(0) == single.destination, "orientation flag changed the compiled teleport landing");
 			check_trigger(&Segments[segment], side, player, 0);
 			require(ConsoleObject->segnum == single.destination, "compiled source did not transport the ordinary player");
+			trigger.flags = 0;
+			Walls[0].type = WALL_ILLUSION;
+			require(xl_route_contact_transport_destination(0) == single.destination, "flyable illusion lost its fixed teleport landing");
+			obj_relink(player, segment);
+			compute_segment_center(&ConsoleObject->pos, &Segments[segment]);
+			check_trigger(&Segments[segment], side, player, 0);
+			require(ConsoleObject->segnum == single.destination, "illusion source did not transport the ordinary player");
 			trigger.num_links = 2;
 			require(xl_route_contact_transport_destination(0) == -2, "random arrival reported a single landing");
 			trigger.num_links = 1;
