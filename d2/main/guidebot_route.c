@@ -923,6 +923,11 @@ void escort_route_sync_target_mode(void)
 #endif
 }
 
+static int escort_valid_wall(int wall_num)
+{
+	return wall_num >= 0 && wall_num < Num_walls;
+}
+
 static void escort_route_goal_initialize(escort_route_goal *goal)
 {
 	memset(goal, 0, sizeof(*goal));
@@ -1649,11 +1654,6 @@ const char *escort_get_route_goal_guidance_mode_name(void)
 int escort_valid_segment(int segnum)
 {
 	return segnum >= 0 && segnum <= Highest_segment_index;
-}
-
-static int escort_valid_wall(int wall_num)
-{
-	return wall_num >= 0 && wall_num < Num_walls;
 }
 
 int escort_route_key_powerup_id(int key_index)

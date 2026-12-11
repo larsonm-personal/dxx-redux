@@ -53,8 +53,10 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "boss_spawn.h"
 #endif
 #include "d1_in_d2/d1_in_d2_semantics.h"
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 #include "escort.h"
+#endif
+#ifdef __ANDROID__
 #include "state_android_shared.h"
 #endif
 
