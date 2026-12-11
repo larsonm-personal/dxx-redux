@@ -30,6 +30,7 @@
 #include "route_analysis_cache.h"
 #include "route_confirmation.h"
 #ifdef DXX_XL_RUNTIME
+#include "preview.h"
 #include "route_transport.h"
 #include "resource_validation.h"
 #include "texture_pixels.h"
