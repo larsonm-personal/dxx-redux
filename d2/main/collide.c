@@ -200,7 +200,8 @@ void collide_robot_and_wall( object * robot, fix hitspeed, short hitseg, short h
 					} else if (!(Walls[wall_num].flags & WALL_DOOR_LOCKED))
 						coop_robot_open_door(robot, hitseg, hitwall);
 				}
-			} else if (Robot_info[robot->id].thief) {		//	Thief allowed to go through doors to which player has key.
+			} else if (Robot_info[robot->id].thief && Walls[wall_num].type == WALL_DOOR) {
+				// Thieves can open doors for which the player has a key.
 				if (Walls[wall_num].keys != KEY_NONE)
 					if (Walls[wall_num].keys & Players[Player_num].flags)
 							coop_robot_open_door(robot, hitseg, hitwall);

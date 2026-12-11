@@ -42,12 +42,17 @@ typedef struct escort_route_goal {
 	int objective_kind;
 	int activation_kind;
 	int requires_guided_missile;
+	int requires_vulcan;
+	int switch_shot_unconfirmed;
+	int switch_firing_position_available;
+	int switch_player_approach;
 	int objective_seg;
 	int objective_side;
 	int objective_wall;
 	int objective_trigger;
 	int objective_object;
 	int objective_key_index;
+	int door_requires_shot;
 	int guidance_mode;
 	int guidance_seg;
 	int frontier_player_openable_door;

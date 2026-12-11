@@ -27,6 +27,8 @@ struct route_edge {
 	int from, to;
 	bool direct;
 	vms_vector via;
+	bool interior_bridge = false;
+	vms_vector approach{}, depart{};
 };
 struct work_budget {
 	int (*consume)(void *);
@@ -99,6 +101,16 @@ bool impact_leg(work_budget &budget, int segment, vms_vector from, vms_vector to
 	return false;
 }
 
+bool impact_panel(work_budget &budget, int segment, vms_vector from, fix radius, int wall)
+{
+	vms_vector target, direction;
+	compute_center_point_on_side(&target, &Segments[Walls[wall].segnum], Walls[wall].sidenum);
+	if (!vm_vec_normalized_dir(&direction, &target, &from))
+		return false;
+	vm_vec_scale_add2(&target, &direction, F1_0 * 2);
+	return impact_leg(budget, segment, from, target, radius, wall);
+}
+
 vms_vector center(int segment)
 {
 	vms_vector result;
@@ -113,7 +125,7 @@ guided_missile_route_point export_point(const route_point &point)
 } // namespace
 
 static int find_route(int wall_num, const int *launch_segments, int launch_count, int player_radius,
-                      int (*consume_work)(void *), void *work_user, guided_missile_route *result, bool nearby)
+                      int (*consume_work)(void *), void *work_user, guided_missile_route *result, bool nearby, bool interior_crossings)
 {
 	if (!result) return 0;
 	memset(result, 0, sizeof(*result));
@@ -152,6 +164,12 @@ static int find_route(int wall_num, const int *launch_segments, int launch_count
 			compute_center_point_on_side(&via, &Segments[segment], side);
 			int vertices[4];
 			get_side_verts(vertices, segment, side);
+			const int doorway_flags = interior_crossings ? WALL_IS_DOORWAY(&Segments[segment], side) : 0;
+			const bool try_bridge = interior_crossings &&
+			                        (child == destination ||
+			                         ((doorway_flags & WID_RENDPAST_FLAG) && !(doorway_flags & WID_FLY_FLAG)));
+			bool interior_bridge = false;
+			vms_vector approach{}, depart{};
 			for (int u = 1; u < 8 && !clear && !budget.exhausted; ++u) {
 				for (int v = 1; v < 8 && !clear && !budget.exhausted; ++v) {
 					const int weights[4] = { (8 - u) * (8 - v), u * (8 - v), u * v, (8 - u) * v };
@@ -163,11 +181,25 @@ static int find_route(int wall_num, const int *launch_segments, int launch_count
 					}
 					via = { (fix) (x / 64), (fix) (y / 64), (fix) (z / 64) };
 					clear = clear_leg(budget, segment, from, via, radius) && clear_leg(budget, segment, via, to, radius);
+					if (clear || !try_bridge)
+						continue;
+					vms_vector delta;
+					vm_vec_sub(&delta, &from, &via);
+					vm_vec_scale_add(&approach, &via, &delta, F1_0 / 4);
+					vm_vec_sub(&delta, &to, &via);
+					vm_vec_scale_add(&depart, &via, &delta, F1_0 / 4);
+					if (find_point_seg(&approach, segment) != segment || find_point_seg(&depart, child) != child)
+						continue;
+					interior_bridge = clear_leg(budget, segment, from, approach, radius) &&
+					                  clear_leg(budget, segment, approach, depart, radius) &&
+					                  (child == destination ? impact_panel(budget, child, depart, radius, wall_num)
+					                                        : clear_leg(budget, child, depart, to, radius));
+					clear = interior_bridge;
 				}
 			}
 			if (clear) {
 				incoming[child].push_back((int) edges.size());
-				edges.push_back({ segment, child, direct, via });
+				edges.push_back({ segment, child, direct, via, interior_bridge, approach, depart });
 			}
 		}
 	}
@@ -196,8 +228,15 @@ static int find_route(int wall_num, const int *launch_segments, int launch_count
 		std::vector<route_point> raw;
 		for (int segment = source; next[segment] >= 0; segment = edges[next[segment]].to) {
 			const auto &edge = edges[next[segment]];
-			if (!edge.direct) raw.push_back({ edge.to, edge.via });
-			raw.push_back({ edge.to, center(edge.to) });
+			if (edge.interior_bridge) {
+				raw.push_back({ edge.from, edge.approach });
+				raw.push_back({ edge.to, edge.depart });
+				if (edge.to != destination)
+					raw.push_back({ edge.to, center(edge.to) });
+			} else {
+				if (!edge.direct) raw.push_back({ edge.to, edge.via });
+				raw.push_back({ edge.to, center(edge.to) });
+			}
 		}
 		if (raw.empty()) raw.push_back({ destination, center(destination) });
 		vms_vector low = Vertices[Segments[source].verts[0]], high = low;
@@ -290,11 +329,18 @@ static int find_route(int wall_num, const int *launch_segments, int launch_count
 extern "C" int guided_missile_route_find(int wall, const int *launch_segments, int launch_count,
                                          int player_radius, int (*consume_work)(void *), void *work_user, guided_missile_route *result)
 {
-	return find_route(wall, launch_segments, launch_count, player_radius, consume_work, work_user, result, false);
+	return find_route(wall, launch_segments, launch_count, player_radius, consume_work, work_user, result, false, false);
 }
 
 extern "C" int guided_missile_route_find_nearby(int wall, const int *launch_segments, int launch_count,
                                                 int player_radius, int (*consume_work)(void *), void *work_user, guided_missile_route *result)
 {
-	return find_route(wall, launch_segments, launch_count, player_radius, consume_work, work_user, result, true);
+	return find_route(wall, launch_segments, launch_count, player_radius, consume_work, work_user, result, true, false);
+}
+
+extern "C" int guided_missile_route_find_nearby_interior(int wall, const int *launch_segments, int launch_count,
+                                                         int player_radius, int (*consume_work)(void *), void *work_user,
+                                                         guided_missile_route *result)
+{
+	return find_route(wall, launch_segments, launch_count, player_radius, consume_work, work_user, result, true, true);
 }

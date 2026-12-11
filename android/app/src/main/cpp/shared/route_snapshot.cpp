@@ -129,6 +129,24 @@ void visit_removal_openings(const level_metadata_scan_view &view, Visitor visito
 	view.visit_object_removal_openings(view.user, [](void *context, int owner, int wall, int raw_type) { (*static_cast<decltype(receive) *>(context))(owner, wall, raw_type); }, &receive);
 }
 
+template <typename Visitor>
+void visit_counted_openings(const level_metadata_scan_view &view, Visitor visitor)
+{
+	if (!view.visit_counted_gate_openings)
+		return;
+	view.visit_counted_gate_openings(view.user, [](void *context, int master, int opening, int timed_master, const int *owners, int count) { (*static_cast<Visitor *>(context))(master, opening, timed_master, owners, count); }, &visitor);
+}
+
+void hash_counted_opening(stable_hasher &hasher, int master, int opening, int timed_master, const int *owners, int count)
+{
+	hasher.add_int(master);
+	hasher.add_int(opening);
+	hasher.add_int(timed_master);
+	hasher.add_int(count);
+	for (int i = 0; i < count; ++i)
+		hasher.add_int(owners[i]);
+}
+
 route_wall_kind normalize_wall_kind(const level_metadata_scan_view &view,
                                     int raw_type)
 {
@@ -311,7 +329,11 @@ route_state_fingerprints fingerprint_state(const route_state &state)
 		objects.add_int(opening.owner);
 		objects.add_int(opening.wall);
 		objects.add_int(static_cast<int>(opening.action));
+		if (opening.countdown_seconds)
+			objects.add_int(opening.countdown_seconds);
 	}
+	for (const auto &gate : state.counted_gate_openings)
+		hash_counted_opening(objects, gate.master, gate.opening, gate.timed_master, gate.owners.data(), static_cast<int>(gate.owners.size()));
 	if (state.independent_objectives) {
 		objects.add_int(static_cast<int>(state.required_objectives.size()));
 		for (int owner : state.required_objectives) objects.add_int(owner);
@@ -575,12 +597,24 @@ bool fingerprint_view_domain(
 			break;
 		default: return false;
 	}
-	if (domain == ROUTE_SNAPSHOT_DOMAIN_OBJECTS || domain == ROUTE_SNAPSHOT_DOMAIN_PROGRESSION_OBJECTS)
+	if (domain == ROUTE_SNAPSHOT_DOMAIN_OBJECTS || domain == ROUTE_SNAPSHOT_DOMAIN_PROGRESSION_OBJECTS) {
 		visit_removal_openings(view, [&](int owner, int wall, route_trigger_kind action) {
 			hasher.add_int(owner);
 			hasher.add_int(wall);
 			hasher.add_int(static_cast<int>(action));
+			const int countdown = view.robot_removal_countdown_seconds
+			                          ? view.robot_removal_countdown_seconds(view.user, owner)
+			                          : 0;
+			if (countdown)
+				hasher.add_int(countdown);
 		});
+		visit_counted_openings(view, [&](int master, int opening, int timed_master, const int *owners, int count) {
+			hash_counted_opening(hasher, master, opening, timed_master, owners, count);
+			if (domain == ROUTE_SNAPSHOT_DOMAIN_PROGRESSION_OBJECTS && view.object_segment)
+				for (int i = 0; i < count; ++i)
+					hasher.add_int(view.object_segment(view.user, owners[i]));
+		});
+	}
 	if ((domain == ROUTE_SNAPSHOT_DOMAIN_OBJECTS || domain == ROUTE_SNAPSHOT_DOMAIN_PROGRESSION_OBJECTS) &&
 	    view.visit_level_objectives) {
 		const int count = view.visit_level_objectives(view.user, [](void *context, int owner) { static_cast<stable_hasher *>(context)->add_int(owner); }, &hasher);
@@ -650,7 +684,11 @@ std::uint64_t hash_state(const route_state &state)
 		hasher.add_int(opening.owner);
 		hasher.add_int(opening.wall);
 		hasher.add_int(static_cast<int>(opening.action));
+		if (opening.countdown_seconds)
+			hasher.add_int(opening.countdown_seconds);
 	}
+	for (const auto &gate : state.counted_gate_openings)
+		hash_counted_opening(hasher, gate.master, gate.opening, gate.timed_master, gate.owners.data(), static_cast<int>(gate.owners.size()));
 	if (state.independent_objectives) {
 		hasher.add_int(static_cast<int>(state.required_objectives.size()));
 		for (int owner : state.required_objectives) hasher.add_int(owner);
@@ -658,19 +696,24 @@ std::uint64_t hash_state(const route_state &state)
 	return hasher.value();
 }
 
-void link_master_openings(const level_metadata_scan_view &view, route_snapshot &snapshot)
+bool link_master_openings(const level_metadata_scan_view &view, route_snapshot &snapshot, bool timed = false)
 {
-	if (!view.master_opening_child)
-		return;
+	if (timed ? !view.timed_contact_opening_child : !view.master_opening_child)
+		return false;
 	auto &topology = snapshot.topology;
+	bool linked = false;
 	for (int root = 0; root < view.num_triggers; ++root) {
-		const int child = view.master_opening_child(view.user, root);
+		const int child = timed ? view.timed_contact_opening_child(view.user, root, nullptr)
+		                        : view.master_opening_child(view.user, root);
 		if (child < 0 || child >= view.num_triggers || child == root)
 			continue;
 		auto &master = topology.triggers[root];
 		const auto &opening = topology.triggers[child];
-		if (!opening.has_action(route_trigger_kind::open_wall) && !opening.has_action(route_trigger_kind::unlock_door))
+		if (timed ? !opening.has_action(route_trigger_kind::open_wall)
+		          : (!opening.has_action(route_trigger_kind::open_wall) && !opening.has_action(route_trigger_kind::unlock_door)))
 			continue;
+		master.timed_contact_opening = timed;
+		linked = true;
 		// Keep the physical master as the activation source. Replay any lock
 		// siblings in authored order on their own one-sided targets.
 		std::vector<int> children;
@@ -689,7 +732,8 @@ void link_master_openings(const level_metadata_scan_view &view, route_snapshot &
 		master.actions = opening.actions;
 		master.links = opening.links;
 		for (int source = 0; source < view.num_walls; ++source) {
-			if (snapshot.state.walls[source].trigger != root)
+			if (snapshot.state.walls[source].trigger != root ||
+			    (timed && snapshot.topology.walls[source].shootable_trigger))
 				continue;
 			for (const auto &link : master.links) {
 				if (link.segment < 0 || link.segment >= view.num_segments ||
@@ -710,6 +754,7 @@ void link_master_openings(const level_metadata_scan_view &view, route_snapshot &
 			}
 		}
 	}
+	return linked;
 }
 
 bool fail(std::string *problem, const char *message)
@@ -720,6 +765,11 @@ bool fail(std::string *problem, const char *message)
 }
 
 } // namespace
+
+bool link_timed_contact_openings(const level_metadata_scan_view &view, route_snapshot &snapshot)
+{
+	return link_master_openings(view, snapshot, true);
+}
 
 bool build_route_snapshot(const level_metadata_scan_view &view,
                           route_snapshot &snapshot,
@@ -759,7 +809,18 @@ bool build_route_snapshot(const level_metadata_scan_view &view,
 		next.state.independent_objectives = count >= 0;
 	}
 	visit_removal_openings(view, [&](int owner, int wall, route_trigger_kind action) {
-		next.state.object_removal_openings.push_back({ owner, wall, action });
+		const int countdown = view.robot_removal_countdown_seconds ? view.robot_removal_countdown_seconds(view.user, owner) : 0;
+		next.state.object_removal_openings.push_back({ owner, wall, action, countdown });
+	});
+	visit_counted_openings(view, [&](int master, int opening, int timed_master, const int *owners, int count) {
+		if (master < 0 || master >= view.num_triggers || opening < 0 || opening >= view.num_triggers ||
+		    timed_master < -1 || timed_master >= view.num_triggers || count < 0 || count > object_count)
+			return;
+		if (count == 0 && timed_master >= 0)
+			next.state.counted_gate_openings.push_back({ master, opening, timed_master, {} });
+		else if (owners && count > 0 &&
+		         std::all_of(owners, owners + count, [&](int owner) { return owner >= 0 && owner < object_count; }))
+			next.state.counted_gate_openings.push_back({ master, opening, timed_master, { owners, owners + count } });
 	});
 
 	for (int segment_index = 0; segment_index < view.num_segments;

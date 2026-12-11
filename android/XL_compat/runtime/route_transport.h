@@ -39,10 +39,12 @@ std::optional<xl_route_gate> xl_route_find_pending_access(
 extern "C" {
 #endif
 int xl_route_master_opening_child(int root);
+int xl_route_timed_contact_opening_child(int root, int *pending);
 int xl_route_contact_transport_destination(int wall);
 int xl_route_continuation_available(void);
 int xl_route_continuation_step_current(const struct level_metadata_scan_view *view,
-                                       int failed_start, struct level_metadata_route_step *step);
+                                       int failed_start, int counted_prefix_finished,
+                                       struct level_metadata_route_step *step);
 #ifdef __cplusplus
 }
 #endif

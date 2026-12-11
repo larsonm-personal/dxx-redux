@@ -141,6 +141,12 @@ const char *level_metadata_route_activation_kind_name(int kind)
 		case LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP: return "pickup_powerup";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT:
 			return "enter_teleport";
+		case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT:
+			return "destroy_gate_robot";
+		case LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE:
+			return "rescue_gate_hostage";
+		case LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING:
+			return "wait_for_gate_opening";
 		default:
 			return "unknown";
 	}
@@ -181,12 +187,68 @@ static int level_metadata_route_wall_passable(
 	        view->side_is_flyable(view->user, segment, side));
 }
 
+typedef struct level_metadata_required_owner {
+	int owner;
+	int found;
+} level_metadata_required_owner;
+
+static void level_metadata_find_required_owner(void *context, int owner)
+{
+	level_metadata_required_owner *required = (level_metadata_required_owner *) context;
+	if (owner == required->owner)
+		required->found = 1;
+}
+
+typedef struct level_metadata_counted_owner {
+	int master;
+	int owner;
+	int found;
+} level_metadata_counted_owner;
+
+static void level_metadata_find_counted_owner(void *context, int master, int opening, int timed_master, const int *owners, int count)
+{
+	level_metadata_counted_owner *requested = (level_metadata_counted_owner *) context;
+	(void) opening;
+	(void) timed_master;
+	if (master != requested->master)
+		return;
+	for (int index = 0; index < count; ++index)
+		if (owners[index] == requested->owner)
+			requested->found = 1;
+}
+
+int level_metadata_counted_gate_step_pending(const level_metadata_scan_view *view, const level_metadata_route_step *step)
+{
+	if (!view || !step || !view->visit_counted_gate_openings ||
+	    step->trigger_num < 0 || step->key_carrier_objnum < 0)
+		return 0;
+	level_metadata_counted_owner requested = { step->trigger_num, step->key_carrier_objnum, 0 };
+	view->visit_counted_gate_openings(view->user, level_metadata_find_counted_owner, &requested);
+	return requested.found;
+}
+
+typedef struct level_metadata_gate_wait {
+	int timed_master;
+	int pending;
+} level_metadata_gate_wait;
+
+static void level_metadata_find_gate_wait(void *context, int master, int opening, int timed_master, const int *owners, int count)
+{
+	level_metadata_gate_wait *wait = (level_metadata_gate_wait *) context;
+	(void) master;
+	(void) opening;
+	(void) owners;
+	if (timed_master == wait->timed_master && count == 0)
+		wait->pending = 1;
+}
+
 int level_metadata_route_step_required_by_world_state(
     const level_metadata_scan_view *view,
     const level_metadata_route_step *step)
 {
 	int link;
 	int effect_type;
+	int alternate_changed = 0;
 
 	if (!view || !step)
 		return 1;
@@ -194,16 +256,69 @@ int level_metadata_route_step_required_by_world_state(
 	                      (view->trigger_action_types || view->trigger_type)
 	                  ? level_metadata_trigger_effect_type(view, step->trigger_num)
 	                  : step->trigger_type;
+	if (step->kind == LEVEL_METADATA_ROUTE_TRIGGER && step->opened_link_count > 0 &&
+	    view->trigger_flag_alternate && view->trigger_flags &&
+	    step->trigger_num >= 0 && step->trigger_num < view->num_triggers &&
+	    (view->trigger_flags(view->user, step->trigger_num) & view->trigger_flag_alternate) &&
+	    effect_type != step->trigger_type) {
+		// The game changes an alternate's action after firing. Inspect the
+		// wall effect that this step asks for, including any later reversal.
+		effect_type = step->trigger_type;
+		alternate_changed = 1;
+	}
 	switch (step->kind) {
 		case LEVEL_METADATA_ROUTE_START:
 			return 0;
 		case LEVEL_METADATA_ROUTE_KEY:
 			return step->key_index < 0 || step->key_index >= 3 ||
 			       (view->initial_key_mask & (1 << step->key_index)) == 0;
+		case LEVEL_METADATA_ROUTE_POWERUP: {
+			const int pickup = step->key_carrier_objnum;
+			if (!view->object_count || !view->object_type)
+				return 1;
+			return pickup >= 0 && pickup < view->object_count(view->user) &&
+			       view->object_type(view->user, pickup) == view->obj_type_powerup &&
+			       (!view->object_flags || !(view->object_flags(view->user, pickup) & view->obj_flag_should_be_dead));
+		}
 		case LEVEL_METADATA_ROUTE_REACTOR:
-		case LEVEL_METADATA_ROUTE_BOSS:
+		case LEVEL_METADATA_ROUTE_BOSS: {
+			/* XL keeps individual objectives pending through their own completion events. */
+			if (!view->initial_control_center_destroyed && step->key_carrier_objnum >= 0 &&
+			    view->visit_level_objectives) {
+				level_metadata_required_owner required = { step->key_carrier_objnum, 0 };
+				if (view->visit_level_objectives(view->user, level_metadata_find_required_owner, &required) >= 0)
+					return required.found;
+			}
 			return view->initial_control_center_destroyed == 0;
+		}
 		case LEVEL_METADATA_ROUTE_TRIGGER:
+			if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING) {
+				if (view->timed_contact_opening_child && step->trigger_num >= 0) {
+					int pending = 0;
+					if (view->timed_contact_opening_child(view->user, step->trigger_num, &pending) >= 0) {
+						for (int index = 0; pending && index < step->opened_link_count; ++index)
+							if (!view->side_is_flyable ||
+							    !view->side_is_flyable(view->user, step->opened_link_seg[index], step->opened_link_side[index]))
+								return 1;
+						return 0;
+					}
+				}
+				level_metadata_gate_wait wait = { step->trigger_num, 0 };
+				if (wait.timed_master >= 0 && view->visit_counted_gate_openings)
+					view->visit_counted_gate_openings(view->user, level_metadata_find_gate_wait, &wait);
+				return wait.pending;
+			}
+			if (step->trigger_num >= 0 &&
+			    (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT ||
+			     step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE))
+				return level_metadata_counted_gate_step_pending(view, step);
+			if (view->timed_contact_opening_child && step->trigger_num >= 0 &&
+			    (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER ||
+			     step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)) {
+				int pending = 0;
+				if (view->timed_contact_opening_child(view->user, step->trigger_num, &pending) >= 0 && pending)
+					return 0;
+			}
 			/* A fired one-shot trigger remains complete even if another trigger
 			 * later reverses its wall effect. Disabled triggers cannot be used to
 			 * restore that effect either. */
@@ -238,7 +353,7 @@ int level_metadata_route_step_required_by_world_state(
 			/* Repeatable traversal triggers often operate auto-closing doors.
 			 * Once the trigger has actually fired, a later door close must not
 			 * resurrect that completed route step. */
-			if (step->trigger_num >= 0 &&
+			if (!alternate_changed && step->trigger_num >= 0 &&
 			    step->trigger_num < view->num_triggers &&
 			    view->trigger_was_activated &&
 			    view->trigger_was_activated(view->user, step->trigger_num))

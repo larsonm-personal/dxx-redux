@@ -1760,6 +1760,14 @@ int ai_door_is_openable(object *objp, segment *segp, int sidenum)
 		int	ailp_mode;
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		if (guidebot_routing_is_enhanced() && !(Game_mode & GM_MULTI) && wallp->type == WALL_DOOR &&
+		    wallp->state == WALL_DOOR_CLOSED && (wallp->flags & WALL_DOOR_LOCKED)) {
+			const int companion = objp ? (int) (objp - Objects) : Buddy_objnum;
+			if (wallp->keys == KEY_NONE ||
+			    (Escort_special_goal != ESCORT_GOAL_SCRAM &&
+			     (companion < 0 || Ai_local_info[companion].mode != AIM_GOTO_PLAYER)))
+				return 0;
+		}
 		/* A controlling switch does not make a solid grate an openable door
 		 * The strategic planner can guide to that switch before rebuilding */
 		if (guidebot_routing_is_enhanced() && (wallp->type == WALL_CLOSED ||

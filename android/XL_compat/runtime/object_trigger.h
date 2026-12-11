@@ -17,6 +17,8 @@ typedef struct xl_object_trigger_state {
 	int owner, signature, type, flags, value, operated, destination;
 } xl_object_trigger_state;
 void xl_visit_object_removal_openings(void (*visit)(void *, int owner, int wall, int action), void *context);
+int xl_route_robot_removal_countdown(int owner);
+void xl_visit_counted_gate_openings(void (*visit)(void *, int master, int opening, int timed_master, const int *owners, int count), void *context);
 void xl_object_trigger_clear(void);
 void xl_object_trigger_event(int object, int damage);
 void xl_object_trigger_frame(void);
