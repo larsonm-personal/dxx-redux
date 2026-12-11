@@ -51,6 +51,7 @@ int xl_route_contact_master_transport_trigger(int wall, int *opening, int *disab
 int xl_route_continuation_available(void);
 int xl_route_transport_has_arrived(const struct level_metadata_scan_view *view, int segment, int side, int trigger);
 int xl_route_current_sector_objective(const struct level_metadata_scan_view *view, struct level_metadata_route_step *step);
+int xl_route_open_passage_exit(const struct level_metadata_scan_view *view, struct level_metadata_route_step *step);
 int xl_route_continuation_step_current(const struct level_metadata_scan_view *view,
                                        int failed_start, int counted_prefix_finished,
                                        struct level_metadata_route_step *step);
