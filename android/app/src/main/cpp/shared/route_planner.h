@@ -376,6 +376,10 @@ route_dependency_result resolve_trigger_dependency(
     int side,
     const route_visibility_query &visibility = {});
 
+bool find_live_passage_step(const route_snapshot &snapshot, route_query query,
+                            const level_metadata_scan_view &view, int goal, int &side,
+                            route_position &departure, route_position &landing);
+
 route_plan_result plan_route(
     const route_snapshot &snapshot,
     const route_query &query,

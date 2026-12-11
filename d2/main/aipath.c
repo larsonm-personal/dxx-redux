@@ -162,10 +162,17 @@ int	Ai_path_debug=0;
 
 //	-----------------------------------------------------------------------------------------------------------
 //	Move points halfway to outside of segment.
-void move_towards_outside(point_seg *psegs, int *num_points, object *objp, int rand_flag)
+static void move_towards_outside(point_seg *psegs, int *num_points, object *objp, int rand_flag, int guidebot_route)
 {
 	int	i;
 	point_seg *new_psegs;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	const int protect_exit_path = guidebot_route && Escort_route_goal.active &&
+		Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT &&
+		Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_EXIT;
+#else
+	(void)guidebot_route;
+#endif
 	// Door-crossing points can expand a 200-segment GuideBot path beyond 200 points
 	if (*num_points <= 2)
 		return;
@@ -281,8 +288,16 @@ if (vm_vec_mag_quick(&e) < F1_0/2)
 
 	}
 
-	for (i=1; i<*num_points-1; i++)
+	for (i=1; i<*num_points-1; i++) {
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		/* The player's ship must fit both legs after smoothing an exit route */
+		if (protect_exit_path && !vm_vec_equal(&psegs[i].point, &new_psegs[i].point) &&
+		    (!guidebot_route_waypoint_leg_clear(objp, &psegs[i-1].point, psegs[i-1].segnum, &new_psegs[i].point) ||
+		     !guidebot_route_waypoint_leg_clear(objp, &new_psegs[i].point, new_psegs[i].segnum, &psegs[i+1].point)))
+			continue;
+#endif
 		psegs[i] = new_psegs[i];
+	}
 	d_free(new_psegs);
 }
 
@@ -767,7 +782,7 @@ cpp_done1: ;
 //	discontinuity problems.
 	if (objp->type == OBJ_ROBOT)
 		if (Robot_info[objp->id].companion)
-			move_towards_outside(original_psegs, &l_num_points, objp, 0);
+			move_towards_outside(original_psegs, &l_num_points, objp, 0, guidebot_route);
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 	if (guidebot_route) {
@@ -1253,7 +1268,7 @@ void create_n_segment_path(object *objp, int path_length, int avoid_seg)
 	if (Ai_local_info[objp-Objects].previous_visibility) {
 		if (aip->path_length) {
 			int	t_num_points = aip->path_length;
-			move_towards_outside(&Point_segs[aip->hide_index], &t_num_points, objp, 1);
+			move_towards_outside(&Point_segs[aip->hide_index], &t_num_points, objp, 1, 0);
 			aip->path_length = t_num_points;
 		}
 	}

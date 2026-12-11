@@ -227,6 +227,8 @@ typedef struct level_metadata_scan_view {
 	/* Whole-portal navigation constraint, distinct from an estimated bad center */
 	int (*side_is_narrow_portal)(void *user, int seg, int side);
 	/* Full-ship start and end poses for a crossing through an authored trigger face. */
+	int passage_radius;
+	int (*passage_crossing)(int seg, int side, int radius, const int origin[3], const int destination[3], int departure[3], int landing[3], int pickup_contact);
 	int (*trigger_contact_poses)(void *user, int seg, int side, int start[3], int finish[3]);
 	unsigned int (*segment_transit_mask)(void *user, int seg, int entry_side);
 	int (*side_is_hard_blocked)(void *user, int seg, int side);

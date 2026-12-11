@@ -5,11 +5,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <functional>
 #include <limits>
 #include <memory>
+#include <map>
 #include <queue>
 #include <set>
 #include <unordered_map>
@@ -7764,6 +7766,196 @@ route_plan_result plan_route(
 	return std::move(*best);
 }
 
+// A relaxed path is a proposal. Join every newly admitted narrow run at the
+// ship radius, including the return to ordinary navigation on its far side.
+struct crossing_receipt {
+	bool valid = false;
+	std::array<int, 3> departure{}, landing{};
+};
+// Each request has one native geometry, ship radius and initial wall state.
+// Wall-bearing portals are excluded from this wall-free passage cache.
+using crossing_cache = std::map<std::array<int, 9>, crossing_receipt>;
+static bool verify_passages(const route_snapshot &snapshot, const route_query &query,
+                            const route_visibility_query &visibility, route_plan_result &plan,
+                            int &failed_segment, int &failed_side, crossing_cache &cache, crossing_receipt *first_crossing = nullptr)
+{
+	const auto *view = visibility.native_recovery_view;
+	bool found_passage = false;
+	int previous_room = snapshot.state.start_segment;
+	auto previous_pose = snapshot.state.start_position;
+	failed_segment = failed_side = -1;
+	bool leaving_pickup = false;
+	for (auto &step : plan.steps) {
+		auto &path = step.path;
+		if (path.segments.empty()) continue;
+		const int terminal_room = path.segments.back();
+		if (!valid_segment(snapshot, terminal_room)) return false;
+		auto terminal_pose = path.terminal_segment == terminal_room && path.terminal_position.valid
+		                         ? path.terminal_position
+		                         : (step.segment == terminal_room && step.activation_position.valid
+		                                ? step.activation_position
+		                                : snapshot.topology.segments[terminal_room].center);
+		const bool pickup = step.activation == route_activation_kind::pickup_key &&
+		                    step.segment == terminal_room && step.aim_position.valid;
+		bool used_pickup_contact = false;
+		if (leaving_pickup && path.segments.front() != previous_room) return false;
+		for (size_t i = 0; i < path.sides.size() && i + 1 < path.segments.size();) {
+			const size_t first = i;
+			bool rejected = false;
+			while (i < path.sides.size() && i + 1 < path.segments.size()) {
+				const int seg = path.segments[i], side = path.sides[i];
+				if (!valid_segment(snapshot, seg) || side < 0 || side >= LEVEL_METADATA_MAX_SIDES)
+					break;
+				const auto &edge = snapshot.topology.segments[seg].sides[side];
+				if (edge.child != path.segments[i + 1] || !valid_segment(snapshot, edge.child) ||
+				    edge.clearance_radius <= 0 || edge.clearance_radius >= view->passage_radius)
+					break;
+				const int reverse = edge.reverse_side;
+				if (reverse < 0 || reverse >= LEVEL_METADATA_MAX_SIDES)
+					return false;
+				const auto mask = snapshot.topology.segments[edge.child].transit_exit_masks[reverse];
+				const int next = i + 1 < path.sides.size() ? path.sides[i + 1] : -1;
+				rejected |= !mask || next < 0 || (next >= 0 && next < LEVEL_METADATA_MAX_SIDES && !(mask & (1u << next)));
+				++i;
+			}
+			if (first == i && !(leaving_pickup && first == 0)) {
+				++i;
+				continue;
+			}
+			if (!rejected && !(leaving_pickup && first == 0)) continue;
+			found_passage = true;
+			const size_t end = i < path.sides.size() && i + 1 < path.segments.size() ? i + 1 : i;
+			auto origin = snapshot.topology.segments[path.segments[first]].center;
+			if (first == 0 && path.segments.front() == previous_room && previous_pose.valid)
+				origin = previous_pose;
+			for (size_t j = first; j < end; ++j) {
+				const int seg = path.segments[j], side = path.sides[j], child = path.segments[j + 1];
+				failed_segment = seg;
+				failed_side = side;
+				if (!valid_segment(snapshot, seg) || !valid_segment(snapshot, child) ||
+				    side < 0 || side >= LEVEL_METADATA_MAX_SIDES || !origin.valid) return false;
+				const auto &edge = snapshot.topology.segments[seg].sides[side];
+				if (edge.child != child || edge.reverse_side < 0 || edge.reverse_side >= LEVEL_METADATA_MAX_SIDES ||
+				    edge.wall >= 0 || snapshot.topology.segments[child].sides[edge.reverse_side].wall >= 0)
+					return false;
+				const bool contact = pickup && j + 1 == path.sides.size();
+				const auto &target = contact ? step.aim_position : j + 1 == path.sides.size() ? terminal_pose
+				                                                                              : snapshot.topology.segments[child].center;
+				if (j + 1 == end && !target.valid) return false;
+				std::array<int, 9> key{ { seg, side, contact ? 2 : int(j + 1 == end), origin.value[0], origin.value[1], origin.value[2] } };
+				if (j + 1 == end) std::copy(target.value.begin(), target.value.end(), key.begin() + 6);
+				auto inserted = cache.try_emplace(key);
+				auto &receipt = inserted.first->second;
+				if (inserted.second) {
+					if (!consume_analysis_work(visibility)) return false;
+					receipt.valid = view->passage_crossing(seg, side, view->passage_radius, origin.value.data(),
+					                                       j + 1 == end ? target.value.data() : nullptr, receipt.departure.data(), receipt.landing.data(), contact);
+					if (std::getenv("DXX_ROUTE_PASSAGE_TRACE")) std::fprintf(stderr, "GB-PASSAGE %d %d %d radius=%d walls=%d,%d ok=%d from %d %d %d via %d %d %d to %d %d %d\n",
+						                                                     seg, side, child, view->passage_radius, edge.wall, snapshot.topology.segments[child].sides[edge.reverse_side].wall,
+						                                                     int(receipt.valid), origin.value[0], origin.value[1], origin.value[2],
+						                                                     receipt.departure[0], receipt.departure[1], receipt.departure[2], receipt.landing[0], receipt.landing[1], receipt.landing[2]);
+				}
+				if (!receipt.valid) {
+					if (std::getenv("DXX_ROUTE_PASSAGE_TRACE")) std::fprintf(stderr, "GB-REJECT step=%s segment=%d side=%d end=%d terminal=%d target=%d,%d,%d\n",
+						                                                     step.label.c_str(), seg, side, j + 1 == end, terminal_room, target.value[0], target.value[1], target.value[2]);
+					return false;
+				}
+				if (first_crossing && j == 0) *first_crossing = receipt;
+				origin.value = receipt.landing;
+				if (contact) {
+					used_pickup_contact = true;
+					terminal_pose = origin;
+					path.terminal_position = step.activation_position = origin;
+					path.terminal_segment = terminal_room;
+				}
+			}
+			i = end;
+		}
+		leaving_pickup = used_pickup_contact;
+		previous_room = terminal_room;
+		previous_pose = terminal_pose;
+	}
+	return found_passage;
+}
+
+bool find_live_passage_step(const route_snapshot &snapshot, route_query query,
+                            const level_metadata_scan_view &view, int goal, int &side,
+                            route_position &departure, route_position &landing)
+{
+	if (!view.passage_crossing || !valid_segment(snapshot, goal) || query.navigator.radius <= 0)
+		return false;
+	route_analysis_budget budget{};
+	budget.work_limit = 2000000;
+	route_visibility_query visibility{};
+	visibility.native_recovery_view = &view;
+	visibility.analysis_budget = &budget;
+	query.navigator.prefers_continuous_motion = true;
+	query.navigator.blocked_entry_sides.resize(snapshot.topology.segments.size());
+	crossing_cache cache;
+	for (int attempt = 0; attempt < 24; ++attempt) {
+		auto path = build_route_path(search_routes(snapshot, query, false), goal);
+		if (!path.reached || path.sides.empty()) return false;
+		route_plan_result proposal;
+		proposal.steps.emplace_back().path = std::move(path);
+		int rejected_segment = -1, rejected_side = -1;
+		crossing_receipt first;
+		if (verify_passages(snapshot, query, visibility, proposal, rejected_segment, rejected_side, cache, &first)) {
+			side = proposal.steps.front().path.sides.front();
+			departure.value = first.departure;
+			landing.value = first.landing;
+			departure.valid = landing.valid = first.valid;
+			return true;
+		}
+		if (!valid_segment(snapshot, rejected_segment) || rejected_side < 0 || rejected_side >= LEVEL_METADATA_MAX_SIDES ||
+		    (query.navigator.blocked_entry_sides[rejected_segment] & (1u << rejected_side))) return false;
+		query.navigator.blocked_entry_sides[rejected_segment] |= 1u << rejected_side;
+	}
+	return false;
+}
+
+static route_plan_result recover_full_radius_passage(const route_snapshot &snapshot, route_query query,
+                                                     const route_visibility_query &visibility)
+{
+	query.navigator.prefers_continuous_motion = true;
+	query.navigator.blocked_entry_sides.resize(snapshot.topology.segments.size());
+	const int keys = discover_route_targets(snapshot).required_key_mask;
+	crossing_cache cache;
+	const std::array<int, 3> default_order{ { 0, 2, 1 } };
+	for (int attempt = 0; attempt < 24 && consume_analysis_work(visibility); ++attempt) {
+		const auto graph = build_switch_guidance_graph(snapshot, query);
+		int rejected_segment = -1, rejected_side = -1;
+		for (const bool expanded : { false, true }) {
+			for (const bool transitions : { true, false }) {
+				for (int trial = -1; trial < 8; ++trial) {
+					const int mask = trial < 0 ? keys : trial;
+					if ((mask & ~keys) || (trial >= 0 && mask == keys)) continue;
+					if (!consume_analysis_work(visibility)) return {};
+					dependency_planner planner(snapshot, query, initial_route_progress_state(snapshot, query),
+					                           visibility, graph, false, mask, default_order, transitions, expanded);
+					auto candidate = planner.plan_end_level();
+					if (candidate.status != route_plan_status::ok || candidate.steps.empty() ||
+					    candidate.steps.back().kind != route_semantic_step_kind::exit) continue;
+					if (verify_passages(snapshot, query, visibility, candidate, rejected_segment, rejected_side, cache)) {
+						candidate.required_key_mask = 0;
+						for (const auto &step : candidate.steps)
+							if (step.kind == route_semantic_step_kind::key)
+								candidate.required_key_mask |= 1 << key_index(step.key);
+						candidate.completing_key_mask_set = 1 << candidate.required_key_mask;
+						return candidate;
+					}
+					if (rejected_segment >= 0) break;
+				}
+				if (rejected_segment >= 0) break;
+			}
+			if (rejected_segment >= 0) break;
+		}
+		if (!valid_segment(snapshot, rejected_segment) || rejected_side < 0 || rejected_side >= LEVEL_METADATA_MAX_SIDES ||
+		    (query.navigator.blocked_entry_sides[rejected_segment] & (1u << rejected_side))) break;
+		query.navigator.blocked_entry_sides[rejected_segment] |= 1u << rejected_side;
+	}
+	return {};
+}
+
 } // namespace dxx_route
 
 namespace
@@ -8346,6 +8538,17 @@ extern "C" int route_planner_plan_view(
 					result = strict;
 				}
 			}
+		}
+		if (endpoint_kind == ROUTE_PLANNER_ENDPOINT_END_OF_LEVEL && result.status != dxx_route::route_plan_status::ok &&
+		    !analysis_budget.was_cancelled && !analysis_budget.exhausted && query.navigator.radius > 0 && view->passage_crossing) {
+			auto remaining = analysis_budget;
+			auto recovery = visibility;
+			recovery.analysis_budget = &remaining;
+			auto candidate = dxx_route::recover_full_radius_passage(snapshot, query, recovery);
+			analysis_budget.work_used = remaining.work_used;
+			analysis_budget.was_cancelled = remaining.was_cancelled;
+			if (!remaining.exhausted && !remaining.was_cancelled && candidate.status == dxx_route::route_plan_status::ok)
+				result = std::move(candidate);
 		}
 		if (analysis_budget.was_cancelled ||
 		    (analysis_budget.exhausted &&
