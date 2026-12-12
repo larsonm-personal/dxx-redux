@@ -1,5 +1,6 @@
 #include "blocked_fixture.h"
 #include "blocked.h"
+#include "guidebot_route_certifier.h"
 extern "C" void move_object_to_legal_spot(object *);
 static void blocked_matrix(const std::filesystem::path &output)
 {
@@ -39,6 +40,15 @@ static void blocked_crossings(const std::filesystem::path &output)
 	require(side >= 0, "Blocked fixture has no dry open portal");
 	const int dry = Segments[blocked].children[side], back = find_connect_side(&Segments[blocked], &Segments[dry]);
 	require(back >= 0, "Blocked portal is not reciprocal");
+	const auto *view = level_metadata_route_view_current(ConsoleObject - Objects);
+	dxx_route::route_snapshot snapshot;
+	require(view && dxx_route::build_route_snapshot(*view, snapshot), "Cannot snapshot blocked portal");
+	dxx_route::route_query route;
+	require(dxx_route::evaluate_route_edge(snapshot, route, dry, back).progress_cost == LEVEL_METADATA_ROUTE_EDGE_BLOCKED &&
+	            dxx_route::evaluate_route_edge(snapshot, route, blocked, side).progress_cost == LEVEL_METADATA_ROUTE_EDGE_PASSABLE &&
+	            !guidebot_route_side_progress_reachable_current(view, dry, back) &&
+	            guidebot_route_side_progress_reachable_current(view, blocked, side),
+	        "An open portal must allow leaving a blocked segment but reject entry");
 	std::ofstream manifest(output / "missions/blocked-fixture.json");
 	manifest << nlohmann::json({ { "blocked", blocked }, { "side", side }, { "dry", dry }, { "back", back } }).dump(4) << '\n';
 	vms_vector face;

@@ -105,6 +105,16 @@ static int guidebot_route_side_passable(
 		     view->wall_is_restoring(view->user, reverse_wall)))
 			return 0;
 	}
+	if (view->side_entry_rule) {
+		const int rule = view->side_entry_rule(view->user, segment, side);
+		if (rule == LEVEL_METADATA_ENTRY_BLOCKED || rule == LEVEL_METADATA_ENTRY_CLOSED)
+			return 0;
+		if (rule == LEVEL_METADATA_ENTRY_KEYED) {
+			wall = view->wall_num ? view->wall_num(view->user, segment, side) : -1;
+			return allow_player_assisted_door && wall >= 0 && wall < view->num_walls &&
+			       view->wall_keys && guidebot_key_allowed(view, view->wall_keys(view->user, wall));
+		}
+	}
 	if (view->side_is_flyable &&
 	    view->side_is_flyable(view->user, segment, side))
 		return 1;

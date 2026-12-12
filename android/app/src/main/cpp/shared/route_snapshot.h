@@ -157,6 +157,7 @@ struct route_state_side {
 	bool hard_blocked = false;
 	bool control_center_link = false;
 	bool exit_trigger = false;
+	unsigned char entry_rule = LEVEL_METADATA_ENTRY_NORMAL;
 };
 
 struct route_state_segment {

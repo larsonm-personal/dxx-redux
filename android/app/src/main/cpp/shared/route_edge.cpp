@@ -303,6 +303,8 @@ route_edge_decision evaluate_route_edge(
 		return blocked(route_edge_blocker::invalid_topology);
 	const auto &state_side = snapshot.state.segments[segment].sides[side];
 	const int wall = topology_side.wall;
+	if (state_side.entry_rule == LEVEL_METADATA_ENTRY_BLOCKED)
+		return blocked(route_edge_blocker::hard_blocked, wall);
 	const bool effective_wall_state =
 	    valid_wall(snapshot, wall) &&
 	    (state.wall_state_authoritative ||
@@ -327,10 +329,11 @@ route_edge_decision evaluate_route_edge(
 	     wall_opened != snapshot.state.walls[wall].opened);
 	if (state_side.exit_trigger)
 		return blocked(route_edge_blocker::exit);
+	const bool closed_passage = wall_kind == route_wall_kind::closed && state_side.entry_rule != LEVEL_METADATA_ENTRY_NORMAL;
 	/* A shared auto-closing door can be open because it was entered through
 	 * the opposite face while this face remains locked.  Treating that transient
 	 * flyable bit as permanent lets the plan strand itself after the door closes. */
-	if (state_side.flyable && !wall_changed &&
+	if (state_side.flyable && !closed_passage && !wall_changed &&
 	    (!(wall_kind == route_wall_kind::door && wall_locked) || query.navigator.traverses_open_locked_doors))
 		return passable(topology_side.wall);
 	const auto &reverse_state_side =
@@ -349,8 +352,12 @@ route_edge_decision evaluate_route_edge(
 		return passable();
 	const auto &wall_state = snapshot.state.walls[wall];
 	const auto wall_key = route_progress_wall_key(snapshot, state, wall);
-	if (wall_opened || wall_kind == route_wall_kind::open ||
+	const bool keyed_passage = closed_passage && state_side.entry_rule == LEVEL_METADATA_ENTRY_KEYED &&
+	                           !query.navigator.companion && wall_key != route_key_requirement::none;
+	if ((wall_opened && !closed_passage) || wall_kind == route_wall_kind::open ||
 	    wall_kind == route_wall_kind::illusion)
+		return passable(wall);
+	if (keyed_passage && key_allowed(wall_key, state.key_mask))
 		return passable(wall);
 	const bool hidden_door = wall_state.kind == route_wall_kind::door &&
 	                         wall_state.hidden && !wall_locked &&
@@ -406,7 +413,7 @@ route_edge_decision evaluate_route_edge(
 	if (wall_kind == route_wall_kind::door &&
 	    key_allowed(wall_key, key_mask))
 		return passable(wall);
-	if (wall_kind == route_wall_kind::door &&
+	if ((wall_kind == route_wall_kind::door || keyed_passage) &&
 	    wall_key != route_key_requirement::none &&
 	    wall_key != route_key_requirement::unknown &&
 	    wall_key != forbidden_missing_key &&
