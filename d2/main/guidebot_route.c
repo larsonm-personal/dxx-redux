@@ -1965,8 +1965,53 @@ static void escort_route_record_wall_change(int wall_num)
 	    matches_objective);
 }
 
+static void escort_release_marker_path(void)
+{
+	Escort_goal_index = -1;
+	invalidate_escort_goal();
+	escort_goal_message_reset();
+	if (escort_is_companion_object(Buddy_objnum) && Ai_local_info[Buddy_objnum].mode == AIM_GOTO_OBJECT) {
+		ai_static *ai = &Objects[Buddy_objnum].ctype.ai_info;
+		ai->path_length = 0;
+		ai->cur_path_index = 0;
+	}
+}
+
+/* A direct marker has no search to invalidate. Check the short path
+ * only on a locked door event, in the direction the companion uses. */
+static void escort_check_marker_lock(int wall_num)
+{
+	if (!escort_route_is_marker_request(Escort_special_goal) || escort_requested_object() ||
+	    wall_num < 0 || wall_num >= Num_walls || Walls[wall_num].type != WALL_DOOR ||
+	    !(Walls[wall_num].flags & WALL_DOOR_LOCKED) || !guidebot_routing_is_enhanced() ||
+	    !escort_route_has_local_authority() || !escort_is_companion_object(Buddy_objnum) ||
+	    Ai_local_info[Buddy_objnum].mode != AIM_GOTO_OBJECT || Escort_goal_index < 0)
+		return;
+#ifdef INTROSPECT_ON
+	if (Escort_route_notifications_suppressed)
+		return;
+#endif
+	const int from = Walls[wall_num].segnum, side = Walls[wall_num].sidenum;
+	const ai_static *ai = &Objects[Buddy_objnum].ctype.ai_info;
+	if (!escort_valid_segment(from) || side < 0 || side >= 6 || ai->hide_index < 0 ||
+	    ai->path_length <= 0 || ai->hide_index + ai->path_length > MAX_POINT_SEGS)
+		return;
+	const int to = Segments[from].children[side];
+	int previous = Objects[Buddy_objnum].segnum;
+	const int step = ai->PATH_DIR < 0 ? -1 : 1;
+	for (int i = ai->cur_path_index; i >= 0 && i < ai->path_length; i += step) {
+		const int room = Point_segs[ai->hide_index + i].segnum;
+		if (previous == from && room == to) {
+			escort_release_marker_path();
+			return;
+		}
+		previous = room;
+	}
+}
+
 void escort_route_notify_wall_changed(int wall_num)
 {
+	escort_check_marker_lock(wall_num);
 	if (wall_num >= 0 && wall_num < LEVEL_METADATA_MAX_WALLS && Escort_request_search.observed_wall[wall_num])
 		escort_route_invalidate_request();
 	escort_route_record_wall_change(wall_num);
@@ -2362,14 +2407,7 @@ void escort_route_notify_object_changed(int objnum)
 	    Objects[objnum].type == OBJ_MARKER && escort_route_is_marker_request(Escort_special_goal) &&
 	    Objects[objnum].id == Escort_special_goal - ESCORT_GOAL_MARKER1 && !escort_requested_object() &&
 	    guidebot_routing_is_enhanced() && escort_route_has_local_authority()) {
-		Escort_goal_index = -1;
-		invalidate_escort_goal();
-		escort_goal_message_reset();
-		if (escort_is_companion_object(Buddy_objnum) && Ai_local_info[Buddy_objnum].mode == AIM_GOTO_OBJECT) {
-			ai_static *ai = &Objects[Buddy_objnum].ctype.ai_info;
-			ai->path_length = 0;
-			ai->cur_path_index = 0;
-		}
+		escort_release_marker_path();
 	}
 
 	if (Escort_route_goal.active && objnum >= 0 && objnum <= Highest_object_index) {
@@ -3308,6 +3346,12 @@ int escort_route_prepare_destination(void)
 	if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_INVALID) {
 		if (Escort_request_search.waiting_for_opening || (object_request && escort_request_waits_for_closure()))
 			return 0;
+		/* Like a station, a placed marker can become reachable again
+		 * on a later door or key event. Removal still ends the command. */
+		if (object_request && escort_route_is_marker_request(Escort_objects.goal) && Escort_objects.has_loose) {
+			buddy_goal_message("Can't reach marker %d yet.", Escort_objects.goal - ESCORT_GOAL_MARKER1 + 1);
+			return 0;
+		}
 		if (object_request)
 			return escort_decline_requested_object();
 		for (int i = 0; i < Num_fuelcenters; ++i)

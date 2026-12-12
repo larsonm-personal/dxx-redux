@@ -1211,6 +1211,32 @@ static void shallow_key(object *bot)
 	detect_escort_goal_accomplished(remote);
 	check("marker_complete", Escort_special_goal == -1 && escort_get_looking_for_marker() == -1 && !Escort_route_goal.active);
 
+	// A door can lock after the ordinary lookup built a direct path.
+	// The reverse face alone should not interrupt this direction.
+	set_escort_special_goal(KEY_0);
+	set_escort_special_goal(KEY_2);
+	set_escort_special_goal(KEY_2);
+	route_marker();
+	check("marker_before_lock", Escort_goal_index == remote && !Escort_route_goal.active && ai.path_length > 0);
+	Walls[back].flags |= WALL_DOOR_LOCKED;
+	escort_route_notify_wall_changed(back);
+	check("marker_reverse_lock", Escort_goal_index == remote && ai.path_length > 0);
+	Walls[front].flags |= WALL_DOOR_LOCKED;
+	escort_route_notify_wall_changed(front);
+	check("marker_lock_stop", Escort_goal_index == -1 && ai.path_length == 0);
+	route_marker();
+	const auto blocked = escort_route_energy_search_count();
+	route_marker();
+	check("marker_lock_wait", Escort_special_goal == ESCORT_GOAL_MARKER2 && !Escort_route_goal.active &&
+	                              escort_route_energy_search_count() == blocked);
+	for (int w : { front, back }) {
+		Walls[w].flags &= ~WALL_DOOR_LOCKED;
+		escort_route_notify_wall_changed(w);
+	}
+	route_marker();
+	check("marker_after_unlock", Escort_goal_index == remote && Escort_route_goal.active &&
+	                                 escort_route_energy_search_count() == blocked + 1);
+
 	// Direct markers do not need a graph job. Invalidate their path
 	// before the map reuses the deleted object's slot.
 	set_escort_special_goal(KEY_0);
