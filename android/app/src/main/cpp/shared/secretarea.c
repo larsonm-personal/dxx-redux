@@ -2203,12 +2203,31 @@ static int secret_area_object_flags(void *user, int objnum)
 	return Objects[objnum].flags;
 }
 
+/* Placed contents take precedence in the native death handler. Without
+ * placed contents a probability of 16 out of 16 guarantees at least one
+ * configured item, irrespective of the count roll. */
+int level_metadata_guaranteed_definition_key(int objnum)
+{
+	if (objnum < 0 || objnum > Highest_object_index || (Game_mode & GM_MULTI))
+		return -1;
+	const object *robot = &Objects[objnum];
+	if (robot->type != OBJ_ROBOT || robot->contains_count > 0 || robot->id >= N_robot_types ||
+	    (robot->flags & (OF_SHOULD_BE_DEAD | OF_EXPLODING)))
+		return -1;
+	const robot_info *definition = &Robot_info[robot->id];
+	if (definition->contains_type != OBJ_POWERUP || definition->contains_count <= 0 ||
+	    definition->contains_prob != 16)
+		return -1;
+	const int powerup = definition->contains_id;
+	return (powerup == POW_KEY_BLUE || powerup == POW_KEY_GOLD || powerup == POW_KEY_RED) ? powerup : -1;
+}
+
 static int secret_area_object_contains_type(void *user, int objnum)
 {
 	(void) user;
 	if (objnum < 0 || objnum > Highest_object_index)
 		return OBJ_NONE;
-	return Objects[objnum].contains_type;
+	return level_metadata_guaranteed_definition_key(objnum) >= 0 ? OBJ_POWERUP : Objects[objnum].contains_type;
 }
 
 static int secret_area_object_contains_id(void *user, int objnum)
@@ -2216,7 +2235,8 @@ static int secret_area_object_contains_id(void *user, int objnum)
 	(void) user;
 	if (objnum < 0 || objnum > Highest_object_index)
 		return -1;
-	return Objects[objnum].contains_id;
+	const int key = level_metadata_guaranteed_definition_key(objnum);
+	return key >= 0 ? key : Objects[objnum].contains_id;
 }
 
 static int secret_area_object_contains_count(void *user, int objnum)
@@ -2224,7 +2244,7 @@ static int secret_area_object_contains_count(void *user, int objnum)
 	(void) user;
 	if (objnum < 0 || objnum > Highest_object_index)
 		return 0;
-	return Objects[objnum].contains_count;
+	return level_metadata_guaranteed_definition_key(objnum) >= 0 ? 1 : Objects[objnum].contains_count;
 }
 
 static int secret_area_object_position(void *user, int objnum, int xyz[3])
@@ -6065,6 +6085,8 @@ static int secret_area_open_target_is_reward_leaf(int entry, int entry_side, con
 				return 0;
 			reward = 1;
 		}
+		if (level_metadata_guaranteed_definition_key(objnum) >= 0)
+			return 0;
 		if (obj->contains_type == OBJ_POWERUP && obj->contains_count > 0) {
 			id = obj->contains_id;
 			if (id == POW_KEY_BLUE || id == POW_KEY_RED || id == POW_KEY_GOLD)

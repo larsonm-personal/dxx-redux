@@ -110,6 +110,7 @@ int level_metadata_guidebot_side_passable_current(int segment, int side);
 int level_metadata_guidebot_segment_has_player_openable_door_current(
     int segment);
 int level_metadata_guidebot_frontier_has_player_openable_door_current(int frontier, int destination);
+int level_metadata_guaranteed_definition_key(int objnum);
 int level_metadata_player_can_approach_current(int destination);
 int level_metadata_guidebot_route_frontier_current(
     int start_segment,
