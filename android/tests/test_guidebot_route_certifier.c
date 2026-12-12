@@ -2553,6 +2553,93 @@ static void initialize_benchmark_fixture(certifier_fixture *fixture)
 	}
 }
 
+static void test_remote_door_progress_uses_one_search(void)
+{
+	certifier_fixture fixture;
+	route_planner_plan_summary plan;
+	initialize_benchmark_fixture(&fixture);
+	initialize_plan(&plan);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.start_segment = 2;
+	/* The remote shot in room 0 opens the door between rooms 1 and 2.
+	 * Block both faces even while the passage still looks flyable. */
+	fixture.wall[1][0] = fixture.wall[2][1] = 1;
+	fixture.wall_open[1] = 1;
+	level_metadata_route_step *door = &Prepared.route_steps[1];
+	door->kind = LEVEL_METADATA_ROUTE_HIDDEN_DOOR;
+	door->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR;
+	door->wall_num = 1;
+	door->side = -1;
+	level_metadata_route_step *key = &Prepared.route_steps[2];
+	Prepared.route_steps[3] = *key;
+	key->kind = LEVEL_METADATA_ROUTE_KEY;
+	key->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY;
+	key->key_index = 0;
+	fixture.object_type = view.obj_type_powerup;
+	fixture.object_id = view.powerup_key_blue;
+	fixture.object_segment = BENCHMARK_SEGMENTS - 1;
+
+	level_metadata_route_step selected = *door;
+	assert(guidebot_route_progress_beyond_remote_door(&view, &Prepared, 1, &Workspace, &selected) == 1);
+	assert(selected.kind == LEVEL_METADATA_ROUTE_KEY && selected.path_terminal_segment == fixture.object_segment);
+	assert(selected.path_segment_count == BENCHMARK_SEGMENTS - view.start_segment);
+	const unsigned int calls = fixture.segment_child_calls;
+	assert(!Workspace.job_active);
+
+	/* Invalid input must not reuse the previous search. A key that moved
+	 * back across the door must not be reachable through its reverse face. */
+	selected = *door;
+	view.start_segment = -1;
+	assert(!guidebot_route_progress_beyond_remote_door(&view, &Prepared, 1, &Workspace, &selected));
+	view.start_segment = 2;
+	fixture.object_segment = 1;
+	assert(!guidebot_route_progress_beyond_remote_door(&view, &Prepared, 1, &Workspace, &selected));
+	assert(selected.kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR);
+
+	/* A route around the door keeps the shot first, even with a nearer key. */
+	fixture.object_segment = view.start_segment;
+	fixture.child[2][2] = 0;
+	fixture.child[0][2] = 2;
+	fixture.segment_child_calls = 0;
+	assert(!guidebot_route_progress_beyond_remote_door(&view, &Prepared, 1, &Workspace, &selected));
+	assert(fixture.segment_child_calls < 3 * LEVEL_METADATA_MAX_SIDES);
+	fixture.child[2][2] = fixture.child[0][2] = -1;
+	assert(guidebot_route_progress_beyond_remote_door(&view, &Prepared, 1, &Workspace, &selected) == 1);
+	assert(selected.path_segment_count == 1);
+
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	level_metadata_route_step *shot = &Prepared.route_steps[3];
+	shot->wall_num = 2;
+	shot->seg = 2;
+	shot->path_terminal_segment = 3;
+	shot->opened_link_wall[0] = 3;
+	fixture.wall[3][0] = 3;
+	selected = *door;
+	assert(guidebot_route_progress_beyond_remote_door(&view, &Prepared, 1, &Workspace, &selected) == 2);
+	assert(selected.kind == LEVEL_METADATA_ROUTE_TRIGGER && selected.path_terminal_segment == 3);
+	assert(selected.path_segment_count == 2);
+
+	/* Once that switch has opened its linked wall, the next key wins. */
+	fixture.trigger_flags[1] = view.trigger_flag_disabled;
+	fixture.trigger_link_count[1] = 1;
+	fixture.trigger_link_segment[1][0] = 3;
+	fixture.wall_type[3] = view.wall_type_open;
+	Prepared.route_steps[4] = *key;
+	Prepared.route_steps[4].key_index = 1;
+	fixture.object_id = view.powerup_key_red;
+	fixture.object_segment = 4;
+	selected = *door;
+	assert(guidebot_route_progress_beyond_remote_door(&view, &Prepared, 1, &Workspace, &selected) == 3);
+	assert(selected.kind == LEVEL_METADATA_ROUTE_KEY && selected.path_terminal_segment == 4);
+	assert(selected.path_segment_count == 3);
+
+	/* One child read per side and two extra reads per new portal to
+	 * confirm the forward and reverse links. */
+	printf("Remote door search used %u child lookups for %d segments\n", calls, BENCHMARK_SEGMENTS);
+	fflush(stdout);
+	assert(calls <= BENCHMARK_SEGMENTS * (LEVEL_METADATA_MAX_SIDES + 2));
+}
+
 static void initialize_benchmark_plan(
     route_planner_plan_summary *plan, int shoot_switch)
 {
@@ -3043,6 +3130,7 @@ int main(int argc, char **argv)
 	test_conditional_lane_requires_live_owner_and_matching_lock();
 	test_timed_gate_waits_before_approaching_reactor();
 	test_hidden_door_alternative_requires_live_access();
+	test_remote_door_progress_uses_one_search();
 	test_deferred_countdown_frontier_stops_before_closed_link();
 	test_reverse_countdown_link_preserves_ordinary_door_access();
 	test_physical_frontier_can_plan_toward_triggered_link();
