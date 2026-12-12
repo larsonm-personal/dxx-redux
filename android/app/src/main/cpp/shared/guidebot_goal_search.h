@@ -21,7 +21,7 @@ typedef struct guidebot_requested_route {
 
 typedef struct guidebot_room_visit {
 	unsigned short room;
-	short first_key;
+	short first_action;
 	unsigned char exits;
 } guidebot_room_visit;
 
@@ -29,9 +29,26 @@ typedef struct guidebot_deferred_door {
 	int from;
 	int to;
 	int key;
-	int first_key;
+	int wall;
+	int first_action;
 	unsigned int exits;
 } guidebot_deferred_door;
+
+/* A switch may be reached after its linked gate, or the other way
+ * around. Link the waiting gate to the source room or contact face. */
+typedef struct guidebot_trigger_gate {
+	int from, to;
+	int side, reverse;
+	int first_action;
+	unsigned int exits;
+	int resolved;
+} guidebot_trigger_gate;
+
+typedef struct guidebot_gate_link {
+	unsigned short gate;
+	unsigned short source;
+	int next;
+} guidebot_gate_link;
 
 typedef struct guidebot_goal_search {
 	int phase;
@@ -44,13 +61,23 @@ typedef struct guidebot_goal_search {
 	guidebot_room_visit queue[LEVEL_METADATA_MAX_SEGMENTS * LEVEL_METADATA_MAX_SIDES];
 	unsigned char seen_exits[LEVEL_METADATA_MAX_SEGMENTS];
 	int distance[LEVEL_METADATA_MAX_SEGMENTS];
-	int first_key[LEVEL_METADATA_MAX_SEGMENTS];
+	int first_action[LEVEL_METADATA_MAX_SEGMENTS];
 	unsigned char observed_wall[LEVEL_METADATA_MAX_WALLS];
 	unsigned char observed_exploration[LEVEL_METADATA_MAX_SEGMENTS];
 	int observed_reactor, observed_keys;
 	/* Either face of a passage can own the only wall. */
 	guidebot_deferred_door doors[2 * LEVEL_METADATA_MAX_WALLS];
 	int door_count, next_door;
+	guidebot_trigger_gate gates[2 * LEVEL_METADATA_MAX_WALLS];
+	int gate_count, next_gate, face, opener;
+	int contact_action[LEVEL_METADATA_MAX_WALLS];
+	unsigned char observed_trigger[LEVEL_METADATA_MAX_TRIGGERS];
+	unsigned char shot_checked[LEVEL_METADATA_MAX_WALLS];
+	int waiting[LEVEL_METADATA_MAX_SEGMENTS + LEVEL_METADATA_MAX_WALLS];
+	int ready, link_count;
+	/* A wall has one trigger with at most ten links, usable from either face */
+	guidebot_gate_link links[2 * LEVEL_METADATA_MAX_WALLS * LEVEL_METADATA_MAX_ROUTE_LINKS];
+	unsigned int examined_openers;
 	int object_count, next_object;
 	int key_object[3];
 	int key_sources[LEVEL_METADATA_MAX_OBJECTS];

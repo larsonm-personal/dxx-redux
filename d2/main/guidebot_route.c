@@ -1778,6 +1778,8 @@ void escort_route_notify_trigger_changed(int trigger_num)
 	if (Escort_route_notifications_suppressed)
 		return;
 #endif
+	if (trigger_num >= 0 && trigger_num < LEVEL_METADATA_MAX_TRIGGERS && Escort_center_search.observed_trigger[trigger_num])
+		escort_route_invalidate_energy_center();
 	if (trigger_num >= 0 && trigger_num < MAX_TRIGGERS &&
 	    !Escort_route_activated_triggers[trigger_num]) {
 		Escort_route_activated_triggers[trigger_num] = 1;
@@ -2334,7 +2336,7 @@ int escort_route_prepare_energy_center(void)
 	 * the accessible region leaves a finished decision intact. */
 	if (Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_VALID || Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_INVALID) {
 		if (player_room >= Escort_center_search.num_segments || Escort_center_search.distance[player_room] < 0 ||
-		    Escort_center_search.first_key[player_room] >= 0)
+		    Escort_center_search.first_action[player_room] >= 0)
 			Escort_center_dirty = 1;
 	}
 	if (Escort_center_dirty) {
@@ -2375,7 +2377,7 @@ int escort_route_prepare_energy_center(void)
 	if (Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_PENDING)
 		return 0;
 	if (player_room >= Escort_center_search.num_segments || Escort_center_search.distance[player_room] < 0 ||
-	    Escort_center_search.first_key[player_room] >= 0) {
+	    Escort_center_search.first_action[player_room] >= 0) {
 		Escort_center_dirty = 1;
 		return 0;
 	}

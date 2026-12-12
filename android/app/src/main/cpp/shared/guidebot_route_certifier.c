@@ -1007,7 +1007,7 @@ static int guidebot_step_usable(
 	return 1;
 }
 
-static int guidebot_trigger_is_spent(
+int guidebot_trigger_is_spent(
     const level_metadata_scan_view *view,
     int trigger)
 {
@@ -1297,12 +1297,54 @@ static int guidebot_prepare_alternative_exit(
 	return 1;
 }
 
+void guidebot_route_describe_access_trigger(
+    const level_metadata_scan_view *view, int best, int best_approach,
+    const int *distance, level_metadata_route_step *step)
+{
+	level_metadata_route_step recovery;
+	memset(&recovery, 0, sizeof(recovery));
+	recovery.kind = LEVEL_METADATA_ROUTE_TRIGGER;
+	recovery.activation_kind = view->wall_is_shootable_trigger && view->wall_is_shootable_trigger(view->user, best)
+	                               ? LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH
+	                               : LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER;
+	recovery.seg = best_approach;
+	recovery.side = view->wall_side(view->user, best);
+	recovery.wall_num = best;
+	recovery.trigger_num = view->wall_trigger(view->user, best);
+	recovery.trigger_type = level_metadata_trigger_effect_type(view, recovery.trigger_num);
+	recovery.key_index = recovery.key_carrier_objnum = -1;
+	recovery.path_terminal_segment = recovery.seg;
+	recovery.path_segment_count = distance[recovery.seg] + 1;
+	recovery.activation_pos_valid = view->segment_center(view->user, recovery.seg, recovery.activation_pos);
+	recovery.aim_pos_valid = view->side_center(view->user, view->wall_segment(view->user, best), recovery.side, recovery.aim_pos);
+	recovery.label_pos_valid = recovery.aim_pos_valid;
+	memcpy(recovery.label_pos, recovery.aim_pos, sizeof(recovery.label_pos));
+	recovery.switch_shot_quality = view->wall_shootable_from_live_pose
+	                                   ? LEVEL_METADATA_SWITCH_SHOT_CONFIRMED
+	                                   : LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE;
+	recovery.switch_shot_incidence_cosine = LEVEL_METADATA_SHOT_COSINE_ONE;
+	for (int link = 0; link < view->trigger_link_count(view->user, recovery.trigger_num) &&
+	                   link < LEVEL_METADATA_MAX_ROUTE_LINKS;
+	     ++link) {
+		const int segment = view->trigger_link_segment(view->user, recovery.trigger_num, link);
+		const int side = view->trigger_link_side(view->user, recovery.trigger_num, link);
+		if (!guidebot_valid_segment(view, segment) || side < 0 || side >= LEVEL_METADATA_MAX_SIDES)
+			continue;
+		const int index = recovery.opened_link_count++;
+		recovery.opened_link_seg[index] = segment;
+		recovery.opened_link_side[index] = side;
+		recovery.opened_link_wall[index] = view->wall_num(view->user, segment, side);
+	}
+	snprintf(recovery.label, sizeof(recovery.label), "%s trigger %d",
+	         recovery.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH ? "Shoot switch" : "Fly-through", recovery.trigger_num);
+	*step = recovery;
+}
+
 static int guidebot_prepare_access_action(
     const level_metadata_scan_view *view, level_metadata_route_step *step,
     guidebot_route_certifier_summary *summary, const int *distance)
 {
 	int wall, best = -1, best_approach = -1, best_cost = 0;
-	level_metadata_route_step recovery;
 	if (!view->wall_segment || !view->wall_side || !view->wall_trigger || !view->wall_type ||
 	    !view->trigger_type || !view->trigger_link_count || !view->trigger_link_segment ||
 	    !view->trigger_link_side || !view->wall_num || !view->reverse_side ||
@@ -1362,49 +1404,16 @@ static int guidebot_prepare_access_action(
 	}
 	if (best < 0)
 		return 0;
-	memset(&recovery, 0, sizeof(recovery));
-	recovery.kind = LEVEL_METADATA_ROUTE_TRIGGER;
-	recovery.activation_kind = view->wall_is_shootable_trigger && view->wall_is_shootable_trigger(view->user, best)
-	                               ? LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH
-	                               : LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER;
+	level_metadata_route_step recovery;
+	guidebot_route_describe_access_trigger(view, best, best_approach, distance, &recovery);
 	recovery.is_switch_restorer = LEVEL_METADATA_ROUTE_RECOVERY_ACCESS;
 	recovery.restored_wall_num = step->wall_num;
-	recovery.seg = best_approach;
-	recovery.side = view->wall_side(view->user, best);
-	recovery.wall_num = best;
-	recovery.trigger_num = view->wall_trigger(view->user, best);
-	recovery.trigger_type = level_metadata_trigger_effect_type(view, recovery.trigger_num);
 	/* Rebinding the requested switch's firing pose is the original action */
 	if (step->kind == LEVEL_METADATA_ROUTE_TRIGGER &&
 	    recovery.trigger_num == step->trigger_num && recovery.activation_kind == step->activation_kind) {
 		recovery.is_switch_restorer = step->is_switch_restorer;
 		recovery.restored_wall_num = step->restored_wall_num;
 	}
-	recovery.key_index = recovery.key_carrier_objnum = -1;
-	recovery.path_terminal_segment = recovery.seg;
-	recovery.path_segment_count = distance[recovery.seg] + 1;
-	recovery.activation_pos_valid = view->segment_center(view->user, recovery.seg, recovery.activation_pos);
-	recovery.aim_pos_valid = view->side_center(view->user, view->wall_segment(view->user, best), recovery.side, recovery.aim_pos);
-	recovery.label_pos_valid = recovery.aim_pos_valid;
-	memcpy(recovery.label_pos, recovery.aim_pos, sizeof(recovery.label_pos));
-	recovery.switch_shot_quality = view->wall_shootable_from_live_pose
-	                                   ? LEVEL_METADATA_SWITCH_SHOT_CONFIRMED
-	                                   : LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE;
-	recovery.switch_shot_incidence_cosine = LEVEL_METADATA_SHOT_COSINE_ONE;
-	for (int link = 0; link < view->trigger_link_count(view->user, recovery.trigger_num) &&
-	                   link < LEVEL_METADATA_MAX_ROUTE_LINKS;
-	     ++link) {
-		const int segment = view->trigger_link_segment(view->user, recovery.trigger_num, link);
-		const int side = view->trigger_link_side(view->user, recovery.trigger_num, link);
-		if (!guidebot_valid_segment(view, segment) || side < 0 || side >= LEVEL_METADATA_MAX_SIDES)
-			continue;
-		const int index = recovery.opened_link_count++;
-		recovery.opened_link_seg[index] = segment;
-		recovery.opened_link_side[index] = side;
-		recovery.opened_link_wall[index] = view->wall_num(view->user, segment, side);
-	}
-	snprintf(recovery.label, sizeof(recovery.label), "%s trigger %d",
-	         recovery.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH ? "Shoot switch" : "Fly-through", recovery.trigger_num);
 	*step = recovery;
 	summary->used_prepared_fallback = 1;
 	return 1;

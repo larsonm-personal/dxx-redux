@@ -296,6 +296,9 @@ typedef struct level_metadata_scan_view {
 	int (*side_has_exit_trigger)(void *user, int seg, int side);
 	int (*triggered_side_opener_count)(void *user, int seg, int side);
 	int (*triggered_side_opener_wall_num)(void *user, int seg, int side, int index);
+	/* One unfiltered source per call, including disabled and alternating
+	 * triggers. Start with cursor zero. A negative result ends the list. */
+	int (*next_linked_trigger_wall)(void *user, int seg, int side, int *cursor);
 	int (*trigger_type)(void *user, int trigger_num);
 	int (*contact_transport_destination)(void *user, int wall);
 	/* Active master with one immediate teleport and one spawn-point action. */

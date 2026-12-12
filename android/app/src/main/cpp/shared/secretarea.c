@@ -4077,6 +4077,22 @@ static void secret_area_ensure_level_topology(void)
 		secret_area_rebuild_level_topology(max(Level_metadata_clearance_radius, secret_area_player_radius()));
 }
 
+/* Enumerate the static links once so live searches can observe a source
+ * even while it is a closer. The scan view already owns the topology. */
+static int secret_area_next_linked_trigger_wall(void *user, int seg, int side, int *cursor)
+{
+	(void) user;
+	if (!Level_metadata_opener_index_valid || seg < 0 || seg >= Num_segments || side < 0 ||
+	    side >= MAX_SIDES_PER_SEGMENT || !cursor || *cursor < 0)
+		return -1;
+	const int entry = *cursor ? *cursor - 1 : Level_metadata_opener_first[seg][side];
+	if (entry < 0 || entry >= Level_metadata_opener_entry_count)
+		return -1;
+	const level_metadata_opener_entry *link = &Level_metadata_opener_entries[entry];
+	*cursor = link->next < 0 ? -1 : link->next + 1;
+	return link->source_wall;
+}
+
 static int secret_area_side_opener_source_wall_at(int seg, int side, int wanted_index, int allow_keyed_target)
 {
 	int trigger_num;
@@ -4371,6 +4387,7 @@ static void level_metadata_initialize_scan_view(void)
 	view->side_has_exit_trigger = secret_area_side_has_exit_trigger;
 	view->triggered_side_opener_count = secret_area_metadata_triggered_side_opener_count;
 	view->triggered_side_opener_wall_num = secret_area_metadata_triggered_side_opener_wall_num;
+	view->next_linked_trigger_wall = secret_area_next_linked_trigger_wall;
 	view->trigger_type = secret_area_trigger_type;
 	view->trigger_action_types = secret_area_trigger_action_types;
 	view->trigger_flags = secret_area_trigger_flags;
