@@ -829,8 +829,8 @@ static int describe_route(const level_metadata_scan_view *view, const guidebot_g
 	return GUIDEBOT_ROUTE_CERTIFIER_VALID;
 }
 
-static int advance_facility_search(
-    const level_metadata_scan_view *view, int target_special,
+static int advance_goal_search(
+    const level_metadata_scan_view *view, int target_special, const unsigned short *object_by_room,
     guidebot_goal_search *search, guidebot_requested_route *route,
     const guidebot_route_certifier_budget *budget)
 {
@@ -848,7 +848,7 @@ static int advance_facility_search(
 		if (search->phase == SEARCH_ROOMS) {
 			if (search->head < search->tail) {
 				const int room = search->queue[search->head].room;
-				if (!search->side && view->segment_special(view->user, room) == target_special) {
+				if (!search->side && (object_by_room ? object_by_room[room] != 0 : view->segment_special(view->user, room) == target_special)) {
 					search->phase = SEARCH_IDLE;
 					return describe_route(view, search, room, route);
 				}
@@ -913,12 +913,12 @@ static int advance_facility_search(
 	return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
 }
 
-int guidebot_find_facility(
-    const level_metadata_scan_view *view, int target_special,
+static int find_requested_goal(
+    const level_metadata_scan_view *view, int target_special, const unsigned short *object_by_room,
     guidebot_goal_search *search, guidebot_requested_route *route,
     const guidebot_route_certifier_budget *budget)
 {
-	if (!view || !search || !route || !view->segment_child || !view->segment_special ||
+	if (!view || !search || !route || !view->segment_child || (!object_by_room && !view->segment_special) ||
 	    view->num_segments <= 0 || view->num_segments > LEVEL_METADATA_MAX_SEGMENTS ||
 	    view->num_walls < 0 || view->num_walls > LEVEL_METADATA_MAX_WALLS ||
 	    view->start_segment < 0 || view->start_segment >= view->num_segments)
@@ -929,10 +929,28 @@ int guidebot_find_facility(
 	 * limits still apply when the native view declines a separate pass. */
 	const int separate = view->route_recovery_collision_budget &&
 	                     view->route_recovery_collision_budget(view->user, 1);
-	const int result = advance_facility_search(view, target_special, search, route, budget);
+	const int result = advance_goal_search(view, target_special, object_by_room, search, route, budget);
 	if (separate && !view->route_recovery_collision_budget(view->user, 0)) {
 		guidebot_cancel_goal_search(search);
 		return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
 	}
 	return result;
+}
+
+int guidebot_find_facility(
+    const level_metadata_scan_view *view, int target_special,
+    guidebot_goal_search *search, guidebot_requested_route *route,
+    const guidebot_route_certifier_budget *budget)
+{
+	return find_requested_goal(view, target_special, NULL, search, route, budget);
+}
+
+int guidebot_find_indexed_object(
+    const level_metadata_scan_view *view, const unsigned short *object_by_room,
+    guidebot_goal_search *search, guidebot_requested_route *route,
+    const guidebot_route_certifier_budget *budget)
+{
+	if (!object_by_room)
+		return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+	return find_requested_goal(view, -1, object_by_room, search, route, budget);
 }

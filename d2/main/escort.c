@@ -1018,9 +1018,13 @@ if ((Escort_goal_index <= ESCORT_GOAL_RED_KEY) && (index >= 0)) {
 dega_ok: ;
 	if (detected && ok_for_buddy_to_talk()) {
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
-		if (guidebot_routing_is_enhanced() && Escort_special_goal == ESCORT_GOAL_ENERGYCEN) {
+		if (guidebot_routing_is_enhanced() && (Escort_special_goal == ESCORT_GOAL_ENERGYCEN ||
+		                                       Escort_special_goal == ESCORT_GOAL_ENERGY || Escort_special_goal == ESCORT_GOAL_SHIELD)) {
 			escort_route_clear_goal();
-			escort_route_note_replan("energy_center_reached");
+			if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN)
+				escort_route_note_replan("energy_center_reached");
+			else
+				escort_route_note_replan(Escort_special_goal == ESCORT_GOAL_SHIELD ? "shield_collected" : "energy_collected");
 		}
 #endif
 		digi_play_sample_once(SOUND_BUDDY_MET_GOAL, F1_0);
@@ -1773,7 +1777,8 @@ void escort_create_path_to_goal(object *objp)
 	ai_local		*ailp = &Ai_local_info[objnum];
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 	int using_route_goal = 0;
-	int hostage_index = -1;
+	int requested_index = -1;
+	const int requested_object = guidebot_routing_is_enhanced() && escort_route_is_object_request(Escort_special_goal);
 #endif
 
 	input_demo_log_escort_goal_probe("entry", objp, ailp, aip, -1, -1);
@@ -1793,10 +1798,18 @@ void escort_create_path_to_goal(object *objp)
 
 	Escort_kill_object = -1;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
-	if (guidebot_routing_is_enhanced() && Escort_special_goal == ESCORT_GOAL_HOSTAGE)
-		hostage_index = escort_route_prepare_hostage(objp);
+	if (requested_object) {
+		requested_index = escort_route_prepare_object(objp);
+		if (requested_index == ESCORT_OBJECT_PENDING) {
+			Escort_goal_object = ESCORT_GOAL_UNSPECIFIED;
+			if (Escort_special_goal != -1)
+				Escort_goal_index = -1;
+			return;
+		}
+		Escort_goal_object = Escort_special_goal;
+	}
 	if (guidebot_routing_is_enhanced() && Escort_special_goal == ESCORT_GOAL_ENERGYCEN) {
-		if (!escort_route_prepare_energy_center()) {
+		if (!escort_route_prepare_destination()) {
 			Escort_goal_object = ESCORT_GOAL_UNSPECIFIED;
 			Escort_goal_index = -1;
 			return;
@@ -1824,12 +1837,15 @@ void escort_create_path_to_goal(object *objp)
 			    Escort_route_goal.target_seg;
 		}
 		goal_seg = Escort_route_goal.target_seg;
-			Escort_goal_index = Escort_special_goal == ESCORT_GOAL_HOSTAGE ?
-			    hostage_index : goal_seg;
-			using_route_goal = 1;
-		} else
+		Escort_goal_index = requested_object ? requested_index : goal_seg;
+		using_route_goal = 1;
+	} else if (requested_object) {
+		Escort_goal_index = requested_index;
+		if (requested_index >= 0)
+			goal_seg = Objects[requested_index].segnum;
+	} else
 #endif
-		{
+	{
 			switch (Escort_goal_object) {
 				case ESCORT_GOAL_BLUE_KEY:
 					Escort_goal_index = exists_in_mine(objp->segnum, OBJ_POWERUP, POW_KEY_BLUE, -1);
@@ -1911,7 +1927,7 @@ void escort_create_path_to_goal(object *objp)
 					goal_seg = 0;
 					break;
 			}
-		}
+	}
 	}
 
 	path_goal_seg = goal_seg;
@@ -2036,24 +2052,31 @@ void escort_create_path_to_goal(object *objp)
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 		if (using_route_goal) {
-			if (Escort_special_goal == ESCORT_GOAL_HOSTAGE)
-				buddy_goal_message("Hostages: %s", Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_HOSTAGE ?
-				    "can't reach them yet; following the closest route" : escort_route_goal_label());
-			else if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN) {
+			if (requested_object) {
+				const char *name = Escort_special_goal == ESCORT_GOAL_ENERGY ? "Energy" : "Shield";
+				if (Escort_special_goal == ESCORT_GOAL_HOSTAGE)
+					name = "Hostage";
+				if ((Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_HOSTAGE ||
+				     Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_SHIELD ||
+				     Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_ENERGY_PICKUP) &&
+				    !Escort_route_goal.frontier_player_openable_door)
+					buddy_goal_message("Finding %s", name);
+				else
+					buddy_goal_message("%s: %s", name, escort_get_route_goal_instruction());
+			} else if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN) {
 				if (Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_ENERGY_CENTER &&
 				    !Escort_route_goal.frontier_player_openable_door)
 					buddy_goal_message("Finding ENERGY CENTER");
 				else
 					buddy_goal_message("Energy center: %s", escort_get_route_goal_instruction());
-			}
-			else if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT) {
+			} else if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT) {
 				if (path_goal_seg != goal_seg && !escort_route_publish_reachable_pickup(goal_seg) &&
 				    !Escort_route_goal.player_approach_available)
 					buddy_goal_message("Can't reach EXIT yet; navigating as close as possible");
 				else
 					escort_route_announce_exit_goal();
 			} else if (path_goal_seg != goal_seg &&
-			         !Escort_route_goal.frontier_player_openable_door)
+			           !Escort_route_goal.frontier_player_openable_door)
 				buddy_goal_message("Can't reach next yet; navigating as close as possible");
 			else
 				buddy_goal_message("Finding NEXT: %s", escort_get_route_goal_instruction());
@@ -2793,7 +2816,7 @@ void do_escort_frame(object *objp, fix dist_to_player, int player_visibility)
 		ailp->mode = AIM_GOTO_OBJECT;		//	May look stupid to be before path creation, but ai_door_is_openable uses mode to determine what doors can be got through
 		escort_create_path_to_goal(objp);
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
-		if (guidebot_routing_is_enhanced() && Escort_special_goal == ESCORT_GOAL_ENERGYCEN && !Escort_route_goal.active)
+		if (guidebot_routing_is_enhanced() && escort_route_request_pending())
 			return;
 #endif
 		if (replay_rng_probe_active)
@@ -2824,7 +2847,7 @@ void do_escort_frame(object *objp, fix dist_to_player, int player_visibility)
 			ailp->mode = AIM_GOTO_OBJECT;		//	May look stupid to be before path creation, but ai_door_is_openable uses mode to determine what doors can be got through
 			escort_create_path_to_goal(objp);
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
-			if (guidebot_routing_is_enhanced() && Escort_special_goal == ESCORT_GOAL_ENERGYCEN && !Escort_route_goal.active)
+			if (guidebot_routing_is_enhanced() && escort_route_request_pending())
 				return;
 #endif
 			if (replay_rng_probe_active)
@@ -2893,7 +2916,7 @@ void escort_note_player_key_flags_for_player(int pnum, int old_flags, int new_fl
 		    &Escort_route_object_generation,
 		    escort_route_key_change_matches_objective(
 		        old_flags, new_flags, objective_key_flag));
-		escort_route_invalidate_energy_center();
+		escort_route_invalidate_request();
 		escort_route_note_replan("key_change");
 #endif
 	}

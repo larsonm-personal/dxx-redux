@@ -3883,6 +3883,40 @@ static void test_player_only_energy_passage(void)
 	assert(route.has_prerequisite && route.prerequisite.key_index == 0);
 }
 
+static void test_indexed_object_destination(void)
+{
+	static guidebot_goal_search search;
+	static unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
+	guidebot_requested_route route;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.segment_special = NULL;
+	fixture.object_type = view.obj_type_powerup;
+	fixture.object_id = view.powerup_key_blue;
+	fixture.object_segment = 0;
+	fixture.wall[1][1] = 1;
+	fixture.wall_key[1] = view.wall_key_blue;
+	fixture.hard_blocked[1] = 1;
+	by_room[1] = LEVEL_METADATA_MAX_OBJECTS;
+	guidebot_route_certifier_budget budget = { 0 };
+	budget.work_limit = 1;
+	assert(guidebot_find_indexed_object(&view, NULL, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(guidebot_find_indexed_object(&view, by_room, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
+	int status = GUIDEBOT_ROUTE_CERTIFIER_PENDING;
+	for (int slice = 0; slice < 128 && status == GUIDEBOT_ROUTE_CERTIFIER_PENDING; ++slice)
+		status = guidebot_find_indexed_object(&view, by_room, &search, &route, &budget);
+	assert(status == GUIDEBOT_ROUTE_CERTIFIER_VALID && route.destination == 1 && route.has_prerequisite);
+	assert(route.prerequisite.kind == LEVEL_METADATA_ROUTE_KEY && route.prerequisite.key_index == 0);
+	assert(guidebot_find_indexed_object(&view, by_room, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
+	guidebot_cancel_goal_search(&search);
+	by_room[0] = 1;
+	assert(guidebot_find_indexed_object(&view, by_room, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 0 && !route.has_prerequisite && !search.examined_objects);
+	by_room[0] = by_room[1] = 0;
+	assert(guidebot_find_indexed_object(&view, by_room, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+}
+
 static void test_energy_center_key_frontier(void)
 {
 	static guidebot_goal_search search;
@@ -3996,6 +4030,7 @@ int main(int argc, char **argv)
 	test_energy_center_waits_for_cloak();
 	test_player_only_energy_passage();
 	test_energy_center_key_frontier();
+	test_indexed_object_destination();
 	test_energy_center_restricted_turns();
 	test_compiled_selector_never_restores_collected_key();
 	test_compiled_selector_blocks_removed_switch_surface();
