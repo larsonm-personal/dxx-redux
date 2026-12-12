@@ -3377,6 +3377,12 @@ static int secret_area_guided_route(void *user, int wall, const int *segments, i
 	return guided_missile_route_find(wall, segments, count, secret_area_player_radius(), secret_area_guided_work, NULL, result);
 }
 
+static int secret_area_guided_route_after_door(void *user, int wall, const int *segments, int count, guided_missile_route *result, int *door, int aim[3])
+{
+	(void) user;
+	return guided_missile_route_after_door(wall, segments, count, secret_area_player_radius(), secret_area_guided_work, NULL, result, door, aim);
+}
+
 static int secret_area_guided_route_nearby_interior(void *user, int wall, const int *segments, int count, guided_missile_route *result)
 {
 	(void) user;
@@ -4274,6 +4280,7 @@ static void level_metadata_initialize_scan_view(void)
 	view->blastable_vulcan_ammo = secret_area_blastable_vulcan_ammo;
 	view->blastable_vulcan_aim = secret_area_blastable_vulcan_aim;
 	view->guided_route = secret_area_guided_route;
+	view->guided_route_after_door = secret_area_guided_route_after_door;
 	view->guided_route_nearby_interior = secret_area_guided_route_nearby_interior;
 #endif
 	view->wall_potentially_shootable_from_position =
