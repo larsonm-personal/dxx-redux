@@ -71,6 +71,7 @@ typedef struct certifier_fixture {
 	int object_id;
 	int object_segment;
 	int required_countdown_objects;
+	int removal_seconds;
 	int gate_robot_bound;
 } certifier_fixture;
 
@@ -2086,6 +2087,56 @@ static void test_exit_projection_uses_certified_reactor_for_closed_exit(void)
 	assert(guidebot_route_select_exit_step_current_state(
 	    &view, &Prepared, &plan, &selected, &selected_index, &selected_segment));
 	assert(selected_index == 4 && selected.kind == LEVEL_METADATA_ROUTE_EXIT);
+}
+
+static int robot_removal_countdown_seconds(void *user, int object)
+{
+	const certifier_fixture *fixture = (const certifier_fixture *) user;
+	return object == 0 ? fixture->removal_seconds : 0;
+}
+
+static void test_partial_exit_checks_carrier_countdown(void)
+{
+	certifier_fixture fixture;
+	route_planner_plan_summary plan;
+	level_metadata_route_step selected;
+	initialize_fixture(&fixture);
+	initialize_plan(&plan);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.visit_level_objectives = visit_countdown_objects;
+	view.robot_removal_countdown_seconds = robot_removal_countdown_seconds;
+	fixture.object_type = view.obj_type_robot;
+	Prepared.route_status = LEVEL_METADATA_ROUTE_PARTIAL;
+	Prepared.route_step_count = 2;
+	level_metadata_route_step *key = &Prepared.route_steps[1];
+	key->kind = LEVEL_METADATA_ROUTE_KEY;
+	key->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_KEY_CARRIER;
+	key->key_index = 0;
+	key->key_carrier_objnum = 0;
+
+	fixture.required_countdown_objects = 1;
+	assert(!guidebot_route_select_exit_step_current_state(&view, &Prepared, &plan, &selected, NULL, NULL));
+	Prepared.route_status = LEVEL_METADATA_ROUTE_OK;
+	Prepared.route_steps[2] = Prepared.route_steps[4];
+	Prepared.route_step_count = 3;
+	assert(guidebot_route_select_exit_step_current_state(&view, &Prepared, &plan, &selected, NULL, NULL));
+	assert(selected.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_KEY_CARRIER);
+	Prepared.route_status = LEVEL_METADATA_ROUTE_PARTIAL;
+	Prepared.route_step_count = 2;
+	fixture.required_countdown_objects = 2;
+	assert(guidebot_route_select_exit_step_current_state(&view, &Prepared, &plan, &selected, NULL, NULL));
+	fixture.removal_seconds = 30;
+	assert(!guidebot_route_select_exit_step_current_state(&view, &Prepared, &plan, &selected, NULL, NULL));
+	fixture.removal_seconds = 0;
+	fixture.required_countdown_objects = 0;
+	assert(guidebot_route_select_exit_step_current_state(&view, &Prepared, &plan, &selected, NULL, NULL));
+	fixture.object_type = view.obj_type_powerup;
+	fixture.object_id = view.powerup_key_blue;
+	fixture.object_segment = 2;
+	assert(guidebot_route_select_exit_step_current_state(&view, &Prepared, &plan, &selected, NULL, NULL));
+	assert(selected.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY && selected.seg == 2);
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	assert(!guidebot_route_select_exit_step_current_state(&view, &Prepared, &plan, &selected, NULL, NULL));
 }
 
 static void test_exit_projection_prefers_required_boss_to_unconfirmed_escape(void)
@@ -4324,6 +4375,7 @@ int main(int argc, char **argv)
 	test_exit_projection_skips_only_countdown_steps();
 	test_exit_projection_uses_certified_reactor_for_closed_exit();
 	test_exit_projection_prefers_required_boss_to_unconfirmed_escape();
+	test_partial_exit_checks_carrier_countdown();
 	test_exit_projection_checks_live_robot_gate();
 	test_conditional_lane_requires_live_owner_and_matching_lock();
 	test_timed_gate_waits_before_approaching_reactor();

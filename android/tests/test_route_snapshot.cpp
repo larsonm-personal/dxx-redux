@@ -991,6 +991,138 @@ level_metadata_scan_view make_view(test_level &level)
 
 } // namespace
 
+static void test_possible_firing_rooms()
+{
+	using namespace dxx_route;
+	route_snapshot snapshot;
+	snapshot.state.start_segment = 0;
+	snapshot.state.segments.resize(4);
+	snapshot.topology.segments.resize(4);
+	auto face = [&](int room, int side, int child, route_key_requirement key) {
+		auto &edge = snapshot.topology.segments[room].sides[side];
+		edge.child = child;
+		edge.reverse_side = 0;
+		edge.wall = static_cast<int>(snapshot.state.walls.size());
+		snapshot.topology.walls.emplace_back();
+		snapshot.topology.walls.back().segment = room;
+		snapshot.topology.walls.back().side = side;
+		snapshot.state.walls.emplace_back();
+		snapshot.state.walls.back().kind = route_wall_kind::door;
+		snapshot.state.walls.back().key = key;
+	};
+	face(0, 0, 1, route_key_requirement::blue);
+	face(1, 0, 0, route_key_requirement::blue);
+	face(1, 1, 3, route_key_requirement::gold);
+	face(3, 0, 1, route_key_requirement::gold);
+	snapshot.topology.segments[3].sides[0].reverse_side = 1;
+	snapshot.topology.segments[0].sides[1].child = 2;
+	auto progress = initial_route_progress_state(snapshot, {});
+	auto possible = [&] { return possible_firing_rooms(snapshot, progress, discover_route_targets(snapshot)); };
+	assert(!possible()[1] && !possible()[3]);
+	route_state_object carrier;
+	carrier.kind = route_object_kind::robot;
+	carrier.position.valid = true;
+	carrier.segment = 1;
+	carrier.contains_count = 1;
+	carrier.contains_key = route_key_requirement::gold;
+	snapshot.state.objects.push_back(carrier);
+	route_query query;
+	query.endpoint = route_endpoint_kind::end_of_level;
+	snapshot.state.independent_objectives = true;
+	snapshot.topology.segments[3].sides[1].child = -2;
+	assert(exit_rooms_outside_key_graph(snapshot, query, {}));
+	snapshot.topology.segments[2].sides[1].child = -2;
+	assert(!exit_rooms_outside_key_graph(snapshot, query, {}));
+	snapshot.topology.segments[2].sides[1].child = -1;
+	query.progression.key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	assert(!exit_rooms_outside_key_graph(snapshot, query, {}));
+	query.progression.key_mask = 0;
+	level_metadata_scan_view native{};
+	native.wall_is_opening = [](void *, int wall) { return wall == 1 ? 1 : 0; };
+	route_visibility_query live;
+	live.native_recovery_view = &native;
+	assert(!exit_rooms_outside_key_graph(snapshot, query, live));
+	route_analysis_budget near_limit{};
+	near_limit.work_limit = 3;
+	route_visibility_query limited;
+	limited.analysis_budget = &near_limit;
+	assert(!exit_rooms_outside_key_graph(snapshot, query, limited));
+	assert(!near_limit.work_used && !near_limit.exhausted);
+	progress.key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	assert(possible()[3]);
+	progress.key_mask = 0;
+	assert(!possible()[3]);
+	// A side branch unlocks a door already visited, then a carrier unlocks the next.
+	carrier.segment = 2;
+	carrier.contains_key = route_key_requirement::blue;
+	snapshot.state.objects.push_back(carrier);
+	assert(possible()[3]);
+	auto trial = [&](int allowed) { return possible_firing_rooms(snapshot, progress, discover_route_targets(snapshot), {}, allowed); };
+	assert(!trial(LEVEL_METADATA_KEY_MASK_GOLD)[1]);
+	assert(trial(LEVEL_METADATA_KEY_MASK_BLUE)[1] && !trial(LEVEL_METADATA_KEY_MASK_BLUE)[3]);
+	progress.key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	assert(trial(0)[1] && trial(LEVEL_METADATA_KEY_MASK_GOLD)[3]);
+	progress.key_mask = 0;
+	snapshot.state.objects.pop_back();
+	progress.wall_opened[0] = 1;
+	assert(possible()[3]);
+	progress.wall_opened[0] = 0;
+	snapshot.topology.triggers.resize(1);
+	snapshot.topology.triggers[0].links.push_back({ 1, 0 });
+	assert(possible()[3]);
+	assert(trial(LEVEL_METADATA_KEY_MASK_GOLD)[3]);
+	assert(!exit_rooms_outside_key_graph(snapshot, query, {}));
+	snapshot.topology.triggers.clear();
+	snapshot.state.segments[0].sides[0].control_center_link = true;
+	assert(possible()[3]);
+	snapshot.state.segments[0].sides[0].control_center_link = false;
+	snapshot.state.walls[1].key = route_key_requirement::none;
+	assert(possible()[3]);
+	// A held key does not release a lock. An unlocked back face may still open the door.
+	query.progression.key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	snapshot.state.walls[0].locked = true;
+	assert(!exit_rooms_outside_key_graph(snapshot, query, {}));
+	snapshot.state.walls[1].locked = true;
+	assert(exit_rooms_outside_key_graph(snapshot, query, {}));
+	assert(!exit_rooms_outside_key_graph(snapshot, query, live));
+	auto unlocked = initial_route_progress_state(snapshot, query);
+	unlocked.wall_locked[1] = 0;
+	assert(possible_firing_rooms(snapshot, unlocked, discover_route_targets(snapshot))[3]);
+	snapshot.topology.triggers.resize(1);
+	snapshot.topology.triggers[0].links.push_back({ 1, 0 });
+	assert(!exit_rooms_outside_key_graph(snapshot, query, {}));
+	snapshot.topology.triggers.clear();
+	snapshot.state.segments[1].sides[0].control_center_link = true;
+	assert(!exit_rooms_outside_key_graph(snapshot, query, {}));
+	snapshot.state.segments[1].sides[0].control_center_link = false;
+	snapshot.state.walls[0].locked = snapshot.state.walls[1].locked = false;
+	query.progression.key_mask = 0;
+	snapshot.state.walls[0].key = route_key_requirement::none;
+	snapshot.state.walls[0].kind = snapshot.state.walls[1].kind = route_wall_kind::closed;
+	progress = initial_route_progress_state(snapshot, {});
+	assert(!possible()[1]);
+	snapshot.state.segments[1].sides[0].entry_rule = LEVEL_METADATA_ENTRY_KEYED;
+	assert(possible()[1]);
+	snapshot.state.segments[1].sides[0].entry_rule = LEVEL_METADATA_ENTRY_NORMAL;
+	snapshot.state.segments[0].sides[0].flyable = true;
+	assert(possible()[3]);
+	snapshot.state.segments[0].sides[0].flyable = false;
+	route_analysis_budget budget{};
+	budget.work_limit = 4;
+	route_visibility_query visibility;
+	visibility.analysis_budget = &budget;
+	const auto targets = discover_route_targets(snapshot);
+	assert(!possible_firing_rooms(snapshot, progress, targets, visibility)[1]);
+	assert(budget.work_used == 4 && !budget.exhausted);
+	assert(possible_firing_rooms(snapshot, progress, targets, visibility).empty());
+	assert(budget.exhausted);
+	snapshot.state.walls[0].contact_destination = 3;
+	assert(possible().empty());
+	snapshot.state.walls[0].contact_destination = -1;
+	snapshot.state.object_removal_openings.push_back({ 0, 0 });
+	assert(possible().empty());
+}
+
 static void test_exit_through_contact_transport()
 {
 	using namespace dxx_route;
@@ -1358,6 +1490,7 @@ static void test_guided_back_door()
 int main()
 {
 	test_guided_back_door();
+	test_possible_firing_rooms();
 	test_finite_reactor_ammunition();
 	test_locked_exit_prerequisites();
 	test_exit_through_contact_transport();
@@ -1773,6 +1906,28 @@ int main()
 	assert(optional_key_plan.status == dxx_route::route_plan_status::ok);
 	assert(optional_key_plan.required_key_mask ==
 	       LEVEL_METADATA_KEY_MASK_RED);
+	// A held key needs no ordering trial. With no source for the optional
+	// key, keep the two door policies but skip equivalent pickup orders.
+	auto check_key_trials = [&](const auto &snapshot, const auto &query) {
+		dxx_route::reset_route_planner_work_summary();
+		const auto plan = dxx_route::plan_route(snapshot, query);
+		assert(plan.status == dxx_route::route_plan_status::ok);
+		assert(plan.required_key_mask == LEVEL_METADATA_KEY_MASK_RED);
+		assert(plan.completing_key_mask_set == (1 << LEVEL_METADATA_KEY_MASK_RED));
+		assert(plan.steps.size() == key_gated_exit_plan.steps.size());
+		assert(plan.steps[1].key == dxx_route::route_key_requirement::red);
+		return dxx_route::get_route_planner_work_summary().search_calls;
+	};
+	dxx_route::set_route_planner_work_tracking(true);
+	const auto red_trials = check_key_trials(key_gated_exit_snapshot, destroyed_query);
+	assert(red_trials > 0);
+	auto held_blue = destroyed_query;
+	held_blue.progression.key_mask |= LEVEL_METADATA_KEY_MASK_BLUE;
+	assert(check_key_trials(optional_key_snapshot, held_blue) == red_trials);
+	auto missing_blue = optional_key_snapshot;
+	missing_blue.state.objects.pop_back();
+	assert(check_key_trials(missing_blue, destroyed_query) <= 2 * red_trials);
+	dxx_route::set_route_planner_work_tracking(false);
 	auto blast_query = planner_query;
 	blast_query.endpoint = dxx_route::route_endpoint_kind::segment;
 	blast_query.target_segment = 1;
@@ -2568,9 +2723,20 @@ int main()
 	                                       void *, int segment, const dxx_route::route_position &, int wall) -> int {
 		return wall == 0 && segment == 0;
 	};
+	struct launch_checks {
+		bool available = false;
+		std::vector<std::vector<int>> rejected;
+	} checks;
+	launch_visibility.user = &checks;
 	launch_visibility.guided_route = [](
-	                                     void *, int wall, const int *segments, int count, guided_missile_route *route) {
-		if (wall != 1 || std::find(segments, segments + count, 1) == segments + count) return 0;
+	                                     void *user, int wall, const int *segments, int count, guided_missile_route *route) {
+		if (wall != 1) return 0;
+		auto &state = *static_cast<launch_checks *>(user);
+		if (!state.available) {
+			state.rejected.emplace_back(segments, segments + count);
+			return 0;
+		}
+		if (std::find(segments, segments + count, 1) == segments + count) return 0;
 		*route = {};
 		route->wall = wall;
 		route->launch.segment = 1;
@@ -2580,6 +2746,11 @@ int main()
 		route->points[0].position[0] = 20 * 65536;
 		return 1;
 	};
+	// The current and optimistic approaches need separate checks, once each in this request.
+	assert(dxx_route::plan_route(launch_snapshot, launch_query, launch_visibility).status != dxx_route::route_plan_status::ok);
+	assert(checks.rejected.size() == 2 && checks.rejected[0] != checks.rejected[1]);
+	// A new request against the same graph must still see a newly available approach.
+	checks.available = true;
 	const auto launch_plan = dxx_route::plan_route(launch_snapshot, launch_query, launch_visibility);
 	assert(launch_plan.status == dxx_route::route_plan_status::ok);
 	assert(launch_plan.steps.size() == 5);
@@ -2720,6 +2891,36 @@ int main()
 	assert(physical_exit.status == dxx_route::route_plan_status::ok && physical_exit.steps.size() == 3 &&
 	       physical_exit.steps[1].kind == dxx_route::route_semantic_step_kind::boss &&
 	       physical_exit.steps.back().kind == dxx_route::route_semantic_step_kind::exit);
+	// A required boss can also carry the key to another objective.
+	auto keyed_boss = independent;
+	keyed_boss.state.object_removal_openings.clear();
+	keyed_boss.state.objects[0].contains_count = 1;
+	keyed_boss.state.objects[0].contains_key = dxx_route::route_key_requirement::blue;
+	for (int wall : { 2, 3 }) {
+		keyed_boss.state.walls[wall].kind = dxx_route::route_wall_kind::door;
+		keyed_boss.state.walls[wall].key = dxx_route::route_key_requirement::blue;
+	}
+	const auto early_exit = dxx_route::plan_route(keyed_boss, removal_query, {});
+	assert(early_exit.status == dxx_route::route_plan_status::ok && early_exit.steps.size() == 3 &&
+	       early_exit.steps[1].activation == dxx_route::route_activation_kind::destroy_key_carrier &&
+	       !early_exit.progress.control_center_destroyed);
+	keyed_boss.state.walls[4].kind = dxx_route::route_wall_kind::door;
+	const auto both_required = dxx_route::plan_route(keyed_boss, removal_query, {});
+	assert(both_required.status == dxx_route::route_plan_status::ok && both_required.steps.size() == 4 &&
+	       both_required.steps[2].activation == dxx_route::route_activation_kind::destroy_reactor);
+	keyed_boss.state.required_objectives = { 0 };
+	const auto keyed_plan = dxx_route::plan_route(keyed_boss, removal_query, {});
+	assert(keyed_plan.status == dxx_route::route_plan_status::ok && keyed_plan.steps.size() == 3);
+	assert(keyed_plan.steps[1].activation == dxx_route::route_activation_kind::destroy_key_carrier &&
+	       keyed_plan.steps[1].key_carrier_object == 0 && keyed_plan.progress.control_center_destroyed);
+	assert(keyed_plan.steps[2].activation == dxx_route::route_activation_kind::enter_exit);
+	auto held_query = removal_query;
+	held_query.progression.key_mask = 1;
+	const auto held_plan = dxx_route::plan_route(keyed_boss, held_query, {});
+	assert(held_plan.status == dxx_route::route_plan_status::ok && held_plan.steps.size() == 3);
+	assert(held_plan.steps[1].activation == dxx_route::route_activation_kind::destroy_boss);
+	keyed_boss.state.walls[2].locked = true;
+	assert(dxx_route::plan_route(keyed_boss, removal_query, {}).status != dxx_route::route_plan_status::ok);
 	// A separate traversable normal exit is usable with a live, inaccessible
 	// objective. A linked, closed or disabled passage cannot provide this route.
 	auto alternate = make_fleeing_carrier_snapshot(false);
