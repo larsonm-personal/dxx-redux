@@ -1094,6 +1094,13 @@ static int secret_area_geometry_portal_passable(void *user, int seg, int side)
 	       side < MAX_SIDES_PER_SEGMENT && Segments[seg].children[side] >= 0;
 }
 
+/* These tests require a specific cell. A point outside it cannot become a
+ * valid endpoint by finding it in a neighbor or scanning the whole mine. */
+static int secret_area_point_in_segment(const vms_vector *point, int seg)
+{
+	return get_seg_masks(point, seg, 0, __FILE__, __LINE__).centermask == 0;
+}
+
 static int secret_area_segment_transit_passable(
     void *user, int seg, int entry_side, int exit_side)
 {
@@ -1134,7 +1141,7 @@ static int secret_area_segment_transit_passable(
 	exit_offset.z /= 16;
 	vm_vec_add2(&entry, &entry_offset);
 	vm_vec_add2(&exit, &exit_offset);
-	if (find_point_seg(&entry, seg) != seg || find_point_seg(&exit, seg) != seg)
+	if (!secret_area_point_in_segment(&entry, seg) || !secret_area_point_in_segment(&exit, seg))
 		return 0;
 	memset(&query, 0, sizeof(query));
 	memset(&hit_data, 0, sizeof(hit_data));
@@ -1364,7 +1371,7 @@ static int secret_area_wall_free_portal(int seg, int side)
 static int secret_area_open_sweep(int source, vms_vector from, int target, vms_vector to, int radius)
 {
 	object probe = { 0 };
-	if (find_point_seg(&from, source) != source || find_point_seg(&to, target) != target)
+	if (!secret_area_point_in_segment(&from, source) || !secret_area_point_in_segment(&to, target))
 		return 0;
 	probe.size = radius;
 	probe.segnum = source;
@@ -1456,6 +1463,34 @@ static int secret_area_open_shaft_landing(int seg, int narrow_side, int open_sid
 	return secret_area_open_sweep(seg, landing, target, end, radius);
 }
 
+/* A broad-face sweep ignores doors and objects. Its two directions are
+ * combined, so one test of the pair serves both entries. The snapshot
+ * normally fills these rows at level load. Also support views used before
+ * a snapshot, without doing extra sweeps for unused sides. */
+static unsigned char Level_metadata_broad_transits[LEVEL_METADATA_MAX_SEGMENTS][MAX_SIDES_PER_SEGMENT];
+
+static unsigned int secret_area_broad_transits(int seg, int entry)
+{
+	enum { ROW_READY = 1u << MAX_SIDES_PER_SEGMENT };
+	unsigned char *rows = Level_metadata_broad_transits[seg];
+	if (!(rows[entry] & ROW_READY)) {
+		if (!Level_metadata_narrow_portal[seg][entry]) {
+			for (int exit = 0; exit < MAX_SIDES_PER_SEGMENT; ++exit) {
+				if (entry == exit || Segments[seg].children[exit] < 0 ||
+				    Level_metadata_narrow_portal[seg][exit] || (rows[exit] & ROW_READY))
+					continue;
+				if (secret_area_segment_transit_passable(NULL, seg, entry, exit) ||
+				    secret_area_segment_transit_passable(NULL, seg, exit, entry)) {
+					rows[entry] |= 1u << exit;
+					rows[exit] |= 1u << entry;
+				}
+			}
+		}
+		rows[entry] |= ROW_READY;
+	}
+	return rows[entry] & (ROW_READY - 1);
+}
+
 static unsigned int secret_area_segment_transit_mask(
     void *user, int seg, int entry_side)
 {
@@ -1470,18 +1505,19 @@ static unsigned int secret_area_segment_transit_mask(
 		return 0;
 	if (Level_metadata_no_hull_position[seg])
 		return 0;
+	const int tight = Level_metadata_segment_clearance[seg] < Level_metadata_clearance_radius;
+	const unsigned int broad = tight ? secret_area_broad_transits(seg, entry_side) : 0;
 	mask = Level_metadata_bent_transits[seg][entry_side];
 	for (exit_side = 0; exit_side < MAX_SIDES_PER_SEGMENT; ++exit_side) {
 		if (exit_side == entry_side || Segments[seg].children[exit_side] < 0)
 			continue;
-		const int broad = !Level_metadata_narrow_portal[seg][entry_side] && !Level_metadata_narrow_portal[seg][exit_side];
-		if ((broad && (Level_metadata_segment_clearance[seg] >= Level_metadata_clearance_radius ||
-		               secret_area_segment_transit_passable(NULL, seg, entry_side, exit_side) ||
-		               secret_area_segment_transit_passable(NULL, seg, exit_side, entry_side))) ||
-		    (Level_metadata_segment_clearance[seg] < Level_metadata_clearance_radius &&
-		     secret_area_open_edge_transit(seg, entry_side, exit_side, Level_metadata_clearance_radius, NULL)) ||
-		    (Level_metadata_segment_clearance[seg] >= Level_metadata_clearance_radius &&
-		     secret_area_open_shaft_landing(seg, entry_side, exit_side, Level_metadata_clearance_radius)))
+		/* Edge and shaft sweeps use live walls and the current analysis budget. */
+		if (tight) {
+			if ((broad & (1u << exit_side)) ||
+			    secret_area_open_edge_transit(seg, entry_side, exit_side, Level_metadata_clearance_radius, NULL))
+				mask |= 1u << exit_side;
+		} else if ((!Level_metadata_narrow_portal[seg][entry_side] && !Level_metadata_narrow_portal[seg][exit_side]) ||
+		           secret_area_open_shaft_landing(seg, entry_side, exit_side, Level_metadata_clearance_radius))
 			mask |= 1u << exit_side;
 	}
 	return mask;
@@ -3972,6 +4008,7 @@ static void secret_area_rebuild_level_topology(int clearance_radius)
 	memset(Level_metadata_side_clearance, 0,
 	       sizeof(Level_metadata_side_clearance));
 	memset(Level_metadata_narrow_portal, 0, sizeof(Level_metadata_narrow_portal));
+	memset(Level_metadata_broad_transits, 0, sizeof(Level_metadata_broad_transits));
 	memset(
 	    Level_metadata_segment_clearance, 0,
 	    sizeof(Level_metadata_segment_clearance));
