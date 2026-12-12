@@ -50,6 +50,28 @@ typedef struct guidebot_gate_link {
 	int next;
 } guidebot_gate_link;
 
+/* A bounded reverse neighborhood is only a source of firing positions.
+ * It never adds to the set of accessible rooms. */
+enum {
+	GUIDEBOT_SWITCH_NEIGHBORS = 48,
+	GUIDEBOT_SWITCH_LINKS = 64,
+	GUIDEBOT_SWITCH_SOURCES = 8,
+	GUIDEBOT_SWITCH_TRIALS = 32,
+	GUIDEBOT_SWITCH_DEPTH = 5
+};
+
+typedef struct guidebot_switch_candidate {
+	unsigned short gate, source;
+} guidebot_switch_candidate;
+
+typedef struct guidebot_switch_search {
+	guidebot_switch_candidate candidates[GUIDEBOT_SWITCH_LINKS];
+	int count, next, head, tail;
+	unsigned short room[GUIDEBOT_SWITCH_NEIGHBORS];
+	unsigned char depth[GUIDEBOT_SWITCH_NEIGHBORS];
+	unsigned int sources, trials, work;
+} guidebot_switch_search;
+
 typedef struct guidebot_goal_search {
 	int phase;
 	int start;
@@ -73,6 +95,9 @@ typedef struct guidebot_goal_search {
 	int contact_action[LEVEL_METADATA_MAX_WALLS];
 	unsigned char observed_trigger[LEVEL_METADATA_MAX_TRIGGERS];
 	unsigned char shot_checked[LEVEL_METADATA_MAX_WALLS];
+	/* 0 untried, -1 exhausted, otherwise the one-based firing room */
+	short remote_approach[LEVEL_METADATA_MAX_WALLS];
+	guidebot_switch_search remote;
 	int waiting[LEVEL_METADATA_MAX_SEGMENTS + LEVEL_METADATA_MAX_WALLS];
 	int ready, link_count;
 	/* A wall has one trigger with at most ten links, usable from either face */

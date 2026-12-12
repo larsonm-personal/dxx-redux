@@ -3814,9 +3814,83 @@ int level_metadata_wall_first_shot_blocker_from_position(
 }
 
 #ifdef DXX_XL_RUNTIME
+/* The segment list is advisory. Use it for notifications only and
+ * include a blocking face even if the list stops short of that room. */
+static void secret_area_watch_shot_room(int room, unsigned char *observed)
+{
+	if (room < 0 || room >= Num_segments)
+		return;
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		const int wall = Segments[room].sides[side].wall_num;
+		if (wall >= 0 && wall < Num_walls && wall < LEVEL_METADATA_MAX_WALLS)
+			observed[wall] = 1;
+	}
+}
+
+/* Return -1 on analysis budget exhaustion, 0 on a miss, 1 on an actual
+ * opaque hit. A clear ray to a transparent pixel cannot operate a switch. */
+static int secret_area_opaque_switch_hit(fvi_query query, int room, int side, vms_vector *point, unsigned char *observed)
+{
+	const unsigned int overlay = (unsigned short) Segments[room].sides[side].tmap_num2;
+	fix u, v;
+	find_hitpoint_uv(&u, &v, NULL, point, &Segments[room], side, 0);
+	if (xl_texture_pixel_transparency(overlay & 0x3fff, overlay >> 14, u, v))
+		return 0;
+	vms_vector direction, end;
+	vm_vec_sub(&direction, point, query.p0);
+	if (!vm_vec_normalize(&direction))
+		return 0;
+	vm_vec_scale_add(&end, point, &direction, F1_0);
+	query.p1 = &end;
+	fvi_info hit = { 0 };
+	if (!level_metadata_analysis_consume_fvi())
+		return -1;
+	const int fate = find_vector_intersection(&query, &hit);
+	if (observed) {
+		if (fate == HIT_WALL)
+			secret_area_watch_shot_room(hit.hit_side_seg, observed);
+		for (int i = 0; i < hit.n_segs && i < MAX_FVI_SEGS; ++i)
+			secret_area_watch_shot_room(hit.seglist[i], observed);
+	}
+	if (fate != HIT_WALL || hit.hit_side_seg != room || hit.hit_side != side)
+		return 0;
+	find_hitpoint_uv(&u, &v, NULL, &hit.hit_pnt, &Segments[room], side, 0);
+	return !xl_texture_pixel_transparency(overlay & 0x3fff, overlay >> 14, u, v);
+}
+
+/* The live instruction identifies the center of the marked face. Check
+ * the current ship hull and that exact hit without a cached visibility
+ * answer or a search over the texture. */
+static int secret_area_live_switch_center_hit(void *user, int seg, const int from_pos[3], int wall_num, unsigned char *observed_wall)
+{
+	(void) user;
+	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) ||
+	    seg < 0 || seg >= Num_segments || !secret_area_wall_is_shootable_trigger(NULL, wall_num))
+		return 0;
+	object ship = { 0 };
+	ship.segnum = seg;
+	ship.size = secret_area_player_radius();
+	ship.pos.x = from_pos[0];
+	ship.pos.y = from_pos[1];
+	ship.pos.z = from_pos[2];
+	if (find_point_seg(&ship.pos, seg) != seg || route_object_intersects_blocking_wall(&ship))
+		return 0;
+	const int room = Walls[wall_num].segnum;
+	const int side = Walls[wall_num].sidenum;
+	vms_vector point;
+	compute_center_point_on_side(&point, &Segments[room], side);
+	fvi_query query = { 0 };
+	query.p0 = &ship.pos;
+	query.startseg = seg;
+	query.thisobjnum = -1;
+	query.rad = level_metadata_switch_projectile_radius();
+	query.flags = FQ_TRANSPOINT | FQ_GET_SEGLIST;
+	return secret_area_opaque_switch_hit(query, room, side, &point, observed_wall) == 1;
+}
+
 static int secret_area_opaque_switch_aim(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3])
 {
-	const vms_vector from = { from_pos[0], from_pos[1], from_pos[2] };
+	vms_vector from = { from_pos[0], from_pos[1], from_pos[2] };
 	int corners[4];
 	const int divisions = 32;
 	(void) user;
@@ -3826,7 +3900,6 @@ static int secret_area_opaque_switch_aim(void *user, int seg, const int from_pos
 		return 0;
 	const int room = Walls[wall_num].segnum;
 	const int side = Walls[wall_num].sidenum;
-	const unsigned int overlay = (unsigned short) Segments[room].sides[side].tmap_num2;
 	if (get_side_verts(corners, room, side) != 4)
 		return 0;
 	fvi_query query = { 0 };
@@ -3851,24 +3924,10 @@ static int secret_area_opaque_switch_aim(void *user, int seg, const int from_pos
 				vms_vector point = { (fix) (xyz[0] / (divisions * divisions)),
 					                 (fix) (xyz[1] / (divisions * divisions)),
 					                 (fix) (xyz[2] / (divisions * divisions)) };
-				fix u, v;
-				find_hitpoint_uv(&u, &v, NULL, &point, &Segments[room], side, 0);
-				if (xl_texture_pixel_transparency(overlay & 0x3fff, overlay >> 14, u, v))
-					continue;
-				vms_vector direction, end;
-				vm_vec_sub(&direction, &point, &from);
-				if (!vm_vec_normalize(&direction))
-					continue;
-				vm_vec_scale_add(&end, &point, &direction, F1_0);
-				query.p1 = &end;
-				fvi_info hit = { 0 };
-				if (!level_metadata_analysis_consume_fvi())
+				const int hit = secret_area_opaque_switch_hit(query, room, side, &point, NULL);
+				if (hit < 0)
 					return 0;
-				if (find_vector_intersection(&query, &hit) != HIT_WALL ||
-				    hit.hit_side_seg != room || hit.hit_side != side)
-					continue;
-				find_hitpoint_uv(&u, &v, NULL, &hit.hit_pnt, &Segments[room], side, 0);
-				if (!xl_texture_pixel_transparency(overlay & 0x3fff, overlay >> 14, u, v)) {
+				if (hit) {
 					aim_pos[0] = point.x;
 					aim_pos[1] = point.y;
 					aim_pos[2] = point.z;
@@ -4501,6 +4560,7 @@ static level_metadata_scan_view *level_metadata_refresh_scan_view(int start_objn
 	secret_area_ensure_level_topology();
 	Level_metadata_game_context.start_objnum = start_objnum;
 #ifdef DXX_XL_RUNTIME
+	view->live_switch_center_hit = xl_level_extensions_active() && !(Game_mode & GM_MULTI) ? secret_area_live_switch_center_hit : NULL;
 	view->side_entry_rule = xl_level_extensions_active() ? secret_area_side_entry_rule : NULL;
 	view->player_side_entry_rule = view->side_entry_rule ? secret_area_player_side_entry_rule : NULL;
 #endif

@@ -329,6 +329,8 @@ typedef struct level_metadata_scan_view {
 	/* Optional physical ship and shot check for a firing pose offered in the live mine */
 	int (*wall_shootable_from_live_pose)(void *user, int seg, const int from_pos[3], int wall_num);
 	int (*opaque_switch_aim)(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3]);
+	/* Live hull and exact center hit. Mark intervening walls for event-driven invalidation. */
+	int (*live_switch_center_hit)(void *user, int seg, const int from_pos[3], int wall_num, unsigned char *observed_wall);
 	int (*door_shot_aim_from_position)(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3]);
 	int (*guided_route)(void *user, int wall, const int *segments, int count, guided_missile_route *result);
 	int (*guided_route_after_door)(void *user, int wall, const int *segments, int count, guided_missile_route *result, int *door, int aim[3]);
