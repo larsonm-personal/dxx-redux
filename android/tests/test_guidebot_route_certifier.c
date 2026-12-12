@@ -5380,8 +5380,9 @@ static void test_facility_collision_pass(void)
 }
 
 static int recess_room, recess_calls;
-static int test_recess_shot(int wall, unsigned char *observed)
+static int test_recess_shot(int wall, unsigned char *observed, int aim[3])
 {
+	aim[0] = 76543;
 	assert(wall == 1);
 	++recess_calls;
 	observed[3] = 1;
@@ -5419,7 +5420,7 @@ static void test_energy_center_recess_shot(void)
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
 	assert(route.has_prerequisite && route.prerequisite.wall_num == 1 && route.prerequisite.seg == 0);
 	assert(route.prerequisite.side == -1 && route.prerequisite.path_terminal_segment == 0);
-	assert(route.prerequisite.activation_pos[0] == fixture.center_x[0] && route.prerequisite.aim_pos[0] == fixture.center_x[1]);
+	assert(route.prerequisite.activation_pos[0] == fixture.center_x[0] && route.prerequisite.aim_pos[0] == 76543 && route.prerequisite.label_pos[0] == 76543);
 	assert(guidebot_goal_switch_position(&search, 1, 0)[0] == fixture.center_x[0]);
 	assert(recess_calls == 1 && !guidebot_goal_missed_face(&search, 1));
 	fixture.wall_shootable[1] = 1;
@@ -5473,8 +5474,9 @@ static int test_alcove_shot(int room, int source, int door, int check, const int
 
 static int alcove_entry_ok;
 
-static int test_alcove_entrance(int door, unsigned char *observed)
+static int test_alcove_entrance(int door, unsigned char *observed, int aim[3])
 {
+	(void) aim;
 	assert(door == 2 && observed[door]);
 	return 0;
 }

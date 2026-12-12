@@ -5452,7 +5452,7 @@ int level_metadata_check_alcove_shot(int room, int source, int door, int check, 
 
 /* A closed door or side wall can overlap the room center. Try the
  * opposite entrance, or the only open entrance of a bent recess. */
-int level_metadata_current_recess_shot(int wall, unsigned char *observed)
+int level_metadata_current_recess_shot(int wall, unsigned char *observed, int aim[3])
 {
 	if (!observed || !Current_mission || (Game_mode & GM_MULTI) || !secret_area_wall_index_valid(wall))
 		return -1;
@@ -5482,12 +5482,27 @@ int level_metadata_current_recess_shot(int wall, unsigned char *observed)
 		entry = entry == -1 ? child : -2;
 	}
 	secret_area_watch_shot_room(entry, observed);
-	int position[3], aim[3];
-	if (entry < 0 || !secret_area_segment_center(NULL, entry, position) || !secret_area_side_center(NULL, room, side, aim) ||
-	    !secret_area_wall_shootable_from_live_pose(NULL, entry, position, wall) ||
-	    !secret_area_emitter_reaches_door(entry, position, wall, aim, observed, FLARE_ID, 6))
+	int position[3], center[3];
+	if (entry < 0 || !secret_area_segment_center(NULL, entry, position) || !secret_area_side_center(NULL, room, side, center) ||
+	    !secret_area_wall_shootable_from_live_pose(NULL, entry, position, wall))
 		return -1;
-	return entry;
+	memcpy(aim, center, sizeof(center));
+	if (secret_area_emitter_reaches_door(entry, position, wall, aim, observed, FLARE_ID, 6))
+		return entry;
+	/* A shallow destructible face may admit the cockpit ray but clip
+	 * the offset launch. Keep the same stance and verify the exact
+	 * face before exposing an alternate point to the player. */
+	if (Walls[wall].type == WALL_BLASTABLE) {
+		for (int i = 0; i < 4; ++i) {
+			const vms_vector *corner = &Vertices[Segments[room].verts[Side_to_verts[side][i]]];
+			aim[0] = (int) (((long long) center[0] + corner->x) / 2);
+			aim[1] = (int) (((long long) center[1] + corner->y) / 2);
+			aim[2] = (int) (((long long) center[2] + corner->z) / 2);
+			if (secret_area_emitter_reaches_door(entry, position, wall, aim, observed, FLARE_ID, 6))
+				return entry;
+		}
+	}
+	return -1;
 }
 
 /* D1 uses the energy cost of the primary laser and the projectile of

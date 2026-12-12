@@ -3167,13 +3167,38 @@ static int escort_missed_closing_face(int wall_num)
 	       (WallAnims[w->clip_num].flags & WCF_HIDDEN);
 }
 
+static int escort_waiting_on_blast(int room, int side)
+{
+	const int w = Segments[room].sides[side].wall_num;
+	return escort_request_wall(w) && Walls[w].type == WALL_BLASTABLE &&
+	       !(Walls[w].flags & WALL_BLASTED) && Escort_request_search.observed_wall[w];
+}
+
 /* A temporarily transparent face can hide every path to a pickup.
- * Only on a failed search, check the bounded list of active doors.
+ * Only on a failed search, check the bounded lists of moving walls.
  * Reopening or restoring the closed texture wakes this request. */
-static int escort_request_waits_for_closure(void)
+static int escort_request_waits_for_wall(void)
 {
 	if (!Escort_objects.has_loose && !Escort_objects.has_carrier)
 		return 0;
+	/* Damage can retire the action before the passage opens. The
+	 * explosion publishes a second wall event on both faces. */
+	for (int i = 0; i < MAX_EXPLODING_WALLS; ++i) {
+		const int room = expl_wall_list[i].segnum;
+		if (!escort_valid_segment(room))
+			continue;
+		const int side = expl_wall_list[i].sidenum;
+		if (side < 0 || side >= MAX_SIDES_PER_SEGMENT)
+			continue;
+		if (escort_waiting_on_blast(room, side))
+			return 1;
+		const int other = Segments[room].children[side];
+		if (escort_valid_segment(other)) {
+			const int back = find_connect_side(&Segments[room], &Segments[other]);
+			if (back >= 0 && back < MAX_SIDES_PER_SEGMENT && escort_waiting_on_blast(other, back))
+				return 1;
+		}
+	}
 	for (int i = 0; i < Num_open_doors && i < MAX_DOORS; ++i) {
 		const active_door *door = &ActiveDoors[i];
 		for (int p = 0; p < door->n_parts && p < 2; ++p)
@@ -3347,7 +3372,7 @@ int escort_route_prepare_destination(void)
 		return 0;
 	}
 	if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_INVALID) {
-		if (Escort_request_search.waiting_for_opening || (object_request && escort_request_waits_for_closure()))
+		if (Escort_request_search.waiting_for_opening || (object_request && escort_request_waits_for_wall()))
 			return 0;
 		if (object_request && !extended && (Escort_objects.has_loose || Escort_objects.carrier_count)) {
 			/* Reuse the index. Begin the single wider pass on a later
