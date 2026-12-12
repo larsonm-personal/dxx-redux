@@ -30,6 +30,7 @@
 #include "route_analysis_cache.h"
 #include "route_confirmation.h"
 #ifdef DXX_XL_RUNTIME
+#include "doorway.h"
 #include "preview.h"
 #include "route_transport.h"
 #include "resource_validation.h"
@@ -1906,6 +1907,15 @@ static int secret_area_navigator_radius(int start_objnum)
 #endif
 	return secret_area_player_radius();
 }
+
+#ifdef DXX_XL_RUNTIME
+static int secret_area_side_entry_rule(void *user, int seg, int side)
+{
+	const level_metadata_game_context *context = (const level_metadata_game_context *) user;
+	const int actor = context->start_objnum;
+	return xl_route_entry_rule(actor < 0 ? Players[Player_num].objnum : actor, seg, side);
+}
+#endif
 
 static int secret_area_side_is_hard_blocked(void *user, int seg, int side)
 {
@@ -3919,6 +3929,10 @@ static int secret_area_trigger_opens_side(int trigger_num, int seg, int side)
 
 	if (!trigger_navigation_opens_links(trigger_num))
 		return 0;
+#ifdef DXX_BUILD_DESCENT_II
+	if (trigger_navigation_flags(trigger_num) & TF_DISABLED)
+		return 0;
+#endif
 	for (i = 0; i < secret_area_bounded_trigger_link_count(trigger_num); ++i)
 		if (Triggers[trigger_num].seg[i] == seg && Triggers[trigger_num].side[i] == side)
 			return 1;
@@ -3930,6 +3944,7 @@ static void secret_area_rebuild_level_topology(int clearance_radius)
 	unsigned char clearance_seen[LEVEL_METADATA_MAX_SEGMENTS];
 	int clearance_queue[LEVEL_METADATA_MAX_SEGMENTS];
 	short opener_last[LEVEL_METADATA_MAX_SEGMENTS][MAX_SIDES_PER_SEGMENT];
+	short first_source[MAX_TRIGGERS], next_source[MAX_WALLS];
 	int seg;
 	int side;
 	int trigger_num;
@@ -3996,10 +4011,21 @@ static void secret_area_rebuild_level_topology(int clearance_radius)
 			}
 	}
 	secret_area_find_bent_transits(clearance_radius);
-	for (trigger_num = 0; trigger_num < Num_triggers; ++trigger_num) {
+	/* Index connections once. A linked action can alternate between opening
+	 * and closing or be enabled later without changing its source or links.
+	 * Insert backwards so each trigger keeps ascending source wall order */
+	memset(first_source, 0xff, sizeof(first_source));
+	for (int wall = secret_area_safe_wall_count() - 1; wall >= 0; --wall) {
+		const int trigger = wall_trigger_index(Walls[wall].trigger);
+		if (trigger < 0 || trigger >= Num_triggers || trigger >= MAX_TRIGGERS)
+			continue;
+		next_source[wall] = first_source[trigger];
+		first_source[trigger] = (short) wall;
+	}
+	for (trigger_num = 0; trigger_num < Num_triggers && trigger_num < MAX_TRIGGERS; ++trigger_num) {
 		int link;
 
-		if (!trigger_navigation_opens_links(trigger_num))
+		if (first_source[trigger_num] < 0)
 			continue;
 		for (link = 0; link < secret_area_bounded_trigger_link_count(trigger_num); ++link) {
 			int prior_link;
@@ -4016,11 +4042,9 @@ static void secret_area_rebuild_level_topology(int clearance_radius)
 					break;
 			if (prior_link < link)
 				continue;
-			for (source_wall = 0; source_wall < secret_area_safe_wall_count(); ++source_wall) {
+			for (source_wall = first_source[trigger_num]; source_wall >= 0; source_wall = next_source[source_wall]) {
 				int entry;
 
-				if (wall_trigger_index(Walls[source_wall].trigger) != trigger_num)
-					continue;
 				if (Level_metadata_opener_entry_count >= LEVEL_METADATA_MAX_OPENER_ENTRIES) {
 					Level_metadata_opener_index_valid = 0;
 					continue;
@@ -4071,10 +4095,13 @@ static int secret_area_side_opener_source_wall_at(int seg, int side, int wanted_
 		int entry = Level_metadata_opener_first[seg][side];
 
 		while (entry >= 0) {
-			if (found == wanted_index)
-				return Level_metadata_opener_entries[entry].source_wall;
-			found++;
+			const int source_wall = Level_metadata_opener_entries[entry].source_wall;
 			entry = Level_metadata_opener_entries[entry].next;
+			trigger_num = wall_trigger_index(Walls[source_wall].trigger);
+			if (!secret_area_trigger_opens_side(trigger_num, seg, side))
+				continue;
+			if (found++ == wanted_index)
+				return source_wall;
 		}
 		return -1;
 	}
@@ -4330,7 +4357,6 @@ static void level_metadata_initialize_scan_view(void)
 	view->contact_master_transport_trigger = secret_area_contact_master_transport_trigger;
 	view->master_opening_child = secret_area_master_opening_child;
 	view->timed_contact_opening_child = secret_area_timed_contact_opening_child;
-	view->trigger_flag_alternate = xl_level_extensions_active() ? 0x10 : 0;
 	view->opaque_switch_aim = secret_area_opaque_switch_aim;
 	view->visit_object_removal_openings = secret_area_visit_object_removal_openings;
 	view->robot_removal_countdown_seconds = secret_area_robot_removal_countdown_seconds;
@@ -4405,12 +4431,18 @@ static level_metadata_scan_view *level_metadata_refresh_scan_view(int start_objn
 		secret_area_rebuild_level_topology(clearance_radius);
 	secret_area_ensure_level_topology();
 	Level_metadata_game_context.start_objnum = start_objnum;
+#ifdef DXX_XL_RUNTIME
+	view->side_entry_rule = xl_level_extensions_active() ? secret_area_side_entry_rule : NULL;
+#endif
 	view->num_segments = Num_segments;
 	view->num_walls = secret_area_safe_wall_count();
 	view->num_triggers = Num_triggers;
 	view->start_segment = secret_area_metadata_start(&Level_metadata_game_context, &start_segment, NULL) ? start_segment : Player_init[Player_num].segnum;
 	view->initial_key_mask = secret_area_current_key_mask();
 #if defined(DXX_BUILD_DESCENT_II)
+#ifdef DXX_XL_RUNTIME
+	view->trigger_flag_alternate = xl_level_extensions_active() ? 0x10 : 0;
+#endif
 	view->guided_rounds = Players[Player_num].secondary_ammo[GUIDED_INDEX];
 	view->phoenix_door_aim = NULL;
 	view->phoenix_door_guidance = NULL;

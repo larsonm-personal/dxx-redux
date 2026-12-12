@@ -180,6 +180,17 @@ typedef struct level_metadata_reactor_shot {
 	int stance[3], aim[3];
 } level_metadata_reactor_shot;
 
+/* Directional movement permissions are separate from actorless visibility.
+ * BLOCKED applies even on a wall-free portal. CLOSED and KEYED override
+ * stale door flags while a wall stays closed. Only KEYED can be crossed
+ * with the matching key in the planner's current inventory. */
+enum level_metadata_entry_rule {
+	LEVEL_METADATA_ENTRY_NORMAL,
+	LEVEL_METADATA_ENTRY_BLOCKED,
+	LEVEL_METADATA_ENTRY_CLOSED,
+	LEVEL_METADATA_ENTRY_KEYED
+};
+
 typedef struct level_metadata_scan_view {
 	int num_segments;
 	int num_walls;
@@ -248,6 +259,7 @@ typedef struct level_metadata_scan_view {
 	int (*trigger_contact_poses)(void *user, int seg, int side, int start[3], int finish[3]);
 	unsigned int (*segment_transit_mask)(void *user, int seg, int entry_side);
 	int (*side_is_hard_blocked)(void *user, int seg, int side);
+	int (*side_entry_rule)(void *user, int seg, int side);
 	int (*side_is_control_center_link)(void *user, int seg, int side);
 	int (*wall_num)(void *user, int seg, int side);
 	int (*wall_segment)(void *user, int wall_num);
