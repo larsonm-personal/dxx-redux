@@ -188,6 +188,51 @@ static void test_timed_transport_save_prefix()
 }
 #endif
 
+static void arm_companion_switch()
+{
+	const int segment = Walls[7].segnum, side = Walls[7].sidenum;
+	auto &room = Segments[segment];
+	auto &panel = room.sides[side];
+	const auto saved_panel = panel;
+	const auto saved_texture = TmapInfo[1];
+	panel.tmap_num = 0;
+	panel.tmap_num2 = 1;
+	TmapInfo[1].eclip_num = -1;
+	TmapInfo[1].destroyed = 2;
+	const int robot = 49;
+	auto &actor = Objects[robot];
+	const auto original = actor.id;
+	require(actor.type == OBJ_ROBOT && !Robot_info[original].companion, "switch control requires an ordinary robot");
+	vms_vector point;
+	compute_center_point_on_side(&point, &room, side);
+	const auto hit = [&](int signature) {
+		const int index = obj_create(OBJ_WEAPON, LASER_ID, segment, &point, &actor.orient, F1_0, CT_WEAPON, MT_NONE, RT_NONE);
+		require(index >= 0, "cannot create switch impact");
+		auto &shot = Objects[index];
+		shot.ctype.laser_info.parent_num = robot;
+		shot.ctype.laser_info.parent_type = OBJ_ROBOT;
+		shot.ctype.laser_info.parent_signature = signature;
+		shot.mtype.phys_info.velocity = actor.orient.fvec;
+		collide_object_with_wall(&shot, F1_0, segment, side, &point);
+		obj_delete(index);
+	};
+	hit(actor.signature);
+	require(panel.tmap_num2 == 1, "ordinary robot consumed the switch");
+	const auto buddy = std::find_if(Robot_info, Robot_info + N_robot_types, [](const auto &info) { return info.companion; });
+	require(buddy != Robot_info + N_robot_types, "companion data missing");
+	actor.id = ubyte(buddy - Robot_info);
+	hit(actor.signature ^ 1);
+	check_trigger(&room, side, robot, 0);
+	xl_trigger_state state{};
+	require(panel.tmap_num2 == 1 && xl_wall_trigger_state(7, &state) && !state.operated, "stale hit or companion contact operated the switch");
+	hit(actor.signature);
+	require(panel.tmap_num2 == 2, "companion missed the switch panel");
+	require(xl_wall_trigger_state(7, &state) && state.operated && state.shot && state.object == Players[Player_num].objnum && state.signature == ConsoleObject->signature, "companion consumed the switch without arming the player action");
+	actor.id = original;
+	panel = saved_panel;
+	TmapInfo[1] = saved_texture;
+}
+
 static int trigger_flags_test(int argc, char **argv)
 {
 	try {
@@ -301,7 +346,7 @@ static int trigger_flags_test(int argc, char **argv)
 		illusion(true);
 		// Save a pending action and mutated byte flags, then restore through stock
 		xl_wall_trigger_reset();
-		require(check_trigger_sub(7, Player_num, 1) == 1, "delayed flag action did not arm");
+		arm_companion_switch();
 		GameTime64 += F1_0 / 4;
 		xl_trigger_state pending;
 		require(xl_wall_trigger_state(7, &pending) && pending.delay_ms == 500, "new bits lost selected delay");
@@ -321,6 +366,7 @@ static int trigger_flags_test(int argc, char **argv)
 		require(openers(2) == std::vector<int>{ 3, 7 }, "restore lost current opener eligibility");
 		xl_trigger_state restored;
 		require(xl_wall_trigger_state(7, &restored) && restored.elapsed == pending.elapsed && restored.delay_ms == 500 && Triggers[7].flags == 96 && Triggers[4].flags == 102 && Triggers[6].type == TT_ILLUSION_ON && Triggers[6].flags == 80, "disk lost flags, alternate or pending state");
+		require(restored.shot && restored.object == Players[Player_num].objnum && restored.signature == ConsoleObject->signature, "disk lost companion switch attribution");
 		require(check_trigger_sub(6, Player_num, 1) == 0 && Triggers[6].type == TT_ILLUSION_OFF, "restored alternate did not continue");
 		require(openers(2) == std::vector<int>{ 3, 6, 7 }, "restored illusion opener missing after reversal");
 		illusion(false);
@@ -332,6 +378,32 @@ static int trigger_flags_test(int argc, char **argv)
 		triggers_frame_process();
 		illusion(true);
 		require(xl_trigger_cue_queries(SOUND_WALL_REMOVED, 1) == cue + 1, "restored delayed cue absent");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		// Both sides can be listed even though the first link changes the pair
+		{
+			const auto saved = Triggers[0];
+			const int previous = guidebot_routing_mode();
+			guidebot_routing_set_mode(GUIDEBOT_ROUTING_ENHANCED);
+			const auto generation = escort_get_route_wall_generation();
+			Triggers[0].num_links = 2;
+			Triggers[0].seg[1] = Walls[1].segnum;
+			Triggers[0].side[1] = Walls[1].sidenum;
+			require(fire(0) == 0 && Walls[0].type == WALL_CLOSED && Walls[1].type == WALL_CLOSED &&
+			            escort_get_route_wall_generation() == generation + 2,
+			        "restored forcefield closure must notify GuideBot once per face");
+			require(fire(0) == 0 && escort_get_route_wall_generation() == generation + 2,
+			        "unchanged forcefield invalidated GuideBot");
+			Triggers[0].type = TT_ILLUSORY_WALL;
+			require(fire(0) == 0 && Walls[0].type == WALL_ILLUSION && Walls[1].type == WALL_ILLUSION &&
+			            escort_get_route_wall_generation() == generation + 4,
+			        "instant illusion creation missed a changed face");
+			Walls[0].type = WALL_OPEN;
+			require(fire(1) == 0 && Walls[1].type == WALL_OPEN && escort_get_route_wall_generation() == generation + 5,
+			        "forcefield reopening must notify only the changed back face");
+			Triggers[0] = saved;
+			guidebot_routing_set_mode(previous);
+		}
+#endif
 		// Actual robot death/removal dispatch, with the new flags on its owned action
 		require(fire(5) == 0, "object cue reset failed");
 		const int robot = 49;
