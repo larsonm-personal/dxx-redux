@@ -151,7 +151,7 @@ int guidebot_route_gate_player_accessible(
 int guidebot_key_powerup(const level_metadata_scan_view *view, int key);
 int guidebot_trigger_is_spent(const level_metadata_scan_view *view, int trigger);
 void guidebot_route_describe_access_trigger(
-    const level_metadata_scan_view *view, int wall, int approach,
+    const level_metadata_scan_view *view, int wall, int approach, int effect,
     const int *distance, level_metadata_route_step *step);
 int guidebot_route_segment_has_player_openable_door(
     const level_metadata_scan_view *view,

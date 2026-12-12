@@ -51,6 +51,40 @@ static int guidebot_key_allowed(
 	return 0;
 }
 
+/* Door collisions use the face being approached. A keyless door may
+ * allow both actors through one side and bar Buddy from the other.
+ * Require two ordinary, visible door faces. A missing or keyed face
+ * must still honor the reverse side's access requirements. */
+static int guidebot_plain_door_face(
+    const level_metadata_scan_view *view, int segment, int side, int reverse)
+{
+	const int wall = view->wall_num ? view->wall_num(view->user, segment, side) : -1;
+	const int mask = view->wall_flag_buddy_proof | (reverse ? 0 : view->wall_flag_door_locked);
+	return wall >= 0 && wall < view->num_walls && view->wall_type && view->wall_flags &&
+	       view->wall_segment && view->wall_segment(view->user, wall) == segment &&
+	       view->wall_side && view->wall_side(view->user, wall) == side &&
+	       view->wall_type(view->user, wall) == view->wall_type_door &&
+	       (view->wall_flags(view->user, wall) & mask) == (reverse ? view->wall_flag_buddy_proof : 0) &&
+	       view->wall_keys && view->wall_keys(view->user, wall) == view->wall_key_none &&
+	       view->wall_trigger && view->wall_trigger(view->user, wall) < 0 &&
+	       view->wall_clip_flags && !(view->wall_clip_flags(view->user, wall) & view->wall_clip_hidden);
+}
+
+/* A reactor operates a linked door once. A timer or switch can close
+ * it again. Keep the authored link for planning and use ordinary door
+ * access after the live opening ends and the passage becomes solid. */
+static int guidebot_countdown_passage(const level_metadata_scan_view *view, int room, int side)
+{
+	if (!view->side_is_control_center_link(view->user, room, side))
+		return 0;
+	if (!view->initial_control_center_destroyed || !view->wall_num || !view->wall_type || !view->wall_is_opening)
+		return 1;
+	const int wall = view->wall_num(view->user, room, side);
+	return wall < 0 || wall >= view->num_walls || view->wall_type(view->user, wall) != view->wall_type_door ||
+	       view->wall_is_opening(view->user, wall) ||
+	       (view->wall_flags && (view->wall_flags(view->user, wall) & view->wall_flag_door_opened));
+}
+
 static int guidebot_route_side_passable(
     const level_metadata_scan_view *view,
     int segment,
@@ -116,11 +150,9 @@ static int guidebot_route_side_passable(
 	if (view->side_is_flyable &&
 	    view->side_is_flyable(view->user, segment, side))
 		return 1;
-	if (view->side_is_control_center_link &&
-	    (view->side_is_control_center_link(view->user, segment, side) ||
-	     (reverse >= 0 && view->side_is_control_center_link(
-	                          view->user, child, reverse))) &&
-	    (view->initial_control_center_destroyed || allow_control_center_link))
+	if ((view->initial_control_center_destroyed || allow_control_center_link) && view->side_is_control_center_link &&
+	    (guidebot_countdown_passage(view, segment, side) ||
+	     (reverse >= 0 && guidebot_countdown_passage(view, child, reverse))))
 		return 1;
 	/* A countdown link is an additional way to open a portal. Before the
 	 * countdown, still honor ordinary door access from the approached face */
@@ -130,6 +162,10 @@ static int guidebot_route_side_passable(
 	reverse_hard_blocked =
 	    view->side_is_hard_blocked && reverse >= 0 &&
 	    view->side_is_hard_blocked(view->user, child, reverse);
+	if (reverse_hard_blocked && !local_hard_blocked && view->wall_flag_buddy_proof && view->wall_flag_door_locked &&
+	    guidebot_plain_door_face(view, segment, side, 0) &&
+	    guidebot_plain_door_face(view, child, reverse, 1))
+		reverse_hard_blocked = 0;
 	hard_blocked = local_hard_blocked || reverse_hard_blocked;
 	if (hard_blocked && !allow_player_assisted_door)
 		return 0;
@@ -357,7 +393,10 @@ static int guidebot_route_best_physical_frontier_internal(
 	tail = 0;
 	workspace->strategic_distance[goal_segment] = 0;
 	workspace->queue[tail++] = goal_segment;
-	while (head < tail) {
+	/* Once the reverse search reaches the start, every strictly
+	 * closer room already has a distance. Ties cannot improve the
+	 * start or supply a downhill edge at the chosen frontier. */
+	while (head < tail && workspace->strategic_distance[start_segment] < 0) {
 		int child;
 		int reverse;
 
@@ -1331,7 +1370,7 @@ static int guidebot_prepare_alternative_exit(
 }
 
 void guidebot_route_describe_access_trigger(
-    const level_metadata_scan_view *view, int best, int best_approach,
+    const level_metadata_scan_view *view, int best, int best_approach, int effect,
     const int *distance, level_metadata_route_step *step)
 {
 	level_metadata_route_step recovery;
@@ -1344,7 +1383,11 @@ void guidebot_route_describe_access_trigger(
 	recovery.side = view->wall_side(view->user, best);
 	recovery.wall_num = best;
 	recovery.trigger_num = view->wall_trigger(view->user, best);
-	recovery.trigger_type = level_metadata_trigger_effect_type(view, recovery.trigger_num);
+	/* A master remains the activation target. Its opening child owns the
+	 * actual passage links. */
+	if (effect < 0)
+		effect = recovery.trigger_num;
+	recovery.trigger_type = level_metadata_trigger_effect_type(view, effect);
 	recovery.key_index = recovery.key_carrier_objnum = -1;
 	recovery.path_terminal_segment = recovery.seg;
 	recovery.path_segment_count = distance[recovery.seg] + 1;
@@ -1356,11 +1399,11 @@ void guidebot_route_describe_access_trigger(
 	                                   ? LEVEL_METADATA_SWITCH_SHOT_CONFIRMED
 	                                   : LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE;
 	recovery.switch_shot_incidence_cosine = LEVEL_METADATA_SHOT_COSINE_ONE;
-	for (int link = 0; link < view->trigger_link_count(view->user, recovery.trigger_num) &&
+	for (int link = 0; link < view->trigger_link_count(view->user, effect) &&
 	                   link < LEVEL_METADATA_MAX_ROUTE_LINKS;
 	     ++link) {
-		const int segment = view->trigger_link_segment(view->user, recovery.trigger_num, link);
-		const int side = view->trigger_link_side(view->user, recovery.trigger_num, link);
+		const int segment = view->trigger_link_segment(view->user, effect, link);
+		const int side = view->trigger_link_side(view->user, effect, link);
 		if (!guidebot_valid_segment(view, segment) || side < 0 || side >= LEVEL_METADATA_MAX_SIDES)
 			continue;
 		const int index = recovery.opened_link_count++;
@@ -1438,7 +1481,7 @@ static int guidebot_prepare_access_action(
 	if (best < 0)
 		return 0;
 	level_metadata_route_step recovery;
-	guidebot_route_describe_access_trigger(view, best, best_approach, distance, &recovery);
+	guidebot_route_describe_access_trigger(view, best, best_approach, -1, distance, &recovery);
 	recovery.is_switch_restorer = LEVEL_METADATA_ROUTE_RECOVERY_ACCESS;
 	recovery.restored_wall_num = step->wall_num;
 	/* Rebinding the requested switch's firing pose is the original action */

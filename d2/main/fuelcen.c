@@ -63,6 +63,9 @@ matcen_regression_capture Matcen_regression_capture;
 #endif
 #include "multibot.h"
 #include "escort.h"
+#if defined(DXX_XL_RUNTIME) && (defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT))
+#include "guidebot_route_internal.h"
+#endif
 #include "byteswap.h"
 #include "matcen_mode.h"
 #include "d1_in_d2/d1_in_d2_ai.h"
@@ -794,6 +797,10 @@ fix repaircen_give_shields(segment *segp, fix MaxAmountCanTake )
 	PlayerSegment = segp;
 #ifdef DXX_XL_RUNTIME
     const fix xl_amount = xl_repair_amount(segp-Segments, MaxAmountCanTake);
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+    if (xl_amount > 0 && Escort_special_goal == ESCORT_GOAL_SHIELD && ConsoleObject && ConsoleObject->segnum == segp - Segments)
+        detect_escort_goal_accomplished(ESCORT_REPAIR_CENTER_REACHED);
+#endif
     if (xl_amount >= 0) return xl_amount;
 #endif
 	if ( (segp) && (seg2p->special==SEGMENT_IS_REPAIRCEN) ) {

@@ -672,6 +672,17 @@ bool xl_action_can_disable_trigger(const trigger &action, int target)
 	return false;
 }
 
+static bool flyable_contact_source(int wall)
+{
+	const auto &source = Walls[wall];
+	const int segment = source.segnum, side = source.sidenum;
+	return (source.type == WALL_OPEN || source.type == WALL_ILLUSION) &&
+	       segment >= 0 && segment < Num_segments && side >= 0 && side < 6 &&
+	       Segments[segment].sides[side].wall_num == wall && Segments[segment].children[side] >= 0 &&
+	       Segments[segment].children[side] < Num_segments && !xl_blocked_segment(Segments[segment].children[side]) &&
+	       (WALL_IS_DOORWAY(&Segments[segment], side) & WID_FLY_FLAG);
+}
+
 // Report uncertain teleports separately so a proposed walking leg cannot
 // silently cross an active transport before it reaches the intended source.
 static int contact_transport_destination(int wall, bool allow_multiple)
@@ -693,13 +704,9 @@ static int contact_transport_destination(int wall, bool allow_multiple)
 		if (master_contact_teleport(trigger) < 0)
 			return allow_multiple ? -2 : -1;
 	}
-	const int segment = source.segnum, side = source.sidenum;
-	if ((source.type != WALL_OPEN && source.type != WALL_ILLUSION) || segment < 0 || segment >= Num_segments || side < 0 || side >= 6 ||
-	    Segments[segment].sides[side].wall_num != wall || Segments[segment].children[side] < 0 ||
-	    Segments[segment].children[side] >= Num_segments || xl_blocked_segment(Segments[segment].children[side]) ||
-	    !(WALL_IS_DOORWAY(&Segments[segment], side) & WID_FLY_FLAG))
+	if (!flyable_contact_source(wall))
 		return -2;
-	const auto action = xl_route_action_at(segment, side);
+	const auto action = xl_route_action_at(source.segnum, source.sidenum);
 	// The XL orientation flag applies to speed boosts. Teleports use the destination face.
 	constexpr int orientation_flag = 32;
 	if (action.kind != xl_route_action_kind::teleport || action.trigger != trigger || action.landings.empty() || ((!allow_multiple || Triggers[trigger].type != 14) && action.landings.size() != 1) ||
@@ -853,6 +860,48 @@ extern "C" int xl_route_door_station_mode(int root)
 extern "C" int xl_route_scan_contact_destination(int wall)
 {
 	return contact_transport_destination(wall, true);
+}
+
+// A live request observes eligibility changes on the actual triggers.
+// Inspect only this contact and its direct links. The static scan needs
+// a repeatability proof over all potential disablers, which can be costly.
+extern "C" int xl_route_live_contact_destination(int wall, unsigned char *observed_trigger)
+{
+	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) || wall < 0 || wall >= Num_walls)
+		return -1;
+	const int root = wall_trigger_index(Walls[wall].trigger);
+	if (root < 0 || root >= Num_triggers || (Triggers[root].type != 14 && Triggers[root].type != 31))
+		return -1;
+	const auto &action = Triggers[root];
+	int transport = root;
+	if (action.type == 31) {
+		int travel = -1, spawn = -1;
+		for (int i = 0; i < action.num_links && i < MAX_WALLS_PER_LINK; ++i) {
+			const int child = linked_trigger(action, i);
+			if (child >= 0 && Triggers[child].type == 14)
+				travel = child;
+			else if (child >= 0 && Triggers[child].type == 28)
+				spawn = child;
+		}
+		if (travel < 0)
+			return -1;
+		observed_trigger[travel] = 1;
+		if (spawn >= 0)
+			observed_trigger[spawn] = 1;
+		// A timer or further effects require a separate route proof.
+		transport = action.num_links == 2 ? master_contact_teleport(root, false) : -1;
+	}
+	observed_trigger[root] = 1;
+	if (action.flags & TF_DISABLED)
+		return -1;
+	if (transport < 0 || !flyable_contact_source(wall))
+		return -2;
+	const auto &travel = Triggers[transport];
+	constexpr int orientation_flag = 32;
+	if (xl_wall_teleport_target_count(&travel) != 1 || delayed(travel) ||
+	    (travel.flags & ~(TF_NO_MESSAGE | orientation_flag)) || xl_blocked_segment(travel.seg[0]))
+		return -2;
+	return travel.seg[0];
 }
 
 namespace
@@ -1046,7 +1095,8 @@ xl_counted_gate_opening xl_route_counted_master_opening(int root)
 	return result;
 }
 
-static int route_master_opening_child(int root, bool timed_contact, int *pending, bool live_transport = false)
+static int route_master_opening_child(int root, bool timed_contact, int *pending, bool live_transport = false,
+                                      unsigned char *observed = nullptr)
 {
 	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) || root < 0 || root >= Num_triggers)
 		return -1;
@@ -1065,6 +1115,15 @@ static int route_master_opening_child(int root, bool timed_contact, int *pending
 		if (child < 0 || child >= Num_triggers)
 			return -1;
 		const auto &action = Triggers[child];
+		// A live opening can watch eligibility changes instead of scanning
+		// all potential disablers. Keep locks and texture edits out of this
+		// proof because they may change other steps of the same request.
+		if (observed) {
+			observed[child] = 1;
+			if (action.type != TT_OPEN_WALL && action.type != 33 &&
+			    !((action.type == 29 || action.type == 30) && !action.num_links))
+				return -1;
+		}
 		// A disabled, unlinked sound or message cannot change a passage.
 		if (!timed_contact && (action.flags & TF_DISABLED) && !action.num_links &&
 		    (action.type == 29 || action.type == 30))
@@ -1105,7 +1164,7 @@ static int route_master_opening_child(int root, bool timed_contact, int *pending
 				return -1;
 		}
 	}
-	if (opening < 0 || route_trigger_can_be_disabled(root) || route_trigger_can_be_disabled(opening))
+	if (opening < 0 || (!observed && (route_trigger_can_be_disabled(root) || route_trigger_can_be_disabled(opening))))
 		return -1;
 	if (timed_contact) {
 		const auto &effect = Triggers[opening];
@@ -1140,6 +1199,11 @@ extern "C" int xl_route_trigger_pending(int index)
 extern "C" int xl_route_master_opening_child(int root)
 {
 	return route_master_opening_child(root, false, nullptr);
+}
+
+extern "C" int xl_route_live_master_opening_child(void *, int root, unsigned char *observed_trigger)
+{
+	return route_master_opening_child(root, false, nullptr, false, observed_trigger);
 }
 
 extern "C" int xl_route_transport_opening_child(int root)

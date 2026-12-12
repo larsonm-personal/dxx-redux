@@ -76,12 +76,16 @@ bool blocked(int index)
 		}
 	return false;
 }
-void notify(int index)
+void notify(int index, bool finished_open = false)
 {
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
-	escort_route_notify_wall_changed(index);
+	if (finished_open)
+		escort_route_notify_door_finished_opening(index, opposite(index));
+	else
+		escort_route_notify_wall_changed(index);
 #else
 	(void) index;
+	(void) finished_open;
 #endif
 }
 void sound(int index, int id)
@@ -144,14 +148,16 @@ int animate(int index, fix elapsed, bool opening)
 	const int phase = elapsed / (clip.play_time / n);
 	const int frame = opening ? phase : n - phase - 1;
 	if (opening) {
+		const bool already_open = w.flags & WALL_DOOR_OPENED;
 		if (frame < n) texture(index, frame);
 		if (frame > n / 2) w.flags |= WALL_DOOR_OPENED;
 		if (frame < n - 1) return 0;
 		texture(index, n - 1);
 		const auto completed = w.flags & WALL_DOOR_AUTO ? WALL_DOOR_WAITING : WALL_DOOR_OPEN;
 		if (w.state != completed) {
+			const bool settling = already_open && w.state == WALL_DOOR_OPENING;
 			w.state = completed;
-			notify(index);
+			notify(index, settling);
 		}
 		return w.flags & WALL_DOOR_AUTO ? 2 : 1;
 	}
@@ -326,7 +332,7 @@ extern "C" int xl_door_frame_process(void)
 					if (index >= 0) Walls[index].state = flags == 2 ? WALL_DOOR_WAITING : WALL_DOOR_OPEN;
 		}
 		if (flags & 1) {
-			if (!opening)
+			if (!opening) {
 				for (int part = 0; part < door.n_parts; ++part)
 					for (int index : { door.front_wallnum[part], door.back_wallnum[part] })
 						if (index >= 0) {
@@ -334,6 +340,13 @@ extern "C" int xl_door_frame_process(void)
 							make_solid(index);
 							texture(index, 0);
 						}
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+				// Recheck only after both textures settle. A second XL part
+				// repeats the same two faces in the opposite order.
+				escort_route_note_door_closed(front);
+				if (door.back_wallnum[0] >= 0) escort_route_note_door_closed(door.back_wallnum[0]);
+#endif
+			}
 			erase(i);
 		} else {
 			if (opening && (flags & 2)) door.time = 0;

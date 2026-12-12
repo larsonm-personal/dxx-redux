@@ -50,6 +50,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "escort_goal_policy.h"
 #include "guidebot_route_internal.h"
 #include "guidebot_path_recovery.h"
+#include "route_collision.h"
 #include "route_confirmation.h"
 #include "secretarea.h"
 #include "switch.h"
@@ -96,10 +97,51 @@ void create_random_xlate(sbyte *xt)
 }
 
 //	-----------------------------------------------------------------------------------------------------------
-//	Insert the point at the center of the side connecting two segments between the two points.
-// This is messy because we must insert into the list.  The simplest (and not too slow) way to do this is to start
-// at the end of the list and go backwards.
-void insert_center_points(point_seg *psegs, int *num_points)
+/* An almost straight shortcut can clip the inside of a curved tunnel. */
+static int guidebot_clips_turn(const vms_vector *point, int segnum, int neighbor, fix radius)
+{
+	const segmasks mask = get_seg_masks(point, segnum, radius, __FILE__, __LINE__);
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		const int child = Segments[segnum].children[side];
+		if (!(mask.sidemask & (1 << side)) || child == neighbor)
+			continue;
+		/* A neighboring passage can hide the inside edge of a turn.
+		 * Keep the crossing when the ship would also enter a third room. */
+		if (child == -1 || !mask.centermask)
+			return 1;
+	}
+	return 0;
+}
+
+/* Test the midpoint of the shortcut against just the two adjacent rooms. */
+static int guidebot_keep_station_crossing(point_seg *crossing, fix radius)
+{
+	const point_seg *from = crossing - 1, *to = crossing + 1;
+	vms_vector mid;
+	mid.x = (fix) (((fix64) from->point.x + to->point.x) / 2);
+	mid.y = (fix) (((fix64) from->point.y + to->point.y) / 2);
+	mid.z = (fix) (((fix64) from->point.z + to->point.z) / 2);
+	if (!guidebot_clips_turn(&mid, from->segnum, to->segnum, radius) &&
+	    !guidebot_clips_turn(&mid, to->segnum, from->segnum, radius))
+		return 0;
+
+	const int side = find_connect_side(&Segments[to->segnum], &Segments[from->segnum]);
+	if (side >= 0) {
+		/* Step just inside the receiving room. Extending the incoming
+		 * direction past the opening can cut the inside of the turn. */
+		vms_vector mouth, offset, point;
+		compute_center_point_on_side(&mouth, &Segments[from->segnum], side);
+		vm_vec_sub(&offset, &to->point, &mouth);
+		vm_vec_scale_add(&point, &mouth, &offset, F1_0 / 64);
+		if (!get_seg_masks(&point, to->segnum, 0, __FILE__, __LINE__).centermask)
+			crossing->point = point;
+	}
+	return 1;
+}
+
+/* Expand backwards to leave room for a crossing between each pair.
+ * Only requested station paths supply a hull radius. */
+static void insert_center_points(point_seg *psegs, int *num_points, fix radius)
 {
 	int	i, j, last_point;
 	int	count=*num_points;
@@ -121,13 +163,48 @@ void insert_center_points(point_seg *psegs, int *num_points)
 		new_point.y /= 16;
 		new_point.z /= 16;
 		vm_vec_sub(&psegs[2*i-1].point, &center_point, &new_point);
-		temp_segnum = find_point_seg(&psegs[2*i-1].point, psegs[2*i].segnum);
-		if (temp_segnum == -1) {
-			psegs[2*i-1].point = center_point;
-			find_point_seg(&psegs[2*i-1].point, psegs[2*i].segnum);
-		}
-
 		psegs[2*i-1].segnum = psegs[2*i].segnum;
+		if (radius) {
+			/* A skewed face can place the nominal crossing back in the
+			 * room we just left. Keep its assigned owner and move inward. */
+			point_seg *crossing = &psegs[2*i-1];
+			point_seg *from = &psegs[i-1];
+			const segmasks masks = get_seg_masks(&from->point, from->segnum, radius, __FILE__, __LINE__);
+			/* A folded cell can place the vertex average outside its
+			 * own faces. Try a short move toward each face in turn. */
+			if (i > 1 && masks.centermask) {
+				for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+					vms_vector mouth, offset, point;
+					compute_center_point_on_side(&mouth, &Segments[from->segnum], side);
+					vm_vec_sub(&offset, &mouth, &from->point);
+					vm_vec_scale_add(&point, &from->point, &offset, F1_0 / 2);
+					if (!get_seg_masks(&point, from->segnum, 0, __FILE__, __LINE__).centermask) {
+						from->point = point;
+						break;
+					}
+				}
+			}
+			/* When the hull spans both openings in a thin cell, extending
+			 * the incoming vector can put the exit point against its lip. */
+			const int opposite = Side_opposite[connect_side];
+			if (i > 1 && Segments[from->segnum].children[opposite] == psegs[i-2].segnum &&
+			    (masks.sidemask & (1 << connect_side)) && (masks.sidemask & (1 << opposite))) {
+				vms_vector offset;
+				vm_vec_sub(&offset, &psegs[2*i].point, &center_point);
+				vm_vec_scale_add(&crossing->point, &center_point, &offset, F1_0 / 4);
+			}
+			if (get_seg_masks(&crossing->point, crossing->segnum, 0, __FILE__, __LINE__).centermask) {
+				vms_vector offset;
+				vm_vec_sub(&offset, &psegs[2*i].point, &crossing->point);
+				vm_vec_scale_add2(&crossing->point, &offset, F1_0 / 4);
+				if (get_seg_masks(&crossing->point, crossing->segnum, 0, __FILE__, __LINE__).centermask)
+					crossing->segnum = -1;
+			}
+		} else {
+			temp_segnum = find_point_seg(&psegs[2*i-1].point, psegs[2*i].segnum);
+			if (temp_segnum == -1)
+				psegs[2*i-1].point = center_point;
+		}
 		count++;
 	}
 
@@ -135,12 +212,15 @@ void insert_center_points(point_seg *psegs, int *num_points)
 	//	A center point is unnecessary if it is close to the line between the two adjacent points.
 	//	MK, OPTIMIZE!  Can get away with about half the math since every vector gets computed twice.
 	for (i=1; i<count-1; i+=2) {
+		if (psegs[i].segnum == -1)
+			continue;
 		vms_vector	temp1, temp2;
 		fix			dot;
 
 		dot = vm_vec_dot(vm_vec_sub(&temp1, &psegs[i].point, &psegs[i-1].point), vm_vec_sub(&temp2, &psegs[i+1].point, &psegs[i].point));
 
-		if (dot * 9/8 > fixmul(vm_vec_mag(&temp1), vm_vec_mag(&temp2)))
+		if ((fix64) dot * 9/8 > fixmul(vm_vec_mag(&temp1), vm_vec_mag(&temp2)) &&
+		    (!radius || !guidebot_keep_station_crossing(&psegs[i], radius)))
 			psegs[i].segnum = -1;
 
 	}
@@ -158,6 +238,43 @@ void insert_center_points(point_seg *psegs, int *num_points)
 int	Safety_flag_override = 0;
 int	Random_flag_override = 0;
 int	Ai_path_debug=0;
+#endif
+
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+/* When an oblique wall clips both approaches to a narrow portal, try
+ * one point half a ship radius inside the mouth and half a radius
+ * across it, away from the line of approach. Keep both legs clear. */
+static void guidebot_try_offset_bend(const object *objp, const point_seg *mid, point_seg *candidate)
+{
+	const int room = mid->segnum, target = mid[1].segnum;
+	if (!ConsoleObject || room < 0 || room > Highest_segment_index || target < 0 || target > Highest_segment_index)
+		return;
+	segment *seg = &Segments[room];
+	const int side = find_connect_side(&Segments[target], seg);
+	if (side < 0 || seg->sides[side].type != SIDE_IS_QUAD || !(WALL_IS_DOORWAY(seg, side) & WID_FLY_FLAG))
+		return;
+
+	vms_vector mouth, normal, tangent;
+	compute_center_point_on_side(&mouth, seg, side);
+#ifdef COMPACT_SEGS
+	get_side_normal(seg, side, 0, &normal);
+#else
+	normal = seg->sides[side].normals[0];
+#endif
+	vm_vec_sub(&tangent, &mouth, &mid->point);
+	vm_vec_scale_add2(&tangent, &normal, -vm_vec_dot(&tangent, &normal));
+	object probe = { 0 };
+	probe.segnum = room;
+	probe.size = objp->size > ConsoleObject->size ? objp->size : ConsoleObject->size;
+	if (vm_vec_normalize(&tangent) < probe.size)
+		return;
+	vm_vec_scale_add(&probe.pos, &mouth, &normal, probe.size / 2);
+	vm_vec_scale_add2(&probe.pos, &tangent, probe.size / 2);
+	if (check_obj_seg(&probe) && !object_intersects_wall(&probe) &&
+	    guidebot_route_waypoint_leg_clear(objp, &probe.pos, room, &mid[1].point) &&
+	    guidebot_route_waypoint_leg_clear(objp, &mid[-1].point, mid[-1].segnum, &probe.pos))
+		candidate->point = probe.pos;
+}
 #endif
 
 //	-----------------------------------------------------------------------------------------------------------
@@ -179,7 +296,6 @@ static void move_towards_outside(point_seg *psegs, int *num_points, object *objp
 	new_psegs = (point_seg *)d_malloc(sizeof(*new_psegs) * (size_t)*num_points);
 
 	for (i=1; i<*num_points-1; i++) {
-		int			new_segnum;
 		fix			segment_size;
 		int			segnum;
 		vms_vector	a, b, c, d, e;
@@ -276,11 +392,11 @@ if (vm_vec_mag_quick(&e) < F1_0/2)
 			}
 		}
 
-		//	Only move towards outside if remained inside segment.
-		new_segnum = find_point_seg(&goal_pos, psegs[i].segnum);
-		if (new_segnum == psegs[i].segnum) {
+		/* Smoothing must stay in the original cell. Looking for a
+		 * different owner can scan the entire mine on a miss. */
+		if (!get_seg_masks(&goal_pos, segnum, 0, __FILE__, __LINE__).centermask) {
 			new_psegs[i].point = goal_pos;
-			new_psegs[i].segnum = new_segnum;
+			new_psegs[i].segnum = segnum;
 		} else {
 			new_psegs[i].point = psegs[i].point;
 			new_psegs[i].segnum = psegs[i].segnum;
@@ -295,6 +411,20 @@ if (vm_vec_mag_quick(&e) < F1_0/2)
 		    (!guidebot_route_waypoint_leg_clear(objp, &psegs[i-1].point, psegs[i-1].segnum, &new_psegs[i].point) ||
 		     !guidebot_route_waypoint_leg_clear(objp, &new_psegs[i].point, new_psegs[i].segnum, &psegs[i+1].point)))
 			continue;
+		/* Smoothing the final bend can clip the entrance to a requested
+		 * destination. Keep the original point only if both legs fit. */
+		if (i == *num_points - 2 && guidebot_route && Escort_route_goal.active &&
+		    psegs[i+1].segnum == Escort_route_goal.target_seg &&
+		    (Escort_special_goal == ESCORT_GOAL_ENERGYCEN || escort_route_is_object_request(Escort_special_goal)) &&
+		    (Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_NONE ||
+		     Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY) &&
+		    !vm_vec_equal(&psegs[i].point, &new_psegs[i].point) &&
+		    !guidebot_route_waypoint_leg_clear(objp, &new_psegs[i].point, new_psegs[i].segnum, &psegs[i+1].point)) {
+			if (guidebot_route_waypoint_leg_clear(objp, &psegs[i].point, psegs[i].segnum, &psegs[i+1].point) &&
+			    guidebot_route_waypoint_leg_clear(objp, &psegs[i-1].point, psegs[i-1].segnum, &psegs[i].point))
+				continue;
+			guidebot_try_offset_bend(objp, &psegs[i], &new_psegs[i]);
+		}
 #endif
 		psegs[i] = new_psegs[i];
 	}
@@ -405,7 +535,7 @@ int guidebot_route_adjust_waypoint(const object *objp, int segnum, vms_vector *p
 	vm_vec_sub(&offset, &center, point);
 	for (sample = 1; sample <= 16; ++sample) {
 		vm_vec_scale_add(&probe.pos, point, &offset, sample * (F1_0 / 16));
-		if (find_point_seg(&probe.pos, segnum) != segnum || object_intersects_wall(&probe))
+		if (get_seg_masks(&probe.pos, segnum, 0, __FILE__, __LINE__).centermask || object_intersects_wall(&probe))
 			continue;
 		if (!guidebot_route_waypoint_leg_clear(objp, &center, segnum, &probe.pos))
 			continue;
@@ -415,12 +545,241 @@ int guidebot_route_adjust_waypoint(const object *objp, int segnum, vms_vector *p
 	return 0;
 }
 
+/* Require a bare, reciprocal opening. Never move a station path
+ * across a keyed door, trigger or other wall to straighten a bend. */
+static int guidebot_open_link(int room, int child)
+{
+	const int side = find_connect_side(&Segments[child], &Segments[room]);
+	const int back = find_connect_side(&Segments[room], &Segments[child]);
+	if (side < 0 || back < 0 || Segments[room].sides[side].wall_num >= 0 ||
+	    Segments[child].sides[back].wall_num >= 0)
+		return -1;
+	return side;
+}
+
+static int guidebot_turn_clear(const object *objp, const point_seg turn[5], fix radius)
+{
+	object probe = { 0 };
+	probe.size = radius;
+	for (int i = 1; i <= 4; ++i) {
+		probe.pos = turn[i].point;
+		probe.segnum = turn[i].segnum;
+		if ((i < 4 && (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe))) ||
+		    !guidebot_route_waypoint_leg_clear(objp, &turn[i-1].point, turn[i-1].segnum, &turn[i].point))
+			return 0;
+	}
+	return 1;
+}
+
+static vms_vector guidebot_side_normal(int room, int face)
+{
+#ifdef COMPACT_SEGS
+	vms_vector normal;
+	get_side_normal(&Segments[room], face, 0, &normal);
+	return normal;
+#else
+	return Segments[room].sides[face].normals[0];
+#endif
+}
+
+/* With offset openings, the average of the eight vertices can put
+ * the path against the slope. Try a line normal to the entrance
+ * through the center of the far opening. Keep each waypoint at its
+ * original depth in its room and check the approach and departure. */
+static int guidebot_try_taper(const object *objp, point_seg *p, int count, int i, fix radius)
+{
+	if (i < 1 || i + 3 >= count)
+		return 0;
+	const int room = p[i+1].segnum, from = p[i].segnum;
+	if (room == from || room != p[i+2].segnum || room == p[i+3].segnum ||
+	    Segment2s[room].special != SEGMENT_IS_NOTHING || p[i-1].segnum == from ||
+	    guidebot_open_link(p[i-1].segnum, from) < 0)
+		return 0;
+	const int entry = guidebot_open_link(room, from);
+	if (entry < 0 || guidebot_open_link(room, p[i+3].segnum) != Side_opposite[entry])
+		return 0;
+	vms_vector normal = guidebot_side_normal(room, entry), mouth;
+	compute_center_point_on_side(&mouth, &Segments[room], Side_opposite[entry]);
+	point_seg trial[5] = { p[i-1], p[i], p[i+1], p[i+2], p[i+3] };
+	for (int j = 1; j <= 3; ++j) {
+		const fix depth = vm_dist_to_plane(&trial[j].point, &normal, &mouth);
+		vm_vec_scale_add(&trial[j].point, &mouth, &normal, depth);
+	}
+	if (!guidebot_turn_clear(objp, trial, radius))
+		return 0;
+	memcpy(p + i, trial + 1, 3 * sizeof(*p));
+	return 1;
+}
+
+static void guidebot_inset_turn(point_seg *p, int side, fix fraction)
+{
+	vms_vector mouth, offset;
+	compute_segment_center(&p->point, &Segments[p->segnum]);
+	if (side >= 0) {
+		compute_center_point_on_side(&mouth, &Segments[p->segnum], side);
+		vm_vec_sub(&offset, &mouth, &p->point);
+		vm_vec_scale_add2(&p->point, &offset, fraction);
+	}
+}
+
+/* A shallow bend and an adjacent wider cell can connect the same
+ * rooms. Keep the endpoints and hop count. Try this once at the first
+ * obstruction, before falling back to the normal avoidance search. */
+static int guidebot_try_station_bend(const object *objp, point_seg *path, int *count, int hit, fix radius)
+{
+	int start = hit;
+	if (path[start].segnum == path[start+1].segnum)
+		--start;
+	if (start < 0)
+		return 0;
+
+	/* The path may include an inset and a center in the same room. */
+	int end = start;
+	point_seg turn[5];
+	turn[0] = path[start];
+	for (int i = 1; i <= 4; ++i) {
+		do {
+			if (++end >= *count)
+				return 0;
+		} while (path[end].segnum == path[end-1].segnum);
+		turn[i] = path[end];
+		if (guidebot_open_link(turn[i-1].segnum, turn[i].segnum) < 0)
+			return 0;
+	}
+	const int a = turn[1].segnum, old = turn[2].segnum, b = turn[3].segnum;
+	if (Segment2s[old].special != SEGMENT_IS_NOTHING)
+		return 0;
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		const int alt = Segments[a].children[side];
+		if (alt < 0 || alt == old || alt == turn[0].segnum || alt == turn[4].segnum ||
+		    Segment2s[alt].special != SEGMENT_IS_NOTHING || guidebot_open_link(a, alt) != side)
+			continue;
+		const int exit_side = guidebot_open_link(alt, b);
+		if (exit_side < 0 || !level_metadata_guidebot_side_passable_current(a, side) ||
+		    !level_metadata_guidebot_side_passable_current(alt, exit_side))
+			continue;
+
+		/* Favor the two mouths and the outside of the bend. */
+		int outside = -1;
+		for (int s = 0; s < MAX_SIDES_PER_SEGMENT; ++s) {
+			const int opposite = Side_opposite[s];
+			if (Segments[alt].children[s] == -1 && Segments[alt].children[opposite] >= 0 &&
+			    Segments[alt].sides[opposite].wall_num < 0) {
+				outside = opposite;
+				break;
+			}
+		}
+		turn[2].segnum = alt;
+		guidebot_inset_turn(&turn[1], side, 3 * F1_0 / 4);
+		guidebot_inset_turn(&turn[2], outside, F1_0 / 2);
+		guidebot_inset_turn(&turn[3], guidebot_open_link(b, alt), 3 * F1_0 / 4);
+		if (!guidebot_turn_clear(objp, turn, radius))
+			continue;
+		memcpy(path + start + 1, turn + 1, 3 * sizeof(*path));
+		memmove(path + start + 4, path + end, (*count - end) * sizeof(*path));
+		*count -= end - start - 4;
+		return 1;
+	}
+	return 0;
+}
+
+/* Only repair a chord the full-radius sweep has actually rejected.
+ * Reuse space reserved by insert_center_points for a removed crossing. */
+static int guidebot_restore_turn(const object *objp, point_seg *path, int *count, int capacity, int i, fix radius)
+{
+	point_seg *p = path + i;
+	const int room = p->segnum;
+	if (i < 1 || i + 2 >= *count || room == Escort_route_goal.target_seg)
+		return 0;
+	object probe = { 0 };
+	probe.size = radius;
+	if (room == p[1].segnum) {
+		/* A center can be closer to rock than the two flanking points. */
+		if (room == p[2].segnum || p[-1].segnum == room ||
+		    guidebot_open_link(p[-1].segnum, room) < 0 || guidebot_open_link(room, p[2].segnum) < 0)
+			return 0;
+		probe.segnum = room;
+		probe.pos = p[1].point;
+		if (!route_object_intersects_blocking_wall(&probe))
+			return 0;
+		probe.pos.x = (fix) (((fix64) p->point.x + p[2].point.x) / 2);
+		probe.pos.y = (fix) (((fix64) p->point.y + p[2].point.y) / 2);
+		probe.pos.z = (fix) (((fix64) p->point.z + p[2].point.z) / 2);
+		if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe) ||
+		    !guidebot_route_waypoint_leg_clear(objp, &p->point, room, &probe.pos) ||
+		    !guidebot_route_waypoint_leg_clear(objp, &probe.pos, room, &p[2].point))
+			return 0;
+		p[1].point = probe.pos;
+	} else {
+		if (*count >= capacity || p[1].segnum == p[2].segnum)
+			return 0;
+		const int side = guidebot_open_link(room, p[1].segnum);
+		if (side < 0)
+			return 0;
+		vms_vector mouth, offset;
+		compute_center_point_on_side(&mouth, &Segments[room], side);
+		vm_vec_sub(&offset, &p[1].point, &mouth);
+		probe.segnum = p[1].segnum;
+		vm_vec_scale_add(&probe.pos, &mouth, &offset, F1_0 / 64);
+		if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe) ||
+		    !guidebot_route_waypoint_leg_clear(objp, &p->point, room, &probe.pos) ||
+		    !guidebot_route_waypoint_leg_clear(objp, &probe.pos, probe.segnum, &p[1].point))
+			return 0;
+		memmove(p + 2, p + 1, (*count - i - 1) * sizeof(*p));
+		++*count;
+		p[1].point = probe.pos;
+	}
+	return 1;
+}
+
+/* If a leg brushes a slope, move one interior point away from rock.
+ * At a crossing, slide along the opening to preserve the point's depth.
+ * Both adjacent legs must clear the larger hull in their original rooms. */
+static int guidebot_shift_clearance(const object *objp, point_seg *p, int count, int i, const fvi_info *hit, fix radius)
+{
+	vms_vector normal = guidebot_side_normal(hit->hit_side_seg, hit->hit_side);
+	for (int j = i + 1; j >= i; --j) {
+		if (!j || j + 1 >= count)
+			continue;
+		const int room = p[j].segnum;
+		if (room == Escort_route_goal.target_seg || Segment2s[room].special != SEGMENT_IS_NOTHING ||
+		    (room != p[j+1].segnum && guidebot_open_link(room, p[j+1].segnum) < 0))
+			continue;
+		vms_vector delta = normal;
+		if (room != p[j-1].segnum) {
+			const int entry = guidebot_open_link(room, p[j-1].segnum);
+			if (entry < 0)
+				continue;
+			if (room == p[j+1].segnum) {
+				vms_vector inward = guidebot_side_normal(room, entry);
+				vm_vec_scale_add2(&delta, &inward, -vm_vec_dot(&inward, &normal));
+			}
+		}
+		object probe = { 0 };
+		probe.size = radius;
+		probe.segnum = room;
+		for (int half = 1; half <= 2; ++half) {
+			vm_vec_scale_add(&probe.pos, &p[j].point, &delta, (radius / 2) * half);
+			if (check_obj_seg(&probe) && !route_object_intersects_blocking_wall(&probe) &&
+			    guidebot_route_waypoint_leg_clear(objp, &p[j-1].point, p[j-1].segnum, &probe.pos) &&
+			    guidebot_route_waypoint_leg_clear(objp, &probe.pos, room, &p[j+1].point)) {
+				p[j].point = probe.pos;
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
-	int num_points, int start_seg, int end_seg, int *avoid_segment)
+	int *count, int start_seg, int end_seg, int *avoid_segment, int capacity)
 {
 	int i;
 	fix radius;
 
+	int num_points = *count;
+	/* Bound local corrections per path, including rejected attempts. */
+	int repairs = 0;
 	if (!objp || !psegs || num_points < 2 || !avoid_segment)
 		return 0;
 	radius = objp->size;
@@ -444,6 +803,20 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 		hit_type = find_vector_intersection(&query, &hit_data);
 		if (hit_type == HIT_NONE)
 			continue;
+		if (capacity && repairs < 4 && hit_type == HIT_WALL && hit_data.hit_side_seg >= 0 &&
+		    hit_data.hit_side_seg <= Highest_segment_index && hit_data.hit_side >= 0 &&
+		    hit_data.hit_side < MAX_SIDES_PER_SEGMENT &&
+		    Segments[hit_data.hit_side_seg].children[hit_data.hit_side] == -1) {
+			++repairs;
+			if ((repairs == 1 && (guidebot_try_taper(objp, psegs, *count, i, radius) ||
+			                      guidebot_try_station_bend(objp, psegs, count, i, radius))) ||
+			    guidebot_restore_turn(objp, psegs, count, capacity, i, radius) ||
+			    guidebot_shift_clearance(objp, psegs, *count, i, &hit_data, radius)) {
+				num_points = *count;
+				--i;
+				continue;
+			}
+		}
 		/* A shooting objective can occupy a shallow segment whose center
 		 * overlaps the switch itself. Keep its approach available so normal
 		 * aiming and collision handling can activate the wall from outside */
@@ -745,7 +1118,10 @@ cpp_done1: ;
 	validate_path(2, original_psegs, l_num_points);
 #endif
 	raw_num_points = l_num_points;
+	fix clearance_radius = 0;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	if (guidebot_route && Escort_route_goal.active && escort_fixed_destination() && ConsoleObject)
+		clearance_radius = objp->size > ConsoleObject->size ? objp->size : ConsoleObject->size;
 	/* Preserve native path selection when the chosen rooms fit. Rejecting an
 	 * unrelated branch during the randomized search changes simulation RNG. */
 	if (guidebot_route == GUIDEBOT_ROUTE_CHECK_SELECTED_PATH) {
@@ -794,7 +1170,7 @@ cpp_done1: ;
 			return -1;
 		} else {
 			// int	old_num_points = l_num_points;
-			insert_center_points(original_psegs, &l_num_points);
+			insert_center_points(original_psegs, &l_num_points, clearance_radius);
 		}
 	}
 
@@ -806,15 +1182,18 @@ cpp_done1: ;
 //	into a new segment.  It is not necessarily bad, but it makes it hard to track down actual
 //	discontinuity problems.
 	if (objp->type == OBJ_ROBOT)
-		if (Robot_info[objp->id].companion)
+		/* Outward smoothing can obstruct either adjacent leg after
+		 * a station path has already chosen its crossings. */
+		if (Robot_info[objp->id].companion && !clearance_radius)
 			move_towards_outside(original_psegs, &l_num_points, objp, 0, guidebot_route);
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 	if (guidebot_route) {
 		int blocked_segment;
 		if (guidebot_route_find_blocked_segment(
-		        objp, original_psegs, l_num_points, start_seg, end_seg,
-		        &blocked_segment)) {
+		        objp, original_psegs, &l_num_points, start_seg, end_seg,
+		        &blocked_segment, safety_flag && clearance_radius && avoid_seg < 0 && avoid_seg2 < 0 &&
+		                          avoid_edge_from < 0 && avoid_edge_from2 < 0 ? 2 * raw_num_points - 1 : 0)) {
 			const int retry_avoid = avoid_seg == -1 ? blocked_segment : avoid_seg;
 			const int retry_avoid2 = avoid_seg == -1 ? avoid_seg2 : blocked_segment;
 			if (avoid_seg == -1 || (avoid_seg2 == -1 && blocked_segment != avoid_seg)) {

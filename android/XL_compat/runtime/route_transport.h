@@ -42,6 +42,7 @@ extern "C" {
 #endif
 int xl_route_trigger_pending(int index);
 int xl_route_master_opening_child(int root);
+int xl_route_live_master_opening_child(void *user, int root, unsigned char *observed_trigger);
 int xl_route_transport_opening_child(int root);
 int xl_route_timed_contact_opening_child(int root, int *pending);
 int xl_route_contact_transport_destination(int wall);
@@ -50,6 +51,7 @@ int xl_route_temporary_wall_opening(int root, int *opening, int *duration);
 int xl_route_recurring_firing_windows(int root, int *milliseconds, int count);
 int xl_route_robot_placements(int owner, int *segments, int capacity);
 int xl_route_scan_contact_destination(int wall);
+int xl_route_live_contact_destination(int wall, unsigned char *observed_trigger);
 int xl_route_contact_master_transport_trigger(int wall, int *opening, int *disabled, unsigned char *avoid, int count);
 int xl_route_continuation_available(void);
 void xl_route_remember_timed_transport(const struct level_metadata_state *plan);
