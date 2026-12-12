@@ -4084,7 +4084,7 @@ static level_metadata_scan_view *level_metadata_refresh_scan_view(int start_objn
 	const int phoenix = Primary_weapon_to_weapon_info[PHOENIX_INDEX];
 	const fix available = Players[Player_num].energy;
 	const fix one_boost = 3 * F1_0 * (1 + NDL - Difficulty_level);
-	if (!EMULATING_D1 && !(Game_mode & GM_MULTI) && phoenix < N_weapon_types &&
+	if (Current_mission && !EMULATING_D1 && !(Game_mode & GM_MULTI) && phoenix >= 0 && phoenix < N_weapon_types &&
 	    (long long) available + one_boost >= Weapon_info[phoenix].energy_usage) {
 		view->energy_powerup_id = POW_ENERGY;
 		view->phoenix_needs_energy = available < Weapon_info[phoenix].energy_usage;
@@ -6918,7 +6918,7 @@ static int level_metadata_phoenix_exit_continuation(int start_objnum, level_meta
 	static route_snapshot_summary world;
 	static level_metadata_route_step crossing;
 	const int pilot = Players[Player_num].objnum;
-	if (!Level_metadata_live_snapshot_valid || !ConsoleObject || EMULATING_D1 || !Current_mission ||
+	if (!Level_metadata_live_snapshot_valid || !ConsoleObject || !Current_mission || EMULATING_D1 ||
 	    (Game_mode & GM_MULTI))
 		return 0;
 #ifdef DXX_XL_RUNTIME
