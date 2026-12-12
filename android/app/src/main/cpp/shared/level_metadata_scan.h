@@ -338,6 +338,7 @@ typedef struct level_metadata_scan_view {
 	int (*live_switch_center_hit)(void *user, int seg, const int from_pos[3], int wall_num, unsigned char *observed_wall);
 	/* Full-size crossing from the adjacent room into a narrow switch approach. */
 	int (*live_switch_entry_pose)(void *user, int seg, int side, int position[3], unsigned char *observed_wall);
+	int (*recessed_door_aim)(void *user, int room, int side, int grate, int door, int position[3], int aim[3]);
 	int (*door_shot_aim_from_position)(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3]);
 	int (*guided_route)(void *user, int wall, const int *segments, int count, guided_missile_route *result);
 	int (*guided_route_after_door)(void *user, int wall, const int *segments, int count, guided_missile_route *result, int *door, int aim[3]);

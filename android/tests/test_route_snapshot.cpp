@@ -1212,6 +1212,68 @@ static void test_finite_reactor_ammunition()
 	assert(plan().status != route_plan_status::ok);
 }
 
+static void test_recessed_door(dxx_route::route_snapshot snapshot, dxx_route::route_query query)
+{
+	using namespace dxx_route;
+	constexpr int unit = LEVEL_METADATA_FIX_SCALE;
+	query.navigator.radius = 2 * unit;
+	snapshot.topology.segments.resize(4);
+	snapshot.state.segments.resize(4);
+	auto &face = snapshot.topology.segments[0].sides[2];
+	face.center = snapshot.state.start_position;
+	face.center.value[0] = 3 * unit;
+	face.child = 3;
+	face.reverse_side = 0;
+	snapshot.state.segments[0].sides[2].flyable = true;
+	auto &recess = snapshot.topology.segments[3];
+	recess.center = face.center;
+	recess.sides[0].child = 0;
+	recess.sides[0].reverse_side = 2;
+	recess.sides[0].center = face.center;
+	auto &screen = recess.sides[1];
+	screen.center = face.center;
+	screen.center.value[0] += unit;
+	screen.wall = 4;
+	snapshot.topology.walls.emplace_back();
+	snapshot.topology.walls.back().segment = 3;
+	snapshot.topology.walls.back().side = 1;
+	snapshot.state.walls.emplace_back();
+	snapshot.state.walls.back().kind = route_wall_kind::closed;
+
+	int checks = 0;
+	level_metadata_scan_view view{};
+	view.user = &checks;
+	view.recessed_door_aim = [](void *user, int room, int side, int grate, int wall, int *position, int *aim) {
+		assert(room == 0 && side == 2 && grate == 4 && wall == 1);
+		++*static_cast<int *>(user);
+		position[0] = 2 * LEVEL_METADATA_FIX_SCALE;
+		aim[0] = 10 * LEVEL_METADATA_FIX_SCALE;
+		return 1;
+	};
+	route_visibility_query visibility;
+	visibility.native_recovery_view = &view;
+	visibility.wall_shootable = [](void *, int, const route_position &, int) { return 0; };
+	auto plan = [&]() { return plan_route(snapshot, query, visibility); };
+	const auto route = plan();
+	assert(route.status == route_plan_status::ok && route.steps.size() == 5 && checks > 0);
+	assert(route.steps[1].key == route_key_requirement::blue);
+	const auto &step = route.steps[2];
+	assert(step.wall == 1 && step.guided_shot.point_count == 0 && step.path.terminal_segment == 0);
+	assert(step.path.terminal_position.valid && step.path.terminal_position.value[0] == 2 * unit);
+	assert(step.aim_position.valid && step.aim_position.value[0] == 10 * unit);
+	assert(route.steps[3].key == route_key_requirement::gold);
+
+	checks = 0;
+	screen.center.value[0] += unit;
+	assert(plan().status != route_plan_status::ok && !checks);
+	screen.center.value[0] -= unit;
+	snapshot.state.segments[0].sides[2].flyable = false;
+	assert(plan().status != route_plan_status::ok && !checks);
+	snapshot.state.segments[0].sides[2].flyable = true;
+	view.recessed_door_aim = [](void *, int, int, int, int, int *, int *) { return 0; };
+	assert(plan().status != route_plan_status::ok);
+}
+
 
 int main()
 {
@@ -3258,6 +3320,7 @@ int main()
 	assert(remote_door_plan.steps[2].path.terminal_segment == 0);
 	assert(remote_door_plan.steps[2].path.terminal_position.value == door_visible.position.value);
 	assert(remote_door_plan.steps[3].key == dxx_route::route_key_requirement::gold);
+	test_recessed_door(remote_door_snapshot, asymmetric_key_query);
 	// A shot from inside the locked room cannot justify entry into that room
 	door_visible.segment = 1;
 	door_visible.position = remote_door_snapshot.topology.segments[1].center;

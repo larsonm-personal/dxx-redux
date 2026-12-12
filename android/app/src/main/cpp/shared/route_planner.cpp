@@ -5154,6 +5154,47 @@ class dependency_planner
 		return true;
 	}
 
+	bool find_recessed_door_shot(int wall, const route_search_result &search, int &room, route_position &position, route_position &aim)
+	{
+		const auto *view = visibility_.native_recovery_view;
+		if (!view || !view->recessed_door_aim || query_.navigator.radius <= 0)
+			return false;
+		const auto &target = snapshot_.topology.walls[wall].target;
+		const auto &walls = snapshot_.topology.walls;
+		if (!target.valid || !consume_analysis_work(visibility_, walls.size()))
+			return false;
+		const double radius = double(query_.navigator.radius) / LEVEL_METADATA_FIX_SCALE;
+		for (int grate = 0; grate < static_cast<int>(walls.size()); ++grate) {
+			const auto &screen = walls[grate];
+			if (!valid_segment(snapshot_, screen.segment) || screen.side < 0 || screen.side >= LEVEL_METADATA_MAX_SIDES ||
+			    route_progress_wall_kind(snapshot_, state_.progress, grate) != route_wall_kind::closed)
+				continue;
+			const auto &recess = snapshot_.topology.segments[screen.segment];
+			const auto &barrier = recess.sides[screen.side];
+			if (!barrier.center.valid || barrier.wall != grate)
+				continue;
+			for (const auto &exit : recess.sides) {
+				const int from = exit.child, side = exit.reverse_side;
+				if (from == barrier.child || !valid_segment(snapshot_, from) || side < 0 || side >= LEVEL_METADATA_MAX_SIDES ||
+				    !search.nodes[from].reachable || !snapshot_.state.segments[from].sides[side].flyable)
+					continue;
+				const auto &face = snapshot_.topology.segments[from].sides[side];
+				if (face.child != screen.segment || !face.center.valid ||
+				    point_distance(barrier.center, face.center) >= radius ||
+				    point_distance(barrier.center, target) >= point_distance(face.center, target))
+					continue;
+				if (!consume_analysis_work(visibility_))
+					return false;
+				if (!view->recessed_door_aim(view->user, from, side, grate, wall, position.value.data(), aim.value.data()))
+					continue;
+				room = from;
+				position.valid = aim.valid = true;
+				return true;
+			}
+		}
+		return false;
+	}
+
 	bool open_remote_door(int wall, int depth)
 	{
 		if (!valid_wall(snapshot_, wall) || !visibility_.wall_shootable) {
@@ -5213,6 +5254,8 @@ class dependency_planner
 				best_aim = aim;
 			}
 		}
+		if (best_segment < 0)
+			find_recessed_door_shot(wall, search, best_segment, best_position, best_aim);
 		guided_missile_route guided = {};
 		if (best_segment < 0 && find_guided_shot(wall, search, guided)) {
 			best_segment = guided.launch.segment;

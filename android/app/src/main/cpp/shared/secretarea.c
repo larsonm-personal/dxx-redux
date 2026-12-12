@@ -3317,6 +3317,89 @@ static int secret_area_scenery_shot_aim(
 	return 0;
 }
 
+#ifdef DXX_BUILD_DESCENT_II
+/* A clear center ray through a grille need not clear it from the ship's
+ * flare emitter. Check the short formation and the first actual contact. */
+static int secret_area_flare_reaches_door(int room, const int position[3], int wall_num, const int aim[3])
+{
+	vms_vector from = { position[0], position[1], position[2] };
+	vms_vector target = { aim[0], aim[1], aim[2] }, direction, offset, muzzle, end;
+	vms_matrix orient, inverse;
+	const fix distance = vm_vec_normalized_dir(&direction, &target, &from);
+	if (!Player_ship || distance <= 0 || distance > INT_MAX - i2f(8))
+		return 0;
+	vm_vector_2_matrix(&orient, &direction, NULL, NULL);
+	vm_copy_transpose_matrix(&inverse, &orient);
+	vm_vec_rotate(&offset, &Player_ship->gun_points[6], &inverse);
+	vm_vec_add(&muzzle, &from, &offset);
+	fvi_query query = { 0 };
+	fvi_info hit = { 0 };
+	query.p0 = &from;
+	query.p1 = &muzzle;
+	query.startseg = room;
+	query.thisobjnum = -1;
+	query.rad = 0x10;
+	if (!level_metadata_analysis_consume_fvi() ||
+	    find_vector_intersection(&query, &hit) != HIT_NONE || hit.hit_seg < 0)
+		return 0;
+	vm_vec_scale_add(&end, &muzzle, &direction, distance + i2f(8));
+	query.p0 = &muzzle;
+	query.p1 = &end;
+	query.startseg = hit.hit_seg;
+	query.rad = level_metadata_get_weapon_projectile_radius(FLARE_ID);
+	query.flags = FQ_TRANSPOINT;
+	return level_metadata_analysis_consume_fvi() &&
+	       find_vector_intersection(&query, &hit) == HIT_WALL &&
+	       hit.hit_side_seg == Walls[wall_num].segnum && hit.hit_side == Walls[wall_num].sidenum;
+}
+
+/* Inset four corner candidates by the hull radius. The dimensions are
+ * estimates only. Require a full sweep from the reachable room center. */
+static int secret_area_recessed_door_aim(void *user, int room, int side_num, int grate, int door, int position[3], int aim[3])
+{
+	(void) user;
+	if (room < 0 || room >= Num_segments || room >= LEVEL_METADATA_MAX_SEGMENTS || side_num < 0 || side_num >= MAX_SIDES_PER_SEGMENT ||
+	    !secret_area_wall_index_valid(grate) || !secret_area_wall_index_valid(door) ||
+	    Walls[grate].type != WALL_CLOSED || Walls[door].type != WALL_DOOR ||
+	    Walls[grate].segnum != Segments[room].children[side_num] || Walls[grate].segnum < 0 || Walls[grate].segnum >= Num_segments ||
+	    Walls[grate].sidenum < 0 || Walls[grate].sidenum >= MAX_SIDES_PER_SEGMENT)
+		return 0;
+	vms_vector face, screen;
+	compute_center_point_on_side(&face, &Segments[room], side_num);
+	compute_center_point_on_side(&screen, &Segments[Walls[grate].segnum], Walls[grate].sidenum);
+	vms_vector *center = &Level_metadata_segment_centers[room];
+	const fix hull = secret_area_player_radius();
+	if (hull <= 0 || hull > INT_MAX - F1_0 / 32)
+		return 0;
+	const fix radius = hull + F1_0 / 32;
+	const fix depth = vm_vec_dist(center, &face);
+	const fix gap = vm_vec_dist(&screen, &face);
+	if (depth <= radius || gap < 0 || gap >= hull)
+		return 0;
+	vms_vector normal, base;
+	vm_vec_sub(&normal, &face, center);
+	vm_vec_scale_add(&base, &face, &normal, -fixdiv(radius - gap, depth));
+	for (int i = 0; i < 4; ++i) {
+		vms_vector *corner = &Vertices[Segments[room].verts[Side_to_verts[side_num][i]]];
+		/* Approximate the half-width from the half-diagonal, dividing by sqrt(2). */
+		const fix extent = fixmul(vm_vec_dist(&face, corner), 46341);
+		if (extent <= radius)
+			continue;
+		vms_vector tangent, point;
+		vm_vec_sub(&tangent, corner, &face);
+		vm_vec_scale_add(&point, &base, &tangent, F1_0 - fixdiv(radius, extent));
+		const int xyz[3] = { point.x, point.y, point.z };
+		if (!secret_area_passage_join(room, xyz, center, hull, 1) ||
+		    !level_metadata_door_shot_aim_from_position(room, xyz, door, aim) ||
+		    !secret_area_flare_reaches_door(room, xyz, door, aim))
+			continue;
+		memcpy(position, xyz, sizeof(xyz));
+		return 1;
+	}
+	return 0;
+}
+#endif
+
 int level_metadata_door_shot_aim_from_position(int seg, const int from_pos[3], int wall_num, int aim_pos[3])
 {
 	return secret_area_scenery_shot_aim(seg, from_pos, wall_num, aim_pos, 0);
@@ -3741,8 +3824,14 @@ static int level_metadata_wall_shootable_from_position_impl(
 	}
 	/* A connected child can still be barred by a grate. The generic
 	 * occupancy test only checks mine geometry, so validate the player's
-	 * full hull before caching a direct door pose. */
-	if (fate && direct_door_shot) {
+	 * full hull before caching a direct door or switch pose. */
+	int direct_switch_shot = 0;
+	if (fate && allow_transparency == 1 && !direct_door_shot) {
+		const int trigger = wall_trigger_index(Walls[wall_num].trigger);
+		direct_switch_shot = trigger >= 0 && trigger < Num_triggers &&
+		                     secret_area_wall_is_shootable_trigger(NULL, wall_num);
+	}
+	if (fate && (direct_door_shot || direct_switch_shot)) {
 		object ship = { 0 };
 		ship.segnum = seg;
 		ship.size = navigator_radius;
@@ -4578,6 +4667,9 @@ static void level_metadata_initialize_scan_view(void)
 	view->wall_shootable_from_live_pose = secret_area_wall_shootable_from_live_pose;
 #endif
 	view->door_shot_aim_from_position = secret_area_door_shot_aim_from_position;
+#ifdef DXX_BUILD_DESCENT_II
+	view->recessed_door_aim = secret_area_recessed_door_aim;
+#endif
 #if defined(DXX_BUILD_DESCENT_II)
 	view->reactor_pack = level_metadata_native_reactor_pack;
 	view->reactor_shot = level_metadata_native_reactor_shot;
