@@ -503,6 +503,8 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 }
 #endif
 
+enum { GUIDEBOT_ROUTE_CHECK_SELECTED_PATH = 1, GUIDEBOT_ROUTE_AVOID_IMPOSSIBLE_ROOMS = 2 };
+
 static int create_path_points_avoiding(object *objp, int start_seg, int end_seg, point_seg *psegs, short *num_points, int max_depth, int random_flag, int safety_flag, int avoid_seg, int avoid_seg2, int avoid_edge_from, int avoid_edge_to, int avoid_edge_from2, int avoid_edge_to2, int guidebot_route)
 {
 	int		cur_seg;
@@ -524,6 +526,13 @@ static int create_path_points_avoiding(object *objp, int start_seg, int end_seg,
 	int		random_xlate_refresh_count = 0;
 	int		queue_push_count = 0;
 	int		raw_num_points = 0;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	const int requested_end_seg = end_seg;
+	/* Beyond a reclosed door, the old approach is no longer available.
+	 * Plan the replacement corridor with the player's full hull from the start. */
+	if (guidebot_route == GUIDEBOT_ROUTE_CHECK_SELECTED_PATH && Escort_route_goal.beyond_remote_door)
+		guidebot_route = GUIDEBOT_ROUTE_AVOID_IMPOSSIBLE_ROOMS;
+#endif
 
 #if PATH_VALIDATION
 	validate_all_paths();
@@ -599,7 +608,9 @@ if (!guidebot_route && (objp->type == OBJ_ROBOT) && (objp->ctype.ai_info.behavio
 			if (random_flag)
 				snum = random_xlate[sidenum];
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
-			if (guidebot_route)
+			if (guidebot_route == GUIDEBOT_ROUTE_CHECK_SELECTED_PATH)
+				side_passable = level_metadata_guidebot_side_open_current(cur_seg, snum);
+			else if (guidebot_route)
 				side_passable = level_metadata_guidebot_side_passable_current(
 				    cur_seg, snum);
 			else
@@ -734,6 +745,20 @@ cpp_done1: ;
 	validate_path(2, original_psegs, l_num_points);
 #endif
 	raw_num_points = l_num_points;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	/* Preserve native path selection when the chosen rooms fit. Rejecting an
+	 * unrelated branch during the randomized search changes simulation RNG. */
+	if (guidebot_route == GUIDEBOT_ROUTE_CHECK_SELECTED_PATH) {
+		for (i = 1; i < l_num_points; ++i) {
+			if (level_metadata_guidebot_segment_excludes_hull(original_psegs[i].segnum))
+				return create_path_points_avoiding(
+				    objp, start_seg, requested_end_seg, original_psegs, num_points,
+				    max_depth, random_flag, safety_flag, avoid_seg, avoid_seg2,
+				    avoid_edge_from, avoid_edge_to, avoid_edge_from2, avoid_edge_to2,
+				    GUIDEBOT_ROUTE_AVOID_IMPOSSIBLE_ROOMS);
+		}
+	}
+#endif
 
 	//	Now, if safety_flag set, then insert the point at the center of the side connecting two segments
 	//	between the two points.  This is messy because we must insert into the list.  The simplest (and not too slow)

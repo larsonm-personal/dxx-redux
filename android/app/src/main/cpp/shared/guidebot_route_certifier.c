@@ -2662,6 +2662,85 @@ static int guidebot_vulcan_exit_suffix_start(
 	return -1;
 }
 
+static int guidebot_single_use_wall_switch_complete(
+    const level_metadata_scan_view *view, const level_metadata_route_step *step)
+{
+	const int trigger = step->trigger_num;
+	if (trigger < 0 || trigger >= view->num_triggers || !view->trigger_flags ||
+	    !view->trigger_type || !view->trigger_link_count || !view->trigger_link_segment ||
+	    !view->trigger_link_side || !view->wall_num || !view->wall_type ||
+	    !(view->trigger_flags(view->user, trigger) & view->trigger_flag_disabled) ||
+	    level_metadata_trigger_effect_type(view, trigger) != view->trigger_type_open_wall)
+		return 0;
+	const int count = view->trigger_link_count(view->user, trigger);
+	if (count <= 0 || count > LEVEL_METADATA_MAX_ROUTE_LINKS)
+		return 0;
+	for (int link = 0; link < count; ++link) {
+		const int segment = view->trigger_link_segment(view->user, trigger, link);
+		const int side = view->trigger_link_side(view->user, trigger, link);
+		if (!guidebot_valid_segment(view, segment) || side < 0 || side >= LEVEL_METADATA_MAX_SIDES)
+			return 0;
+		const int wall = view->wall_num(view->user, segment, side);
+		if (wall < 0 || wall >= view->num_walls || view->wall_type(view->user, wall) != view->wall_type_open)
+			return 0;
+	}
+	return 1;
+}
+
+int guidebot_route_progress_beyond_remote_door(
+    const level_metadata_scan_view *view, const level_metadata_state *state, int index,
+    guidebot_route_certifier_workspace *workspace, level_metadata_route_step *step)
+{
+	if (!view || !state || !workspace || !step || index < 0 ||
+	    index + 1 >= state->route_step_count || state->route_step_count > LEVEL_METADATA_MAX_ROUTE_STEPS ||
+	    view->num_segments > LEVEL_METADATA_MAX_SEGMENTS || !view->wall_segment ||
+	    step->kind != LEVEL_METADATA_ROUTE_HIDDEN_DOOR || !step->activation_pos_valid ||
+	    !step->aim_pos_valid || step->wall_num < 0 || step->wall_num >= view->num_walls ||
+	    !guidebot_valid_segment(view, step->seg) ||
+	    view->wall_segment(view->user, step->wall_num) == step->seg)
+		return 0;
+	const level_metadata_route_step *key = &state->route_steps[index + 1];
+	if (key->kind != LEVEL_METADATA_ROUTE_KEY || key->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY)
+		return 0;
+	int offset = 1;
+	level_metadata_route_step next = *key;
+	if (!level_metadata_route_step_required_by_world_state(view, key)) {
+		if (index + 2 >= state->route_step_count)
+			return 0;
+		next = state->route_steps[index + 2];
+		if (next.kind != LEVEL_METADATA_ROUTE_TRIGGER ||
+		    next.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH ||
+		    !next.activation_pos_valid || !next.aim_pos_valid || next.requires_guided_missile)
+			return 0;
+		offset = 2;
+		if (guidebot_single_use_wall_switch_complete(view, &next)) {
+			if (index + 3 >= state->route_step_count)
+				return 0;
+			next = state->route_steps[index + 3];
+			if (next.kind != LEVEL_METADATA_ROUTE_KEY ||
+			    next.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY)
+				return 0;
+			offset = 3;
+		}
+		if (!level_metadata_route_step_required_by_world_state(view, &next))
+			return 0;
+	}
+	if (!guidebot_step_usable(view, &next))
+		return 0;
+	/* A remote door may close behind the ship. Keep its original firing
+	 * order if that stance is still accessible with the door blocked. */
+	if (guidebot_reaches_past_hidden_door(view, workspace, step->seg, step->wall_num))
+		return 0;
+	const int target = guidebot_step_target_segment(view, &next);
+	const int distance = guidebot_reaches_past_hidden_door(view, workspace, target, step->wall_num);
+	if (!distance)
+		return 0;
+	next.path_terminal_segment = target;
+	next.path_segment_count = distance;
+	*step = next;
+	return offset;
+}
+
 int guidebot_route_find_progress_past_hidden_door(
     const level_metadata_scan_view *view,
     const level_metadata_state *state,
