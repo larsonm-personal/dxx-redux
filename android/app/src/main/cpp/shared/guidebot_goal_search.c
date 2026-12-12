@@ -3,10 +3,11 @@
 #include <stdio.h>
 #include <string.h>
 
-/* A first action identifies a key, trigger source or breakable face. */
+/* A first action identifies a key, trigger source, breakable face or robot's linked door. */
 enum {
 	FIRST_SWITCH = 3,
 	FIRST_BREAKABLE = FIRST_SWITCH + LEVEL_METADATA_MAX_WALLS,
+	FIRST_ROBOT = FIRST_BREAKABLE + LEVEL_METADATA_MAX_WALLS,
 	ALL_EXITS = (1u << LEVEL_METADATA_MAX_SIDES) - 1
 };
 
@@ -15,7 +16,8 @@ enum search_phase {
 	SEARCH_ROOMS,
 	SEARCH_OPENERS,
 	SEARCH_KEYS,
-	SEARCH_DOORS
+	SEARCH_DOORS,
+	SEARCH_REMOTE
 };
 
 void guidebot_cancel_goal_search(guidebot_goal_search *search)
@@ -39,6 +41,8 @@ static void begin_search(const level_metadata_scan_view *view, int special, guid
 	memset(search->waiting, 0, sizeof(search->waiting));
 	memset(search->contact_action, 0, sizeof(search->contact_action));
 	memset(search->shot_checked, 0, sizeof(search->shot_checked));
+	memset(search->remote_approach, 0, sizeof(search->remote_approach));
+	memset(&search->remote, 0, sizeof(search->remote));
 	memset(search->observed_trigger, 0, sizeof(search->observed_trigger));
 	search->queue[0].room = (unsigned short) search->start;
 	search->queue[0].exits = ALL_EXITS;
@@ -46,6 +50,7 @@ static void begin_search(const level_metadata_scan_view *view, int special, guid
 	memset(search->seen_exits, 0, view->num_segments);
 	search->seen_exits[search->start] = ALL_EXITS;
 	memset(search->observed_wall, 0, sizeof(search->observed_wall));
+	memset(search->observed_robot, 0, sizeof(search->observed_robot));
 	memset(search->observed_exploration, 0, view->num_segments);
 	search->observed_reactor = search->observed_keys = 0;
 	search->evaluated_edges = search->examined_objects = search->examined_doors = 0;
@@ -161,8 +166,9 @@ static void watch_wall(const level_metadata_scan_view *view, guidebot_goal_searc
 	if (view->side_is_control_center_link && view->side_is_control_center_link(view->user, room, side))
 		search->observed_reactor = 1;
 	/* The exploration requirement applies only to unkeyed hidden doors */
+	const int key = view->wall_keys ? view->wall_keys(view->user, wall) : view->wall_key_none;
 	if (view->wall_type && view->wall_type(view->user, wall) == view->wall_type_door &&
-	    (!view->wall_keys || view->wall_keys(view->user, wall) == view->wall_key_none) &&
+	    (!key || key == view->wall_key_none) &&
 	    view->wall_clip_flags && (view->wall_clip_flags(view->user, wall) & view->wall_clip_hidden)) {
 		search->observed_exploration[room] = 1;
 		const int child = view->segment_child(view->user, room, side);
@@ -252,7 +258,7 @@ static int admit_door(const level_metadata_scan_view *view, guidebot_goal_search
 static void defer_gate(const level_metadata_scan_view *view, guidebot_goal_search *search,
                        int from, int side, int to, int reverse, int first, unsigned int exits)
 {
-	if ((!view->next_linked_trigger_wall && !view->wall_can_be_damaged) || !view->wall_num ||
+	if ((!view->next_linked_trigger_wall && !view->wall_can_be_damaged && !view->robot_unlock_owner) || !view->wall_num ||
 	    !view->wall_type || !view->wall_segment || !view->wall_side ||
 	    !view->segment_center || !view->side_center ||
 	    reverse < 0 || reverse >= LEVEL_METADATA_MAX_SIDES || view->segment_child(view->user, to, reverse) != from ||
@@ -294,9 +300,10 @@ static int opener_matches_gate(const level_metadata_scan_view *view, int trigger
 	const int barrier = view->wall_type(view->user, wall);
 	if (type == view->trigger_type_unlock_door) {
 		/* Unlock edits only the linked face and also clears its key */
+		const int key = view->wall_keys ? view->wall_keys(view->user, wall) : view->wall_key_none;
 		return wall == front && barrier == view->wall_type_door &&
 		       ((view->wall_flags && (view->wall_flags(view->user, wall) & view->wall_flag_door_locked)) ||
-		        (view->wall_keys && view->wall_keys(view->user, wall) != view->wall_key_none));
+		        (key && key != view->wall_key_none));
 	}
 	if (type == view->trigger_type_open_door || type == view->trigger_type_toggle_door)
 		return barrier == view->wall_type_door || barrier == view->wall_type_blastable;
@@ -337,6 +344,52 @@ static void try_breakable_wall(const level_metadata_scan_view *view, guidebot_go
 	reach(search, gate->from, gate->to, first, gate->exits);
 }
 
+static int robot_unlock_owner(const level_metadata_scan_view *view, int wall)
+{
+	if (!view->robot_unlock_owner || wall < 0 || wall >= view->num_walls ||
+	    view->wall_type(view->user, wall) != view->wall_type_door || !view->wall_flags ||
+	    !(view->wall_flags(view->user, wall) & view->wall_flag_door_locked) ||
+	    !view->wall_keys || !view->object_count || !view->object_type || !view->object_segment)
+		return -1;
+	const int key = view->wall_keys(view->user, wall);
+	if (key && key != view->wall_key_none)
+		return -1;
+	const int owner = view->robot_unlock_owner(view->user, wall);
+	if (owner < 0 || owner >= LEVEL_METADATA_MAX_OBJECTS || owner >= view->object_count(view->user) ||
+	    view->object_type(view->user, owner) != view->obj_type_robot ||
+	    (view->object_is_companion && view->object_is_companion(view->user, owner)) ||
+	    (view->object_flags && (view->object_flags(view->user, owner) & view->obj_flag_should_be_dead)))
+		return -1;
+	return owner;
+}
+
+static void try_robot_unlock(const level_metadata_scan_view *view, guidebot_goal_search *search, int index, int link)
+{
+	guidebot_trigger_gate *gate = &search->gates[index];
+	if (gate->resolved || !view->robot_unlock_owner)
+		return;
+	const int wall = view->wall_num(view->user, gate->from, gate->side);
+	const int owner = robot_unlock_owner(view, wall);
+	if (owner < 0)
+		return;
+	search->observed_robot[owner / 8] |= 1u << (owner % 8);
+	const int room = view->object_segment(view->user, owner);
+	if (room < 0 || room >= view->num_segments)
+		return;
+	if (search->distance[room] < 0) {
+		wait_for(search, room, index, LEVEL_METADATA_MAX_WALLS, link);
+		return;
+	}
+	int first = gate->first_action;
+	if (first < 0)
+		first = search->first_action[room];
+	if (first < 0)
+		first = FIRST_ROBOT + wall;
+	gate->resolved = 1;
+	open_contact(search, wall, first);
+	reach(search, gate->from, gate->to, first, gate->exits);
+}
+
 static void try_opener(const level_metadata_scan_view *view, guidebot_goal_search *search,
                        int index, int source, int link)
 {
@@ -348,15 +401,25 @@ static void try_opener(const level_metadata_scan_view *view, guidebot_goal_searc
 	if (room < 0 || room >= view->num_segments || side < 0 || side >= LEVEL_METADATA_MAX_SIDES ||
 	    view->wall_num(view->user, room, side) != source)
 		return;
-	if (search->distance[room] < 0) {
-		wait_for(search, room, index, source, link);
+	const int approach = search->remote_approach[source] > 0 ? search->remote_approach[source] - 1 : room;
+	const int shootable = view->wall_is_shootable_trigger(view->user, source);
+	if (search->distance[approach] < 0 ||
+	    (shootable && approach == room && !clear_from_room_center(view, search, room, source))) {
+		/* Keep only rejected shootable sources for the deferred pass. A
+		 * source might still become reachable by ordinary progression. */
+		if (!link && shootable && view->live_switch_center_hit && search->remote.count < GUIDEBOT_SWITCH_LINKS) {
+			guidebot_switch_candidate *candidate = &search->remote.candidates[search->remote.count++];
+			candidate->gate = (unsigned short) index;
+			candidate->source = (unsigned short) source;
+		}
+		if (search->distance[approach] < 0)
+			wait_for(search, room, index, source, link);
 		return;
 	}
-	int first = search->first_action[room];
-	if (view->wall_is_shootable_trigger(view->user, source)) {
-		if (!clear_from_room_center(view, search, room, source))
-			return;
-	} else {
+	/* If the firing room needs another action, publish that one first.
+	 * Its completion will invalidate the request and recheck the hit. */
+	int first = search->first_action[approach];
+	if (!shootable) {
 		/* Standing in front of a locked contact is not an activation.
 		 * Its own opener must be available before it can open another gate. */
 		if (!search->contact_action[source]) {
@@ -387,7 +450,10 @@ static void visit_opener(const level_metadata_scan_view *view, guidebot_goal_sea
 			search->ready = 0;
 		else
 			last->next = entry.next;
-		try_opener(view, search, entry.gate, entry.source, link);
+		if (entry.source == LEVEL_METADATA_MAX_WALLS)
+			try_robot_unlock(view, search, entry.gate, link);
+		else
+			try_opener(view, search, entry.gate, entry.source, link);
 		return;
 	}
 	const int index = search->next_gate;
@@ -402,6 +468,7 @@ static void visit_opener(const level_metadata_scan_view *view, guidebot_goal_sea
 		if (gate->resolved || search->face || !indexed) {
 			if (!gate->resolved)
 				try_breakable_wall(view, search, gate);
+			try_robot_unlock(view, search, index, 0);
 			++search->next_gate;
 			search->face = 0;
 		} else
@@ -416,6 +483,74 @@ static void visit_opener(const level_metadata_scan_view *view, guidebot_goal_sea
 	const int wall = view->wall_num(view->user, room, side);
 	if (opener_matches_gate(view, trigger, wall, view->wall_num(view->user, gate->from, gate->side)))
 		try_opener(view, search, index, source, 0);
+}
+
+/* Only after ordinary gates and keys stall, look through the nearby
+ * geometry for a reachable room with a confirmed switch hit.
+ * The expansion crosses walls for visibility candidates, never for access.
+ * Limit each unit to one collision query and one room's six neighbors. */
+static void visit_remote_switch(const level_metadata_scan_view *view, guidebot_goal_search *search)
+{
+	guidebot_switch_search *scan = &search->remote;
+	const guidebot_switch_candidate entry = scan->candidates[scan->next];
+	const int source = entry.source;
+	++scan->work;
+	if (!scan->tail) {
+		if (search->gates[entry.gate].resolved || source >= view->num_walls || search->remote_approach[source] < 0 ||
+		    !view->wall_is_shootable_trigger(view->user, source) ||
+		    guidebot_trigger_is_spent(view, view->wall_trigger(view->user, source))) {
+			++scan->next;
+			return;
+		}
+		if (search->remote_approach[source] > 0) {
+			++scan->next;
+			try_opener(view, search, entry.gate, source, 0);
+			return;
+		}
+		const int start = view->wall_segment(view->user, source);
+		if (start < 0 || start >= view->num_segments || scan->sources >= GUIDEBOT_SWITCH_SOURCES || scan->trials >= GUIDEBOT_SWITCH_TRIALS) {
+			++scan->next;
+			return;
+		}
+		++scan->sources;
+		scan->room[0] = (unsigned short) start;
+		scan->depth[0] = 0;
+		scan->head = 0;
+		scan->tail = 1;
+	}
+	const int index = scan->head++;
+	const int room = scan->room[index];
+	int position[3];
+	if (index && search->distance[room] >= 0 && search->first_action[room] != FIRST_SWITCH + source &&
+	    search->seen_exits[room] == ALL_EXITS && view->segment_center(view->user, room, position)) {
+		++scan->trials;
+		if (view->live_switch_center_hit(view->user, room, position, source, search->observed_wall)) {
+			search->remote_approach[source] = (short) (room + 1);
+			scan->tail = 0;
+			++scan->next;
+			try_opener(view, search, entry.gate, source, 0);
+			return;
+		}
+	}
+	if (scan->depth[index] < GUIDEBOT_SWITCH_DEPTH) {
+		for (int side = 0; side < LEVEL_METADATA_MAX_SIDES && scan->tail < GUIDEBOT_SWITCH_NEIGHBORS; ++side) {
+			const int next = view->segment_child(view->user, room, side);
+			if (next < 0 || next >= view->num_segments)
+				continue;
+			int seen = 0;
+			while (seen < scan->tail && scan->room[seen] != next)
+				++seen;
+			if (seen == scan->tail) {
+				scan->room[scan->tail] = (unsigned short) next;
+				scan->depth[scan->tail++] = (unsigned char) (scan->depth[index] + 1);
+			}
+		}
+	}
+	if (scan->head == scan->tail || scan->trials >= GUIDEBOT_SWITCH_TRIALS) {
+		search->remote_approach[source] = -1;
+		++scan->next;
+		scan->tail = 0;
+	}
 }
 
 static void visit_side(const level_metadata_scan_view *view, guidebot_goal_search *search)
@@ -473,6 +608,33 @@ static int describe_route(const level_metadata_scan_view *view, const guidebot_g
 	route->has_prerequisite = action >= 0;
 	if (action < 0)
 		return GUIDEBOT_ROUTE_CERTIFIER_VALID;
+	if (action >= FIRST_ROBOT) {
+		const int wall = action - FIRST_ROBOT;
+		const int owner = robot_unlock_owner(view, wall);
+		if (owner < 0)
+			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+		const int room = view->object_segment(view->user, owner);
+		if (room < 0 || room >= view->num_segments || search->distance[room] < 0 || search->first_action[room] >= 0)
+			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+		level_metadata_route_step *step = &route->prerequisite;
+		memset(step, 0, sizeof(*step));
+		step->kind = LEVEL_METADATA_ROUTE_TRIGGER;
+		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT;
+		step->trigger_num = step->side = step->wall_num = step->key_index = -1;
+		step->trigger_type = view->trigger_type_unlock_door;
+		step->opened_link_count = 1;
+		step->opened_link_wall[0] = wall;
+		step->opened_link_seg[0] = view->wall_segment(view->user, wall);
+		step->opened_link_side[0] = view->wall_side(view->user, wall);
+		step->key_carrier_objnum = owner;
+		step->seg = step->path_terminal_segment = room;
+		step->path_segment_count = search->distance[room] + 1;
+		step->activation_pos_valid = view->object_position && view->object_position(view->user, owner, step->activation_pos);
+		step->label_pos_valid = step->activation_pos_valid;
+		memcpy(step->label_pos, step->activation_pos, sizeof(step->label_pos));
+		snprintf(step->label, sizeof(step->label), "Destroy robot to unlock door");
+		return GUIDEBOT_ROUTE_CERTIFIER_VALID;
+	}
 	if (action >= FIRST_BREAKABLE) {
 		const int wall = action - FIRST_BREAKABLE;
 		const int room = view->wall_segment(view->user, wall);
@@ -498,7 +660,9 @@ static int describe_route(const level_metadata_scan_view *view, const guidebot_g
 	}
 	if (action >= FIRST_SWITCH) {
 		const int source = action - FIRST_SWITCH;
-		const int room = view->wall_segment(view->user, source);
+		const int room = search->remote_approach[source] > 0
+		                     ? search->remote_approach[source] - 1
+		                     : view->wall_segment(view->user, source);
 		if (room < 0 || room >= view->num_segments || search->distance[room] < 0 || search->first_action[room] >= 0)
 			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
 		level_metadata_route_step *step = &route->prerequisite;
@@ -564,6 +728,16 @@ static int advance_facility_search(
 			}
 			search->phase = SEARCH_OPENERS;
 		}
+		if (search->phase == SEARCH_REMOTE) {
+			if (!view->live_switch_center_hit || !view->wall_shootable_from_live_pose ||
+			    search->remote.next >= search->remote.count)
+				break;
+			visit_remote_switch(view, search);
+			++work;
+			if (search->head < search->tail || search->ready)
+				search->phase = SEARCH_ROOMS;
+			continue;
+		}
 		if (search->phase == SEARCH_OPENERS) {
 			if (search->ready || search->next_gate < search->gate_count) {
 				visit_opener(view, search);
@@ -574,11 +748,15 @@ static int advance_facility_search(
 				search->phase = SEARCH_ROOMS;
 				continue;
 			}
-			if (!search->door_count || !view->object_count || !view->object_type || !view->object_id || !view->object_segment)
-				break;
+			if (!search->door_count || !view->object_count || !view->object_type || !view->object_id || !view->object_segment) {
+				search->phase = SEARCH_REMOTE;
+				continue;
+			}
 			search->object_count = search->indexed_keys ? search->key_source_count : view->object_count(view->user);
-			if (search->object_count <= 0 || search->object_count > LEVEL_METADATA_MAX_OBJECTS)
-				break;
+			if (search->object_count <= 0 || search->object_count > LEVEL_METADATA_MAX_OBJECTS) {
+				search->phase = SEARCH_REMOTE;
+				continue;
+			}
 			search->next_object = 0;
 			search->phase = SEARCH_KEYS;
 		}
@@ -598,9 +776,7 @@ static int advance_facility_search(
 			++work;
 			continue;
 		}
-		if (search->head == search->tail && !search->ready)
-			break;
-		search->phase = SEARCH_ROOMS;
+		search->phase = search->head == search->tail && !search->ready ? SEARCH_REMOTE : SEARCH_ROOMS;
 	}
 	search->phase = SEARCH_IDLE;
 	return GUIDEBOT_ROUTE_CERTIFIER_INVALID;

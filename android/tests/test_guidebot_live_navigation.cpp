@@ -184,6 +184,7 @@ static void energy_center_key_changes(object *bot)
 	                                            Escort_route_goal.objective_object == key && Escort_route_goal.objective_seg == start);
 	const auto searches = escort_route_energy_search_count();
 	for (int i = 0; i < 120; ++i) {
+		obj_relink(key, start);
 		escort_route_notify_automap_changed(start);
 		escort_route_notify_object_changed(Buddy_objnum);
 		update();
@@ -211,6 +212,14 @@ static void energy_center_key_changes(object *bot)
 	escort_route_notify_wall_changed(door);
 	update();
 	check("center_after_door_closed", Escort_route_goal.active && Escort_route_goal.objective_object == key);
+	Objects[key].flags |= OF_SHOULD_BE_DEAD;
+	obj_relink(key, start);
+	update();
+	check("center_drops_invalid_key", !Escort_route_goal.active && Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
+	Objects[key].flags &= ~OF_SHOULD_BE_DEAD;
+	escort_route_notify_object_changed(key);
+	update();
+	check("center_recovers_valid_key", Escort_route_goal.active && Escort_route_goal.objective_object == key);
 	place(&Objects[key], center);
 	update();
 	check("center_does_not_use_key_beyond_own_door", !Escort_route_goal.active && Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
@@ -219,6 +228,40 @@ static void energy_center_key_changes(object *bot)
 	check("center_rebinds_returned_key", Escort_route_goal.active && Escort_route_goal.objective_object == key);
 	set_escort_special_goal(KEY_1);
 	check("energy_pickup_command_replaces_center", Escort_special_goal == ESCORT_GOAL_ENERGY && !Escort_route_goal.active);
+	// Replace a pickup command before the companion builds the next path
+	const int original_mode = guidebot_routing_mode();
+	Objects[key].id = POW_ENERGY;
+	for (const int mode : { GUIDEBOT_ROUTING_ORIGINAL, GUIDEBOT_ROUTING_ENHANCED }) {
+		guidebot_routing_restore_mode(mode);
+		set_escort_special_goal(KEY_0);
+		set_escort_special_goal(KEY_1);
+		escort_create_path_to_goal(bot);
+		const int pickup = Escort_goal_index;
+		check(mode == GUIDEBOT_ROUTING_ENHANCED ? "enhanced_selects_energy" : "original_selects_energy",
+		      pickup >= 0 && pickup <= Highest_object_index && Objects[pickup].type == OBJ_POWERUP && Objects[pickup].id == POW_ENERGY);
+		set_escort_special_goal(KEY_3);
+		if (mode == GUIDEBOT_ROUTING_ENHANCED) {
+			detect_escort_goal_accomplished(pickup);
+			detect_escort_goal_accomplished(-4);
+			check("shield_survives_prior_energy_and_center_events", Escort_special_goal == ESCORT_GOAL_SHIELD && Escort_goal_index == -1);
+			Objects[key].id = POW_SHIELD_BOOST;
+			detect_escort_goal_accomplished(key);
+			check("shield_completes_before_first_path", Escort_special_goal == -1 && Escort_goal_index == -1);
+			Objects[key].id = POW_ENERGY;
+			set_escort_special_goal(KEY_1);
+			detect_escort_goal_accomplished(key);
+			check("energy_completes_before_first_path", Escort_special_goal == -1 && Escort_goal_index == -1);
+		} else {
+			check("original_retains_prior_index_until_path", Escort_goal_index == pickup);
+		}
+		set_escort_special_goal(KEY_0);
+		set_escort_special_goal(KEY_1);
+		escort_create_path_to_goal(bot);
+		detect_escort_goal_accomplished(Escort_goal_index);
+		check(mode == GUIDEBOT_ROUTING_ENHANCED ? "enhanced_current_energy_completes" : "original_current_energy_completes",
+		      Escort_special_goal == -1 && Escort_goal_index == -1);
+	}
+	guidebot_routing_restore_mode(original_mode);
 	set_escort_special_goal(KEY_0);
 	Segments[start].sides[side].wall_num = -1;
 	Walls[door] = saved_wall;
