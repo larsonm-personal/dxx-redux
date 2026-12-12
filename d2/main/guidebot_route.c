@@ -1160,6 +1160,8 @@ const char *escort_get_route_goal_instruction(void)
 		case LEVEL_METADATA_ROUTE_ACTIVATION_FIRE_REACTOR_MISSILE:
 			return escort_route_goal_label();
 		case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_REACTOR:
+			if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN)
+				return "destroy the reactor to open the route";
 			return "destroy the reactor";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BOSS:
 			return "destroy the boss";
@@ -3381,6 +3383,12 @@ int escort_route_prepare_destination(void)
 	const int player_room = ConsoleObject->segnum;
 	const int object_request = escort_requested_object();
 	const int selected = Escort_objects.selected;
+	const int station_reactor = !object_request && Current_level_num < 0 && Control_center_present &&
+	                            !Control_center_destroyed && !(Game_mode & GM_MULTI) ? level_metadata_station_reactor_laser() : 0;
+	if (Escort_request_status >= 0 && Escort_request_search.observed_reactor &&
+	    (Escort_request_status != GUIDEBOT_ROUTE_CERTIFIER_VALID || Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_REACTOR) &&
+	    Escort_request_search.station_reactor != station_reactor)
+		Escort_request_dirty = 1;
 	/* Withdraw published or pending repairs at the cap. A mixed
 	 * search keeps its pickup progress and checks the cap at dispatch. */
 	if (object_request && selected < 0 && Escort_objects.has_repair && !Escort_request_dirty &&
@@ -3479,6 +3487,8 @@ int escort_route_prepare_destination(void)
 	 * switches that can change the order of reachable rooms. */
 	const int extended = facility || escort_route_is_marker_request(Escort_objects.goal) || Escort_objects.extended;
 	Escort_request_search.prepared = extended ? level_metadata_get_canonical_state() : NULL;
+	Escort_request_search.station_reactor = station_reactor;
+	Escort_request_search.reactor_hit = level_metadata_station_reactor_hit;
 	Escort_request_search.after_open = level_metadata_switch_after_open;
 	Escort_request_search.prepared_reachable = level_metadata_prepared_pose_reachable;
 	Escort_request_search.phoenix_approach = extended ? level_metadata_phoenix_approach : NULL;

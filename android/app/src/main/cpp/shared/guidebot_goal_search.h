@@ -175,6 +175,8 @@ typedef struct guidebot_goal_search {
 	unsigned char observed_robot[(LEVEL_METADATA_MAX_OBJECTS + 7) / 8];
 	unsigned char observed_exploration[LEVEL_METADATA_MAX_SEGMENTS];
 	int observed_reactor, observed_keys;
+	int station_reactor, next_reactor_gate;
+	int (*reactor_hit)(const level_metadata_route_step *step, unsigned char *observed);
 	int waiting_for_opening;
 	/* Either face of a passage can own the only wall. */
 	guidebot_deferred_door doors[2 * LEVEL_METADATA_MAX_WALLS];
