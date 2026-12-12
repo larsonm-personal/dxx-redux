@@ -2643,14 +2643,14 @@ static bool ordinary_grate_after_independent_reactor(const route_snapshot &snaps
 	return true;
 }
 
-// The current and optimistic searches often repeat the same two launch lists
-// Keep exact rejections only for the trials sharing one snapshot and native budget
+// A door and its opener can each recur with current and optimistic
+// launch lists. Keep only exact misses from this snapshot and budget.
 struct rejected_guided_approaches {
 	struct attempt {
 		int wall = -1;
 		std::vector<int> rooms;
 	};
-	std::array<attempt, 2> recent;
+	std::array<attempt, 4> recent;
 	std::size_t next = 0;
 };
 
@@ -8994,20 +8994,36 @@ route_plan_result plan_route(
 				}
 			}
 		}
+		// A search can run out of work before it writes the unresolved
+		// switch step. A failed approach to a live opening switch is enough
+		// to try the door check, never enough to publish an instruction.
+		const bool blocked_switch = prefix.steps.size() > 1 && prefix.steps[1].activation == route_activation_kind::unresolved_trigger;
+		const bool stalled = budget && budget->exhausted && prefix.steps.size() <= 1 &&
+		                     std::any_of(rejected.recent.begin(), rejected.recent.end(), [&](const auto &miss) {
+			                     if (!valid_wall(snapshot, miss.wall) || !snapshot.topology.walls[miss.wall].shootable_trigger)
+				                     return false;
+			                     const int trigger = snapshot.state.walls[miss.wall].trigger;
+			                     return valid_trigger(snapshot, trigger) && !snapshot.state.triggers[trigger].disabled &&
+			                            snapshot.topology.triggers[trigger].has_action(route_trigger_kind::open_wall);
+		                     });
 		if (budget && !budget->was_cancelled && visibility.native_recovery_view && visibility.native_recovery_view->guided_route_after_door &&
-		    prefix.steps.size() > 1 && prefix.steps[1].activation == route_activation_kind::unresolved_trigger) {
+		    (blocked_switch || stalled)) {
 			route_native_recovery_budget native_budget(visibility.native_recovery_view);
 			if (native_budget.active()) {
 				auto attempt = *budget;
 				attempt.work_used = 0;
 				attempt.exhausted = false;
+				// An interrupted pass may have cached a failed collision query.
+				visibility_sample_cache samples;
 				auto checks = visibility;
+				checks.sample_cache = &samples;
 				checks.analysis_budget = &attempt;
 				dependency_planner planner(snapshot, query, initial_route_progress_state(snapshot, query), checks, guidance, false, relevant_key_mask, default_key_order);
 				auto route = planner.plan_after_shooting_guided_door();
 				const bool finished = native_budget.finish();
 				budget->was_cancelled = attempt.was_cancelled;
 				if (finished && !attempt.exhausted && !attempt.was_cancelled && !has_unresolved_trigger(route) &&
+				    (blocked_switch || route.status == route_plan_status::ok) &&
 				    std::any_of(route.steps.begin(), route.steps.end(), [](const auto &step) { return step.guided_shot.point_count > 0; })) {
 					budget->exhausted = false;
 					if (route.status == route_plan_status::ok) {

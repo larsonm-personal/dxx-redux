@@ -2749,6 +2749,42 @@ int main()
 	// The current and optimistic approaches need separate checks, once each in this request.
 	assert(dxx_route::plan_route(launch_snapshot, launch_query, launch_visibility).status != dxx_route::route_plan_status::ok);
 	assert(checks.rejected.size() == 2 && checks.rejected[0] != checks.rejected[1]);
+	// A blocked opening switch can spend the ordinary work allowance
+	// before the diagnostic pass records an unresolved first action.
+	// Give the door its own check, but never accept an unverified launch.
+	for (const bool cancel : { false, true }) {
+		struct blocked_launch {
+			dxx_route::route_analysis_budget budget{};
+			int queries = 0;
+			int door_checks = 0;
+			bool cancel;
+		} trial{};
+		trial.cancel = cancel;
+		trial.budget.work_limit = 2000000;
+		level_metadata_scan_view native{};
+		native.user = &trial;
+		native.route_recovery_collision_budget = [](void *, int) { return 1; };
+		native.guided_route_after_door = [](void *user, int, const int *, int, guided_missile_route *, int *, int *) {
+			++static_cast<blocked_launch *>(user)->door_checks;
+			return 0;
+		};
+		auto interrupted = launch_visibility;
+		interrupted.native_recovery_view = &native;
+		interrupted.user = &trial;
+		interrupted.guided_rounds = 1;
+		interrupted.analysis_budget = &trial.budget;
+		interrupted.guided_route_nearby_interior = [](void *, int, const int *, int, guided_missile_route *) { return 0; };
+		interrupted.guided_route = [](void *user, int, const int *, int, guided_missile_route *) {
+			auto &state = *static_cast<blocked_launch *>(user);
+			++state.queries;
+			state.budget.exhausted = true;
+			state.budget.was_cancelled = state.cancel;
+			return 0;
+		};
+		const auto failed = dxx_route::plan_route(launch_snapshot, launch_query, interrupted);
+		assert(failed.status != dxx_route::route_plan_status::ok);
+		assert(trial.queries && (cancel ? trial.door_checks == 0 : trial.door_checks > 0));
+	}
 	// A new request against the same graph must still see a newly available approach.
 	checks.available = true;
 	const auto launch_plan = dxx_route::plan_route(launch_snapshot, launch_query, launch_visibility);
