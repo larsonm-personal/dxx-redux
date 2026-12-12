@@ -1547,13 +1547,15 @@ int escort_get_secret_goal_side(void)
 	return (Escort_goal_object == ESCORT_GOAL_SECRET) ? Escort_goal_secret_side : -1;
 }
 
-#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 void escort_decline_marker(void)
 {
 	buddy_goal_message("Can't reach marker %d.", Escort_special_goal - ESCORT_GOAL_MARKER1 + 1);
 	Looking_for_marker = -1;
 }
+#endif
 
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 int escort_get_looking_for_marker(void)
 {
 	return Looking_for_marker;
