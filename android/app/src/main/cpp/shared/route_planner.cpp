@@ -4169,6 +4169,39 @@ class dependency_planner
 			++opened;
 		if (!opened)
 			return finish_partial("no reachable scenery switch on the objective frontier");
+		if (!snapshot_.state.object_removal_openings.empty()) {
+			state_.key_gate_recovery = true;
+			for (int key : semantic_key_order_) {
+				if (!(semantic_key_mask_ & (1 << key)) || (state_.progress.key_mask & (1 << key))) continue;
+				const auto before_key = state_;
+				bool acquired = false;
+				for (const auto &target : targets_.keys[key]) {
+					if (!target.position.valid || !consume_analysis_work(visibility_, snapshot_.topology.segments.size())) continue;
+					const auto path = build_route_path(search_routes(snapshot_, query_, state_.progress, true), target.segment);
+					if (!path.has_obstruction || path.first_obstruction.blocker != route_edge_blocker::trigger) continue;
+					const int room = path.first_obstruction_segment, side = path.first_obstruction_side;
+					const auto sources = discover_trigger_sources(snapshot_, state_.progress, room, side);
+					for (const auto &source : sources) {
+						if (!valid_wall(snapshot_, source.source_wall) ||
+						    !snapshot_.topology.walls[source.source_wall].shootable_trigger ||
+						    !valid_segment(snapshot_, source.source_segment)) continue;
+						state_ = before_key;
+						route_target approach;
+						approach.segment = source.source_segment;
+						approach.position = snapshot_.topology.segments[approach.segment].center;
+						const std::vector<route_trigger_source> forced{ source };
+						if (try_robot_gate_access(approach, true) && !state_.unresolved_action &&
+						    fire_trigger(room, side, 0, &forced) && !state_.unresolved_action && acquire_key(key, 0)) {
+							acquired = true;
+							break;
+						}
+					}
+					if (acquired) break;
+					state_ = before_key;
+				}
+				if (!acquired) state_ = before_key;
+			}
+		}
 		for (int key = 0; key < 3; ++key) {
 			const int bit = 1 << key;
 			if (!(semantic_key_mask_ & bit) || (state_.progress.key_mask & bit))
@@ -4182,6 +4215,23 @@ class dependency_planner
 		auto route = plan_end_level();
 		if (route.status == route_plan_status::ok)
 			return route;
+		state_ = checked;
+		if (!snapshot_.state.object_removal_openings.empty()) {
+			state_.key_gate_recovery = true;
+			bool gained_key = false;
+			for (int key : semantic_key_order_) {
+				if ((semantic_key_mask_ & (1 << key)) && !(state_.progress.key_mask & (1 << key)) &&
+				    !targets_.keys[key].empty() && acquire_key(key, 0))
+					gained_key = true;
+			}
+			if (gained_key && !state_.unresolved_action) {
+				const auto with_key = state_;
+				route = plan_end_level();
+				if (route.status == route_plan_status::ok) return route;
+				state_ = with_key;
+				return finish_partial("remaining route after the linked key gate");
+			}
+		}
 		state_ = checked;
 		return finish_partial("scenery switches require a continuous continuation");
 	}
@@ -5863,7 +5913,12 @@ class dependency_planner
 			    !valid_segment(snapshot_, wall.segment) || wall.side < 0 || wall.side >= LEVEL_METADATA_MAX_SIDES)
 				continue;
 			const int child = snapshot_.topology.segments[wall.segment].sides[wall.side].child;
-			if (!valid_segment(snapshot_, child) || reachable(wall.segment) == reachable(child))
+			/* A second owner can stand beyond a switch in the newly opened area.
+			 * Use the optimistic side only to identify that boundary; move_to_target
+			 * must still resolve every approach before recording the owner. */
+			if (!valid_segment(snapshot_, child) ||
+			    (reachable(wall.segment) == reachable(child) &&
+			     (reachable(child) || approachable(wall.segment) == approachable(child))))
 				continue;
 			const bool already_removed = std::any_of(state_.steps.begin(), state_.steps.end(), [&](const auto &step) {
 				return step.activation == route_activation_kind::destroy_gate_robot && step.key_carrier_object == opening.owner;
