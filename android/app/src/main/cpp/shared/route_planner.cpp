@@ -5620,6 +5620,9 @@ class dependency_planner
 					return false;
 		if (visibility_.guided_route(visibility_.user, wall, search.visit_order.data(), (int) search.visit_order.size(), &result))
 			return true;
+		// An interrupted query does not prove this approach failed.
+		if (!consume_analysis_work(visibility_, 0))
+			return false;
 		if (rejected_guided_) {
 			auto &attempt = rejected_guided_->recent[rejected_guided_->next];
 			attempt.wall = wall;
@@ -9017,6 +9020,10 @@ route_plan_result plan_route(
 				visibility_sample_cache samples;
 				auto checks = visibility;
 				checks.sample_cache = &samples;
+				// With no verified prefix, do not assume an intervening
+				// shutter can be cleared for the next switch.
+				if (stalled)
+					checks.wall_conditionally_shootable = nullptr;
 				checks.analysis_budget = &attempt;
 				dependency_planner planner(snapshot, query, initial_route_progress_state(snapshot, query), checks, guidance, false, relevant_key_mask, default_key_order);
 				auto route = planner.plan_after_shooting_guided_door();

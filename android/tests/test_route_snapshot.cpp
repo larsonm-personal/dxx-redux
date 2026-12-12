@@ -2752,14 +2752,22 @@ int main()
 	// A blocked opening switch can spend the ordinary work allowance
 	// before the diagnostic pass records an unresolved first action.
 	// Give the door its own check, but never accept an unverified launch.
-	for (const bool cancel : { false, true }) {
+	// Complete one failed approach, then interrupt the next one.
+	// An interrupted first query by itself cannot justify a retry.
+	const struct interruption {
+		int query;
+		bool cancel;
+	} interruptions[] = { { 1, false }, { 2, false }, { 2, true } };
+	for (const auto &stop : interruptions) {
 		struct blocked_launch {
 			dxx_route::route_analysis_budget budget{};
 			int queries = 0;
 			int door_checks = 0;
+			int interrupt_at;
 			bool cancel;
 		} trial{};
-		trial.cancel = cancel;
+		trial.interrupt_at = stop.query;
+		trial.cancel = stop.cancel;
 		trial.budget.work_limit = 2000000;
 		level_metadata_scan_view native{};
 		native.user = &trial;
@@ -2776,14 +2784,16 @@ int main()
 		interrupted.guided_route_nearby_interior = [](void *, int, const int *, int, guided_missile_route *) { return 0; };
 		interrupted.guided_route = [](void *user, int, const int *, int, guided_missile_route *) {
 			auto &state = *static_cast<blocked_launch *>(user);
-			++state.queries;
-			state.budget.exhausted = true;
-			state.budget.was_cancelled = state.cancel;
+			if (++state.queries == state.interrupt_at) {
+				state.budget.exhausted = true;
+				state.budget.was_cancelled = state.cancel;
+			}
 			return 0;
 		};
 		const auto failed = dxx_route::plan_route(launch_snapshot, launch_query, interrupted);
 		assert(failed.status != dxx_route::route_plan_status::ok);
-		assert(trial.queries && (cancel ? trial.door_checks == 0 : trial.door_checks > 0));
+		assert(trial.queries >= trial.interrupt_at);
+		assert((trial.door_checks > 0) == (trial.interrupt_at > 1 && !trial.cancel));
 	}
 	// A new request against the same graph must still see a newly available approach.
 	checks.available = true;
