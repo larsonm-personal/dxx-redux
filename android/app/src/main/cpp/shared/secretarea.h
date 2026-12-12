@@ -101,11 +101,16 @@ const level_metadata_scan_view *level_metadata_route_view_current(int start_objn
 int level_metadata_prepare_route_step_current(int start_objnum, level_metadata_route_step *step);
 void level_metadata_set_companion_transport_step(int actor, const level_metadata_route_step *step, int index);
 int level_metadata_get_exit_route_step_current(
+    int start_objnum, level_metadata_route_step *step, int *step_index, int *target_segment);
+int level_metadata_get_exit_route_step_current_with_detour(
     int start_objnum,
     level_metadata_route_step *step,
     int *step_index,
-    int *target_segment);
+    int *target_segment,
+    int *beyond_remote_door);
 int level_metadata_get_xl_continuation_current(level_metadata_route_step *step);
+int level_metadata_guidebot_segment_excludes_hull(int segment);
+int level_metadata_guidebot_side_open_current(int segment, int side);
 int level_metadata_guidebot_side_passable_current(int segment, int side);
 int level_metadata_guidebot_segment_has_player_openable_door_current(
     int segment);

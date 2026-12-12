@@ -996,6 +996,7 @@ typedef struct level_metadata_opener_entry {
 #define LEVEL_METADATA_MIN_NARROW_COMPONENT_SEGMENTS 3
 
 static vms_vector Level_metadata_segment_centers[LEVEL_METADATA_MAX_SEGMENTS];
+static unsigned char Level_metadata_no_hull_position[LEVEL_METADATA_MAX_SEGMENTS];
 static int Level_metadata_segment_clearance[LEVEL_METADATA_MAX_SEGMENTS];
 static int Level_metadata_side_clearance[LEVEL_METADATA_MAX_SEGMENTS][MAX_SIDES_PER_SEGMENT];
 static int Level_metadata_clearance_radius;
@@ -1466,6 +1467,8 @@ static unsigned int secret_area_segment_transit_mask(
 	    entry_side >= MAX_SIDES_PER_SEGMENT ||
 	    Segments[seg].children[entry_side] < 0)
 		return 0;
+	if (Level_metadata_no_hull_position[seg])
+		return 0;
 	mask = Level_metadata_bent_transits[seg][entry_side];
 	for (exit_side = 0; exit_side < MAX_SIDES_PER_SEGMENT; ++exit_side) {
 		if (exit_side == entry_side || Segments[seg].children[exit_side] < 0)
@@ -1481,6 +1484,70 @@ static unsigned int secret_area_segment_transit_mask(
 			mask |= 1u << exit_side;
 	}
 	return mask;
+}
+
+/* Check the direction toward a solid face of a thin convex mine segment.
+ * Every ray in that direction must meet permanent rock before it can travel
+ * one ship radius if none of the outward-facing surfaces is an aperture. */
+static vms_vector secret_area_inward_face_normal(int seg, int side, int face)
+{
+#ifdef COMPACT_SEGS
+	vms_vector normal;
+	get_side_normal(&Segments[seg], side, face, &normal);
+	return normal;
+#else
+	return Segments[seg].sides[side].normals[face];
+#endif
+}
+
+static int secret_area_inside_solid_face_radius(int seg, int radius)
+{
+	const segment *room = &Segments[seg];
+	if (radius <= F1_0 / 256)
+		return 0;
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		if (room->children[side] != -1 || room->sides[side].wall_num >= 0 ||
+		    room->sides[side].type != SIDE_IS_QUAD)
+			continue;
+		const vms_vector direction = secret_area_inward_face_normal(seg, side, 0);
+		const double norm2 = (double)direction.x * direction.x + (double)direction.y * direction.y +
+		    (double)direction.z * direction.z;
+		if (norm2 <= 0)
+			continue;
+		double lo = 0, hi = 0;
+		const vms_vector *origin = &Vertices[room->verts[0]];
+		for (int k = 1; k < 8; ++k) {
+			const vms_vector *p = &Vertices[room->verts[k]];
+			const double distance = ((double)p->x - origin->x) * direction.x +
+			    ((double)p->y - origin->y) * direction.y + ((double)p->z - origin->z) * direction.z;
+			lo = min(lo, distance);
+			hi = max(hi, distance);
+		}
+		const double limit = radius - F1_0 / 256;
+		if ((hi - lo) * (hi - lo) >= limit * limit * norm2)
+			continue;
+
+		int covered = 1;
+		for (int other = 0; covered && other < MAX_SIDES_PER_SEGMENT; ++other) {
+			if (room->children[other] == -1 && room->sides[other].wall_num < 0)
+				continue;
+			const int type = room->sides[other].type;
+			if (type != SIDE_IS_QUAD && type != SIDE_IS_TRI_02 && type != SIDE_IS_TRI_13) {
+				covered = 0;
+				break;
+			}
+			for (int face = 0; covered && face < (type == SIDE_IS_QUAD ? 1 : 2); ++face) {
+				const vms_vector normal = secret_area_inward_face_normal(seg, other, face);
+				if ((!normal.x && !normal.y && !normal.z) ||
+				    (double)normal.x * direction.x + (double)normal.y * direction.y +
+				    (double)normal.z * direction.z > 0)
+					covered = 0;
+			}
+		}
+		if (covered)
+			return 1;
+	}
+	return 0;
 }
 
 static int secret_area_compute_segment_clearance_radius(int seg, int radius)
@@ -3882,9 +3949,13 @@ static void secret_area_rebuild_level_topology(int clearance_radius)
 	memset(clearance_seen, 0, sizeof(clearance_seen));
 	for (seg = 0; seg < Num_segments && seg < LEVEL_METADATA_MAX_SEGMENTS; ++seg)
 		compute_segment_center(&Level_metadata_segment_centers[seg], &Segments[seg]);
-	for (seg = 0; seg < Num_segments && seg < LEVEL_METADATA_MAX_SEGMENTS; ++seg)
+	for (seg = 0; seg < Num_segments && seg < LEVEL_METADATA_MAX_SEGMENTS; ++seg) {
 		Level_metadata_segment_clearance[seg] =
 		    secret_area_compute_segment_clearance_radius(seg, clearance_radius);
+		Level_metadata_no_hull_position[seg] =
+		    Level_metadata_segment_clearance[seg] < clearance_radius &&
+		    secret_area_inside_solid_face_radius(seg, clearance_radius);
+	}
 	/* Isolated bad centers occur in otherwise navigable skewed geometry. */
 	for (seg = 0; seg < Num_segments && seg < LEVEL_METADATA_MAX_SEGMENTS; ++seg) {
 		int head = 0;
@@ -3910,8 +3981,8 @@ static void secret_area_rebuild_level_topology(int clearance_radius)
 		}
 		if (tail < LEVEL_METADATA_MIN_NARROW_COMPONENT_SEGMENTS)
 			for (head = 0; head < tail; ++head)
-				Level_metadata_segment_clearance[clearance_queue[head]] =
-				    clearance_radius;
+				if (!Level_metadata_no_hull_position[clearance_queue[head]])
+					Level_metadata_segment_clearance[clearance_queue[head]] = clearance_radius;
 	}
 	for (seg = 0; seg < Num_segments && seg < LEVEL_METADATA_MAX_SEGMENTS; ++seg) {
 		for (side = 0; side < MAX_SIDES_PER_SEGMENT; ++side)
@@ -7477,11 +7548,20 @@ static int level_metadata_paid_reactor_continuation(int start_objnum, level_meta
 
 
 int level_metadata_get_exit_route_step_current(
+    int start_objnum, level_metadata_route_step *step, int *step_index, int *target_segment)
+{
+	return level_metadata_get_exit_route_step_current_with_detour(
+	    start_objnum, step, step_index, target_segment, NULL);
+}
+
+int level_metadata_get_exit_route_step_current_with_detour(
     int start_objnum,
     level_metadata_route_step *step,
     int *step_index,
-    int *target_segment)
+    int *target_segment,
+    int *beyond_remote_door)
 {
+	if (beyond_remote_door) *beyond_remote_door = 0;
 	if (step && start_objnum >= 0 && start_objnum == Companion_transport_actor &&
 	    Companion_transport_level == Secret_area_level_identity) {
 		*step = Companion_transport_step;
@@ -7558,6 +7638,20 @@ int level_metadata_get_exit_route_step_current(
 				*target_segment = step->path_terminal_segment;
 		}
 #endif
+		if (step->kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR && step->side < 0 && ConsoleObject) {
+			const int pilot = Players[Player_num].objnum;
+			const level_metadata_scan_view *view = level_metadata_refresh_scan_view(pilot);
+			const int advance = guidebot_route_progress_beyond_remote_door(view, &Level_metadata_live_route_state,
+			    index, &Level_metadata_route_frontier_workspace, step);
+			if (start_objnum != pilot)
+				level_metadata_refresh_scan_view(start_objnum);
+			if (advance) {
+				if (beyond_remote_door) *beyond_remote_door = 1;
+				index += advance;
+				if (target_segment)
+					*target_segment = step->path_terminal_segment;
+			}
+		}
 		if (step->kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR && ConsoleObject &&
 		    (xl_level || (Current_mission && !EMULATING_D1 &&
 		                  (Players[Player_num].flags & (KEY_BLUE | KEY_RED | KEY_GOLD))))) {
@@ -7613,12 +7707,22 @@ int level_metadata_get_exit_route_step_current(
 	return 1;
 }
 
+int level_metadata_guidebot_segment_excludes_hull(int segment)
+{
+	return Level_metadata_topology_valid && segment >= 0 &&
+	       segment < Level_metadata_topology_num_segments && Level_metadata_no_hull_position[segment];
+}
+
+int level_metadata_guidebot_side_open_current(int segment, int side)
+{
+	return Level_metadata_scan_view_initialized && guidebot_route_side_passable_current(
+	    &Level_metadata_scan_view, segment, side);
+}
+
 int level_metadata_guidebot_side_passable_current(int segment, int side)
 {
-	if (!Level_metadata_scan_view_initialized)
-		return 0;
-	return guidebot_route_side_passable_current(
-	    &Level_metadata_scan_view, segment, side);
+	return level_metadata_guidebot_side_open_current(segment, side) &&
+	       !level_metadata_guidebot_segment_excludes_hull(Segments[segment].children[side]);
 }
 
 int level_metadata_guidebot_segment_has_player_openable_door_current(
