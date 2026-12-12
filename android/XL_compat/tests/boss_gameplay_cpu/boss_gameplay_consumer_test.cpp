@@ -2888,6 +2888,8 @@ void master_forcefield_controls()
 			opening.flags = 0;
 			root.time = 1000;
 			require(xl_route_timed_contact_opening_child(0, nullptr) == -1, "two clocks cannot share a single wait");
+			require(master_forcefield_connections == 2, "delayed opening checks both authored links once");
+			master_forcefield_connections = 0; // Isolate the directional lock checks below.
 			root = saved_root;
 			opening.time = -1;
 			ambient.side[0] = -1;
