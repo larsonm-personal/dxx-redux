@@ -1799,6 +1799,39 @@ static void test_keyed_buddy_proof_door_keeps_objective_reachable(void)
 	assert(summary.blocking_step == 1);
 }
 
+static void test_zero_key_door_needs_player_contact(void)
+{
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	/* Native files can use a zero byte instead of the KEY_NONE bit. */
+	view.wall_key_none = 1;
+	view.wall_key_blue = 2;
+	view.wall_key_red = 4;
+	view.wall_key_gold = 8;
+	fixture.wall_key[0] = 0;
+	view.triggered_side_opener_count = NULL;
+	assert(guidebot_route_gate_player_accessible(&view, 0, 0));
+	assert(guidebot_route_side_progress_reachable_current(&view, 0, 0));
+	assert(guidebot_route_segment_has_player_openable_door(&view, 0));
+	assert(!guidebot_route_side_passable_current(&view, 0, 0));
+	fixture.wall_extra_flags[0] = view.wall_flag_door_locked;
+	assert(!guidebot_route_gate_player_accessible(&view, 0, 0));
+	assert(!guidebot_route_segment_has_player_openable_door(&view, 0));
+	fixture.wall_extra_flags[0] = 0;
+	fixture.wall_clip[0] = view.wall_clip_hidden;
+	assert(!guidebot_route_gate_player_accessible(&view, 0, 0));
+	fixture.explored[0] = fixture.explored[1] = 1;
+	assert(guidebot_route_gate_player_accessible(&view, 0, 0));
+	fixture.wall_open[0] = 1;
+	assert(guidebot_route_side_passable_current(&view, 0, 0));
+	fixture.wall_open[0] = 0;
+	fixture.wall_key[0] = 3;
+	assert(!guidebot_route_gate_player_accessible(&view, 0, 0));
+	fixture.wall_key[0] = view.wall_key_none;
+	assert(guidebot_route_side_passable_current(&view, 0, 0));
+}
+
 static void test_keyed_door_blocks_objective_route_but_not_player_progress(void)
 {
 	certifier_fixture fixture;
@@ -3587,6 +3620,7 @@ int main(int argc, char **argv)
 	test_restoring_wall_blocks_new_paths();
 	test_keyed_buddy_proof_door_keeps_objective_reachable();
 	test_keyed_door_blocks_objective_route_but_not_player_progress();
+	test_zero_key_door_needs_player_contact();
 	test_reverse_side_keyed_buddy_proof_door_is_player_reachable();
 	test_physical_frontier_follows_strategic_route();
 	test_exit_projection_skips_only_countdown_steps();

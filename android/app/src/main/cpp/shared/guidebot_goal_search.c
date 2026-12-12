@@ -161,8 +161,9 @@ static void watch_wall(const level_metadata_scan_view *view, guidebot_goal_searc
 	if (view->side_is_control_center_link && view->side_is_control_center_link(view->user, room, side))
 		search->observed_reactor = 1;
 	/* The exploration requirement applies only to unkeyed hidden doors */
+	const int key = view->wall_keys ? view->wall_keys(view->user, wall) : view->wall_key_none;
 	if (view->wall_type && view->wall_type(view->user, wall) == view->wall_type_door &&
-	    (!view->wall_keys || view->wall_keys(view->user, wall) == view->wall_key_none) &&
+	    (!key || key == view->wall_key_none) &&
 	    view->wall_clip_flags && (view->wall_clip_flags(view->user, wall) & view->wall_clip_hidden)) {
 		search->observed_exploration[room] = 1;
 		const int child = view->segment_child(view->user, room, side);
@@ -294,9 +295,10 @@ static int opener_matches_gate(const level_metadata_scan_view *view, int trigger
 	const int barrier = view->wall_type(view->user, wall);
 	if (type == view->trigger_type_unlock_door) {
 		/* Unlock edits only the linked face and also clears its key */
+		const int key = view->wall_keys ? view->wall_keys(view->user, wall) : view->wall_key_none;
 		return wall == front && barrier == view->wall_type_door &&
 		       ((view->wall_flags && (view->wall_flags(view->user, wall) & view->wall_flag_door_locked)) ||
-		        (view->wall_keys && view->wall_keys(view->user, wall) != view->wall_key_none));
+		        (key && key != view->wall_key_none));
 	}
 	if (type == view->trigger_type_open_door || type == view->trigger_type_toggle_door)
 		return barrier == view->wall_type_door || barrier == view->wall_type_blastable;
