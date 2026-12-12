@@ -2058,6 +2058,30 @@ static int escort_keep_countdown_switch(int wall_num, int opposite)
 	       escort_switch_ray_clear(source, room) == 1;
 }
 
+/* A keyed automatic door may finish opening after the object
+ * search has already crossed it. Reuse only a still-clear switch
+ * shot with both sides and the firing room in the accessible region. */
+static int escort_keep_keyed_switch(int front, int back, int source, int room)
+{
+	const int key = Walls[front].keys;
+	const int flag = key == KEY_BLUE ? PLAYER_FLAGS_BLUE_KEY :
+	                 key == KEY_RED ? PLAYER_FLAGS_RED_KEY :
+	                 key == KEY_GOLD ? PLAYER_FLAGS_GOLD_KEY : 0;
+	if (!(Players[Player_num].flags & flag) || Walls[back].keys != key ||
+	    Escort_request_search.waiting_for_opening || !escort_request_room_reachable(room))
+		return 0;
+	for (int i = 0; i < 2; ++i) {
+		const int wall = i ? back : front;
+		const int flags = WALL_DOOR_AUTO | WALL_DOOR_OPENED;
+		if (Walls[wall].type != WALL_DOOR || Walls[wall].trigger >= 0 ||
+		    (Walls[wall].flags & (flags | WALL_DOOR_LOCKED)) != flags ||
+		    (Walls[wall].state != WALL_DOOR_OPENING && Walls[wall].state != WALL_DOOR_WAITING) ||
+		    !Escort_request_search.observed_wall[wall] || !escort_request_room_reachable(Walls[wall].segnum))
+			return 0;
+	}
+	return escort_switch_ray_clear(source, room) == 1;
+}
+
 /* The last frame of an already passable automatic door can leave a
  * different contact or a nearby switch usable. */
 static int escort_keep_opening_goal(int wall_num, int opposite)
@@ -2079,13 +2103,15 @@ static int escort_keep_opening_goal(int wall_num, int opposite)
 	/* An object command must have reached the firing room at the
 	 * opening itself and its shot must still clear from that pose. */
 	const int room = Escort_route_goal.target_seg;
-	if (!escort_requested_object() || Escort_route_goal.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH ||
-	    room < 0 || room >= Escort_request_search.num_segments || Escort_request_search.distance[room] < 0 ||
-	    Escort_request_search.first_action[room] >= 0 || !Escort_request_search.observed_wall[wall_num] ||
+	if (!escort_requested_object() || Escort_route_goal.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH)
+		return 0;
+	if (Walls[wall_num].keys != KEY_NONE)
+		return escort_keep_keyed_switch(wall_num, opposite, source, room);
+	if (!escort_request_room_reachable(room) || !Escort_request_search.observed_wall[wall_num] ||
 	    (room != Walls[wall_num].segnum && room != Walls[opposite].segnum))
 		return 0;
 	const int clip = Walls[wall_num].clip_num;
-	if (Walls[wall_num].keys != KEY_NONE || clip < 0 || clip >= Num_wall_anims || !(WallAnims[clip].flags & WCF_HIDDEN))
+	if (clip < 0 || clip >= Num_wall_anims || !(WallAnims[clip].flags & WCF_HIDDEN))
 		return 0;
 	return escort_switch_ray_clear(source, room) == 1;
 }
