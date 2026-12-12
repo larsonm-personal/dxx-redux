@@ -258,7 +258,7 @@ static void defer_gate(const level_metadata_scan_view *view, guidebot_goal_searc
 	    reverse < 0 || reverse >= LEVEL_METADATA_MAX_SIDES || view->segment_child(view->user, to, reverse) != from ||
 	    (view->side_is_narrow_portal && view->side_is_narrow_portal(view->user, from, side)) ||
 	    (view->side_has_exit_trigger && view->side_has_exit_trigger(view->user, from, side)) ||
-	    (view->side_entry_rule && view->side_entry_rule(view->user, from, side) == LEVEL_METADATA_ENTRY_BLOCKED))
+	    guidebot_route_entry_rule(view, from, side, 1) == LEVEL_METADATA_ENTRY_BLOCKED)
 		return;
 	const int front = view->wall_num(view->user, from, side);
 	const int back = view->wall_num(view->user, to, reverse);
@@ -329,7 +329,7 @@ static void try_breakable_wall(const level_metadata_scan_view *view, guidebot_go
 	    view->wall_type(view->user, wall) != view->wall_type_blastable ||
 	    !view->wall_can_be_damaged || !view->wall_can_be_damaged(view->user, wall) ||
 	    view->wall_segment(view->user, wall) != gate->from || view->wall_side(view->user, wall) != gate->side ||
-	    (view->side_entry_rule && view->side_entry_rule(view->user, gate->from, gate->side) != LEVEL_METADATA_ENTRY_NORMAL) ||
+	    guidebot_route_entry_rule(view, gate->from, gate->side, 1) != LEVEL_METADATA_ENTRY_NORMAL ||
 	    !clear_from_room_center(view, search, gate->from, wall))
 		return;
 	const int first = gate->first_action >= 0 ? gate->first_action : FIRST_BREAKABLE + wall;

@@ -3337,6 +3337,55 @@ static void test_energy_center_breakable_wall(void)
 	assert(route.destination == 1 && fixture.wall_shootable_calls == 0);
 }
 
+static int companion_entry(void *user, int room, int side)
+{
+	return wall_num(user, room, side) == 1 ? LEVEL_METADATA_ENTRY_CLOSED : LEVEL_METADATA_ENTRY_NORMAL;
+}
+
+static int player_entry(void *user, int room, int side)
+{
+	return wall_num(user, room, side) == 1 ? LEVEL_METADATA_ENTRY_KEYED : LEVEL_METADATA_ENTRY_NORMAL;
+}
+
+static void test_player_only_energy_passage(void)
+{
+	static guidebot_goal_search search;
+	static guidebot_route_certifier_workspace workspace;
+	guidebot_requested_route route;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	view.side_entry_rule = companion_entry;
+	view.wall_type_closed = 4;
+	fixture.special[2] = view.segment_special_fuelcen;
+	fixture.wall_open[0] = 1;
+	fixture.wall_type[1] = view.wall_type_closed;
+	fixture.wall_key[1] = view.wall_key_blue;
+	fixture.object_type = view.obj_type_powerup;
+	fixture.object_id = view.powerup_key_blue;
+	fixture.object_segment = 0;
+	/* Keep the fallback by distance closer to the start than to the gate */
+	fixture.center_x[1] = 1000;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	view.player_side_entry_rule = player_entry;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 2 && route.has_prerequisite && route.prerequisite.key_index == 0);
+	assert(!guidebot_route_side_progress_reachable_current(&view, 1, 0));
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 2 && !route.has_prerequisite);
+	assert(guidebot_route_side_progress_reachable_current(&view, 1, 0));
+	assert(!guidebot_route_side_passable_current(&view, 1, 0));
+	assert(guidebot_route_best_physical_frontier(&view, 0, 2, 10, -1, -1, -1, -1, &workspace) == 1);
+	assert(workspace.strategic_distance[0] == 2 && workspace.physical_distance[2] < 0);
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_RED;
+	assert(!guidebot_route_side_progress_reachable_current(&view, 1, 0));
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.prerequisite.key_index == 0);
+}
+
 static void test_energy_center_key_frontier(void)
 {
 	static guidebot_goal_search search;
@@ -3442,6 +3491,7 @@ int main(int argc, char **argv)
 	test_energy_center_breakable_wall();
 	test_energy_center_switch_chain();
 	test_energy_center_keyed_contact();
+	test_player_only_energy_passage();
 	test_energy_center_key_frontier();
 	test_energy_center_restricted_turns();
 	test_compiled_selector_never_restores_collected_key();

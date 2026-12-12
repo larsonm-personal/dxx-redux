@@ -1915,6 +1915,12 @@ static int secret_area_side_entry_rule(void *user, int seg, int side)
 	const int actor = context->start_objnum;
 	return xl_route_entry_rule(actor < 0 ? Players[Player_num].objnum : actor, seg, side);
 }
+
+static int secret_area_player_side_entry_rule(void *user, int seg, int side)
+{
+	(void) user;
+	return xl_route_entry_rule(Players[Player_num].objnum, seg, side);
+}
 #endif
 
 static int secret_area_side_is_hard_blocked(void *user, int seg, int side)
@@ -4459,6 +4465,7 @@ static level_metadata_scan_view *level_metadata_refresh_scan_view(int start_objn
 	Level_metadata_game_context.start_objnum = start_objnum;
 #ifdef DXX_XL_RUNTIME
 	view->side_entry_rule = xl_level_extensions_active() ? secret_area_side_entry_rule : NULL;
+	view->player_side_entry_rule = view->side_entry_rule ? secret_area_player_side_entry_rule : NULL;
 #endif
 	view->num_segments = Num_segments;
 	view->num_walls = secret_area_safe_wall_count();

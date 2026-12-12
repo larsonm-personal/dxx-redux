@@ -260,6 +260,8 @@ typedef struct level_metadata_scan_view {
 	unsigned int (*segment_transit_mask)(void *user, int seg, int entry_side);
 	int (*side_is_hard_blocked)(void *user, int seg, int side);
 	int (*side_entry_rule)(void *user, int seg, int side);
+	/* Strategic access can differ from the actor following the physical path */
+	int (*player_side_entry_rule)(void *user, int seg, int side);
 	int (*side_is_control_center_link)(void *user, int seg, int side);
 	int (*wall_num)(void *user, int seg, int side);
 	int (*wall_segment)(void *user, int wall_num);

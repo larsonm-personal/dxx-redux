@@ -129,6 +129,15 @@ static_assert(sizeof(guidebot_route_certifier_summary) == 72,
 typedef char guidebot_route_certifier_summary_size_must_be_72[sizeof(guidebot_route_certifier_summary) == 72 ? 1 : -1];
 #endif
 
+/* Read player permissions without rebinding the shared scan context or
+ * rebuilding clearance data for a different actor radius */
+static inline int guidebot_route_entry_rule(const level_metadata_scan_view *view, int segment, int side, int player)
+{
+	if (player && view->player_side_entry_rule)
+		return view->player_side_entry_rule(view->user, segment, side);
+	return view->side_entry_rule ? view->side_entry_rule(view->user, segment, side) : LEVEL_METADATA_ENTRY_NORMAL;
+}
+
 int guidebot_route_side_passable_current(
     const level_metadata_scan_view *view,
     int segment,
