@@ -1,4 +1,10 @@
 #include "doors.h"
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+extern "C" {
+#include "guidebot_extensions.h"
+#include "guidebot_routing.h"
+}
+#endif
 #include "../tests/door_fixture.h"
 
 static void door_animation_matrix(std::ostream &out)
@@ -110,6 +116,10 @@ static void door_pair_variants()
 		}
 		Num_open_doors = 0;
 	};
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	const int previous_routing = guidebot_routing_mode();
+	guidebot_routing_set_mode(GUIDEBOT_ROUTING_ENHANCED);
+#endif
 	for (int automatic : { 0, 1 }) {
 		reset();
 		if (automatic) Walls[0].flags = Walls[1].flags = WALL_DOOR_AUTO;
@@ -117,10 +127,39 @@ static void door_pair_variants()
 		FrameTime = F1_0 / 4;
 		for (int i = 0; i < 3; ++i) wall_frame_process();
 		require(Num_open_doors == 1 && Walls[0].state == (automatic ? WALL_DOOR_WAITING : WALL_DOOR_OPEN) && Walls[1].state == WALL_DOOR_OPENING && xl_door_state_valid(ActiveDoors, 1), "Faster door face retired its opening partner");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		const auto after_front = escort_get_route_wall_generation();
+#endif
 		for (int i = 0; i < 3; ++i) wall_frame_process();
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		require(escort_get_route_wall_generation() == after_front + 1, "Completed XL door face kept waking GuideBot");
+#endif
 		require(Num_open_doors == automatic && Walls[1].state == Walls[0].state && Segments[front.segnum].sides[front.sidenum].tmap_num == 103 && Segments[back.segnum].sides[back.sidenum].tmap_num == 203, "Asymmetric door faces lost clips or completion");
 		if (automatic) require(ActiveDoors[0].time == 0, "Asymmetric opening reset wait timer before both faces finished");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		if (automatic) {
+			FrameTime = DOOR_WAIT_TIME + 1;
+			wall_frame_process();
+		} else wall_close_door(&Segments[front.segnum], front.sidenum);
+		// The two faces become solid at different points in the animation.
+		FrameTime = F1_0 / 8;
+		const auto open_faces = [] {
+			return int(!!(Walls[0].flags & WALL_DOOR_OPENED)) + !!(Walls[1].flags & WALL_DOOR_OPENED);
+		};
+		require(open_faces() == 2 && Num_open_doors == 1, "No open pair before closing");
+		for (int i = 0; i < 16 && Num_open_doors; ++i) {
+			const int before = open_faces();
+			const auto generation = escort_get_route_wall_generation();
+			wall_frame_process();
+			require(escort_get_route_wall_generation() - generation == static_cast<unsigned int>(before - open_faces()),
+			        "GuideBot must observe each XL face once when it stops being flyable");
+		}
+		require(open_faces() == 0 && !Num_open_doors, "Both door faces must finish closing");
+#endif
 	}
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	guidebot_routing_set_mode(previous_routing);
+#endif
 	for (int type : { WALL_DOOR, WALL_ILLUSION, WALL_CLOSED, WALL_OPEN, WALL_BLASTABLE })
 		for (int automatic = 0; automatic < 4; ++automatic) {
 			reset();

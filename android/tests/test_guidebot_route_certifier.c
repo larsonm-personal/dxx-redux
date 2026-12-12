@@ -3279,6 +3279,64 @@ static int carrier_type(void *user, int object)
 	return 2;
 }
 
+static int can_damage_wall(void *user, int wall)
+{
+	const certifier_fixture *fixture = (const certifier_fixture *) user;
+	return !fixture->wall_open[wall] && !fixture->wall_restoring[wall];
+}
+
+static void test_energy_center_breakable_wall(void)
+{
+	static guidebot_goal_search search;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	view.wall_type_blastable = 4;
+	view.wall_can_be_damaged = can_damage_wall;
+	view.wall_shootable_from_live_pose = wall_shootable_from_position;
+	fixture.special[4] = view.segment_special_fuelcen;
+	fixture.detailed_geometry = 1;
+	fixture.wall_type[1] = view.wall_type_blastable;
+	fixture.wall_key[3] = view.wall_key_gold;
+	view.obj_type_robot = 4;
+	view.object_contains_count = carrier_count;
+	view.object_contains_type = carrier_type;
+	view.object_contains_id = object_id;
+	fixture.object_type = view.obj_type_robot;
+	fixture.object_segment = 2;
+	fixture.object_id = view.powerup_key_gold;
+	guidebot_requested_route route;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.prerequisite.kind == LEVEL_METADATA_ROUTE_BLASTABLE_WALL);
+	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL);
+	assert(route.prerequisite.seg == 1 && route.prerequisite.wall_num == 1 && route.prerequisite.side == 0);
+	assert(route.prerequisite.key_index == -1 && route.prerequisite.trigger_num == -1);
+	assert(route.prerequisite.aim_pos_valid && route.prerequisite.label_pos_valid && search.observed_wall[1]);
+	assert(fixture.wall_shootable_calls == 1);
+	fixture.wall_restoring[1] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.wall_restoring[1] = 0;
+	fixture.wall_shootable[1] = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.wall_shootable[1] = 1;
+	fixture.wall_type[1] = 5;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.wall_type[1] = view.wall_type_blastable;
+	fixture.wall_open[1] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_KEY_CARRIER);
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_GOLD;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID && !route.has_prerequisite);
+	/* A direct station must not cause a collision check at a blocked branch. */
+	fixture.wall_open[1] = 0;
+	fixture.special[1] = view.segment_special_fuelcen;
+	fixture.wall_shootable_calls = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID && !route.has_prerequisite);
+	assert(route.destination == 1 && fixture.wall_shootable_calls == 0);
+}
+
 static void test_energy_center_key_frontier(void)
 {
 	static guidebot_goal_search search;
@@ -3381,6 +3439,7 @@ int main(int argc, char **argv)
 	if (argc == 2 && !strcmp(argv[1], "--benchmark"))
 		return run_benchmarks();
 	test_energy_center_dependencies();
+	test_energy_center_breakable_wall();
 	test_energy_center_switch_chain();
 	test_energy_center_keyed_contact();
 	test_energy_center_key_frontier();

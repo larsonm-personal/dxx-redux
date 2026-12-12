@@ -268,6 +268,7 @@ typedef struct level_metadata_scan_view {
 	int (*wall_is_restoring)(void *user, int wall_num);
 	int (*wall_flags)(void *user, int wall_num);
 	int (*wall_is_opening)(void *user, int wall_num);
+	int (*wall_can_be_damaged)(void *user, int wall_num);
 	int (*wall_keys)(void *user, int wall_num);
 	int (*wall_clip_flags)(void *user, int wall_num);
 	int (*wall_trigger)(void *user, int wall_num);

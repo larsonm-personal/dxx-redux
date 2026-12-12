@@ -3,9 +3,10 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Nonnegative actions are either a key index or a trigger's source wall */
+/* A first action identifies a key, trigger source or breakable face. */
 enum {
 	FIRST_SWITCH = 3,
+	FIRST_BREAKABLE = FIRST_SWITCH + LEVEL_METADATA_MAX_WALLS,
 	ALL_EXITS = (1u << LEVEL_METADATA_MAX_SIDES) - 1
 };
 
@@ -251,10 +252,9 @@ static int admit_door(const level_metadata_scan_view *view, guidebot_goal_search
 static void defer_gate(const level_metadata_scan_view *view, guidebot_goal_search *search,
                        int from, int side, int to, int reverse, int first, unsigned int exits)
 {
-	if (!view->next_linked_trigger_wall || !view->wall_trigger || !view->wall_num ||
-	    !view->wall_type || !view->wall_segment || !view->wall_side || !view->trigger_type ||
-	    !view->trigger_link_count || !view->trigger_link_segment || !view->trigger_link_side ||
-	    !view->segment_center || !view->side_center || !view->wall_is_shootable_trigger ||
+	if ((!view->next_linked_trigger_wall && !view->wall_can_be_damaged) || !view->wall_num ||
+	    !view->wall_type || !view->wall_segment || !view->wall_side ||
+	    !view->segment_center || !view->side_center ||
 	    reverse < 0 || reverse >= LEVEL_METADATA_MAX_SIDES || view->segment_child(view->user, to, reverse) != from ||
 	    (view->side_is_narrow_portal && view->side_is_narrow_portal(view->user, from, side)) ||
 	    (view->side_has_exit_trigger && view->side_has_exit_trigger(view->user, from, side)) ||
@@ -305,6 +305,38 @@ static int opener_matches_gate(const level_metadata_scan_view *view, int trigger
 	return type == view->trigger_type_open_wall;
 }
 
+static int clear_from_room_center(const level_metadata_scan_view *view, guidebot_goal_search *search, int room, int source)
+{
+	/* Several gates can share a source. Check its live position only once. */
+	if (!search->shot_checked[source]) {
+		int position[3];
+		const int clear = view->wall_shootable_from_live_pose &&
+		                  view->segment_center(view->user, room, position) &&
+		                  view->wall_shootable_from_live_pose(view->user, room, position, source);
+		search->shot_checked[source] = clear ? 1 : 2;
+	}
+	return search->shot_checked[source] == 1;
+}
+
+/* A wall can also have a linked opener. Prefer that route when ready,
+ * then try direct damage from the approached face. Never treat a
+ * breakable back face as permission to cross a different front face. */
+static void try_breakable_wall(const level_metadata_scan_view *view, guidebot_goal_search *search,
+                               const guidebot_trigger_gate *gate)
+{
+	const int wall = view->wall_num(view->user, gate->from, gate->side);
+	if (wall < 0 || wall >= view->num_walls ||
+	    view->wall_type(view->user, wall) != view->wall_type_blastable ||
+	    !view->wall_can_be_damaged || !view->wall_can_be_damaged(view->user, wall) ||
+	    view->wall_segment(view->user, wall) != gate->from || view->wall_side(view->user, wall) != gate->side ||
+	    (view->side_entry_rule && view->side_entry_rule(view->user, gate->from, gate->side) != LEVEL_METADATA_ENTRY_NORMAL) ||
+	    !clear_from_room_center(view, search, gate->from, wall))
+		return;
+	const int first = gate->first_action >= 0 ? gate->first_action : FIRST_BREAKABLE + wall;
+	open_contact(search, wall, first);
+	reach(search, gate->from, gate->to, first, gate->exits);
+}
+
 static void try_opener(const level_metadata_scan_view *view, guidebot_goal_search *search,
                        int index, int source, int link)
 {
@@ -322,16 +354,7 @@ static void try_opener(const level_metadata_scan_view *view, guidebot_goal_searc
 	}
 	int first = search->first_action[room];
 	if (view->wall_is_shootable_trigger(view->user, source)) {
-		/* Multiple linked passages can share one switch. Check its live
-		 * firing position only once per search. */
-		if (!search->shot_checked[source]) {
-			int position[3];
-			const int clear = view->wall_shootable_from_live_pose &&
-			                  view->segment_center(view->user, room, position) &&
-			                  view->wall_shootable_from_live_pose(view->user, room, position, source);
-			search->shot_checked[source] = clear ? 1 : 2;
-		}
-		if (search->shot_checked[source] != 1)
+		if (!clear_from_room_center(view, search, room, source))
 			return;
 	} else {
 		/* Standing in front of a locked contact is not an activation.
@@ -371,10 +394,14 @@ static void visit_opener(const level_metadata_scan_view *view, guidebot_goal_sea
 	const guidebot_trigger_gate *gate = &search->gates[index];
 	const int room = search->face ? gate->to : gate->from;
 	const int side = search->face ? gate->reverse : gate->side;
-	const int source = gate->resolved ? -1 : view->next_linked_trigger_wall(view->user, room, side, &search->opener);
+	const int indexed = view->next_linked_trigger_wall && view->wall_trigger && view->wall_is_shootable_trigger &&
+	                    view->trigger_type && view->trigger_link_count && view->trigger_link_segment && view->trigger_link_side;
+	const int source = gate->resolved || !indexed ? -1 : view->next_linked_trigger_wall(view->user, room, side, &search->opener);
 	if (source < 0 || source >= view->num_walls) {
 		search->opener = 0;
-		if (gate->resolved || search->face) {
+		if (gate->resolved || search->face || !indexed) {
+			if (!gate->resolved)
+				try_breakable_wall(view, search, gate);
 			++search->next_gate;
 			search->face = 0;
 		} else
@@ -446,6 +473,29 @@ static int describe_route(const level_metadata_scan_view *view, const guidebot_g
 	route->has_prerequisite = action >= 0;
 	if (action < 0)
 		return GUIDEBOT_ROUTE_CERTIFIER_VALID;
+	if (action >= FIRST_BREAKABLE) {
+		const int wall = action - FIRST_BREAKABLE;
+		const int room = view->wall_segment(view->user, wall);
+		const int side = view->wall_side(view->user, wall);
+		if (room < 0 || room >= view->num_segments || search->distance[room] < 0 || search->first_action[room] >= 0 ||
+		    !view->wall_can_be_damaged(view->user, wall))
+			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+		level_metadata_route_step *step = &route->prerequisite;
+		memset(step, 0, sizeof(*step));
+		step->kind = LEVEL_METADATA_ROUTE_BLASTABLE_WALL;
+		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL;
+		step->trigger_num = step->key_index = step->key_carrier_objnum = -1;
+		step->seg = step->path_terminal_segment = room;
+		step->path_segment_count = search->distance[room] + 1;
+		step->side = side;
+		step->wall_num = wall;
+		step->activation_pos_valid = view->segment_center(view->user, room, step->activation_pos);
+		step->aim_pos_valid = view->side_center(view->user, room, side, step->aim_pos);
+		step->label_pos_valid = step->aim_pos_valid;
+		memcpy(step->label_pos, step->aim_pos, sizeof(step->label_pos));
+		snprintf(step->label, sizeof(step->label), "Destroy blastable wall");
+		return GUIDEBOT_ROUTE_CERTIFIER_VALID;
+	}
 	if (action >= FIRST_SWITCH) {
 		const int source = action - FIRST_SWITCH;
 		const int room = view->wall_segment(view->user, source);

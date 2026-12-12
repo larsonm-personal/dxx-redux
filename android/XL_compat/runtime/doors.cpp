@@ -128,6 +128,14 @@ void advance(active_door &door)
 	const auto elapsed = static_cast<int64_t>(door.time) + FrameTime;
 	door.time = static_cast<fix>((std::min) (elapsed, static_cast<int64_t>(INT32_MAX)));
 }
+// The two faces can use different clips. Notify at the loss of passage,
+// even if the other face or the closing animation has yet to finish.
+void make_solid(int index)
+{
+	if (!(Walls[index].flags & WALL_DOOR_OPENED)) return;
+	Walls[index].flags &= ~WALL_DOOR_OPENED;
+	notify(index);
+}
 int animate(int index, fix elapsed, bool opening)
 {
 	auto &w = Walls[index];
@@ -140,11 +148,14 @@ int animate(int index, fix elapsed, bool opening)
 		if (frame > n / 2) w.flags |= WALL_DOOR_OPENED;
 		if (frame < n - 1) return 0;
 		texture(index, n - 1);
-		w.state = w.flags & WALL_DOOR_AUTO ? WALL_DOOR_WAITING : WALL_DOOR_OPEN;
-		notify(index);
+		const auto completed = w.flags & WALL_DOOR_AUTO ? WALL_DOOR_WAITING : WALL_DOOR_OPEN;
+		if (w.state != completed) {
+			w.state = completed;
+			notify(index);
+		}
 		return w.flags & WALL_DOOR_AUTO ? 2 : 1;
 	}
-	if (frame < n / 2) w.flags &= ~WALL_DOOR_OPENED;
+	if (frame < n / 2) make_solid(index);
 	if (frame <= 0) return 1;
 	texture(index, frame);
 	w.state = WALL_DOOR_CLOSING;
@@ -320,9 +331,8 @@ extern "C" int xl_door_frame_process(void)
 					for (int index : { door.front_wallnum[part], door.back_wallnum[part] })
 						if (index >= 0) {
 							Walls[index].state = WALL_DOOR_CLOSED;
-							Walls[index].flags &= ~WALL_DOOR_OPENED;
+							make_solid(index);
 							texture(index, 0);
-							notify(index);
 						}
 			erase(i);
 		} else {

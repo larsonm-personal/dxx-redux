@@ -2008,6 +2008,14 @@ static int secret_area_wall_flags(void *user, int wall_num)
 	return Walls[wall_num].flags;
 }
 
+static int secret_area_wall_can_be_damaged(void *user, int wall_num)
+{
+	(void) user;
+	/* Damage ends before the opening animation makes a wall flyable. */
+	return secret_area_wall_index_valid(wall_num) && Walls[wall_num].type == WALL_BLASTABLE &&
+	       !(Walls[wall_num].flags & WALL_BLASTED) && Walls[wall_num].hps >= 0;
+}
+
 static int secret_area_wall_is_opening(void *user, int wall_num)
 {
 	(void) user;
@@ -4345,6 +4353,7 @@ static void level_metadata_initialize_scan_view(void)
 	view->wall_type = secret_area_wall_type;
 	view->wall_flags = secret_area_wall_flags;
 	view->wall_is_opening = secret_area_wall_is_opening;
+	view->wall_can_be_damaged = secret_area_wall_can_be_damaged;
 	view->wall_keys = secret_area_wall_keys;
 	view->wall_clip_flags = secret_area_wall_clip_flags;
 	view->wall_trigger = secret_area_wall_trigger;
