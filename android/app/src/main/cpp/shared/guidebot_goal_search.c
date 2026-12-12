@@ -23,6 +23,19 @@ enum search_phase {
 void guidebot_cancel_goal_search(guidebot_goal_search *search)
 {
 	search->phase = SEARCH_IDLE;
+	search->remote.stance_count = 0;
+}
+
+const int *guidebot_goal_switch_position(const guidebot_goal_search *search, int source, int room)
+{
+	if (!search || search->phase != SEARCH_IDLE || source < 0 || source >= LEVEL_METADATA_MAX_WALLS ||
+	    room < 0 || room >= search->num_segments || search->remote_approach[source] != room + 1 ||
+	    search->distance[room] < 0 || search->first_action[room] >= 0)
+		return NULL;
+	for (unsigned int i = 0; i < search->remote.stance_count; ++i)
+		if (search->remote.stances[i].source == source)
+			return search->remote.stances[i].position;
+	return NULL;
 }
 
 static void begin_search(const level_metadata_scan_view *view, int special, guidebot_goal_search *search)
@@ -772,13 +785,10 @@ static int describe_route(const level_metadata_scan_view *view, const guidebot_g
 			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
 		level_metadata_route_step *step = &route->prerequisite;
 		guidebot_route_describe_access_trigger(view, source, room, search->distance, step);
-		for (unsigned int i = 0; i < search->remote.stance_count; ++i) {
-			const guidebot_switch_stance *stance = &search->remote.stances[i];
-			if (stance->source == source) {
-				memcpy(step->activation_pos, stance->position, sizeof(step->activation_pos));
-				step->activation_pos_valid = 1;
-				break;
-			}
+		const int *position = guidebot_goal_switch_position(search, source, room);
+		if (position) {
+			memcpy(step->activation_pos, position, sizeof(step->activation_pos));
+			step->activation_pos_valid = 1;
 		}
 		if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER) {
 			step->switch_shot_quality = LEVEL_METADATA_SWITCH_SHOT_NONE;

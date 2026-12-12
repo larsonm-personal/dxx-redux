@@ -90,6 +90,7 @@ static const int Escort_route_debug_log_enabled[1] = { 0 };
 #include "guidebot_route_internal.h"
 #include "guidebot_goal_message.h"
 #include "guidebot_goal_search.h"
+#include "route_collision.h"
 #include "guidebot_path_recovery.h"
 #include "guidebot_save_io.h"
 #include "guidebot_route_state.h"
@@ -2365,6 +2366,37 @@ static unsigned long long escort_center_clock_us(void *user)
 	return (unsigned long long)android_profile_monotonic_us();
 }
 #endif
+
+/* A narrow firing room may have a valid entrance but an obstructed
+ * center. Reuse only the selected stance, after checking the final leg
+ * of the actual polished companion path at the larger actor radius. */
+void escort_route_align_switch_endpoint(const object *objp)
+{
+	if (Escort_special_goal != ESCORT_GOAL_ENERGYCEN || !Escort_route_goal.active ||
+	    Escort_route_goal.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH ||
+	    Escort_center_dirty || Escort_center_status != GUIDEBOT_ROUTE_CERTIFIER_VALID || !ConsoleObject)
+		return;
+	const ai_static *ai = &objp->ctype.ai_info;
+	if (ai->hide_index < 0 || ai->path_length <= 0 || ai->hide_index + ai->path_length > MAX_POINT_SEGS)
+		return;
+	point_seg *last = &Point_segs[ai->hide_index + ai->path_length - 1];
+	if (last->segnum != Escort_route_goal.target_seg)
+		return;
+	const int *position = guidebot_goal_switch_position(&Escort_center_search, Escort_route_goal.objective_wall, last->segnum);
+	if (!position)
+		return;
+	object probe = { 0 };
+	probe.size = objp->size > ConsoleObject->size ? objp->size : ConsoleObject->size;
+	probe.segnum = last->segnum;
+	probe.pos.x = position[0];
+	probe.pos.y = position[1];
+	probe.pos.z = position[2];
+	const int start = ai->path_length > 1 ? last[-1].segnum : objp->segnum;
+	const vms_vector *from = ai->path_length > 1 ? &last[-1].point : &objp->pos;
+	if (!route_object_intersects_blocking_wall(&probe) &&
+	    guidebot_route_waypoint_leg_clear(objp, from, start, &probe.pos))
+		last->point = probe.pos;
+}
 
 unsigned int escort_route_energy_search_count(void)
 {

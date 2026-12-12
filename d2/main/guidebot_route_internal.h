@@ -86,6 +86,7 @@ void escort_route_reset_navigation(void);
 void escort_create_path_to_goal(object *objp);
 int escort_route_prepare_hostage(object *objp);
 int escort_route_prepare_energy_center(void);
+void escort_route_align_switch_endpoint(const object *objp);
 unsigned int escort_route_energy_search_count(void);
 void escort_route_invalidate_energy_center(void);
 int escort_route_follows_objective(const object *objp);

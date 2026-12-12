@@ -144,6 +144,8 @@ int guidebot_find_facility(
     guidebot_goal_search *search, guidebot_requested_route *route,
     const guidebot_route_certifier_budget *budget);
 void guidebot_cancel_goal_search(guidebot_goal_search *search);
+/* Alternate switch position, valid until cancellation or the next search. */
+const int *guidebot_goal_switch_position(const guidebot_goal_search *search, int source, int room);
 
 #ifdef __cplusplus
 }

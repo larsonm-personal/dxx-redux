@@ -3362,6 +3362,11 @@ static void test_energy_center_remote_switch(void)
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
 	assert(search.remote.trials == 3 && search.remote.stance_count == 1 && search.observed_wall[2]);
 	assert(step->activation_pos_valid && step->activation_pos[1] == 17 && step->activation_pos[2] == -8);
+	const int *stance = guidebot_goal_switch_position(&search, 1, 2);
+	assert(stance && !memcmp(stance, step->activation_pos, sizeof(step->activation_pos)));
+	assert(!guidebot_goal_switch_position(&search, 0, 2) && !guidebot_goal_switch_position(&search, 1, 0));
+	guidebot_cancel_goal_search(&search);
+	assert(!guidebot_goal_switch_position(&search, 1, 2));
 	assert(step->seg == 2 && step->path_terminal_segment == 2 && step->wall_num == 1 && step->aim_pos[0] == fixture.center_x[1]);
 	fixture.detailed_shootable_segment = -1;
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
