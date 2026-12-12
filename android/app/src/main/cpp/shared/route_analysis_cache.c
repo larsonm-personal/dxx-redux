@@ -61,6 +61,14 @@ static int route_analysis_cache_state_valid(
 	    !route_analysis_cache_string_valid(
 	        state->route_note, sizeof(state->route_note)))
 		return 0;
+	const int index = state->launch.step;
+	if (index && (index < 2 || index >= state->route_step_count ||
+	              state->route_steps[index - 1].kind != LEVEL_METADATA_ROUTE_HIDDEN_DOOR ||
+	              state->route_steps[index].kind != LEVEL_METADATA_ROUTE_TRIGGER ||
+	              !state->route_steps[index].requires_guided_missile ||
+	              state->route_steps[index].guided_missile_point_count < 1 ||
+	              state->route_steps[index].guided_missile_point_count > LEVEL_METADATA_LAUNCH_POINTS))
+		return 0;
 	for (step = 0; step < state->route_step_count; ++step) {
 		const level_metadata_route_step *item = &state->route_steps[step];
 		if (item->opened_link_count < 0 ||

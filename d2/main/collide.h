@@ -70,6 +70,7 @@ extern void collide_set_collision_delay_last_play_time(fix64 last_play_time);
 
 extern void net_destroy_controlcen(object *controlcen);
 extern void collide_player_and_powerup(object * player, object * powerup, vms_vector *collision_point);
+extern int collide_effect_pixel_opaque(int overlay, fix u, fix v);
 extern int check_effect_blowup(segment *seg,int side,vms_vector *pnt, object *blower, int force_blowup_flag);
 extern void apply_damage_to_controlcen(object *controlcen, fix damage, short who);
 extern void apply_damage_to_controlcen_from_projectile(object *controlcen, fix damage, short who, const object *projectile);

@@ -1526,6 +1526,11 @@ static LevelScanStatus scan_level(const json &request, json &levels,
 	    request.value("defer_guidebot_accessibility", false));
 	level_metadata_set_progress_callback(levelmeta_progress, &progress_context);
 	level_metadata_set_cancel_callback(levelmeta_budget_cancelled, &budget_context);
+#ifdef DXX_BUILD_DESCENT_II
+	// The worker loads each level without starting a ship. Use the normal
+	// starting energy for this independent route, including reused workers.
+	Players[Player_num].energy = INITIAL_ENERGY;
+#endif
 	secret_area_rescan_current_level();
 	level_metadata_set_defer_guidebot_accessibility(0);
 	level_metadata_set_analysis_fvi_limit(0);

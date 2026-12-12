@@ -781,6 +781,11 @@ void wall_close_door_num(int door_num)
 			Walls[cwall_num].state = WALL_DOOR_CLOSED;
 	
 		wall_set_tmap_num(seg,side,csegp,Connectside,w->clip_num,0);
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		escort_route_note_door_closed(seg->sides[side].wall_num);
+		if (cwall_num >= 0)
+			escort_route_note_door_closed(cwall_num);
+#endif
 
 	}
 	
@@ -924,6 +929,16 @@ void wall_close_door(segment *seg, int side)
 	}
 }
 
+static void mark_open_door(int wall_num)
+{
+	if (wall_num < 0 || wall_num >= Num_walls || (Walls[wall_num].flags & WALL_DOOR_OPENED))
+		return;
+	Walls[wall_num].flags |= WALL_DOOR_OPENED;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	escort_route_note_door_opened(wall_num);
+#endif
+}
+
 //-----------------------------------------------------------------
 // Animates opening of a door.
 // Called in the game loop.
@@ -977,8 +992,8 @@ void do_door_open(int door_num)
 			wall_set_tmap_num(seg,side,csegp,Connectside,w->clip_num,i);
 	
 		if (i> n/2) {
-			Walls[seg->sides[side].wall_num].flags |= WALL_DOOR_OPENED;
-			Walls[csegp->sides[Connectside].wall_num].flags |= WALL_DOOR_OPENED;
+			mark_open_door(seg->sides[side].wall_num);
+			mark_open_door(csegp->sides[Connectside].wall_num);
 		}
 	
 		if (i >= n-1) {

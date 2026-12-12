@@ -154,6 +154,24 @@ int main(void)
 	    !route_analysis_cache_decode(
 	        &key, record, size, &output, &output_summary),
 	    "reject corruption");
+	input.route_step_count = input_summary.route_step_count = 3;
+	input.route_steps[2] = input.route_steps[1];
+	input.route_steps[1].kind = LEVEL_METADATA_ROUTE_HIDDEN_DOOR;
+	input.route_steps[2].requires_guided_missile = 1;
+	input.route_steps[2].guided_missile_point_count = 3;
+	input.launch.step = 2;
+	input.launch.points[2] = (guided_missile_route_point) { 21, { -61, 97, -349 } };
+	failures += expect(route_analysis_cache_encode(&key, &input, &input_summary, record, size) &&
+	                       route_analysis_cache_decode(&key, record, size, &output, &output_summary) &&
+	                       !memcmp(&output.launch, &input.launch, sizeof(input.launch)),
+	                   "preserve the entire prepared opening");
+	input.route_steps[2].guided_missile_point_count = LEVEL_METADATA_LAUNCH_POINTS + 1;
+	failures += expect(!route_analysis_cache_encode(&key, &input, &input_summary, record, size),
+	                   "reject a truncated prepared opening");
+	input.route_steps[2].guided_missile_point_count = 3;
+	input.launch.step = input.route_step_count;
+	failures += expect(!route_analysis_cache_encode(&key, &input, &input_summary, record, size),
+	                   "reject a stale prepared step index");
 	free(record);
 	if (failures)
 		return 1;

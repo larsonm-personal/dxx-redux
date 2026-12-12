@@ -992,10 +992,21 @@ static int guidebot_planned_step_required(const level_metadata_scan_view *view,
 	return 0;
 }
 
+int guidebot_route_phoenix_ready(
+    const level_metadata_scan_view *view,
+    const level_metadata_route_step *step)
+{
+	return view && step && view->phoenix_equipped && !view->phoenix_needs_energy &&
+	       step->activation_pos_valid && step->aim_pos_valid &&
+	       memcmp(step->activation_pos, step->aim_pos, sizeof(step->aim_pos)) != 0;
+}
+
 static int guidebot_step_usable(
     const level_metadata_scan_view *view,
     const level_metadata_route_step *step)
 {
+	if (step->requires_phoenix && !guidebot_route_phoenix_ready(view, step))
+		return 0;
 	if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT ||
 	    step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_CHECK_ROBOT_FIRING_LANE)
 		return guidebot_route_gate_robot_available(view, step);
@@ -1460,7 +1471,11 @@ int guidebot_route_prepare_compiled_step_current(
 	if (!view || !step || !summary || view->num_segments < 0 ||
 	    view->num_segments > LEVEL_METADATA_MAX_SEGMENTS)
 		return 0;
-	shooting = !step->requires_guided_missile && step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
+	if (step->requires_phoenix && !guidebot_route_phoenix_ready(view, step))
+		return 0;
+	/* Direct shots can be reranked. A reflected shot needs its prepared origin and aim */
+	shooting = !step->requires_guided_missile && !step->requires_phoenix &&
+	           step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
 
 	if (!view->segment_child ||
 	    !guidebot_valid_segment(view, view->start_segment))
@@ -1560,6 +1575,17 @@ int guidebot_route_prepare_compiled_step_current(
 		if (quality == LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE)
 			score += 1LL << 40;
 		if (best >= 0 && score >= best_score)
+			continue;
+		/* A center ray may graze a corner that blocks both gun ports.
+		 * Keep a verified head-on stance over a longer, oblique shot
+		 * that would save only one segment on the approach. */
+		if (best == 0 && validate_live_pose && step->aim_pos_valid &&
+		    step->switch_guidance_candidate_quality[0] == LEVEL_METADATA_SWITCH_SHOT_CONFIRMED &&
+		    step->switch_guidance_candidate_incidence[0] == LEVEL_METADATA_SHOT_COSINE_ONE &&
+		    incidence < LEVEL_METADATA_SHOT_COSINE_ONE &&
+		    distance[candidate_segment] + 1 == distance[step->switch_guidance_candidate_seg[0]] &&
+		    guidebot_position_distance_squared(step->switch_guidance_candidate_pos[segment], step->aim_pos) >
+		        guidebot_position_distance_squared(step->switch_guidance_candidate_pos[0], step->aim_pos))
 			continue;
 		if (validate_live_pose &&
 		    !view->wall_shootable_from_live_pose(view->user, candidate_segment,
@@ -2110,6 +2136,8 @@ static int guidebot_prepare_shoot_switch_position(
 		return step->activation_pos_valid && step->guided_missile_point_count > 0 ? GUIDEBOT_ROUTE_CERTIFIER_VALID : GUIDEBOT_ROUTE_CERTIFIER_INVALID;
 	if (step->activation_kind !=
 	    LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH)
+		return GUIDEBOT_ROUTE_CERTIFIER_VALID;
+	if (step->requires_phoenix)
 		return GUIDEBOT_ROUTE_CERTIFIER_VALID;
 	if (!step->activation_pos_valid || step->wall_num < 0 ||
 	    !view->wall_shootable_from_position)

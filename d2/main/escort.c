@@ -2253,7 +2253,9 @@ int escort_save_runtime(guidebot_save_stream *s)
 		guidebot_save_stream field;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 		if (s->writing) {
-			s->omit_landing_departures = !level_metadata_has_landing_departures();
+			/* Preserve the earlier frame for saves with only landing data. */
+			s->omit_guided_launch = !level_metadata_has_guided_launch();
+			s->omit_landing_departures = s->omit_guided_launch && !level_metadata_has_landing_departures();
 			guidebot_save_stream measure = *s;
 			measure.writing = 2;
 			measure.bytes = 0;
@@ -2278,24 +2280,31 @@ int escort_save_runtime(guidebot_save_stream *s)
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 			const size_t start = s->bytes;
 			if (!s->writing) {
-				/* XL expanded the trigger array without changing the save version.
-				 * Accept only the two exact framed layouts, not a guessed offset */
+				/* Each metadata layout has exact lengths for current and
+				 * classic trigger capacities. The tag confirms the layout. */
 				guidebot_save_stream measure = *s;
 				measure.writing = 2;
 				measure.bytes = 0;
 				measure.trigger_capacity = 0;
-				measure.omit_landing_departures = 0;
+				measure.omit_landing_departures = measure.omit_guided_launch = 0;
 				escort_route_save_runtime(&measure);
 				level_metadata_save_runtime(&measure);
 				if (!measure.ok) return s->ok = 0;
 				s->trigger_capacity = 0;
-				s->omit_landing_departures = 0;
+				s->omit_landing_departures = s->omit_guided_launch = 0;
 				const size_t old_trigger_delta = MAX_TRIGGERS - DXX_CLASSIC_MAX_TRIGGERS;
 				if (route_bytes != measure.bytes && route_bytes + old_trigger_delta != measure.bytes) {
-					const size_t extension = level_metadata_landing_payload_size();
-					if (extension > measure.bytes) return s->ok = 0;
-					measure.bytes -= extension;
-					s->omit_landing_departures = 1;
+					const size_t launches = level_metadata_launch_payload_size();
+					if (launches > measure.bytes) return s->ok = 0;
+					s->omit_guided_launch = 1;
+					if (route_bytes + launches == measure.bytes || route_bytes + old_trigger_delta + launches == measure.bytes) {
+						measure.bytes -= launches;
+					} else {
+						const size_t extension = level_metadata_landing_payload_size();
+						if (extension > measure.bytes) return s->ok = 0;
+						measure.bytes -= extension;
+						s->omit_landing_departures = 1;
+					}
 				}
 				if (route_bytes != measure.bytes) {
 					if (MAX_TRIGGERS > DXX_CLASSIC_MAX_TRIGGERS &&

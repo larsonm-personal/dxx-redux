@@ -1404,6 +1404,43 @@ static void test_recessed_door(dxx_route::route_snapshot snapshot, dxx_route::ro
 	snapshot.state.segments[0].sides[2].flyable = true;
 	view.recessed_door_aim = [](void *, int, int, int, int, int *, int *) { return 0; };
 	assert(plan().status != route_plan_status::ok);
+
+	// A room deeper than one radius but shallower than the diameter
+	// needs a tested approach through the entrance, not the outer pose.
+	screen.center.value[0] += 2 * unit;
+	snapshot.topology.walls.resize(7);
+	snapshot.state.walls.resize(7);
+	face.wall = 5;
+	recess.sides[0].wall = 6;
+	for (const int wall : { 5, 6 }) {
+		snapshot.topology.walls[wall].segment = wall == 5 ? 0 : 3;
+		snapshot.topology.walls[wall].side = wall == 5 ? 2 : 0;
+		snapshot.state.walls[wall].kind = route_wall_kind::door;
+	}
+	snapshot.state.segments[0].sides[2].flyable = false;
+	view.doorway_aim = [](void *user, const int *path, int count, int opened, int grate, int wall, int *position, int *aim) {
+		assert(count == 2 && path[0] == 0 && path[1] == 3);
+		assert(opened == -1 && grate == 4 && wall == 1);
+		++*static_cast<int *>(user);
+		position[0] = 4 * LEVEL_METADATA_FIX_SCALE - LEVEL_METADATA_FIX_SCALE / 32;
+		aim[0] = 10 * LEVEL_METADATA_FIX_SCALE;
+		return 1;
+	};
+	const auto through = plan();
+	assert(through.status == route_plan_status::ok && through.steps.size() == 5 && checks > 0);
+	assert(through.steps[2].wall == 1 && through.steps[2].path.terminal_segment == 3);
+	assert(through.steps[2].path.terminal_position.value[0] == 4 * unit - unit / 32);
+	assert(through.steps[2].aim_position.value[0] == 10 * unit);
+
+	checks = 0;
+	screen.center.value[0] += unit;
+	assert(plan().status != route_plan_status::ok && !checks);
+	screen.center.value[0] -= unit;
+	snapshot.state.segments[0].sides[2].hard_blocked = true;
+	assert(plan().status != route_plan_status::ok && !checks);
+	snapshot.state.segments[0].sides[2].hard_blocked = false;
+	view.doorway_aim = [](void *, const int *, int, int, int, int, int *, int *) { return 0; };
+	assert(plan().status != route_plan_status::ok);
 }
 
 static void test_guided_back_door()
@@ -2797,7 +2834,42 @@ int main()
 	}
 	// A new request against the same graph must still see a newly available approach.
 	checks.available = true;
-	const auto launch_plan = dxx_route::plan_route(launch_snapshot, launch_query, launch_visibility);
+	auto plan_launch = [&]() { return dxx_route::plan_route(launch_snapshot, launch_query, launch_visibility); };
+	assert(plan_launch().status != dxx_route::route_plan_status::ok);
+	auto &missile = launch_snapshot.state.objects.emplace_back();
+	missile.kind = dxx_route::route_object_kind::powerup;
+	missile.id = 40;
+	missile.segment = 2;
+	missile.position = launch_snapshot.topology.segments[2].center;
+	// A pickup behind the switch being targeted cannot pay for its activation.
+	assert(plan_launch().status != dxx_route::route_plan_status::ok);
+	missile.segment = 0;
+	missile.position = launch_snapshot.state.start_position;
+	const auto supplied = plan_launch();
+	assert(supplied.status == dxx_route::route_plan_status::ok && supplied.steps.size() == 6);
+	assert(supplied.steps[1].activation == dxx_route::route_activation_kind::pickup_powerup);
+	assert(supplied.steps[1].key_carrier_object == 1);
+	assert(supplied.steps[2].trigger == 0 && supplied.steps[3].trigger == 1);
+	assert(supplied.steps[3].guided_shot.point_count == 1);
+	{
+		// Once launch access is open, one local pickup is sufficient.
+		// Do not backtrack to prefetch a second pack for the same panel.
+		auto open = launch_snapshot;
+		for (int index : { 4, 5 })
+			open.state.walls[index].kind = dxx_route::route_wall_kind::open;
+		auto &extra = open.state.objects.emplace_back(missile);
+		extra.segment = 1;
+		extra.position = open.topology.segments[1].center;
+		const auto local = dxx_route::plan_route(open, launch_query, launch_visibility);
+		assert(local.status == dxx_route::route_plan_status::ok && local.steps.size() == 5);
+		assert(local.steps[1].activation == dxx_route::route_activation_kind::pickup_powerup);
+		assert(local.steps[1].key_carrier_object == 1);
+		assert(local.steps[2].trigger == 1 && local.steps[2].guided_shot.point_count == 1);
+	}
+	missile.should_be_dead = true;
+	assert(plan_launch().status != dxx_route::route_plan_status::ok);
+	launch_visibility.guided_rounds = 1;
+	const auto launch_plan = plan_launch();
 	assert(launch_plan.status == dxx_route::route_plan_status::ok);
 	assert(launch_plan.steps.size() == 5);
 	assert(launch_plan.steps[1].trigger == 0);
@@ -3680,6 +3752,31 @@ int main()
 	assert(remote_door_plan.steps[2].path.terminal_position.value == door_visible.position.value);
 	assert(remote_door_plan.steps[3].key == dxx_route::route_key_requirement::gold);
 	test_recessed_door(remote_door_snapshot, asymmetric_key_query);
+	{
+		auto launch = door_visibility;
+		launch.wall_shootable = [](void *, int, const dxx_route::route_position &, int) { return 0; };
+		launch.guided_route = [](void *, int wall, const int *rooms, int count, guided_missile_route *shot) {
+			if (wall != 1 || std::find(rooms, rooms + count, 0) == rooms + count)
+				return 0;
+			*shot = {};
+			shot->wall = wall;
+			shot->launch.segment = 0;
+			shot->point_count = 1;
+			shot->points[0].segment = 1;
+			return 1;
+		};
+		auto locked = remote_door_snapshot;
+		locked.state.segments[2].sides[1].exit_trigger = true;
+		locked.topology.segments[2].sides[1].center = locked.topology.segments[2].center;
+		dxx_route::route_query exit;
+		exit.start = locked.state.start_position;
+		exit.navigator.radius = LEVEL_METADATA_FIX_SCALE;
+		auto plan = [&]() { return dxx_route::plan_route(locked, exit, launch); };
+		assert(plan().status != dxx_route::route_plan_status::ok);
+		launch.guided_rounds = 1;
+		const auto armed = plan();
+		assert(armed.status == dxx_route::route_plan_status::ok && armed.steps[2].guided_shot.point_count == 1);
+	}
 	// A shot from inside the locked room cannot justify entry into that room
 	door_visible.segment = 1;
 	door_visible.position = remote_door_snapshot.topology.segments[1].center;

@@ -15,10 +15,11 @@ static void snapshot_fields(guidebot_save_stream *s, guidebot_metadata_snapshot 
 	gb_save_landing_tables(s, &snapshot->canonical_state, &snapshot->live_route_state, &snapshot->live_candidate_state);
 }
 
-static size_t snapshot_size(int omit_landing_departures)
+static size_t snapshot_size(int omit_landing_departures, int omit_guided_launch)
 {
 	static guidebot_metadata_snapshot empty;
 	guidebot_save_stream stream = { 0 };
+	stream.omit_guided_launch = omit_guided_launch;
 	stream.omit_landing_departures = omit_landing_departures;
 	stream.writing = 2;
 	stream.ok = 1;
@@ -28,17 +29,25 @@ static size_t snapshot_size(int omit_landing_departures)
 
 size_t guidebot_metadata_snapshot_encoded_size(void)
 {
-	return snapshot_size(0);
+	return snapshot_size(0, 0);
+}
+
+size_t guidebot_metadata_snapshot_landing_size(void)
+{
+	return snapshot_size(0, 1);
 }
 
 size_t guidebot_metadata_snapshot_base_size(void)
 {
-	return snapshot_size(1);
+	return snapshot_size(1, 1);
 }
 
 static int select_snapshot_layout(guidebot_save_stream *s, size_t size)
 {
 	if (size == guidebot_metadata_snapshot_encoded_size())
+		return 1;
+	s->omit_guided_launch = 1;
+	if (size == guidebot_metadata_snapshot_landing_size())
 		return 1;
 	s->omit_landing_departures = 1;
 	return size == guidebot_metadata_snapshot_base_size();
@@ -53,6 +62,9 @@ int guidebot_metadata_snapshot_encode(const guidebot_metadata_snapshot *snapshot
 	if (!snapshot || !data || !select_snapshot_layout(&stream, size)) return 0;
 	buffer.data = data;
 	buffer.capacity = size;
+	if (stream.omit_guided_launch &&
+	    (snapshot->canonical_state.launch.step || snapshot->live_route_state.launch.step || snapshot->live_candidate_state.launch.step))
+		return 0;
 	if (stream.omit_landing_departures &&
 	    (snapshot->canonical_state.landing_departure_count || snapshot->live_route_state.landing_departure_count ||
 	     snapshot->live_candidate_state.landing_departure_count))
@@ -80,7 +92,7 @@ int guidebot_metadata_snapshot_decode(guidebot_metadata_snapshot *snapshot,
 		const unsigned char *bytes = data;
 		const uint32_t prefix = (uint32_t) bytes[0] | (uint32_t) bytes[1] << 8 |
 		                        (uint32_t) bytes[2] << 16 | (uint32_t) bytes[3] << 24;
-		if (prefix == GB_LANDING_SCHEMA_TAG) return 0;
+		if (prefix == GB_LANDING_SCHEMA_TAG || prefix == GB_LAUNCH_SCHEMA_TAG) return 0;
 	}
 	decoded = calloc(1, sizeof(*decoded));
 	if (!decoded) return 0;

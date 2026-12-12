@@ -85,9 +85,31 @@ int main(void)
 	live->canonical_state.landing_departure_step[0] = 3;
 	live->canonical_state.landing_departures[0] = (level_metadata_landing_departure) { 1, 4, 7, 2, 5, 9 };
 	CHECK(!guidebot_metadata_snapshot_encode(live, encoded, legacy, 1234567));
+	const size_t landing = guidebot_metadata_snapshot_landing_size();
+	CHECK(legacy < landing && landing < size);
+	CHECK(guidebot_metadata_snapshot_encode(live, encoded, landing, 1234567));
+	CHECK(!guidebot_metadata_snapshot_decode(decoded, encoded, legacy, 1234567));
+	decoded->canonical_state.launch.step = 3;
+	CHECK(guidebot_metadata_snapshot_decode(decoded, encoded, landing, 1234567));
+	CHECK(decoded->canonical_state.landing_departure_count == 1 && !decoded->canonical_state.launch.step);
+	live->canonical_state.route_steps[2].kind = LEVEL_METADATA_ROUTE_HIDDEN_DOOR;
+	live->canonical_state.route_steps[3].kind = LEVEL_METADATA_ROUTE_TRIGGER;
+	live->canonical_state.route_steps[3].requires_guided_missile = 1;
+	live->canonical_state.route_steps[3].guided_missile_point_count = 3;
+	live->canonical_state.launch.step = 3;
+	live->canonical_state.launch.points[2] = (guided_missile_route_point) { 417, { 981, -34087, 18733 } };
+	CHECK(!guidebot_metadata_snapshot_encode(live, encoded, landing, 1234567));
+	CHECK(!guidebot_metadata_snapshot_encode(live, encoded, legacy, 1234567));
 	memcpy(frozen, live, sizeof(*live));
 	memcpy(before, frozen, sizeof(*frozen));
 	CHECK(guidebot_metadata_snapshot_encode(frozen, original, size, 1234567));
+	CHECK(!guidebot_metadata_snapshot_decode(decoded, original, landing, 1234567));
+	memcpy(bad, original, size);
+	memset(bad + landing, 0xff, 8);
+	CHECK(!guidebot_metadata_snapshot_decode(decoded, bad, size, 1234567));
+	memcpy(bad, original, size);
+	memset(bad + landing + 8, 0xff, 8);
+	CHECK(!guidebot_metadata_snapshot_decode(decoded, bad, size, 1234567));
 	CHECK(!guidebot_metadata_snapshot_decode(decoded, original, legacy, 1234567));
 	CHECK(!memcmp(frozen, before, sizeof(*frozen)));
 	/* Simulate the game changing immediately after capture */
@@ -96,6 +118,7 @@ int main(void)
 	CHECK(!memcmp(original, encoded, size));
 	for (i = 0; i < 32; ++i) {
 		CHECK(guidebot_metadata_snapshot_decode(decoded, encoded, size, 1234567));
+		CHECK(!memcmp(&decoded->canonical_state.launch, &frozen->canonical_state.launch, sizeof(level_metadata_launch)));
 		CHECK(decoded->canonical_state.route_steps[3].seg == 9);
 		CHECK(decoded->canonical_state.landing_departure_count == 1);
 		CHECK(decoded->canonical_state.landing_departure_step[0] == 3);

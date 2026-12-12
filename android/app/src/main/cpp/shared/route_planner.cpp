@@ -2712,9 +2712,60 @@ class dependency_planner
 		return result;
 	}
 
-	route_plan_result plan_end_level(rejected_guided_approaches *rejected = nullptr)
+	// A one-way crossing can strand a perfectly good launch on the far
+	// side of the ammunition. Rank supplies once from the launch room.
+	// Only actual paths from the original start can earn these pickups.
+	route_plan_result plan_with_launch_supply(const guided_missile_route &shot)
+	{
+		if (!initialize_route() || guided_rounds_remaining() != 0 ||
+		    !consume_analysis_work(visibility_, snapshot_.state.objects.size() + 2 * snapshot_.topology.segments.size()))
+			return {};
+		const auto &objects = snapshot_.state.objects;
+		auto from = state_.progress;
+		from.current_segment = shot.launch.segment;
+		from.current_position = snapshot_.topology.segments[from.current_segment].center;
+		const auto near_launch = search_routes(snapshot_, query_, from, true);
+		const auto start = search_routes(snapshot_, query_, state_.progress, false);
+		int nearby = -1, available = -1, reachable = 0;
+		for (int i = 0; i < static_cast<int>(objects.size()); ++i) {
+			const auto &item = objects[i];
+			if (!guided_pickup_count(item))
+				continue;
+			const auto &at_goal = near_launch.nodes[item.segment];
+			if (at_goal.reachable && (nearby < 0 || at_goal.distance < near_launch.nodes[objects[nearby].segment].distance))
+				nearby = i;
+			const auto &here = start.nodes[item.segment];
+			if (!here.reachable)
+				continue;
+			++reachable;
+			if (available < 0 || here.distance < start.nodes[objects[available].segment].distance)
+				available = i;
+		}
+		// Several independent panels can exhaust a pack before we can
+		// backtrack. Take at most two available pickups on this first side.
+		const int pickup = reachable > 1 || nearby < 0 ? available : nearby;
+		if (pickup < 0)
+			return {};
+		const auto &item = objects[pickup];
+		allow_guided_shots_ = false;
+		if (!move_to_target(item.segment, item.position, 0) || state_.unresolved_action ||
+		    !record_guided_pickup(pickup))
+			return {};
+		if (reachable > 1 && consume_analysis_work(visibility_, snapshot_.topology.segments.size())) {
+			const auto still = search_routes(snapshot_, query_, state_.progress, false);
+			auto first = state_;
+			if (!collect_guided_pickup(still))
+				state_ = std::move(first);
+		}
+		allow_guided_shots_ = true;
+		launch_hint_ = &shot;
+		return plan_end_level();
+	}
+
+	route_plan_result plan_end_level(rejected_guided_approaches *rejected = nullptr, guided_missile_route *missing_launch = nullptr)
 	{
 		rejected_guided_ = rejected;
+		missing_launch_ = missing_launch;
 		if (state_.steps.empty() && !initialize_route())
 			return finish_partial("route incomplete");
 		if (!targets_.reactor_found)
@@ -3307,8 +3358,26 @@ class dependency_planner
 	route_plan_result plan_after_contact_transport(bool timed_entrance)
 	{
 		state_.timed_key_recovery = timed_entrance;
-		return try_contact_exit(true, true, timed_entrance) ? make_plan_result(route_plan_status::ok)
-		                                                    : finish_partial("contact transport continuation unresolved");
+		const auto prior_steps = state_.steps.size();
+		if (!try_contact_exit(true, true, timed_entrance))
+			return finish_partial("contact transport continuation unresolved");
+		// The transport search inherits the approach to the entrance.
+		// Recheck its through-grate markers once, after finding the exit.
+		const auto *view = visibility_.native_recovery_view;
+		if (timed_entrance && view && view->adjust_panel_aim) {
+			for (std::size_t i = 0; i < std::min(prior_steps, state_.steps.size()); ++i) {
+				auto &step = state_.steps[i];
+				if (!step.uses_transparent_surface || step.activation != route_activation_kind::shoot_switch ||
+				    !step.activation_position.valid || !step.aim_position.valid || step.guided_shot.point_count)
+					continue;
+				if (!consume_analysis_work(visibility_, 0))
+					break;
+				auto aim = step.aim_position;
+				if (view->adjust_panel_aim(view->user, step.segment, step.activation_position.value.data(), step.wall, aim.value.data()))
+					step.aim_position = step.label_position = aim;
+			}
+		}
+		return make_plan_result(route_plan_status::ok);
 	}
 
 	route_plan_result plan_after_key_gate_prefix(const route_plan_result &prefix)
@@ -3632,8 +3701,7 @@ class dependency_planner
 			    return prior.activation == route_activation_kind::pickup_powerup && prior.key_carrier_object == slot;
 		    }))
 			return false;
-		constexpr int guided_single = 40, guided_pack = 41;
-		const bool guided = item.id == guided_single || item.id == guided_pack;
+		const int guided = guided_pickup_count(item);
 		const auto *view = visibility_.native_recovery_view;
 		if (!guided && (!view || !view->vulcan_pickup_ammo || view->vulcan_pickup_ammo(view->user, slot) <= 0))
 			return false;
@@ -3643,9 +3711,9 @@ class dependency_planner
 		state_.progress.current_segment = item.segment;
 		state_.progress.current_position = item.position;
 		if (guided) {
-			if ((state_.guided_rounds < 0 ? visibility_.guided_rounds : state_.guided_rounds) != 0)
+			if (guided_rounds_remaining() != 0)
 				return false;
-			state_.guided_rounds = item.id == guided_pack ? 4 : 1;
+			state_.guided_rounds = guided;
 		}
 		return append_step(step);
 	}
@@ -5611,29 +5679,61 @@ class dependency_planner
 		return true;
 	}
 
-	bool find_guided_shot(int wall, const route_search_result &search, guided_missile_route &result)
+	bool find_guided_shot(int wall, const route_search_result &search, guided_missile_route &result, bool needs_access = false)
 	{
 		if (!allow_guided_shots_ || !visibility_.guided_route || search.visit_order.empty() || !consume_analysis_work(visibility_)) return false;
+		if (missing_launch_ && missing_launch_->point_count && !guided_rounds_remaining())
+			return false;
+		// The native query tests a fixed snapshot. Its selected launch
+		// remains a candidate only if this search can still reach it.
+		if (launch_hint_ && launch_hint_->wall == wall &&
+		    search.nodes[launch_hint_->launch.segment].reachable) {
+			result = *launch_hint_;
+			return true;
+		}
 		if (rejected_guided_)
 			for (const auto &attempt : rejected_guided_->recent)
 				if (attempt.wall == wall && attempt.rooms == search.visit_order)
 					return false;
-		if (visibility_.guided_route(visibility_.user, wall, search.visit_order.data(), (int) search.visit_order.size(), &result))
-			return true;
-		// An interrupted query does not prove this approach failed.
-		if (!consume_analysis_work(visibility_, 0))
+		guided_missile_route trial{};
+		if (!visibility_.guided_route(visibility_.user, wall, search.visit_order.data(), (int) search.visit_order.size(), &trial)) {
+			// Cache only a completed geometry miss. Supply and access can
+			// change as prerequisites are resolved during this request.
+			if (!consume_analysis_work(visibility_, 0))
+				return false;
+			if (rejected_guided_) {
+				auto &attempt = rejected_guided_->recent[rejected_guided_->next];
+				attempt.wall = wall;
+				attempt.rooms = search.visit_order;
+				rejected_guided_->next = (rejected_guided_->next + 1) % rejected_guided_->recent.size();
+			}
 			return false;
-		if (rejected_guided_) {
-			auto &attempt = rejected_guided_->recent[rejected_guided_->next];
-			attempt.wall = wall;
-			attempt.rooms = search.visit_order;
-			rejected_guided_->next = (rejected_guided_->next + 1) % rejected_guided_->recent.size();
 		}
-		return false;
+		if (trial.wall != wall || trial.point_count <= 0 || trial.point_count > GUIDED_MISSILE_ROUTE_MAX_POINTS ||
+		    !valid_segment(snapshot_, trial.launch.segment) ||
+		    !search.nodes[trial.launch.segment].reachable)
+			return false;
+		if (missing_launch_ && !guided_rounds_remaining()) {
+			*missing_launch_ = trial;
+			// A reachable launch may already have supplies on this side of
+			// a one-way crossing. Try the closest actual pickup first. Only
+			// backtrack for supply when access depends on another action or
+			// this component cannot provide a working route.
+			if (needs_access)
+				return false;
+		}
+		result = trial;
+		return true;
+	}
+
+	int guided_rounds_remaining() const
+	{
+		return state_.guided_rounds < 0 ? visibility_.guided_rounds : state_.guided_rounds;
 	}
 
 	void annotate_guided_shot(const guided_missile_route &shot)
 	{
+		state_.guided_rounds = guided_rounds_remaining() - 1;
 		state_.steps.back().guided_shot = shot;
 		state_.steps.back().label = "Shoot using guided missile";
 	}
@@ -5661,8 +5761,14 @@ class dependency_planner
 		    !route_progress_wall_locked(snapshot_, state_.progress, opposite) ||
 		    route_progress_wall_locked(snapshot_, state_.progress, wall))
 			return false;
-		const int room = snapshot_.topology.walls[opposite].segment;
-		if (!valid_segment(snapshot_, room) || !search.nodes[room].reachable)
+		return prepare_phoenix_shot(wall, snapshot_.topology.walls[opposite].segment, search, depth, collected_shot_energy);
+	}
+
+	bool prepare_phoenix_shot(int wall, int room, const route_search_result &search, int depth,
+	                          bool collected_shot_energy, const route_trigger_source *panel = nullptr)
+	{
+		const auto *view = visibility_.native_recovery_view;
+		if (!view || !view->phoenix_door_aim || !valid_segment(snapshot_, room) || !search.nodes[room].reachable)
 			return false;
 		const auto &objects = snapshot_.state.objects;
 		int pickup = -1;
@@ -5706,8 +5812,16 @@ class dependency_planner
 				return false;
 			}
 		}
-		if (!resolve_shot_blocker(wall, room, stance, depth + 1, true) || state_.steps.empty() ||
-		    state_.steps.back().wall != wall || state_.steps.back().activation != route_activation_kind::open_hidden_door) {
+		if (panel) {
+			if (!approach_guided_position(room, stance) || !trigger_source_wall_valid(snapshot_, state_.progress, wall) ||
+			    !append_trigger_step(*panel, true) ||
+			    !route_progress_apply_trigger(snapshot_, state_.progress, panel->trigger)) {
+				state_ = before;
+				return false;
+			}
+			state_.steps.back().switch_shot_quality = LEVEL_METADATA_SWITCH_SHOT_CONFIRMED;
+		} else if (!resolve_shot_blocker(wall, room, stance, depth + 1, true) || state_.steps.empty() ||
+		           state_.steps.back().wall != wall || state_.steps.back().activation != route_activation_kind::open_hidden_door) {
 			state_ = before;
 			return false;
 		}
@@ -5801,7 +5915,6 @@ class dependency_planner
 		    crosses_transport(path) || !append_hidden_door_step(back.segment, back.side, wall, room))
 			return false;
 		annotate_guided_shot(guided);
-		--state_.guided_rounds;
 		path.terminal_segment = back.segment;
 		path.terminal_position = snapshot_.topology.segments[back.segment].center;
 		if (!accumulate_path(path))
@@ -5811,12 +5924,57 @@ class dependency_planner
 		return true;
 	}
 
+	// The entrance and an earlier trigger door may both overlap the hull.
+	// Follow the precise entry states, stopping after a few adjacent rooms.
+	bool doorway_approach(int wall, int grate, const route_search_result &search, route_position &position, route_position &aim)
+	{
+		const auto &screen = snapshot_.topology.walls[grate];
+		const int room = screen.segment;
+		const auto &node = search.nodes[room];
+		if (!node.reachable || !valid_segment(snapshot_, node.parent_segment) ||
+		    node.parent_side < 0 || node.parent_side >= LEVEL_METADATA_MAX_SIDES)
+			return false;
+		const auto &entry = snapshot_.topology.segments[node.parent_segment].sides[node.parent_side];
+		const auto &barrier = snapshot_.topology.segments[room].sides[screen.side];
+		const auto &target = snapshot_.topology.walls[wall].target;
+		if (entry.child != room || !entry.center.valid || !valid_wall(snapshot_, entry.wall) ||
+		    snapshot_.state.walls[entry.wall].kind != route_wall_kind::door ||
+		    point_distance(barrier.center, target) >= point_distance(entry.center, target))
+			return false;
+		const double radius = double(query_.navigator.radius) / LEVEL_METADATA_FIX_SCALE;
+		const double gap = point_distance(barrier.center, entry.center);
+		if (gap <= radius || gap >= 2 * radius || !consume_analysis_work(visibility_))
+			return false;
+
+		int chain[LEVEL_METADATA_DOOR_APPROACH_ROOMS];
+		int first = LEVEL_METADATA_DOOR_APPROACH_ROOMS, opened = -1;
+		int state = search.best_state_by_segment[room];
+		while (first > 0 && state >= 0) {
+			const auto &link = search.state_nodes[state];
+			const int current = state / ROUTE_ENTRY_STATE_COUNT;
+			chain[--first] = current;
+			if (!first || current == search.start_segment)
+				break;
+			state = link.parent_segment;
+			if (state < 0 || link.parent_side < 0 || link.parent_side >= LEVEL_METADATA_MAX_SIDES)
+				return false;
+			const auto &parent = snapshot_.topology.segments[state / ROUTE_ENTRY_STATE_COUNT];
+			const int prior = parent.sides[link.parent_side].wall;
+			if (prior != entry.wall && opened < 0 && valid_wall(snapshot_, prior) &&
+			    !snapshot_.state.walls[prior].opened && route_progress_wall_opened(snapshot_, state_.progress, prior))
+				opened = prior;
+		}
+		const auto *view = visibility_.native_recovery_view;
+		return view->doorway_aim(view->user, chain + first, LEVEL_METADATA_DOOR_APPROACH_ROOMS - first,
+		                         opened, grate, wall, position.value.data(), aim.value.data());
+	}
+
 	// Some grilles are in a recess shallower than the ship's radius.
 	// Test the adjoining room without making the grille traversable.
-	bool find_recessed_door_shot(int wall, const route_search_result &search, int &room, route_position &position, route_position &aim)
+	bool find_recessed_door_shot(int wall, const route_search_result &search, const route_search_result *before, int &room, route_position &position, route_position &aim)
 	{
 		const auto *view = visibility_.native_recovery_view;
-		if (!view || !view->recessed_door_aim || query_.navigator.radius <= 0)
+		if (!view || ((!view->recessed_door_aim || before) && !view->doorway_aim) || query_.navigator.radius <= 0)
 			return false;
 		const auto &target = snapshot_.topology.walls[wall].target;
 		const auto &walls = snapshot_.topology.walls;
@@ -5831,6 +5989,14 @@ class dependency_planner
 			const auto &recess = snapshot_.topology.segments[screen.segment];
 			const auto &barrier = recess.sides[screen.side];
 			if (!barrier.center.valid || barrier.wall != grate)
+				continue;
+			if (view->doorway_aim && (!before || !before->nodes[screen.segment].reachable) &&
+			    doorway_approach(wall, grate, search, position, aim)) {
+				room = screen.segment;
+				position.valid = aim.valid = true;
+				return true;
+			}
+			if (before || !view->recessed_door_aim)
 				continue;
 			for (const auto &exit : recess.sides) {
 				const int from = exit.child, side = exit.reverse_side;
@@ -5922,13 +6088,23 @@ class dependency_planner
 				best_aim = aim;
 			}
 		}
-		if (!before_opening && best_segment < 0)
-			find_recessed_door_shot(wall, search, best_segment, best_position, best_aim);
+		if (best_segment < 0)
+			find_recessed_door_shot(wall, search, before_opening, best_segment, best_position, best_aim);
 		guided_missile_route guided = {};
 		if (!before_opening && best_segment < 0 && find_guided_shot(wall, search, guided)) {
-			best_segment = guided.launch.segment;
-			best_position.valid = true;
-			std::copy(guided.launch.position, guided.launch.position + 3, best_position.value.begin());
+			if (guided_rounds_remaining() > 0) {
+				best_segment = guided.launch.segment;
+				best_position.valid = true;
+				std::copy(guided.launch.position, guided.launch.position + 3, best_position.value.begin());
+			} else {
+				// Crossing a gate on the way to the pack may change the best launch
+				// room or make the ordinary shot possible. Search from the pickup.
+				auto before = state_;
+				if (ensure_guided_supply(search) && open_remote_door(wall, depth + 1))
+					return true;
+				state_ = std::move(before);
+				guided = {};
+			}
 		}
 		if (best_segment < 0) {
 			if (!before_opening && prepare_phoenix_door(wall, search, depth))
@@ -5939,6 +6115,8 @@ class dependency_planner
 			return false;
 		}
 		if (!resolve_shot_blocker(wall, best_segment, best_position, depth + 1, true))
+			return false;
+		if (guided.point_count > 0 && guided_rounds_remaining() <= 0)
 			return false;
 		if (best_aim.valid)
 			state_.steps.back().aim_position = best_aim;
@@ -6372,47 +6550,64 @@ class dependency_planner
 		return false;
 	}
 
+	int guided_pickup_count(const route_state_object &item) const
+	{
+		constexpr int guided_single = 40, guided_pack = 41;
+		if (item.kind != route_object_kind::powerup || item.should_be_dead || !item.position.valid ||
+		    !valid_segment(snapshot_, item.segment))
+			return 0;
+		return item.id == guided_pack ? 4 : item.id == guided_single ? 1
+		                                                             : 0;
+	}
+
+	bool already_collected(int pickup) const
+	{
+		return std::any_of(state_.steps.begin(), state_.steps.end(), [pickup](const auto &step) {
+			return step.activation == route_activation_kind::pickup_powerup && step.key_carrier_object == pickup;
+		});
+	}
+
+	bool record_guided_pickup(int pickup)
+	{
+		const auto &item = snapshot_.state.objects[pickup];
+		const int rounds = guided_pickup_count(item);
+		if (!rounds || already_collected(pickup))
+			return false;
+		route_semantic_step step;
+		step.kind = route_semantic_step_kind::powerup;
+		step.activation = route_activation_kind::pickup_powerup;
+		step.label = "Collect guided missiles";
+		step.segment = item.segment;
+		step.key_carrier_object = pickup;
+		step.aim_position = step.label_position = item.position;
+		if (!append_step(step))
+			return false;
+		state_.guided_rounds = guided_rounds_remaining() + rounds;
+		return true;
+	}
+
+	bool collect_guided_pickup(const route_search_result &physical)
+	{
+		const auto &objects = snapshot_.state.objects;
+		int pickup = -1;
+		double distance = std::numeric_limits<double>::infinity();
+		for (int index = 0; index < static_cast<int>(objects.size()); ++index) {
+			const auto &item = objects[index];
+			if (!guided_pickup_count(item) || !physical.nodes[item.segment].reachable ||
+			    physical.nodes[item.segment].distance >= distance || already_collected(index))
+				continue;
+			pickup = index;
+			distance = physical.nodes[item.segment].distance;
+		}
+		if (pickup < 0)
+			return false;
+		const auto &item = objects[pickup];
+		return approach_guided_position(item.segment, item.position) && record_guided_pickup(pickup);
+	}
+
 	bool ensure_guided_supply(const route_search_result &physical)
 	{
-		if (state_.guided_rounds < 0)
-			state_.guided_rounds = visibility_.guided_rounds;
-		if (!state_.guided_rounds) {
-			constexpr int guided_single = 40, guided_pack = 41;
-			const auto &objects = snapshot_.state.objects;
-			int pickup = -1;
-			double distance = std::numeric_limits<double>::infinity();
-			for (std::size_t index = 0; index < objects.size(); ++index) {
-				const auto &item = objects[index];
-				if (item.kind != route_object_kind::powerup || item.should_be_dead || !item.position.valid ||
-				    (item.id != guided_single && item.id != guided_pack) ||
-				    !valid_segment(snapshot_, item.segment) || !physical.nodes[item.segment].reachable ||
-				    physical.nodes[item.segment].distance >= distance ||
-				    std::any_of(state_.steps.begin(), state_.steps.end(), [&](const auto &step) {
-					    return step.activation == route_activation_kind::pickup_powerup &&
-					           step.key_carrier_object == static_cast<int>(index);
-				    }))
-					continue;
-				pickup = static_cast<int>(index);
-				distance = physical.nodes[item.segment].distance;
-			}
-
-			if (pickup < 0)
-				return false;
-			const auto &item = objects[pickup];
-			if (!approach_guided_position(item.segment, item.position))
-				return false;
-			route_semantic_step step;
-			step.kind = route_semantic_step_kind::powerup;
-			step.activation = route_activation_kind::pickup_powerup;
-			step.label = "Collect guided missiles";
-			step.segment = item.segment;
-			step.key_carrier_object = pickup;
-			step.aim_position = step.label_position = item.position;
-			if (!append_step(step))
-				return false;
-			state_.guided_rounds = item.id == guided_pack ? 4 : 1;
-		}
-		return state_.guided_rounds > 0;
+		return guided_rounds_remaining() > 0 || collect_guided_pickup(physical);
 	}
 
 	bool shoot_door_before_guided_ = false;
@@ -6457,7 +6652,6 @@ class dependency_planner
 		if (!append_trigger_step(source, true))
 			return false;
 		annotate_guided_shot(guided);
-		--state_.guided_rounds;
 		return route_progress_apply_trigger(snapshot_, state_.progress, source.trigger) &&
 		       evaluate_route_edge(snapshot_, query_, state_.progress, room, side).progress_cost == LEVEL_METADATA_ROUTE_EDGE_PASSABLE;
 	}
@@ -6563,6 +6757,42 @@ class dependency_planner
 			    }))
 				return true;
 			state_ = std::move(saved);
+			if (shootable && !state_.timed_key_recovery && !physical.nodes[source.source_segment].reachable &&
+			    try_reflected_switch(source, physical, room, side))
+				return true;
+		}
+		return false;
+	}
+
+	bool try_reflected_switch(const route_trigger_source &source, const route_search_result &physical,
+	                          int room, int side)
+	{
+		const auto *view = visibility_.native_recovery_view;
+		const int door = snapshot_.topology.segments[room].sides[side].wall;
+		if (!view || !view->phoenix_door_aim || !valid_wall(snapshot_, door) ||
+		    route_progress_wall_kind(snapshot_, state_.progress, door) != route_wall_kind::door ||
+		    !route_progress_wall_locked(snapshot_, state_.progress, door) ||
+		    !trigger_source_wall_valid(snapshot_, state_.progress, source.source_wall) ||
+		    route_progress_wall_kind(snapshot_, state_.progress, source.source_wall) != route_wall_kind::overlay ||
+		    !snapshot_.topology.triggers[source.trigger].has_action(route_trigger_kind::open_door) ||
+		    std::any_of(state_.steps.begin(), state_.steps.end(), [](const auto &step) { return step.requires_phoenix; }))
+			return false;
+		// A grate next to the switch room bounds the search to two hops
+		for (const auto &link : snapshot_.topology.segments[source.source_segment].sides) {
+			if (!valid_segment(snapshot_, link.child))
+				continue;
+			for (const auto &grate : snapshot_.topology.segments[link.child].sides) {
+				if (!valid_segment(snapshot_, grate.child) || !physical.nodes[grate.child].reachable ||
+				    !valid_wall(snapshot_, grate.wall) ||
+				    route_progress_wall_kind(snapshot_, state_.progress, grate.wall) != route_wall_kind::closed ||
+				    !consume_analysis_work(visibility_))
+					continue;
+				auto before = state_;
+				if (prepare_phoenix_shot(source.source_wall, grate.child, physical, 0, false, &source) &&
+				    evaluate_route_edge(snapshot_, query_, state_.progress, room, side).progress_cost == LEVEL_METADATA_ROUTE_EDGE_PASSABLE)
+					return true;
+				state_ = std::move(before);
+			}
 		}
 		return false;
 	}
@@ -8010,7 +8240,7 @@ class dependency_planner
 				const auto search = search_routes(snapshot_, query_, launch_progress, pass != 0);
 				for (const auto &candidate : firing_sources) {
 					if (!valid_wall(snapshot_, candidate.source_wall) || !snapshot_.topology.walls[candidate.source_wall].shootable_trigger) continue;
-					if (!find_guided_shot(candidate.source_wall, search, guided)) continue;
+					if (!find_guided_shot(candidate.source_wall, search, guided, pass != 0)) continue;
 					selected_firing.found = true;
 					selected_firing.source = candidate;
 					selected_firing.terminal_segment = guided.launch.segment;
@@ -8021,6 +8251,21 @@ class dependency_planner
 					break;
 				}
 			}
+		}
+		if (guided.point_count > 0 && guided_rounds_remaining() <= 0) {
+			// A potential launch route is not evidence of supply. Only collect
+			// an accessible item and recalculate from that side of the crossing.
+			auto before = state_;
+			auto approach = state_.progress;
+			for (const auto &candidate : firing_sources)
+				approach.avoided_triggers[candidate.trigger] = 1;
+			const auto physical = search_routes(snapshot_, query_, approach, false);
+			if (ensure_guided_supply(physical) && fire_trigger(segment, side, depth + 1, forced_sources))
+				return true;
+			state_ = std::move(before);
+			guided = {};
+			selected_firing = {};
+			guided_approach = false;
 		}
 		if (selected_firing.found)
 			source = selected_firing.source;
@@ -8194,6 +8439,10 @@ class dependency_planner
 		if (shootable && allow_counted_gate_access_ && !selected_firing.found) {
 			state_.progress.trigger_in_progress[source.trigger] = 0;
 			set_problem("counted gate route has no verified switch approach");
+			return false;
+		}
+		if (guided.point_count > 0 && guided_rounds_remaining() <= 0) {
+			state_ = activation_start;
 			return false;
 		}
 		if (!append_trigger_step(
@@ -8505,6 +8754,8 @@ class dependency_planner
 	bool transition_aware_paths_;
 	bool expand_firing_search_;
 	bool allow_guided_shots_;
+	guided_missile_route *missing_launch_ = nullptr;
+	const guided_missile_route *launch_hint_ = nullptr;
 	bool allow_robot_gate_access_;
 	bool allow_counted_gate_access_;
 	rejected_guided_approaches *rejected_guided_ = nullptr;
@@ -8561,6 +8812,7 @@ route_plan_result plan_route(
 {
 	const auto guidance = build_switch_guidance_graph(snapshot, query);
 	switch_guidance_graph relaxed_guidance;
+	bool tried_launch_supply = false;
 	bool expand_firing_search = false;
 	rejected_guided_approaches rejected;
 	auto plan_once = [&](const route_query &attempt, const switch_guidance_graph &attempt_guidance,
@@ -8573,8 +8825,21 @@ route_plan_result plan_route(
 		    initial_route_progress_state(snapshot, attempt), visibility,
 		    attempt_guidance, allow_unresolved, semantic_key_mask, semantic_key_order,
 		    transition_aware_paths, expand_firing_search);
-		if (attempt.endpoint == route_endpoint_kind::end_of_level)
-			return planner.plan_end_level(&rejected);
+		if (attempt.endpoint == route_endpoint_kind::end_of_level) {
+			if (tried_launch_supply || !expand_firing_search || allow_unresolved || visibility.guided_rounds > 0)
+				return planner.plan_end_level(&rejected);
+			guided_missile_route launch{};
+			auto initial = planner.plan_end_level(&rejected, &launch);
+			if (initial.status == route_plan_status::ok || !launch.point_count || !consume_analysis_work(visibility))
+				return initial;
+			tried_launch_supply = true;
+			dependency_planner retry(snapshot, attempt, initial_route_progress_state(snapshot, attempt), visibility,
+			                         attempt_guidance, false, semantic_key_mask, semantic_key_order, transition_aware_paths, true);
+			auto revised = retry.plan_with_launch_supply(launch);
+			if (revised.status == route_plan_status::ok && !revised.steps.empty())
+				return revised;
+			return initial;
+		}
 		if (attempt.endpoint == route_endpoint_kind::unexplored)
 			return planner.plan_unexplored();
 		return planner.plan_segment(attempt.target_segment);
@@ -9897,6 +10162,15 @@ bool project_plan(
 		if (!project_step(semantic, destination.route_steps[step])) {
 			problem = "shared route step exceeds opened-link capacity";
 			return false;
+		}
+		const auto &shot = semantic.guided_shot;
+		if (!destination.launch.step && step >= 2 && shot.point_count > 0 && shot.point_count <= LEVEL_METADATA_LAUNCH_POINTS &&
+		    destination.route_steps[step - 1].kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR &&
+		    destination.route_steps[step].kind == LEVEL_METADATA_ROUTE_TRIGGER &&
+		    destination.route_steps[step].wall_num == shot.wall && destination.route_steps[step].seg == shot.launch.segment &&
+		    !std::memcmp(destination.route_steps[step].activation_pos, shot.launch.position, sizeof(shot.launch.position))) {
+			destination.launch.step = step;
+			std::copy_n(shot.points, shot.point_count, destination.launch.points);
 		}
 		const auto available = LEVEL_METADATA_MAX_ROUTE_STEPS - destination.landing_departure_count;
 		if (semantic.landing_departures.size() > static_cast<std::size_t>(available)) {
