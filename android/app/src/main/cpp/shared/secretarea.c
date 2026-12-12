@@ -3740,6 +3740,7 @@ static void level_metadata_initialize_scan_view(void)
 	view->wall_type_overlay = -1;
 #endif
 	view->wall_flag_door_locked = WALL_DOOR_LOCKED;
+	view->wall_flag_door_auto = WALL_DOOR_AUTO;
 	view->wall_flag_door_opened = WALL_DOOR_OPENED;
 #ifdef DXX_BUILD_DESCENT_II
 	view->wall_flag_buddy_proof = WALL_BUDDY_PROOF;
