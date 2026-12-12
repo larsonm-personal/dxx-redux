@@ -2789,11 +2789,22 @@ int escort_route_publish_reachable_pickup(int goal_seg)
 {
 	const int pickup = Escort_route_goal.objective_object;
 	if (Escort_route_target_mode != ESCORT_ROUTE_TARGET_EXIT ||
-	    Escort_route_goal.objective_kind != LEVEL_METADATA_ROUTE_POWERUP ||
 	    Escort_route_goal.frontier_player_openable_door ||
 	    !ConsoleObject || pickup < 0 || pickup > Highest_object_index ||
 	    Objects[pickup].type != OBJ_POWERUP || (Objects[pickup].flags & OF_SHOULD_BE_DEAD) ||
-	    Objects[pickup].segnum != goal_seg || !level_metadata_player_can_approach_current(goal_seg))
+	    Objects[pickup].segnum != goal_seg)
+		return 0;
+
+	if (Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_KEY) {
+		const int key_index = Escort_route_goal.objective_key_index;
+		if (Escort_route_goal.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY ||
+		    Objects[pickup].id != escort_route_key_powerup_id(key_index) ||
+		    (Players[Player_num].flags & escort_route_key_flag(key_index)))
+			return 0;
+	} else if (Escort_route_goal.objective_kind != LEVEL_METADATA_ROUTE_POWERUP) {
+		return 0;
+	}
+	if (!level_metadata_player_can_approach_current(goal_seg))
 		return 0;
 
 	/* The companion keeps its partial path. The pilot can collect the marked pickup */
