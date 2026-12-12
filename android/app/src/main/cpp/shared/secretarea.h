@@ -68,7 +68,8 @@ int level_metadata_live_panel_hit(int room, const int position[3], int source, i
 int level_metadata_switch_after_open(int room, const int position[3], int source, int wall, unsigned char *observed);
 int level_metadata_phoenix_supply(int index);
 const level_metadata_route_step *level_metadata_phoenix_approach(int index, int source, int gate, unsigned char *observed, int *supply);
-int level_metadata_guided_supply(void);
+int level_metadata_guided_supply(int source);
+int level_metadata_guided_crossing(int source, int room);
 int level_metadata_door_laser(void);
 const level_metadata_route_step *level_metadata_guided_approach(int source, int gate, unsigned char *observed, int *room, int *supply);
 int level_metadata_get_route_readiness(void);
