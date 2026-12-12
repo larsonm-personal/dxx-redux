@@ -3,6 +3,7 @@
 
 struct level_metadata_scan_view;
 struct level_metadata_route_step;
+struct level_metadata_state;
 
 #ifdef __cplusplus
 #include <optional>
@@ -51,6 +52,11 @@ int xl_route_robot_placements(int owner, int *segments, int capacity);
 int xl_route_scan_contact_destination(int wall);
 int xl_route_contact_master_transport_trigger(int wall, int *opening, int *disabled, unsigned char *avoid, int count);
 int xl_route_continuation_available(void);
+void xl_route_remember_timed_transport(const struct level_metadata_state *plan);
+int xl_route_has_timed_transport(void);
+const struct level_metadata_state *xl_route_timed_transport_after_key(const struct level_metadata_state *saved,
+                                                                      const struct level_metadata_scan_view *view,
+                                                                      int hidden, int wall);
 int xl_route_transport_has_arrived(const struct level_metadata_scan_view *view, int segment, int side, int trigger);
 int xl_route_current_sector_objective(const struct level_metadata_scan_view *view, struct level_metadata_route_step *step);
 int xl_route_open_passage_exit(const struct level_metadata_scan_view *view, struct level_metadata_route_step *step);

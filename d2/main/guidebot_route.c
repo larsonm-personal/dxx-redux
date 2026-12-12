@@ -2384,6 +2384,10 @@ int escort_route_select_next_goal(
 		return ESCORT_GOAL_EXIT;
 	}
 	step = &metadata->route_steps[index];
+	if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_END_OF_LEVEL &&
+	    step->kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR &&
+	    level_metadata_get_timed_transport_current(index, step->wall_num, &exit_step))
+		return candidate ? escort_route_build_goal_for_step(&exit_step, candidate) : ESCORT_GOAL_EXIT;
 	if (!escort_route_step_is_targetable(step)) {
 		return ESCORT_GOAL_UNSPECIFIED;
 	}

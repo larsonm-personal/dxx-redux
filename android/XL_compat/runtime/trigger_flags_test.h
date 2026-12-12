@@ -97,6 +97,97 @@ static void write_trigger_flags_fixture(const std::filesystem::path &root)
 }
 
 #include "camera_trigger_test.h"
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+static void test_timed_transport_save_prefix()
+{
+	// Use the paired fixture walls for a master with a delayed child.
+	const auto master = Triggers[0], child = Triggers[1];
+	Triggers[0].type = 31;
+	Triggers[0].flags = Triggers[1].flags = 0;
+	Triggers[0].seg[0] = Walls[1].segnum;
+	Triggers[0].side[0] = Walls[1].sidenum;
+	Triggers[1].time = 500;
+	static level_metadata_state route, saved;
+	route = {};
+	route.route_status = LEVEL_METADATA_ROUTE_OK;
+	route.route_step_count = 8;
+	auto *steps = route.route_steps;
+	steps[1].kind = LEVEL_METADATA_ROUTE_HIDDEN_DOOR;
+	steps[1].wall_num = 3;
+	steps[2].kind = LEVEL_METADATA_ROUTE_TRIGGER;
+	steps[2].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
+	steps[2].trigger_type = TT_OPEN_DOOR;
+	steps[2].opened_link_count = 2;
+	steps[2].opened_link_wall[1] = steps[2].opened_link_seg[1] = 1;
+	steps[3].kind = LEVEL_METADATA_ROUTE_KEY;
+	steps[4].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
+	steps[5].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING;
+	steps[6].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT;
+	steps[7].kind = LEVEL_METADATA_ROUTE_EXIT;
+	xl_route_remember_timed_transport(&route);
+	level_metadata_scan_view view{};
+	view.initial_key_mask = view.num_triggers = 1;
+	view.num_walls = 4;
+	view.num_segments = 2;
+	view.trigger_type_close_door = view.trigger_type_close_wall = view.trigger_type_illusion_on = -1;
+	view.trigger_was_activated = [](void *, int) { return 1; };
+	view.wall_type = [](void *, int) { return WALL_DOOR; };
+	view.side_is_flyable = [](void *, int, int) { return 1; };
+	const auto matches = [&] { return xl_route_timed_transport_after_key(&saved, &view, 1, 3) != nullptr; };
+	saved = route;
+	require(matches(), "current complete transport save rejected");
+	saved.route_step_count = 4;
+	saved.route_status = LEVEL_METADATA_ROUTE_PARTIAL;
+	require(matches(), "current paid key prefix rejected");
+	saved.route_step_count = 5;
+	saved.route_steps[4] = steps[3];
+	auto &door = saved.route_steps[3];
+	door = steps[2];
+	door.kind = LEVEL_METADATA_ROUTE_HIDDEN_DOOR;
+	door.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR;
+	door.trigger_num = -1;
+	require(matches(), "older duplicate opening blocked the paid prefix");
+	saved.route_steps[4].key_index = 1;
+	require(!matches(), "ignoring the old opening lost the following key check");
+	saved.route_steps[4] = steps[3];
+	saved.route_steps[2].trigger_type = TT_UNLOCK_DOOR;
+	require(!matches(), "an unlock is not an opening");
+	saved.route_steps[2] = steps[2];
+	door.opened_link_wall[1] = 2;
+	require(!matches(), "mismatched reverse face accepted");
+	door.opened_link_wall[1] = 1;
+	view.side_is_flyable = [](void *, int, int) { return 0; };
+	require(!matches(), "closed door accepted on past trigger alone");
+
+	// A saved shot from an opened wall can have a different firing room.
+	// Its recorded pose must still be a candidate for the same panel.
+	steps[2].trigger_type = TT_OPEN_WALL;
+	steps[2].seg = 1;
+	steps[2].activation_pos_valid = steps[2].aim_pos_valid = 1;
+	steps[2].switch_guidance_candidate_count = 1;
+	xl_route_remember_timed_transport(&route);
+	Triggers[0] = master;
+	Triggers[1] = child;
+	saved = route;
+	saved.route_step_count = 4;
+	saved.route_status = LEVEL_METADATA_ROUTE_PARTIAL;
+	auto &shot = saved.route_steps[2];
+	shot.seg = 0;
+	require(!matches(), "a closed effect accepted an old firing position");
+	view.side_is_flyable = [](void *, int, int) { return 1; };
+	require(matches(), "completed shot lost its old firing position");
+	shot.activation_pos[0]++;
+	require(!matches(), "unknown firing position accepted");
+	shot.activation_pos[0]--;
+	shot.aim_pos[0]++;
+	require(!matches(), "mismatched switch target accepted");
+	shot.aim_pos[0]--;
+	view.trigger_was_activated = [](void *, int) { return 0; };
+	require(!matches(), "open passage alone accepted an unfired switch");
+	xl_route_remember_timed_transport(nullptr);
+}
+#endif
+
 static int trigger_flags_test(int argc, char **argv)
 {
 	try {
@@ -110,6 +201,9 @@ static int trigger_flags_test(int argc, char **argv)
 		input_demo_set_skip_level_intro(1);
 		StartNewGame(1);
 		require(xl_level_extensions_active() && Num_triggers == 8 && xl_object_trigger_count() == 10, "flag source did not load");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		test_timed_transport_save_prefix();
+#endif
 		const auto fire = [&](int index) { xl_wall_trigger_reset(); return check_trigger_sub(index, Player_num, 1); };
 		const auto openers = [](int wall) {
 			const auto *view = level_metadata_route_view_current(Players[Player_num].objnum);

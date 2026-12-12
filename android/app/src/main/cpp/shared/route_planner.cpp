@@ -2714,7 +2714,77 @@ class dependency_planner
 		return false;
 	}
 
-	bool try_contact_exit(bool include_primary = false, bool allow_entrance_gate = false)
+	// Follow the entrance's first blocked edge to its controlling switches.
+	// Reuse both reachability trees until an action changes the world.
+	bool open_transport_gate(int entrance, const route_search_result &physical, const route_search_result &possible)
+	{
+		std::vector<int> goals{ entrance };
+		auto enqueue = [&](int target) {
+			if (std::find(goals.begin(), goals.end(), target) == goals.end())
+				goals.push_back(target);
+		};
+		for (std::size_t index = 0; index < goals.size() && consume_analysis_work(visibility_); ++index) {
+			const auto path = build_route_path(possible, goals[index]);
+			if (!path.has_obstruction || path.first_obstruction.blocker != route_edge_blocker::trigger)
+				continue;
+			const int room = path.first_obstruction_segment, side = path.first_obstruction_side;
+			if (open_reachable_gate(room, side, physical, false, &possible))
+				return true;
+			for (const auto &source : discover_trigger_sources(snapshot_, state_.progress, room, side)) {
+				const int target = source.source_segment;
+				if (!valid_segment(snapshot_, target) || physical.nodes[target].reachable)
+					continue;
+				if (possible.nodes[target].reachable) {
+					enqueue(target);
+					continue;
+				}
+				// A recessed switch can be shot through an opened shutter
+				// even when the ship cannot fit into the recess.
+				if (!valid_wall(snapshot_, source.source_wall) || !snapshot_.topology.walls[source.source_wall].shootable_trigger)
+					continue;
+				for (const auto &face : snapshot_.topology.segments[target].sides) {
+					const int neighbor = face.child;
+					if (!valid_segment(snapshot_, neighbor) || !possible.nodes[neighbor].reachable ||
+					    !valid_wall(snapshot_, face.wall) || route_progress_wall_kind(snapshot_, state_.progress, face.wall) != route_wall_kind::closed)
+						continue;
+					if (!physical.nodes[neighbor].reachable)
+						enqueue(neighbor);
+					else if (face.reverse_side >= 0 && face.reverse_side < LEVEL_METADATA_MAX_SIDES &&
+					         open_reachable_gate(neighbor, face.reverse_side, physical, false, &possible))
+						return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	bool prepare_transport_gates(int entrance, int destination)
+	{
+		auto landed = state_.progress;
+		landed.current_segment = destination;
+		landed.current_position = snapshot_.topology.segments[destination].center;
+		const auto next = search_trigger_approaches(snapshot_, query_, landed, visibility_, false);
+		if (!next.problem.empty() || std::none_of(targets_.exits.begin(), targets_.exits.end(), [&](const auto &exit) {
+			    return valid_segment(snapshot_, exit.segment) && next.nodes[exit.segment].reachable;
+		    }))
+			return false;
+		auto nav = query_;
+		nav.navigator.opens_hidden_doors_by_contact = true;
+		nav.navigator.traverses_open_locked_doors = true;
+		for (std::size_t gate = 0; gate <= snapshot_.topology.triggers.size(); ++gate) {
+			const auto physical = search_trigger_approaches(snapshot_, nav, state_.progress, visibility_, false);
+			if (!physical.problem.empty())
+				return false;
+			if (physical.nodes[entrance].reachable)
+				return true;
+			const auto possible = search_trigger_approaches(snapshot_, nav, state_.progress, visibility_, true);
+			if (!possible.problem.empty() || !open_transport_gate(entrance, physical, possible))
+				return false;
+		}
+		return false;
+	}
+
+	bool try_contact_exit(bool include_primary = false, bool allow_entrance_gate = false, bool timed_entrance = false)
 	{
 		if (state_.unresolved_action || (visibility_.analysis_budget && visibility_.analysis_budget->exhausted) ||
 		    std::none_of(snapshot_.state.walls.begin(), snapshot_.state.walls.end(),
@@ -2739,8 +2809,10 @@ class dependency_planner
 			    evaluate_route_edge(snapshot_, query_, state_.progress, source.segment, source.side).progress_cost != LEVEL_METADATA_ROUTE_EDGE_PASSABLE)
 				continue;
 			if (include_primary) {
+				if (timed_entrance && !prepare_transport_gates(source.segment, wall.contact_destination))
+					continue;
 				bool reached = move_to_target(source.segment, source.target, 0);
-				if (!reached && allow_entrance_gate) {
+				if (!reached && allow_entrance_gate && !timed_entrance) {
 					state_ = origin;
 					route_target entrance;
 					entrance.kind = route_target_kind::exit;
@@ -3084,10 +3156,11 @@ class dependency_planner
 		return {};
 	}
 
-	route_plan_result plan_after_contact_transport()
+	route_plan_result plan_after_contact_transport(bool timed_entrance)
 	{
-		return try_contact_exit(true, true) ? make_plan_result(route_plan_status::ok)
-		                                    : finish_partial("contact transport continuation unresolved");
+		state_.timed_key_recovery = timed_entrance;
+		return try_contact_exit(true, true, timed_entrance) ? make_plan_result(route_plan_status::ok)
+		                                                    : finish_partial("contact transport continuation unresolved");
 	}
 
 	route_plan_result plan_after_key_gate_prefix(const route_plan_result &prefix)
@@ -6226,7 +6299,8 @@ class dependency_planner
 		       evaluate_route_edge(snapshot_, query_, state_.progress, room, side).progress_cost == LEVEL_METADATA_ROUTE_EDGE_PASSABLE;
 	}
 
-	bool open_reachable_gate(int room, int side, const route_search_result &physical, bool use_guided)
+	bool open_reachable_gate(int room, int side, const route_search_result &physical, bool use_guided,
+	                         const route_search_result *possible = nullptr)
 	{
 		for (const auto &source : discover_trigger_sources(snapshot_, state_.progress, room, side)) {
 			if (!valid_wall(snapshot_, source.source_wall) || !valid_segment(snapshot_, source.source_segment) ||
@@ -6245,38 +6319,81 @@ class dependency_planner
 			}
 			if (shootable && !visibility_.wall_shootable)
 				continue;
+			if (shootable && possible && !physical.nodes[source.source_segment].reachable) {
+				// Pay an intervening gate first. Reserve remote firing work
+				// for a recessed panel with a nearby physical approach.
+				const auto nearby = [&](const auto &face) {
+					if (!valid_segment(snapshot_, face.child))
+						return false;
+					if (physical.nodes[face.child].reachable)
+						return !valid_wall(snapshot_, face.wall) || route_progress_wall_kind(snapshot_, state_.progress, face.wall) != route_wall_kind::closed;
+					const auto &neighbors = snapshot_.topology.segments[face.child].sides;
+					return std::any_of(neighbors.begin(), neighbors.end(), [&](const auto &next) {
+						return valid_segment(snapshot_, next.child) && physical.nodes[next.child].reachable;
+					});
+				};
+				const auto &sides = snapshot_.topology.segments[source.source_segment].sides;
+				if (possible->nodes[source.source_segment].reachable || std::none_of(sides.begin(), sides.end(), nearby))
+					continue;
+			}
 			if (!shootable) {
 				const auto &surface = snapshot_.topology.segments[source.source_segment].sides[source.source_side];
 				const bool already_open = snapshot_.state.segments[source.source_segment].sides[source.source_side].flyable;
 				const bool previously_opened_door = snapshot_.topology.triggers[source.trigger].timed_contact_opening &&
 				                                    route_progress_wall_opened(snapshot_, state_.progress, source.source_wall);
 				if (!physical.nodes[source.source_segment].reachable ||
-				    (!already_open && !previously_opened_door) ||
+				    (!already_open && !previously_opened_door &&
+				     !(possible && route_progress_wall_kind(snapshot_, state_.progress, source.source_wall) == route_wall_kind::open)) ||
 				    surface.clearance_radius < query_.navigator.radius || !valid_segment(snapshot_, surface.child) ||
 				    crosses_transport(build_route_path(physical, source.source_segment)) ||
 				    snapshot_.state.walls[source.source_wall].contact_destination != -1)
 					continue;
 			}
 			auto saved = state_;
+			const auto opened = [&]() {
+				if (evaluate_route_edge(snapshot_, query_, state_.progress, room, side).progress_cost == LEVEL_METADATA_ROUTE_EDGE_PASSABLE)
+					return true;
+				const int wall = snapshot_.topology.segments[room].sides[side].wall;
+				return possible && valid_wall(snapshot_, wall) &&
+				       route_progress_wall_kind(snapshot_, saved.progress, wall) == route_wall_kind::closed &&
+				       route_progress_wall_kind(snapshot_, state_.progress, wall) == route_wall_kind::open;
+			};
 			const std::vector<route_trigger_source> forced{ source };
 			if (fire_trigger(room, side, 0, &forced) && !state_.unresolved_action &&
-			    state_.steps.size() > saved.steps.size() &&
-			    evaluate_route_edge(snapshot_, query_, state_.progress, room, side).progress_cost == LEVEL_METADATA_ROUTE_EDGE_PASSABLE &&
+			    state_.steps.size() > saved.steps.size() && opened() &&
 			    std::all_of(state_.steps.begin() + saved.steps.size(), state_.steps.end(), [&](auto &step) {
 				    if (crosses_transport(step.path))
 					    return false;
 				    if (step.activation != route_activation_kind::shoot_switch)
 					    return true;
-				    if (step.switch_shot_quality != LEVEL_METADATA_SWITCH_SHOT_CONFIRMED &&
-				        step.switch_shot_quality != LEVEL_METADATA_SWITCH_SHOT_CONFIRMED_STEEP)
+				    int aperture = -1;
+				    const bool confirmed = step.switch_shot_quality == LEVEL_METADATA_SWITCH_SHOT_CONFIRMED ||
+				                           step.switch_shot_quality == LEVEL_METADATA_SWITCH_SHOT_CONFIRMED_STEEP;
+				    if (!confirmed && possible && step.switch_shot_quality == LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE &&
+				        !saved.steps.empty() && saved.steps.back().activation == route_activation_kind::fly_through_trigger) {
+					    // The switch may be recessed behind the shutter just opened.
+					    // The native collision world still contains that shutter.
+					    for (const auto &link : saved.steps.back().opened_links)
+						    if (link.segment == source.source_segment && valid_wall(snapshot_, link.wall) &&
+						        route_progress_wall_kind(snapshot_, saved.progress, link.wall) == route_wall_kind::open)
+							    aperture = link.wall;
+				    }
+				    if (!confirmed && aperture < 0)
 					    return false;
 				    if (!state_.timed_key_recovery)
-					    return true;
+					    return confirmed;
 				    const auto *view = visibility_.native_recovery_view;
 				    if (!view || !view->opaque_switch_aim || !step.activation_position.valid ||
 				        !view->opaque_switch_aim(view->user, step.segment, step.activation_position.value.data(),
-				                                 step.wall, step.aim_position.value.data()))
+				                                 step.wall, aperture, step.aim_position.value.data()))
 					    return false;
+				    if (!confirmed) {
+					    step.switch_shot_quality = step.switch_shot_incidence_cosine < ROUTE_SWITCH_STEEP_COSINE * LEVEL_METADATA_SHOT_COSINE_ONE
+					                                   ? LEVEL_METADATA_SWITCH_SHOT_CONFIRMED_STEEP
+					                                   : LEVEL_METADATA_SWITCH_SHOT_CONFIRMED;
+					    if (!step.switch_guidance_candidates.empty())
+						    step.switch_guidance_candidates.front().quality = step.switch_shot_quality;
+				    }
 				    step.aim_position.valid = true;
 				    step.label_position = step.aim_position;
 				    return true;
@@ -8485,11 +8602,21 @@ route_plan_result plan_route(
 		    snapshot.state.independent_objectives && prefix.steps.size() > 1 &&
 		    prefix.steps.back().activation == route_activation_kind::pickup_key &&
 		    prefix.steps.back().activation_position.valid && !has_unresolved_trigger(prefix) &&
-		    std::any_of(snapshot.state.walls.begin(), snapshot.state.walls.end(),
-		                [](const auto &wall) { return wall.contact_destination >= 0; }) &&
-		    std::any_of(snapshot.state.object_removal_openings.begin(), snapshot.state.object_removal_openings.end(),
-		                [](const auto &opening) { return opening.action == route_trigger_kind::open_door; });
-		if (needs_contact_continuation && (!budget || !budget->was_cancelled)) {
+		    std::any_of(snapshot.state.walls.begin(), snapshot.state.walls.end(), [&](const auto &wall) {
+			    return valid_segment(snapshot, wall.contact_destination) && valid_trigger(snapshot, wall.trigger) &&
+			           !snapshot.state.triggers[wall.trigger].disabled;
+		    }) &&
+		    (!budget || !budget->was_cancelled);
+		const bool object_entrance = needs_contact_continuation &&
+		                             std::any_of(snapshot.state.object_removal_openings.begin(), snapshot.state.object_removal_openings.end(),
+		                                         [](const auto &opening) { return opening.action == route_trigger_kind::open_door; });
+		route_snapshot transport_snapshot;
+		bool timed_entrance = false;
+		if (needs_contact_continuation && !object_entrance && visibility.native_recovery_view) {
+			transport_snapshot = snapshot;
+			timed_entrance = link_transport_openings(*visibility.native_recovery_view, transport_snapshot);
+		}
+		if (object_entrance || timed_entrance) {
 			// Keep the calculated prefix unless the entrance and every landing objective resolve.
 			route_native_recovery_budget native_budget(visibility.native_recovery_view);
 			if (!visibility.native_recovery_view || native_budget.active()) {
@@ -8499,11 +8626,11 @@ route_plan_result plan_route(
 				transport_budget.exhausted = false;
 				auto transport_visibility = visibility;
 				transport_visibility.analysis_budget = &transport_budget;
-				dependency_planner planner(snapshot, query, initial_route_progress_state(snapshot, query),
+				dependency_planner planner(timed_entrance ? transport_snapshot : snapshot, query, initial_route_progress_state(snapshot, query),
 				                           transport_visibility, guidance, false, relevant_key_mask,
 				                           default_key_order, true, false, true);
 				planner.continue_calculated_prefix(prefix);
-				auto continuation = planner.plan_after_contact_transport();
+				auto continuation = planner.plan_after_contact_transport(timed_entrance);
 				const bool native_complete = native_budget.finish();
 				if (budget)
 					budget->was_cancelled = transport_budget.was_cancelled;

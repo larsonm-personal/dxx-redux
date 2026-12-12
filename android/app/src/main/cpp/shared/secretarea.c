@@ -419,6 +419,10 @@ static void level_metadata_apply_planned_route(
 	memset(destination->route_steps, 0, sizeof(destination->route_steps));
 	memcpy(destination->route_steps, route->route_steps,
 	       sizeof(destination->route_steps[0]) * route->route_step_count);
+#ifdef DXX_XL_RUNTIME
+	if (destination == &Level_metadata_canonical_state)
+		xl_route_remember_timed_transport(route);
+#endif
 }
 
 typedef struct level_metadata_game_context {
@@ -2605,6 +2609,12 @@ static int secret_area_master_opening_child(void *user, int root)
 	return xl_route_master_opening_child(root);
 }
 
+static int secret_area_transport_opening_child(void *user, int root)
+{
+	(void) user;
+	return xl_route_transport_opening_child(root);
+}
+
 static int secret_area_timed_contact_opening_child(void *user, int root, int *pending)
 {
 	(void) user;
@@ -4287,12 +4297,10 @@ static int secret_area_opaque_switch_hit(fvi_query query, int room, int side, vm
 	return !xl_texture_pixel_transparency(overlay & 0x3fff, overlay >> 14, u, v);
 }
 
-/* The live instruction identifies the center of the marked face. Check
- * the current ship hull and that exact hit without a cached visibility
- * answer or a search over the texture. */
-static int secret_area_live_switch_center_hit(void *user, int seg, const int from_pos[3], int wall_num, unsigned char *observed_wall)
+/* Check the current ship hull and exactly one hit without a projected
+ * passage, cached visibility answer or search over the texture. */
+static int secret_area_live_switch_hit(int seg, const int from_pos[3], int wall_num, const int aim_pos[3], unsigned char *observed_wall)
 {
-	(void) user;
 	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) ||
 	    seg < 0 || seg >= Num_segments || !secret_area_wall_is_shootable_trigger(NULL, wall_num))
 		return 0;
@@ -4307,14 +4315,25 @@ static int secret_area_live_switch_center_hit(void *user, int seg, const int fro
 	const int room = Walls[wall_num].segnum;
 	const int side = Walls[wall_num].sidenum;
 	vms_vector point;
-	compute_center_point_on_side(&point, &Segments[room], side);
+	if (aim_pos) {
+		point.x = aim_pos[0];
+		point.y = aim_pos[1];
+		point.z = aim_pos[2];
+	} else
+		compute_center_point_on_side(&point, &Segments[room], side);
 	fvi_query query = { 0 };
 	query.p0 = &ship.pos;
 	query.startseg = seg;
 	query.thisobjnum = -1;
 	query.rad = level_metadata_switch_projectile_radius();
-	query.flags = FQ_TRANSPOINT | FQ_GET_SEGLIST;
+	query.flags = FQ_TRANSPOINT | (observed_wall ? FQ_GET_SEGLIST : 0);
 	return secret_area_opaque_switch_hit(query, room, side, &point, observed_wall) == 1;
+}
+
+static int secret_area_live_switch_center_hit(void *user, int seg, const int from_pos[3], int wall_num, unsigned char *observed_wall)
+{
+	(void) user;
+	return secret_area_live_switch_hit(seg, from_pos, wall_num, NULL, observed_wall);
 }
 
 /* In a short cell between a portal and a grate, a ship can straddle
@@ -4357,7 +4376,7 @@ static int secret_area_live_switch_entry_pose(void *user, int seg, int side, int
 	return 1;
 }
 
-static int secret_area_opaque_switch_aim(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3])
+static int secret_area_opaque_switch_aim(void *user, int seg, const int from_pos[3], int wall_num, int aperture, int aim_pos[3])
 {
 	vms_vector from = { from_pos[0], from_pos[1], from_pos[2] };
 	int corners[4];
@@ -4377,6 +4396,15 @@ static int secret_area_opaque_switch_aim(void *user, int seg, const int from_pos
 	query.thisobjnum = -1;
 	query.rad = level_metadata_switch_projectile_radius();
 	query.flags = FQ_TRANSPOINT;
+	if (aperture >= 0) {
+		if (!secret_area_wall_index_valid(aperture) || Walls[aperture].segnum != room ||
+		    Walls[aperture].sidenum < 0 || Walls[aperture].sidenum >= MAX_SIDES_PER_SEGMENT ||
+		    Walls[aperture].type != WALL_CLOSED || !IS_CHILD(Segments[room].children[Walls[aperture].sidenum]))
+			return 0;
+		query.flags |= FQ_PASSABLE_WALL_CALLBACK;
+		query.wall_is_passable = secret_area_planned_wall_passable;
+		query.wall_is_passable_user = &aperture;
+	}
 	for (int ring = 0; ring < divisions / 2; ++ring) {
 		for (int row = divisions / 2 - ring; row <= divisions / 2 + ring; ++row) {
 			for (int column = divisions / 2 - ring; column <= divisions / 2 + ring; ++column) {
@@ -4965,6 +4993,7 @@ static void level_metadata_initialize_scan_view(void)
 	view->contact_master_transport_trigger = secret_area_contact_master_transport_trigger;
 	view->trigger_is_pending = secret_area_trigger_is_pending;
 	view->master_opening_child = secret_area_master_opening_child;
+	view->transport_opening_child = secret_area_transport_opening_child;
 	view->timed_contact_opening_child = secret_area_timed_contact_opening_child;
 	view->opaque_switch_aim = secret_area_opaque_switch_aim;
 	view->visit_object_removal_openings = secret_area_visit_object_removal_openings;
@@ -6622,6 +6651,9 @@ void level_metadata_set_live_work_pending_event_mask(
 
 void secret_area_level_loaded(const char *filename)
 {
+#ifdef DXX_XL_RUNTIME
+	xl_route_remember_timed_transport(NULL);
+#endif
 	PHYSFS_file *file;
 	unsigned char buffer[4096];
 	PHYSFS_sint64 remaining;
@@ -7281,6 +7313,38 @@ int level_metadata_prepare_route_step_current(int start_objnum, level_metadata_r
 	if (!step || !level_metadata_refresh_scan_view(start_objnum))
 		return 0;
 	return guidebot_route_prepare_compiled_step_current(&Level_metadata_scan_view, step, &summary);
+}
+
+int level_metadata_get_timed_transport_current(int hidden, int wall, level_metadata_route_step *step)
+{
+#ifdef DXX_XL_RUNTIME
+	if (!step || !ConsoleObject || !xl_route_has_timed_transport() || !secret_area_current_key_mask())
+		return 0;
+	const int actor = Level_metadata_game_context.start_objnum;
+	const int pilot = Players[Player_num].objnum;
+	// A detour must never rebuild the level's clearance graph for a different hull.
+	if (Level_metadata_clearance_radius != secret_area_player_radius() ||
+	    secret_area_navigator_radius(actor) > Level_metadata_clearance_radius)
+		return 0;
+	const level_metadata_scan_view *view = level_metadata_refresh_scan_view(pilot);
+	const level_metadata_state *plan = xl_route_timed_transport_after_key(&Level_metadata_canonical_state, view, hidden, wall);
+	level_metadata_route_step next;
+	const int found = plan && guidebot_route_find_progress_past_hidden_door(view, plan, hidden, 1, &Level_metadata_route_frontier_workspace, &next, NULL, NULL) &&
+	                  !next.requires_phoenix && !next.requires_guided_missile && !next.requires_vulcan &&
+	                  (next.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH ||
+	                   (next.activation_pos_valid && next.aim_pos_valid &&
+	                    secret_area_live_switch_hit(next.seg, next.activation_pos, next.wall_num, next.aim_pos, NULL)));
+	if (actor != pilot)
+		level_metadata_refresh_scan_view(actor);
+	if (found)
+		*step = next;
+	return found;
+#else
+	(void) hidden;
+	(void) wall;
+	(void) step;
+	return 0;
+#endif
 }
 
 int level_metadata_get_xl_continuation_current(level_metadata_route_step *step)
@@ -8259,6 +8323,12 @@ int level_metadata_get_exit_route_step_current_with_detour(
 #ifdef DXX_XL_RUNTIME
 		const int xl_level = xl_level_extensions_active();
 #ifdef DXX_BUILD_DESCENT_II
+		if (xl_level && step->kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR &&
+		    level_metadata_get_timed_transport_current(index, step->wall_num, step)) {
+			if (step_index) *step_index = -1;
+			if (target_segment) *target_segment = step->path_terminal_segment;
+			return 1;
+		}
 		if (xl_level && step->kind == LEVEL_METADATA_ROUTE_TRIGGER && ConsoleObject) {
 			const int pilot = Players[Player_num].objnum;
 			const int exit_open = xl_route_open_passage_exit(level_metadata_refresh_scan_view(pilot), step);

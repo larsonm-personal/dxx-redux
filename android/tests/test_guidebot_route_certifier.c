@@ -2270,6 +2270,81 @@ static void visit_timed_gate(void *user, void (*visit)(void *, int, int, int, co
 		visit(context, 0, 0, 1, &owner, fixture->gate_robot_bound);
 }
 
+static int delayed_child(void *user, int root, int *pending)
+{
+	const certifier_fixture *fixture = (const certifier_fixture *) user;
+	if (root != 0)
+		return -1;
+	if (pending)
+		*pending = fixture->wall_opening[1] || fixture->wall_open[1];
+	return 1;
+}
+
+static void test_shot_hands_off_to_child_clock(void)
+{
+	certifier_fixture fixture;
+	route_planner_plan_summary plan;
+	initialize_fixture(&fixture);
+	initialize_plan(&plan);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.timed_contact_opening_child = delayed_child;
+	level_metadata_route_step *shot = &Prepared.route_steps[1];
+	level_metadata_route_step *wait = &Prepared.route_steps[2];
+	shot->opened_link_count = 0;
+	wait->trigger_num = shot->trigger_num;
+	wait->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING;
+	wait->opened_link_seg[0] = 1;
+	wait->opened_link_side[0] = 0;
+	assert(level_metadata_route_step_required_by_world_state(&view, shot));
+	assert(!level_metadata_route_step_required_by_world_state(&view, wait));
+	fixture.wall_opening[1] = 1;
+	assert(!level_metadata_route_step_required_by_world_state(&view, shot));
+	assert(level_metadata_route_step_required_by_world_state(&view, wait));
+	fixture.wall_open[1] = 1;
+	fixture.wall_opening[1] = 0;
+	assert(!level_metadata_route_step_required_by_world_state(&view, shot));
+	assert(!level_metadata_route_step_required_by_world_state(&view, wait));
+}
+
+static void test_timed_shot_after_paid_key(void)
+{
+	certifier_fixture fixture;
+	route_planner_plan_summary plan;
+	level_metadata_route_step selected;
+	int index;
+	initialize_fixture(&fixture);
+	initialize_plan(&plan);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.timed_contact_opening_child = delayed_child;
+	level_metadata_route_step *step = Prepared.route_steps;
+	step[3] = step[1];
+	step[3].seg = step[3].path_terminal_segment = 2;
+	step[3].wall_num = 2;
+	step[3].opened_link_count = 0;
+	fixture.wall_trigger[2] = 0;
+	step[4] = step[3];
+	step[4].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING;
+	step[4].opened_link_count = 1;
+	step[4].opened_link_seg[0] = 1;
+	step[4].opened_link_side[0] = 0;
+	step[1].kind = LEVEL_METADATA_ROUTE_HIDDEN_DOOR;
+	step[1].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR;
+	fixture.wall_clip[0] = view.wall_clip_hidden;
+	step[2].kind = LEVEL_METADATA_ROUTE_KEY;
+	step[2].key_index = 0;
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	assert(!guidebot_route_find_progress_past_hidden_door(&view, &Prepared, 1, 1, &Workspace, &selected, &index, NULL));
+	fixture.child[0][2] = 2;
+	fixture.child[2][3] = 0;
+	assert(guidebot_route_find_progress_past_hidden_door(&view, &Prepared, 1, 1, &Workspace, &selected, &index, NULL));
+	assert(index == 3 && selected.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH);
+	fixture.wall_opening[1] = 1;
+	assert(guidebot_route_find_progress_past_hidden_door(&view, &Prepared, 1, 1, &Workspace, &selected, &index, NULL));
+	assert(index == 4 && selected.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING);
+	fixture.wall_open[1] = 1;
+	assert(!guidebot_route_find_progress_past_hidden_door(&view, &Prepared, 1, 1, &Workspace, &selected, &index, NULL));
+}
+
 static void test_timed_gate_waits_before_approaching_reactor(void)
 {
 	certifier_fixture fixture;
@@ -4252,6 +4327,8 @@ int main(int argc, char **argv)
 	test_exit_projection_checks_live_robot_gate();
 	test_conditional_lane_requires_live_owner_and_matching_lock();
 	test_timed_gate_waits_before_approaching_reactor();
+	test_shot_hands_off_to_child_clock();
+	test_timed_shot_after_paid_key();
 	test_hidden_door_alternative_requires_live_access();
 	test_remote_door_progress_uses_one_search();
 	test_deferred_countdown_frontier_stops_before_closed_link();

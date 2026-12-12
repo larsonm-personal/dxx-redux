@@ -257,6 +257,7 @@ struct route_replay_fixture {
 };
 
 bool link_timed_contact_openings(const level_metadata_scan_view &view, route_snapshot &snapshot);
+bool link_transport_openings(const level_metadata_scan_view &view, route_snapshot &snapshot);
 
 bool build_route_snapshot(const level_metadata_scan_view &view,
                           route_snapshot &snapshot,

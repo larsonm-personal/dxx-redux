@@ -1437,6 +1437,37 @@ int main()
 	assert(dxx_route::route_progress_apply_trigger(master_snapshot, master_progress, 0));
 	assert(dxx_route::route_progress_wall_kind(master_snapshot, master_progress, 0) == dxx_route::route_wall_kind::open);
 	assert(dxx_route::route_progress_wall_kind(master_snapshot, master_progress, 1) == dxx_route::route_wall_kind::open);
+	auto clock_view = master_view;
+	clock_view.num_triggers = 3;
+	clock_view.wall_trigger = [](void *, int wall) { return wall == 0 ? 0 : 2; };
+	clock_view.trigger_type = [](void *, int trigger) { return trigger == 1 ? 75 : 31; };
+	clock_view.wall_is_shootable_trigger = [](void *, int wall) { return wall == 0 ? 1 : 0; };
+	clock_view.master_opening_child = nullptr;
+	clock_view.timed_contact_opening_child = [](void *, int root, int *) { return root == 0 ? 1 : -1; };
+	clock_view.transport_opening_child = [](void *, int root) { return root == 2 ? 1 : -1; };
+	dxx_route::route_snapshot transport;
+	assert(dxx_route::build_route_snapshot(clock_view, transport, nullptr));
+	assert(!dxx_route::link_timed_contact_openings(clock_view, transport));
+	auto without_panel = transport;
+	without_panel.topology.walls[0].shootable_trigger = false;
+	assert(!dxx_route::link_transport_openings(clock_view, without_panel));
+	auto without_entrance = transport;
+	without_entrance.state.walls[1].trigger = -1;
+	assert(!dxx_route::link_transport_openings(clock_view, without_entrance));
+	auto spent = transport;
+	spent.state.triggers[1].disabled = true;
+	assert(!dxx_route::link_transport_openings(clock_view, spent));
+	auto running = clock_view;
+	running.timed_contact_opening_child = [](void *, int root, int *pending) {
+		if (pending) *pending = 1;
+		return root == 0 ? 1 : -1;
+	};
+	auto waiting = transport;
+	assert(!dxx_route::link_transport_openings(running, waiting));
+	assert(dxx_route::link_transport_openings(clock_view, transport));
+	assert(transport.topology.triggers[0].timed_contact_opening && !transport.topology.triggers[2].timed_contact_opening);
+	for (const auto &segment : transport.topology.segments)
+		assert((segment.sides[0].opener_walls == std::vector<int>{ 0, 1 }));
 	auto interlock_view = master_view;
 	interlock_view.num_triggers = interlock_view.num_walls = 3;
 	interlock_view.wall_num = [](void *, int seg, int side) { return side == 0 ? seg : (seg == 0 && side == 1 ? 2 : -1); };

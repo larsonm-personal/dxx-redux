@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <memory>
+#include <new>
 #include <utility>
 #include <set>
 
@@ -30,6 +32,135 @@ extern "C" {
 }
 
 using namespace dxx_route;
+
+// Loading a save restores its own canonical metadata, which can end at
+// a key. Keep the completed plan computed for this level load separately.
+static std::unique_ptr<level_metadata_state> timed_transport;
+static int transport_key;
+
+extern "C" int xl_route_has_timed_transport(void)
+{
+	return timed_transport != nullptr;
+}
+
+extern "C" void xl_route_remember_timed_transport(const level_metadata_state *plan)
+{
+	timed_transport.reset();
+	if (!plan || !xl_level_extensions_active() || (Game_mode & GM_MULTI) || plan->route_status != LEVEL_METADATA_ROUTE_OK ||
+	    plan->route_step_count < 6 || plan->route_step_count > LEVEL_METADATA_MAX_ROUTE_STEPS ||
+	    plan->route_steps[plan->route_step_count - 1].kind != LEVEL_METADATA_ROUTE_EXIT ||
+	    plan->route_steps[plan->route_step_count - 2].activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT)
+		return;
+	transport_key = -1;
+	bool clock = false;
+	for (int i = 1; i < plan->route_step_count - 2; ++i) {
+		const auto &step = plan->route_steps[i];
+		if (step.kind == LEVEL_METADATA_ROUTE_KEY) {
+			transport_key = i;
+			clock = false;
+		}
+		if (step.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING &&
+		    plan->route_steps[i - 1].activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH &&
+		    plan->route_steps[i - 1].trigger_num == step.trigger_num &&
+		    xl_route_timed_contact_opening_child(step.trigger_num, nullptr) >= 0)
+			clock = true;
+	}
+	if (clock && transport_key > 0)
+		timed_transport.reset(new (std::nothrow) level_metadata_state(*plan));
+}
+
+static bool same_transport_links(const level_metadata_route_step &a, const level_metadata_route_step &b)
+{
+	if (a.opened_link_count <= 0 || a.opened_link_count > LEVEL_METADATA_MAX_ROUTE_LINKS ||
+	    a.opened_link_count != b.opened_link_count)
+		return false;
+	for (int i = 0; i < a.opened_link_count; ++i)
+		if (a.opened_link_wall[i] != b.opened_link_wall[i] || a.opened_link_seg[i] != b.opened_link_seg[i] ||
+		    a.opened_link_side[i] != b.opened_link_side[i])
+			return false;
+	return true;
+}
+
+// A historical firing pose can overlap the very wall its switch opens.
+// Only a completed shot may use that pose, never an upcoming instruction.
+static bool completed_transport_shot(const level_metadata_scan_view &view, const level_metadata_route_step &saved,
+                                     const level_metadata_route_step &current)
+{
+	if (current.kind != LEVEL_METADATA_ROUTE_TRIGGER || current.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH ||
+	    saved.trigger_type != TT_OPEN_WALL || current.trigger_type != TT_OPEN_WALL ||
+	    current.switch_guidance_candidate_count > LEVEL_METADATA_MAX_SWITCH_GUIDANCE_CANDIDATES ||
+	    !saved.activation_pos_valid || !saved.aim_pos_valid || !current.aim_pos_valid ||
+	    !std::equal(saved.aim_pos, saved.aim_pos + 3, current.aim_pos) || !same_transport_links(saved, current) ||
+	    !view.trigger_was_activated || !view.side_is_flyable || current.trigger_num < 0 || current.trigger_num >= view.num_triggers ||
+	    !view.trigger_was_activated(view.user, current.trigger_num))
+		return false;
+	bool at_opening = false;
+	for (int i = 0; i < current.opened_link_count; ++i) {
+		if (!view.side_is_flyable(view.user, current.opened_link_seg[i], current.opened_link_side[i]))
+			return false;
+		at_opening |= saved.seg == current.opened_link_seg[i];
+	}
+	if (at_opening)
+		for (int i = 0; i < current.switch_guidance_candidate_count; ++i)
+			if (current.switch_guidance_candidate_seg[i] == saved.seg &&
+			    std::equal(saved.activation_pos, saved.activation_pos + 3, current.switch_guidance_candidate_pos[i]))
+				return true;
+	return false;
+}
+
+// Older partial saves could repeat a door immediately after its opening
+// switch. Match both faces against the freshly compiled switch and require
+// the passage to be open now. An unlock or a visited room is insufficient.
+static bool redundant_saved_door(const level_metadata_scan_view &view, const level_metadata_route_step &opener,
+                                 const level_metadata_route_step &saved_opener, const level_metadata_route_step &door)
+{
+	if (opener.kind != LEVEL_METADATA_ROUTE_TRIGGER || opener.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH ||
+	    opener.trigger_type != TT_OPEN_DOOR || saved_opener.trigger_type != TT_OPEN_DOOR ||
+	    door.kind != LEVEL_METADATA_ROUTE_HIDDEN_DOOR || door.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR ||
+	    door.requires_guided_missile || door.requires_phoenix || door.requires_vulcan || door.trigger_num >= 0 ||
+	    opener.opened_link_count != 2 || !same_transport_links(opener, saved_opener) || !same_transport_links(opener, door) ||
+	    door.wall_num != opener.opened_link_wall[0] || opener.opened_link_wall[0] == opener.opened_link_wall[1] ||
+	    !view.side_is_flyable || !view.wall_type)
+		return false;
+	for (int i = 0; i < 2; ++i) {
+		const int wall = opener.opened_link_wall[i], seg = opener.opened_link_seg[i], side = opener.opened_link_side[i];
+		if (wall < 0 || wall >= view.num_walls || seg < 0 || seg >= view.num_segments || side < 0 || side >= LEVEL_METADATA_MAX_SIDES ||
+		    view.wall_type(view.user, wall) != WALL_DOOR || !view.side_is_flyable(view.user, seg, side))
+			return false;
+	}
+	return true;
+}
+
+extern "C" const level_metadata_state *xl_route_timed_transport_after_key(const level_metadata_state *saved,
+                                                                          const level_metadata_scan_view *view,
+                                                                          int hidden, int wall)
+{
+	if (!timed_transport || !saved || !view || !view->initial_key_mask || hidden <= 0 || hidden >= transport_key ||
+	    !xl_level_extensions_active() || (Game_mode & GM_MULTI) ||
+	    timed_transport->route_steps[hidden].wall_num != wall)
+		return nullptr;
+	const bool partial = saved->route_status == LEVEL_METADATA_ROUTE_PARTIAL;
+	const int expected = partial ? transport_key + 1 : timed_transport->route_step_count;
+	const bool extra = partial && saved->route_step_count == expected + 1;
+	if ((!partial && saved->route_status != LEVEL_METADATA_ROUTE_OK) || (!extra && saved->route_step_count != expected))
+		return nullptr;
+	int index = 1;
+	for (int i = 1; i < expected; ++i) {
+		// Keep the selected hidden door and every remaining action aligned.
+		if (extra && index == i && i > hidden &&
+		    redundant_saved_door(*view, timed_transport->route_steps[i - 1], saved->route_steps[i - 1], saved->route_steps[i]))
+			++index;
+		const auto &a = saved->route_steps[index++], &b = timed_transport->route_steps[i];
+		if (a.kind != b.kind || a.activation_kind != b.activation_kind || a.side != b.side ||
+		    a.wall_num != b.wall_num || a.trigger_num != b.trigger_num || a.key_index != b.key_index)
+			return nullptr;
+		if (a.seg != b.seg && !(partial && i < transport_key && completed_transport_shot(*view, a, b)))
+			return nullptr;
+		if (i <= transport_key && a.kind != LEVEL_METADATA_ROUTE_HIDDEN_DOOR && level_metadata_route_step_required_by_world_state(view, &a))
+			return nullptr;
+	}
+	return index == saved->route_step_count ? timed_transport.get() : nullptr;
+}
 
 route_search_result xl_route_search_authored_gates(const route_snapshot &snapshot,
                                                    const route_query &query, bool assume_reactor_destroyed)

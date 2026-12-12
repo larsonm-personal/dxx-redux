@@ -1,4 +1,6 @@
 #include "../../app/src/main/cpp/shared/xl_static_texture_pixels.h"
+#include "../runtime/texture_pixels.h"
+#include <algorithm>
 #include <array>
 #include <vector>
 #include <stdexcept>
@@ -9,6 +11,11 @@ static void require(bool value)
 }
 int main()
 {
+	constexpr std::array<int, 15> visible{ 353, 378, 399, 400, 401, 402, 403, 404, 405, 406, 407, 408, 409, 420, 432 };
+	for (int base = -1; base <= 910; ++base) {
+		require(bool(xl_auto_transparent_texture(base, 0)) == std::binary_search(visible.begin(), visible.end(), base));
+		require(!xl_auto_transparent_texture(base, 1));
+	}
 	std::vector<unsigned char> rgba(8 * 8 * 4, 255);
 	for (size_t i = 0; i < 64; ++i) {
 		rgba[i * 4] = 200;

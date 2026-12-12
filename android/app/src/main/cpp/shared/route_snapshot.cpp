@@ -702,24 +702,36 @@ std::uint64_t hash_state(const route_state &state)
 	return hasher.value();
 }
 
-bool link_master_openings(const level_metadata_scan_view &view, route_snapshot &snapshot, bool timed = false)
+bool link_master_openings(const level_metadata_scan_view &view, route_snapshot &snapshot, bool timed = false, bool transport = false)
 {
-	if (timed ? !view.timed_contact_opening_child : !view.master_opening_child)
+	const auto immediate = transport ? view.transport_opening_child : view.master_opening_child;
+	if (timed ? !view.timed_contact_opening_child : !immediate)
 		return false;
 	auto &topology = snapshot.topology;
 	bool linked = false;
 	for (int root = 0; root < view.num_triggers; ++root) {
-		const int child = timed ? view.timed_contact_opening_child(view.user, root, nullptr)
-		                        : view.master_opening_child(view.user, root);
+		auto &master = topology.triggers[root];
+		// Keep delayed shots out of ordinary contact recovery, and keep
+		// contact-only clocks from qualifying a transport continuation.
+		if (timed && master.one_shot == transport)
+			continue;
+		if (transport && (snapshot.state.triggers[root].disabled ||
+		                  master.has_action(route_trigger_kind::open_wall) || master.has_action(route_trigger_kind::unlock_door)))
+			continue;
+		int pending = 0;
+		const int child = timed ? view.timed_contact_opening_child(view.user, root, transport ? &pending : nullptr)
+		                        : immediate(view.user, root);
 		if (child < 0 || child >= view.num_triggers || child == root)
 			continue;
-		auto &master = topology.triggers[root];
+		// A dispatched clock belongs to its existing wait. It cannot supply a new shot.
+		if (transport && (pending || snapshot.state.triggers[child].disabled))
+			continue;
 		const auto &opening = topology.triggers[child];
 		if (timed ? !opening.has_action(route_trigger_kind::open_wall)
 		          : (!opening.has_action(route_trigger_kind::open_wall) && !opening.has_action(route_trigger_kind::unlock_door)))
 			continue;
 		master.timed_contact_opening = timed;
-		linked = true;
+		linked |= !transport;
 		// Keep the physical master as the activation source. Replay any lock
 		// siblings in authored order on their own one-sided targets.
 		std::vector<int> children;
@@ -737,9 +749,11 @@ bool link_master_openings(const level_metadata_scan_view &view, route_snapshot &
 		if (has_lock) master.master_navigation_children = std::move(children);
 		master.actions = opening.actions;
 		master.links = opening.links;
+		// A one-shot delayed master is registered through physical contact.
+		// A synchronous master may instead be shot and schedule its child wall.
 		for (int source = 0; source < view.num_walls; ++source) {
 			if (snapshot.state.walls[source].trigger != root ||
-			    (timed && snapshot.topology.walls[source].shootable_trigger))
+			    (timed && snapshot.topology.walls[source].shootable_trigger != transport))
 				continue;
 			for (const auto &link : master.links) {
 				if (link.segment < 0 || link.segment >= view.num_segments ||
@@ -748,6 +762,7 @@ bool link_master_openings(const level_metadata_scan_view &view, route_snapshot &
 				auto &side = topology.segments[link.segment].sides[link.side];
 				if (side.wall < 0)
 					continue;
+				linked = true;
 				auto add_source = [source](route_topology_side &target) {
 					auto &sources = target.opener_walls;
 					if (std::find(sources.begin(), sources.end(), source) == sources.end())
@@ -775,6 +790,15 @@ bool fail(std::string *problem, const char *message)
 bool link_timed_contact_openings(const level_metadata_scan_view &view, route_snapshot &snapshot)
 {
 	return link_master_openings(view, snapshot, true);
+}
+
+bool link_transport_openings(const level_metadata_scan_view &view, route_snapshot &snapshot)
+{
+	// Require a shootable child clock and an additional master opening
+	// before spending the separate entrance recovery budget.
+	if (!view.transport_opening_child || !link_master_openings(view, snapshot, true, true))
+		return false;
+	return link_master_openings(view, snapshot, false, true);
 }
 
 bool build_route_snapshot(const level_metadata_scan_view &view,

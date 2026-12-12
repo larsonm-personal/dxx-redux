@@ -1090,9 +1090,13 @@ static int route_master_opening_child(int root, bool timed_contact, int *pending
 			case 19: // Texture changes on exterior faces cannot alter a passage or switch.
 				if (!route_exterior_textures_only(action)) return -1;
 				break;
-			case 33: // Object-only disable has no wall-trigger target.
-				for (int i = 0; i < action.num_links; ++i)
-					if (action.side[i] >= 0) return -1;
+			case 33: // Object and sound disables cannot alter a passage.
+				for (int i = 0; i < action.num_links; ++i) {
+					if (action.side[i] < 0) continue;
+					const int target = linked_trigger(action, i);
+					if (!live_transport || target < 0 || target >= Num_triggers ||
+					    Triggers[target].type != 30 || Triggers[target].num_links) return -1;
+				}
 				break;
 			case 29: // Message
 			case 30: // Sound
@@ -1143,9 +1147,78 @@ extern "C" int xl_route_transport_opening_child(int root)
 	return route_master_opening_child(root, false, nullptr, true);
 }
 
+// A master dispatches its children in order. If its only navigation action
+// is delayed, the child's clock owns the wait and its wall owns completion.
+static int route_master_delayed_wall(int root, int *pending)
+{
+	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) || root < 0 || root >= Num_triggers)
+		return -1;
+	const auto &master = Triggers[root];
+	if (master.type != 31 || delayed(master) || (master.flags & ~TF_NO_MESSAGE) ||
+	    master.num_links < 1 || master.num_links > MAX_WALLS_PER_LINK)
+		return -1;
+	int opening = -1;
+	for (int i = 0; i < master.num_links; ++i) {
+		const int child = linked_trigger(master, i);
+		if (child < 0 || child >= Num_triggers)
+			return -1;
+		const auto &action = Triggers[child];
+		if (action.num_links < 0 || action.num_links > MAX_WALLS_PER_LINK ||
+		    (action.flags & ~(TF_NO_MESSAGE | xl_permanent_trigger | TF_DISABLED)))
+			return -1;
+		switch (action.type) {
+			case TT_OPEN_WALL: {
+				const auto &timer = scheduled[child];
+				const bool finished = action.time == 0 && (action.flags & TF_DISABLED) &&
+				                      timer.operated && timer.delay_ms >= 100;
+				if (opening >= 0 || action.num_links < 1 || (action.flags & xl_permanent_trigger) ||
+				    (!finished && ((action.flags & TF_DISABLED) || action.time < 100 || !delayed(action))))
+					return -1;
+				for (int link = 0; link < action.num_links; ++link) {
+					const int room = action.seg[link], side = action.side[link];
+					if (room < 0 || room >= Num_segments || side < 0 || side >= 6)
+						return -1;
+					const int wall = Segments[room].sides[side].wall_num;
+					const int reverse = route_gate_reverse_wall(room, side);
+					if (wall < 0 || wall >= Num_walls || reverse < 0 || reverse >= Num_walls)
+						return -1;
+					for (const int face : { wall, reverse })
+						if (Walls[face].type != WALL_CLOSED && Walls[face].type != WALL_CLOAKED &&
+						    Walls[face].type != WALL_OPEN)
+							return -1;
+				}
+				opening = child;
+				break;
+			}
+			case 19:
+				if (!route_exterior_textures_only(action)) return -1;
+				break;
+			case 31:
+				for (int link = 0; link < action.num_links; ++link) {
+					const int audio = linked_trigger(action, link);
+					if (audio < 0 || audio >= Num_triggers ||
+					    (Triggers[audio].type != 29 && Triggers[audio].type != 30))
+						return -1;
+				}
+				break;
+			case 29:
+			case 30:
+				break;
+			default:
+				return -1;
+		}
+	}
+	if (opening < 0 || route_trigger_can_be_disabled(root) || route_trigger_can_be_disabled(opening))
+		return -1;
+	if (pending)
+		*pending = scheduled[opening].operated && scheduled[opening].delay_ms >= 100;
+	return opening;
+}
+
 extern "C" int xl_route_timed_contact_opening_child(int root, int *pending)
 {
-	return route_master_opening_child(root, true, pending);
+	const int child = route_master_opening_child(root, true, pending);
+	return child >= 0 ? child : route_master_delayed_wall(root, pending);
 }
 
 std::vector<xl_route_gate> xl_route_wall_gates(int segment, int side)
