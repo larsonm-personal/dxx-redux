@@ -8,6 +8,7 @@ extern "C" {
 #include "inferno.h"
 #include "ai.h"
 #include "escort.h"
+#include "fuelcen.h"
 #include "game.h"
 #include "gameseg.h"
 #include "gameseq.h"
@@ -124,6 +125,38 @@ static bool moves_after_arrival(object *bot, int reactor, bool require_live_play
 	check("reactor_arrival_starts_local_patrol", patrol_frame >= 0);
 	check("reactor_objective_remains_pending_every_patrol_frame", truthful);
 	return maximum_distance > 20 * F1_0;
+}
+
+static void energy_center_arrival(object *bot)
+{
+	// Give a pickup the same numeric index as a room adjoining the center.
+	// An object notification must never be interpreted as a room visit.
+	int pickup = -1, center = -1;
+	for (int i = 0; i <= Highest_object_index && i <= Highest_segment_index; ++i) {
+		if (Objects[i].type != OBJ_POWERUP) continue;
+		for (const auto child : Segments[i].children) {
+			if (child < 0 || child > Highest_segment_index || child == ConsoleObject->segnum) continue;
+			pickup = i;
+			center = child;
+			break;
+		}
+		if (center >= 0) break;
+	}
+	check("energy_center_pickup_fixture", center >= 0);
+	if (center < 0) return;
+	const auto special = Segment2s[center].special;
+	Segment2s[center].special = SEGMENT_IS_FUELCEN;
+	place(bot, center);
+	set_escort_special_goal(KEY_0);
+	set_escort_special_goal(KEY_2);
+	escort_create_path_to_goal(bot);
+	check("energy_center_requested", Escort_special_goal == ESCORT_GOAL_ENERGYCEN && Escort_goal_index == center);
+	detect_escort_goal_accomplished(pickup);
+	check("energy_center_survives_pickup", Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
+	place(ConsoleObject, center);
+	fuelcen_give_fuel(&Segments[center], 0);
+	check("full_energy_arrival_completes_request", Escort_special_goal == -1 && Escort_goal_index == -1);
+	Segment2s[center].special = special;
 }
 
 static void hostage_request(object *bot)
@@ -379,6 +412,8 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		if (i != Buddy_objnum && Objects[i].type == OBJ_ROBOT) obj_delete(i);
 	Buddy_allowed_to_talk = 1;
 	endpoint_isolation(bot);
+	if (Current_level_num == 1)
+		energy_center_arrival(bot);
 	if (Current_level_num != 1) triggered_grate(bot);
 	if (Current_level_num == 11)
 		grate_detour(bot, return_target ? std::atoi(return_target) : 35);

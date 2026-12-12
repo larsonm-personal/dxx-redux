@@ -931,6 +931,10 @@ void detect_escort_goal_accomplished(int index)
 		return;
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+	/* An energy center is a segment. Only fuelcen_give_fuel reports entry,
+	 * even if the player is already at full energy */
+	if (guidebot_routing_is_enhanced() && Escort_special_goal == ESCORT_GOAL_ENERGYCEN && index != -4)
+		return;
 	if (guidebot_routing_is_enhanced() && Escort_special_goal == ESCORT_GOAL_HOSTAGE) {
 		if (index < 0 || index > Highest_object_index || Objects[index].type != OBJ_HOSTAGE)
 			return;
