@@ -3739,6 +3739,17 @@ static int level_metadata_wall_shootable_from_position_impl(
 	} else if (fate && !hit_target_wall) {
 		Level_metadata_wall_shot_diagnostics.transparent_connected++;
 	}
+	/* A connected child can still be barred by a grate. The generic
+	 * occupancy test only checks mine geometry, so validate the player's
+	 * full hull before caching a direct door pose. */
+	if (fate && direct_door_shot) {
+		object ship = { 0 };
+		ship.segnum = seg;
+		ship.size = navigator_radius;
+		ship.pos = from;
+		if (route_object_intersects_blocking_wall(&ship))
+			fate = 0;
+	}
 	if (allow_transparency == 3 && route_shot_context.conditional_multiple)
 		fate = 0;
 	level_metadata_visibility_cache_store(&key, fate);

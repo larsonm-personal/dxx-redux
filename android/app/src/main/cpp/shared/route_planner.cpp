@@ -5295,8 +5295,16 @@ class dependency_planner
 			if (!fire_trigger(
 			        topology.segment, topology.side, depth + 1))
 				return false;
-			if (visibility_.allow_linked_door_shots && route_progress_wall_opened(snapshot_, state_.progress, wall))
-				return move_to_target(firing_segment, firing_position, depth + 1);
+			// An opening trigger can leave the lock set. A second door
+			// shot is redundant, but the approach can cross a close trigger.
+			if (route_progress_wall_opened(snapshot_, state_.progress, wall)) {
+				if (!move_to_target(firing_segment, firing_position, depth + 1))
+					return false;
+				if (route_progress_wall_opened(snapshot_, state_.progress, wall))
+					return true;
+				set_problem("conditional door closed on approach");
+				return false;
+			}
 			edge = evaluate_route_edge(
 			    snapshot_, query_, state_.progress, topology.segment,
 			    topology.side);
@@ -7253,12 +7261,27 @@ class dependency_planner
 			const int blocker = visibility_.wall_first_shot_blocker(
 			    visibility_.user, selected_firing.terminal_segment,
 			    selected_firing.terminal_position, source.source_wall);
-			if (!(blocker < 0
-			          ? move_to_target(selected_firing.terminal_segment,
-			                           selected_firing.terminal_position, depth + 1)
-			          : resolve_shot_blocker(
-			                blocker, selected_firing.terminal_segment,
-			                selected_firing.terminal_position, depth + 1))) {
+			// A remote shot cannot depend on the locked door that it opens.
+			// Fall back to the ordinary source path only from a verified local
+			// firing pose. The active trigger stays excluded from that path.
+			route_position local;
+			double distance = 0;
+			if (shootable && visibility_.wall_shootable && raw_sources.size() == 1 &&
+			    source.target_wall == blocker && valid_wall(snapshot_, blocker) &&
+			    route_progress_wall_kind(snapshot_, state_.progress, blocker) == route_wall_kind::door &&
+			    route_progress_wall_locked(snapshot_, state_.progress, blocker) &&
+			    !route_progress_wall_opened(snapshot_, state_.progress, blocker) &&
+			    trigger_targets_wall(snapshot_, source.trigger, blocker) &&
+			    route_trigger_opens_path(snapshot_.topology.triggers[source.trigger]) &&
+			    visible_source_position(snapshot_, state_.progress, source, visibility_, source.source_segment, local, distance)) {
+				selected_firing = {};
+				source.source_position = local;
+			} else if (!(blocker < 0
+			                 ? move_to_target(selected_firing.terminal_segment,
+			                                  selected_firing.terminal_position, depth + 1)
+			                 : resolve_shot_blocker(
+			                       blocker, selected_firing.terminal_segment,
+			                       selected_firing.terminal_position, depth + 1))) {
 				state_.progress.trigger_in_progress[source.trigger] = 0;
 				if (state_.problem.empty())
 					set_problem("conditional shot blocker unresolved");

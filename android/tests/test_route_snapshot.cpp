@@ -2628,6 +2628,45 @@ int main()
 	            dxx_route::initial_route_progress_state(keyed_blocker_snapshot, conditional_query),
 	            1, 1, conditional_visibility)
 	            .resolved);
+	// A shot through the door it opens is circular. Switch 0 provides an
+	// independent entry to the back of the door and hence to switch 1.
+	{
+		using namespace dxx_route;
+		auto loop = make_guided_launch_prerequisite_snapshot();
+		for (int w : { 2, 3 }) {
+			loop.state.walls[w].kind = route_wall_kind::door;
+			loop.state.walls[w].hidden = true;
+			loop.state.walls[w].locked = true;
+		}
+		loop.topology.triggers[1].actions = { route_trigger_kind::open_door };
+		test_visibility shots;
+		shots.conditional_wall = 1;
+		shots.conditional_segment = 0;
+		shots.second_position = loop.topology.segments[0].center;
+		shots.blocker_wall = 2;
+		auto sight = conditional_visibility;
+		sight.user = &shots;
+		sight.wall_shootable = [](void *, int room, const route_position &, int wall) -> int {
+			return (room == 0 && wall == 0) || (room == 2 && wall == 1);
+		};
+		auto solve = [&]() {
+			return resolve_trigger_dependency(loop, conditional_query, initial_route_progress_state(loop, conditional_query), 0, 0, sight);
+		};
+		assert(!solve().resolved);
+		for (int w : { 6, 7 })
+			loop.state.walls[w].kind = route_wall_kind::open;
+		loop.state.segments[1].sides[1].flyable = true;
+		loop.state.segments[2].sides[1].flyable = true;
+		const auto detour = solve();
+		assert(detour.resolved && detour.steps.size() == 2);
+		assert(detour.steps[0].trigger == 0 && detour.steps[1].trigger == 1);
+		assert(detour.steps[1].segment == 2 && detour.steps[1].wall == 1);
+		sight.wall_shootable = [](void *, int room, const route_position &, int wall) -> int {
+			return room == 0 && wall == 0;
+		};
+		assert(!solve().resolved);
+	}
+
 	// A remote switch behind a closed wall needs that wall's opening trigger
 	auto trigger_blocker_snapshot = conditional_snapshot;
 	trigger_blocker_snapshot.state.walls[3].kind = dxx_route::route_wall_kind::closed;
@@ -2675,6 +2714,15 @@ int main()
 	assert(opened_door_dependency.steps.size() == 2);
 	assert(opened_door_dependency.steps[0].trigger == 1);
 	assert(opened_door_dependency.steps[1].trigger == 0);
+	// An opening switch removes a hidden door as a shot blocker even
+	// when its lock remains set. An unlock alone still needs the door shot.
+	auto open_hidden = conditional_snapshot;
+	open_hidden.topology.triggers[1].actions = { dxx_route::route_trigger_kind::open_door };
+	const auto through_hidden = dxx_route::resolve_trigger_dependency(
+	    open_hidden, conditional_query, dxx_route::initial_route_progress_state(open_hidden, conditional_query), 1, 1, conditional_visibility);
+	assert(through_hidden.resolved && through_hidden.steps.size() == 2);
+	assert(through_hidden.steps[0].trigger == 1 && through_hidden.steps[1].trigger == 0);
+	assert(dxx_route::route_progress_wall_opened(open_hidden, through_hidden.progress, 3));
 	auto work_query = nested_query;
 	work_query.endpoint = dxx_route::route_endpoint_kind::segment;
 	work_query.target_segment = 3;

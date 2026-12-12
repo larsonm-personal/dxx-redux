@@ -11,6 +11,7 @@ extern "C" {
 #include "escort.h"
 #include "fuelcen.h"
 #include "game.h"
+#include "fvi.h"
 #include "gameseg.h"
 #include "gameseq.h"
 #include "guidebot_extensions.h"
@@ -22,6 +23,7 @@ extern "C" {
 #include "physics.h"
 #include "powerup.h"
 #include "robot.h"
+#include "route_collision.h"
 #include "secretarea.h"
 #include "switch.h"
 #include "wall.h"
@@ -568,6 +570,41 @@ static void reactor_arrival(object *bot, bool public_demo)
 	                                                  Escort_route_goal.active && Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_REACTOR);
 }
 
+static void stock_door_firing_pose()
+{
+	// An ordinary solid door separates connected rooms. A direct hit from
+	// inside its slab cannot be used as a full-size ship's firing position
+	const int radius = level_metadata_player_radius_current();
+	for (int index = 0; index < Num_walls; ++index) {
+		const wall &gate = Walls[index];
+		if (gate.type != WALL_DOOR || gate.state != WALL_DOOR_CLOSED)
+			continue;
+		auto &room = Segments[gate.segnum];
+		if (room.children[gate.sidenum] < 0 || (WALL_IS_DOORWAY(&room, gate.sidenum) & WID_FLY_FLAG))
+			continue;
+		vms_vector center, surface, inward;
+		compute_segment_center(&center, &room);
+		compute_center_point_on_side(&surface, &room, gate.sidenum);
+		if (vm_vec_normalized_dir(&inward, &center, &surface) <= radius)
+			continue;
+		const int clear[3] = { center.x, center.y, center.z };
+		if (!level_metadata_wall_shootable_from_position(gate.segnum, clear, index))
+			continue;
+		object ship = {};
+		ship.segnum = gate.segnum;
+		ship.size = radius;
+		vm_vec_scale_add(&ship.pos, &surface, &inward, radius / 2);
+		if (find_point_seg(&ship.pos, gate.segnum) != gate.segnum ||
+		    object_intersects_wall(&ship) || !route_object_intersects_blocking_wall(&ship))
+			continue;
+		const int overlap[3] = { ship.pos.x, ship.pos.y, ship.pos.z };
+		check("door_rejects_intersecting_ship", !level_metadata_wall_shootable_from_position(gate.segnum, overlap, index));
+		check("door_retains_clear_pose", level_metadata_wall_shootable_from_position(gate.segnum, clear, index));
+		return;
+	}
+	check("stock_door_firing_fixture_exists", false);
+}
+
 static void stock_door_notifications()
 {
 	for (int front = 0; front < Num_walls && Num_triggers > 0; ++front) {
@@ -660,6 +697,7 @@ static void stock_door_notifications()
 int test_guidebot_live_navigation(const char *output, const char *return_target)
 {
 	const bool public_demo = !std::strcmp(Current_mission_filename, "d2demo");
+	if (Current_level_num == 1) stock_door_firing_pose();
 	Results["scope"] = public_demo ? "controlled_public_objective_arrival" : "controlled_live_navigation";
 	if (public_demo) {
 		check("public_authored_guidebot_exists", Buddy_objnum == 28 && Objects[28].type == OBJ_ROBOT && Objects[28].id == 33 && Objects[28].segnum == 224);
