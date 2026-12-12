@@ -2700,6 +2700,139 @@ int level_metadata_target_visible_from_position(
 	return result;
 }
 
+#if defined(DXX_BUILD_DESCENT_II) && defined(DXX_XL_RUNTIME)
+static int secret_area_force_field_face(int seg, int side)
+{
+	if (seg < 0 || seg >= Num_segments || side < 0 || side >= MAX_SIDES_PER_SEGMENT)
+		return 0;
+	const int texture = Segments[seg].sides[side].tmap_num;
+	return texture >= 0 && texture < NumTextures && (TmapInfo[texture].flags & TMI_FORCE_FIELD) != 0;
+}
+
+static int secret_area_reflected_laser_hits(int room, vms_vector muzzle, vms_vector direction,
+                                            int reactor, fix width, fix remaining)
+{
+	for (int reflection = 0; reflection <= 16 && remaining > 0; ++reflection) {
+		vms_vector end;
+		vm_vec_scale_add(&end, &muzzle, &direction, remaining);
+		fvi_query ray = { 0 };
+		fvi_info hit = { 0 };
+		ray.p0 = &muzzle;
+		ray.p1 = &end;
+		ray.startseg = room;
+		ray.rad = width;
+		ray.thisobjnum = Players[Player_num].objnum;
+		ray.flags = FQ_CHECK_OBJS | FQ_TRANSPOINT | FQ_IGNORE_POWERUPS;
+		if (!level_metadata_analysis_consume_fvi())
+			return 0;
+		const int contact = find_vector_intersection(&ray, &hit);
+		if (contact == HIT_OBJECT)
+			return reflection > 0 && hit.hit_object == reactor;
+		if (contact != HIT_WALL || hit.hit_side_seg < 0 || hit.hit_side < 0 ||
+		    !secret_area_force_field_face(hit.hit_side_seg, hit.hit_side))
+			return 0;
+		const fix normal_speed = vm_vec_dot(&direction, &hit.hit_wallnorm);
+		if (normal_speed >= 0)
+			return 0;
+		remaining -= vm_vec_dist(&muzzle, &hit.hit_pnt) + F1_0 / 32;
+		vm_vec_scale_add2(&direction, &hit.hit_wallnorm, -2 * normal_speed);
+		vm_vec_normalize(&direction);
+		vm_vec_scale_add(&muzzle, &hit.hit_pnt, &direction, F1_0 / 32);
+		room = find_point_seg(&muzzle, hit.hit_seg);
+		if (room < 0)
+			return 0;
+	}
+	return 0;
+}
+
+/* Energy weapons can reach a recessed control center through a force-field
+ * passage too narrow for the ship. Retain the actual firing position. */
+static int secret_area_reflected_reactor_firing_position(void *user, int segment, int reactor, int position[3])
+{
+	(void) user;
+	if (!ConsoleObject || !Player_ship || reactor < 0 || reactor > Highest_object_index ||
+	    Objects[reactor].type != OBJ_CNTRLCEN || (Objects[reactor].flags & OF_SHOULD_BE_DEAD) ||
+	    Objects[reactor].shields <= 0 || segment < 0 || segment >= Num_segments ||
+	    Difficulty_level < 0 || Difficulty_level >= NDL)
+		return 0;
+	const object *core = &Objects[reactor];
+	if (core->segnum < 0 || core->segnum >= Num_segments || core->size <= 0)
+		return 0;
+	int adjacent_field = 0;
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT && !adjacent_field; ++side) {
+		const int child = Segments[core->segnum].children[side];
+		if (child >= 0 && child < Num_segments)
+			for (int face = 0; face < MAX_SIDES_PER_SEGMENT; ++face)
+				if (secret_area_force_field_face(child, face)) {
+					adjacent_field = 1;
+					break;
+				}
+	}
+	if (!adjacent_field)
+		return 0;
+	const int level = Players[Player_num].laser_level;
+	const int weapon = level <= MAX_LASER_LEVEL ? LASER_ID_L1 + level : SUPER_LASER_ID + level - MAX_LASER_LEVEL - 1;
+	if (level < 0 || level > MAX_SUPER_LASER_LEVEL || weapon >= N_weapon_types ||
+	    !Weapon_info[weapon].energy_usage || Weapon_info[weapon].speedvar != 128)
+		return 0;
+	const fix width = level_metadata_get_weapon_projectile_radius(weapon);
+	const fix range = fixmul(Weapon_info[weapon].speed[Difficulty_level], Weapon_info[weapon].lifetime);
+	if (width <= 0 || range <= 0)
+		return 0;
+	vms_vector center;
+	compute_segment_center(&center, &Segments[segment]);
+	if (vm_vec_dist_quick(&center, &core->pos) > (int64_t) core->size * 10)
+		return 0;
+	object probe = *ConsoleObject;
+	probe.segnum = segment;
+	probe.size = secret_area_player_radius();
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		if (Segments[segment].children[side] < 0 || !(WALL_IS_DOORWAY(&Segments[segment], side) & WID_FLY_FLAG))
+			continue;
+		vms_vector offset, direction;
+		compute_center_point_on_side(&probe.pos, &Segments[segment], side);
+		vm_vec_sub(&offset, &center, &probe.pos);
+		vm_vec_scale_add2(&probe.pos, &offset, F1_0 / 16);
+		if (find_point_seg(&probe.pos, segment) != segment || route_object_intersects_blocking_wall(&probe) ||
+		    !vm_vec_normalized_dir(&direction, &core->pos, &probe.pos))
+			continue;
+		fvi_query leg = { 0 };
+		fvi_info hit = { 0 };
+		leg.p0 = &center;
+		leg.p1 = &probe.pos;
+		leg.startseg = segment;
+		leg.rad = probe.size;
+		leg.thisobjnum = Players[Player_num].objnum;
+		if (!level_metadata_analysis_consume_fvi() || find_vector_intersection(&leg, &hit) != HIT_NONE || hit.hit_seg != segment)
+			continue;
+		vm_vector_2_matrix(&probe.orient, &direction, NULL, NULL);
+		vms_matrix inverse;
+		vm_copy_transpose_matrix(&inverse, &probe.orient);
+		for (int gun = 0; gun < 2; ++gun) {
+			vms_vector local = Player_ship->gun_points[gun], muzzle;
+			xl_model_gun_point(&probe, gun, &local);
+			vm_vec_rotate(&offset, &local, &inverse);
+			vm_vec_add(&muzzle, &probe.pos, &offset);
+			const int start = find_point_seg(&muzzle, segment);
+			if (start < 0)
+				continue;
+			leg.p0 = &probe.pos;
+			leg.p1 = &muzzle;
+			leg.rad = 0x10;
+			if (!level_metadata_analysis_consume_fvi() || find_vector_intersection(&leg, &hit) != HIT_NONE || hit.hit_seg != start)
+				continue;
+			if (secret_area_reflected_laser_hits(start, muzzle, direction, reactor, width, range < i2f(225) ? range : i2f(225))) {
+				position[0] = probe.pos.x;
+				position[1] = probe.pos.y;
+				position[2] = probe.pos.z;
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+#endif
+
 static int secret_area_target_visible_from_segment(
     void *user,
     int seg,
@@ -4024,6 +4157,9 @@ static void level_metadata_initialize_scan_view(void)
 	view->trigger_link_segment = secret_area_trigger_link_segment;
 	view->trigger_link_side = secret_area_trigger_link_side;
 	view->target_visible_from_segment = secret_area_target_visible_from_segment;
+#if defined(DXX_BUILD_DESCENT_II) && defined(DXX_XL_RUNTIME)
+	view->reflected_reactor_firing_position = secret_area_reflected_reactor_firing_position;
+#endif
 	view->wall_shootable_from_position =
 	    secret_area_wall_shootable_from_position;
 #ifdef DXX_BUILD_DESCENT_II
@@ -4149,6 +4285,7 @@ static unsigned long long level_metadata_analysis_profile_hash(
 #endif
 	analysis_profile_hash = level_metadata_visibility_hash_int(
 	    analysis_profile_hash, view->navigator_radius);
+	analysis_profile_hash = level_metadata_visibility_hash_int(analysis_profile_hash, Players[Player_num].laser_level);
 	analysis_profile_hash = level_metadata_visibility_hash_int(
 	    analysis_profile_hash, secret_area_player_radius());
 	analysis_profile_hash = level_metadata_visibility_hash_int(

@@ -303,6 +303,7 @@ typedef struct level_metadata_scan_view {
 	int (*trigger_link_count)(void *user, int trigger_num);
 	int (*trigger_link_segment)(void *user, int trigger_num, int link_index);
 	int (*trigger_link_side)(void *user, int trigger_num, int link_index);
+	int (*reflected_reactor_firing_position)(void *user, int segment, int reactor, int position[3]);
 	int (*target_visible_from_segment)(void *user, int seg, const int from_pos[3], int target_seg, const int target_pos[3]);
 	int (*target_visible_with_open_wall)(void *user, int seg, const int from_pos[3], int target_seg, const int target_pos[3], int wall_num);
 	int (*target_visible_with_open_walls)(void *user, int seg, const int from_pos[3], int target_seg, const int target_pos[3], const int *walls, int wall_count);
