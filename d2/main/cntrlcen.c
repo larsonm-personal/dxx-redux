@@ -528,6 +528,15 @@ int Reactor_strength=-1;		//-1 mean not set by designer
 //	This must be called at the start of each level.
 //	If this level contains a boss and mode != multiplayer, don't do control center stuff.  (Ghost out control center object.)
 //	If this level contains a boss and mode == multiplayer, do control center stuff.
+int controlcen_boss_replaces_reactor(void)
+{
+	return !((Game_mode & GM_MULTI) && !(Game_mode & GM_MULTI_ROBOTS))
+#ifdef DXX_XL_RUNTIME
+	       && !xl_level_extensions_active()
+#endif
+	       ;
+}
+
 void init_controlcen_for_level(void)
 {
 	reactor_countdown_reset_pause();
@@ -563,11 +572,7 @@ void init_controlcen_for_level(void)
 	}
 #endif
 
-	if ( (boss_objnum != -1) && !((Game_mode & GM_MULTI) && !(Game_mode & GM_MULTI_ROBOTS))
-#ifdef DXX_XL_RUNTIME
-		&& !xl_level_extensions_active()
-#endif
-	) {
+	if (boss_objnum != -1 && controlcen_boss_replaces_reactor()) {
 		if (cntrlcen_objnum != -1) {
 			Objects[cntrlcen_objnum].type = OBJ_GHOST;
 			Objects[cntrlcen_objnum].render_type = RT_NONE;
