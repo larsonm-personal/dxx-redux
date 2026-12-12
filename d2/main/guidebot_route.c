@@ -1154,7 +1154,11 @@ int escort_get_route_goal_guidance_mode(void)
 
 int escort_get_route_goal_guidance_seg(void)
 {
-	if (escort_route_has_player_contact())
+	/* The escort can stop short of a firing stance the ship can reach. */
+	if (escort_route_has_player_contact() ||
+	    (Escort_route_goal.active && Escort_route_goal.player_approach_available &&
+	     Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH &&
+	     Escort_route_goal.switch_firing_position_available && !Escort_route_goal.switch_shot_unconfirmed))
 		return Escort_route_goal.target_seg;
 	return Escort_route_goal.active ? Escort_route_goal.guidance_seg : -1;
 }
@@ -1783,11 +1787,10 @@ void escort_route_notify_object_changed(int objnum)
 			int powerup_id = escort_route_key_powerup_id(
 			    Escort_route_goal.objective_key_index);
 			matches_objective = powerup_id >= 0 &&
-			                    ((objp->type == OBJ_POWERUP && objp->id == powerup_id) ||
-			                     (objp->type == OBJ_ROBOT &&
-			                      objp->contains_type == OBJ_POWERUP &&
-			                      objp->contains_id == powerup_id &&
-			                      objp->contains_count > 0));
+                     ((objp->type == OBJ_POWERUP && objp->id == powerup_id) ||
+                      (objp->type == OBJ_ROBOT &&
+                       ((objp->contains_type == OBJ_POWERUP && objp->contains_id == powerup_id && objp->contains_count > 0) ||
+                        level_metadata_guaranteed_definition_key(objnum) == powerup_id)));
 		} else if (Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_BOSS)
 			matches_objective = objp->type == OBJ_ROBOT &&
 			                    Robot_info[objp->id].boss_flag;

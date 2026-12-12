@@ -769,8 +769,28 @@ static int guidebot_resolve_key_object(
 	object = direct >= 0 ? direct : carrier;
 	if (object < 0)
 		return 0;
+	const int previous = step->key_carrier_objnum;
+	const int segment = view->object_segment(view->user, object);
+	if (!guidebot_valid_segment(view, segment))
+		return 0;
+	const int released = direct >= 0 && step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_KEY_CARRIER &&
+	                     (!guidebot_object_alive(view, previous) || view->object_type(view->user, previous) != view->obj_type_robot);
+	const int moved = direct >= 0 && step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY &&
+	                  previous == direct && step->seg != segment;
 	step->key_carrier_objnum = object;
-	step->seg = view->object_segment(view->user, object);
+	step->seg = segment;
+	if (released || moved) {
+		/* A dropped key can leave the room where its carrier died. Publish
+		 * the actual pickup and let the live reachability test check its room. */
+		static const char *const key_labels[] = { "blue key", "red key", "gold key" };
+		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY;
+		snprintf(step->label, sizeof(step->label), "%s", key_labels[step->key_index]);
+		step->path_terminal_segment = segment;
+		step->activation_pos_valid = view->object_position && view->object_position(view->user, object, step->activation_pos);
+		step->aim_pos_valid = step->activation_pos_valid;
+		if (step->aim_pos_valid)
+			memcpy(step->aim_pos, step->activation_pos, sizeof(step->aim_pos));
+	}
 	if (view->object_position)
 		step->label_pos_valid = view->object_position(
 		    view->user, object, step->label_pos);
