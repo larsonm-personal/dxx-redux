@@ -487,6 +487,7 @@ target_include_directories(test_guidebot_route_decision PRIVATE "${DXX_TEST_SHAR
 add_executable(
     test_guidebot_route_certifier
     test_guidebot_route_certifier.c
+    "${DXX_TEST_SHARED_SOURCE_DIR}/guidebot_goal_search.c"
     "${DXX_TEST_SHARED_SOURCE_DIR}/guidebot_route_certifier.c"
     "${DXX_TEST_SHARED_SOURCE_DIR}/guidebot_route_decision.c"
     "${DXX_TEST_SHARED_SOURCE_DIR}/level_metadata_scan.c"

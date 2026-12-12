@@ -137,6 +137,9 @@ int guidebot_route_side_progress_reachable_current(
     const level_metadata_scan_view *view,
     int segment,
     int side);
+int guidebot_route_gate_player_accessible(
+    const level_metadata_scan_view *view, int segment, int side);
+int guidebot_key_powerup(const level_metadata_scan_view *view, int key);
 int guidebot_route_segment_has_player_openable_door(
     const level_metadata_scan_view *view,
     int segment);

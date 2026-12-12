@@ -199,11 +199,9 @@ static int guidebot_route_side_passable(
 	 * owns the key. */
 	if (key != view->wall_key_none && !allow_player_assisted_door)
 		return 0;
-	if (view->triggered_side_opener_count &&
+	if (!allow_triggered_link && key == view->wall_key_none && view->triggered_side_opener_count &&
 	    (view->triggered_side_opener_count(view->user, segment, side) > 0 ||
-	     (reverse >= 0 && view->triggered_side_opener_count(
-	                          view->user, child, reverse) > 0)) &&
-	    key == view->wall_key_none && !allow_triggered_link)
+	     (reverse >= 0 && view->triggered_side_opener_count(view->user, child, reverse) > 0)))
 		return 0;
 	return guidebot_key_allowed(view, key);
 }
@@ -227,6 +225,13 @@ int guidebot_route_side_progress_reachable_current(
     int side)
 {
 	return guidebot_route_side_passable(view, segment, side, 1, 0, 0, 1);
+}
+
+int guidebot_route_gate_player_accessible(
+    const level_metadata_scan_view *view, int segment, int side)
+{
+	/* The goal search checks clearance using the permitted entry/exit pairs */
+	return guidebot_route_side_passable(view, segment, side, 1, 0, 1, 0);
 }
 
 static int guidebot_wall_is_player_openable_door(
@@ -733,7 +738,7 @@ static int guidebot_object_alive(
 	        view->obj_flag_should_be_dead) == 0;
 }
 
-static int guidebot_key_powerup(const level_metadata_scan_view *view, int key)
+int guidebot_key_powerup(const level_metadata_scan_view *view, int key)
 {
 	switch (key) {
 		case 0: return view->powerup_key_blue;
