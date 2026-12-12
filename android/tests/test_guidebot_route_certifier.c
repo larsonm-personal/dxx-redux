@@ -2577,6 +2577,51 @@ static void initialize_benchmark_plan(
 	plan->first_pending_path_terminal_segment = BENCHMARK_SEGMENTS - 1;
 }
 
+static void test_compiled_selector_stops_at_reachable_key(void)
+{
+	certifier_fixture fixture;
+	level_metadata_scan_view view;
+	route_planner_plan_summary compiled_plan, live_plan;
+	guidebot_route_validity_certificate certificate;
+	guidebot_route_certifier_summary summary;
+
+	initialize_benchmark_fixture(&fixture);
+	initialize_benchmark_plan(&compiled_plan, 0);
+	view = make_view(&fixture);
+	fixture.object_type = view.obj_type_powerup;
+	fixture.object_id = view.powerup_key_gold;
+	fixture.object_segment = 1;
+	Prepared.route_steps[1].kind = LEVEL_METADATA_ROUTE_KEY;
+	Prepared.route_steps[1].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY;
+	Prepared.route_steps[1].key_index = 2;
+
+	assert(select_compiled(&view, &compiled_plan, &live_plan, &certificate, &summary));
+	assert(live_plan.first_pending_path_terminal_segment == 1);
+	assert(Prepared.route_steps[1].seg == BENCHMARK_SEGMENTS - 1);
+	assert(summary.visited_segments == 1 && summary.evaluated_edges == 1);
+
+	/* The companion needs help with a reclosed keyed door. Once the
+	 * player can reach the key, the rest of the mine is irrelevant */
+	fixture.wall[0][0] = fixture.wall[1][1] = 0;
+	fixture.wall_key[0] = view.wall_key_blue;
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	fixture.segment_child_calls = 0;
+	assert(select_compiled(&view, &compiled_plan, &live_plan, &certificate, &summary));
+	assert(live_plan.first_pending_path_terminal_segment == 1);
+	assert(summary.evaluated_edges == LEVEL_METADATA_MAX_SIDES);
+	assert(fixture.segment_child_calls < 3 * LEVEL_METADATA_MAX_SIDES);
+
+	fixture.wall_open[0] = 1;
+	assert(select_compiled(&view, &compiled_plan, &live_plan, &certificate, &summary));
+	assert(live_plan.first_pending_path_terminal_segment == 1);
+	assert(summary.evaluated_edges == 1);
+
+	fixture.object_segment = view.start_segment;
+	assert(select_compiled(&view, &compiled_plan, &live_plan, &certificate, &summary));
+	assert(live_plan.first_pending_path_terminal_segment == view.start_segment);
+	assert(!summary.visited_segments && !summary.evaluated_edges);
+}
+
 static certifier_benchmark_result run_certifier_benchmark_once(
     int shoot_switch, int detailed_success, int blocked_frontier,
     unsigned int work_limit)
@@ -2960,6 +3005,7 @@ int main(int argc, char **argv)
 	test_compiled_selector_restores_removed_switch_surface();
 	test_one_shot_close_trigger_stays_complete_after_reopen();
 	test_compiled_selector_rebinds_moving_key_object();
+	test_compiled_selector_stops_at_reachable_key();
 	test_compiled_selector_preserves_reactor_firing_segment();
 	test_compiled_selector_chooses_reachable_switch_guidance();
 	test_compiled_selector_recovers_access_without_completing_objective();
