@@ -2593,7 +2593,7 @@ int guidebot_route_select_exit_step_current_state(
 	return 0;
 }
 
-static int guidebot_reaches_past_hidden_door(
+static int guidebot_build_hidden_door_reachability(
     const level_metadata_scan_view *view,
     guidebot_route_certifier_workspace *workspace,
     int target,
@@ -2604,9 +2604,18 @@ static int guidebot_reaches_past_hidden_door(
 	if (!guidebot_valid_segment(view, target))
 		return 0;
 	guidebot_route_certifier_reset_job(workspace);
-	const int reachable = guidebot_build_reachability(view, workspace, &summary, NULL, &work, target, blocked_wall);
+	const int result = guidebot_build_reachability(view, workspace, &summary, NULL, &work, target, blocked_wall);
 	guidebot_route_certifier_reset_job(workspace);
-	return reachable == GUIDEBOT_ROUTE_CERTIFIER_VALID && workspace->reachable[target]
+	return result == GUIDEBOT_ROUTE_CERTIFIER_VALID;
+}
+
+static int guidebot_reaches_past_hidden_door(
+    const level_metadata_scan_view *view,
+    guidebot_route_certifier_workspace *workspace,
+    int target,
+    int blocked_wall)
+{
+	return guidebot_build_hidden_door_reachability(view, workspace, target, blocked_wall) && workspace->reachable[target]
 	           ? workspace->physical_distance[target] + 1
 	           : 0;
 }
@@ -2744,14 +2753,16 @@ int guidebot_route_progress_beyond_remote_door(
 		return 0;
 	/* A remote door may close behind the ship. Keep its original firing
 	 * order if that stance is still accessible with the door blocked. */
-	if (guidebot_reaches_past_hidden_door(view, workspace, step->seg, step->wall_num))
+	if (!guidebot_build_hidden_door_reachability(view, workspace, step->seg, step->wall_num) ||
+	    workspace->reachable[step->seg])
 		return 0;
+	/* A valid search that missed the stance exhausted the reachable
+	 * component. Its distances already cover every possible next step. */
 	const int target = guidebot_step_target_segment(view, &next);
-	const int distance = guidebot_reaches_past_hidden_door(view, workspace, target, step->wall_num);
-	if (!distance)
+	if (!guidebot_valid_segment(view, target) || !workspace->reachable[target])
 		return 0;
 	next.path_terminal_segment = target;
-	next.path_segment_count = distance;
+	next.path_segment_count = workspace->physical_distance[target] + 1;
 	*step = next;
 	return offset;
 }
