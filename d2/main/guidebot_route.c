@@ -2083,8 +2083,9 @@ int escort_route_select_next_goal(
 	if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT) {
 		if (!escort_is_companion_object(Buddy_objnum))
 			return ESCORT_GOAL_UNSPECIFIED;
-		if (!level_metadata_get_exit_route_step_current(
-		        Buddy_objnum, &exit_step, &index, &target_segment) ||
+		int beyond_remote_door;
+		if (!level_metadata_get_exit_route_step_current_with_detour(
+		        Buddy_objnum, &exit_step, &index, &target_segment, &beyond_remote_door) ||
 		    !escort_route_step_is_targetable(&exit_step)) {
 			return escort_route_locked_exit_frontier(candidate);
 		}
@@ -2092,9 +2093,11 @@ int escort_route_select_next_goal(
 		if (guidance_mode == ESCORT_ROUTE_GUIDANCE_NONE) {
 			return ESCORT_GOAL_UNSPECIFIED;
 		}
-		if (candidate)
+		if (candidate) {
 			escort_route_build_step_goal(
 			    &exit_step, guidance_mode, target_segment, candidate);
+			candidate->beyond_remote_door = beyond_remote_door;
+		}
 		if (selected_index)
 			*selected_index = index;
 		return escort_route_goal_object_for_step(&exit_step);
@@ -2425,6 +2428,7 @@ static int escort_route_goal_semantic_equal(
 	       left->requires_vulcan == right->requires_vulcan &&
 	left->requires_phoenix == right->requires_phoenix &&
 	left->wait_for_phoenix_reflector == right->wait_for_phoenix_reflector &&
+	       left->beyond_remote_door == right->beyond_remote_door &&
 	       left->switch_shot_unconfirmed == right->switch_shot_unconfirmed &&
 	       left->switch_firing_position_available == right->switch_firing_position_available &&
 	       left->objective_seg == right->objective_seg &&

@@ -176,6 +176,9 @@ int guidebot_route_select_exit_step_current_state(
 int guidebot_route_gate_robot_available(
     const level_metadata_scan_view *view,
     const level_metadata_route_step *step);
+int guidebot_route_progress_beyond_remote_door(
+    const level_metadata_scan_view *view, const level_metadata_state *state, int index,
+    guidebot_route_certifier_workspace *workspace, level_metadata_route_step *step);
 int guidebot_route_find_progress_past_hidden_door(
     const level_metadata_scan_view *view,
     const level_metadata_state *state,
