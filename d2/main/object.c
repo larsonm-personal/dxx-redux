@@ -1429,6 +1429,10 @@ void obj_link(int objnum,int segnum)
 	Assert(segnum>=0 && segnum<=Highest_segment_index);
 
 	obj->segnum = segnum;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+	if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN && (obj->type == OBJ_POWERUP || obj->type == OBJ_ROBOT))
+		escort_route_note_key_source(objnum);
+#endif
 	
 	if (Segments[segnum].objects != objnum)
 		obj->next = Segments[segnum].objects;

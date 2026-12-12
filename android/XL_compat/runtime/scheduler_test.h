@@ -210,9 +210,18 @@ static int trigger_scheduler_test(int argc, char **argv)
 		}
 		Triggers[5].flags |= TF_DISABLED;
 		xl_wall_trigger_reset();
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		guidebot_routing_set_mode(GUIDEBOT_ROUTING_ENHANCED);
+		escort_route_reset_activated_triggers();
+		const auto before_stock = escort_get_route_trigger_generation();
+#endif
 		require(xl_wall_trigger(4, player, 1) == 0 && Triggers[4].type == TT_ILLUSION_ON && (Walls[8].flags & WALL_ILLUSION_OFF), "alternating stock child did not change type after action");
 		unblock();
 		require(xl_wall_trigger(4, player, 1) == 0 && Triggers[4].type == TT_ILLUSION_OFF && !(Walls[8].flags & WALL_ILLUSION_OFF), "alternating action did not restore opposite behavior");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		require(escort_get_route_trigger_generation() == before_stock + 2 && escort_route_trigger_was_activated(4),
+		        "alternating stock actions must keep their original event and activation history");
+#endif
 		// Enable/disable alternation shares post-action timing with classic pairs
 		xl_wall_trigger_reset();
 		Triggers[7].type = 33;
@@ -221,6 +230,10 @@ static int trigger_scheduler_test(int argc, char **argv)
 		require(xl_wall_trigger(7, player, 0) == 0 && Triggers[7].type == 32 && Triggers[6].value == 4, "disable did not alternate to enable after increment");
 		unblock();
 		require(xl_wall_trigger(7, player, 0) == 0 && Triggers[7].type == 33 && Triggers[6].value == 3, "alternate enable did not decrement original master count");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		require(escort_get_route_trigger_generation() == before_stock + 4 && !escort_route_trigger_was_activated(7),
+		        "XL enable/disable action changes must each wake GuideBot once");
+#endif
 		Triggers[7].flags = 0;
 		// Immediate autoplay is single-use; immediate permanent autoplay is suppressed
 		xl_wall_trigger_reset();
@@ -234,6 +247,9 @@ static int trigger_scheduler_test(int argc, char **argv)
 		Triggers[5].flags = 128 | 8;
 		advance(0);
 		require(!state(5).operated && Triggers[6].value == 4, "immediate permanent autoplay was not suppressed");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		require(escort_get_route_trigger_generation() == before_stock + 5, "only consumed autoplay should wake GuideBot");
+#endif
 		// One-shot still wins over a permanent autoplay repeat
 		xl_wall_trigger_reset();
 		Triggers[5].time = 100;
@@ -242,6 +258,9 @@ static int trigger_scheduler_test(int argc, char **argv)
 		advance(static_cast<fix>(100.0f * (65536.0f / 1000.0f)));
 		advance(F1_0);
 		require((Triggers[5].flags & TF_DISABLED) && !state(5).operated && Triggers[6].value == 5, "one-shot permanent autoplay repeated");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		require(escort_get_route_trigger_generation() == before_stock + 6, "consumed one-shot must wake GuideBot exactly once");
+#endif
 		const auto old_enable = Triggers[2], old_autoplay = Triggers[5];
 		Triggers[2].flags = 128;
 		Triggers[2].num_links = 1;
@@ -270,9 +289,16 @@ static int trigger_scheduler_test(int argc, char **argv)
 		xl_wall_trigger_reset();
 		Triggers[1].time = 1000;
 		pose(3);
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		const auto before_teleport = escort_get_route_trigger_generation();
+#endif
 		require(xl_wall_trigger(1, player, 0) == 1, "delayed teleport ran immediately");
 		advance(F1_0);
 		require(ConsoleObject->segnum == 1 && (Triggers[1].flags & TF_DISABLED) && Triggers[1].time == 0, "nonpermanent completion did not disable and clear time");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		require(escort_get_route_trigger_generation() == before_teleport + 1 && escort_route_trigger_was_activated(1),
+		        "delayed teleport consumption must not duplicate the original event");
+#endif
 		xl_wall_trigger_reset();
 		Triggers[0].flags = 0;
 		Triggers[0].time = 1000;

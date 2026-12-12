@@ -32,6 +32,9 @@ extern "C" {
 #include "game.h"
 #include "segment.h"
 #include "switch.h"
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+#include "guidebot_extensions.h"
+#endif
 #include "wall.h"
 #include "timer.h"
 #include "rng_shared.h"
@@ -1203,8 +1206,29 @@ std::vector<xl_route_gate> xl_route_flight_gates(int segment, int side)
 	return result;
 }
 
+// Object and wall chains share counted masters. Changing a count alone
+// does not change whether a linked switch can be used
+void xl_set_linked_trigger_enabled(int index, bool enabled)
+{
+	auto &target = Triggers[index];
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	const auto flags = target.flags;
+#endif
+	if (enabled) {
+		if (target.type == 31 && target.value > 0) --target.value;
+		if (target.type != 31 || target.value <= 0) target.flags &= ~TF_DISABLED;
+	} else {
+		target.flags |= TF_DISABLED;
+		if (target.type == 31) target.value = static_cast<std::int32_t>(std::uint32_t(target.value) + 1u);
+	}
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	if ((flags ^ target.flags) & TF_DISABLED)
+		escort_route_notify_trigger_eligibility_changed(index);
+#endif
+}
+
 // Return -1 for ordinary engine dispatch; children retain the original actor
-static int operate_wall(int index, int object_index, int shot, bool attached, int signature = -1)
+static int operate_wall(int index, int object_index, int shot, bool attached, int signature = -1, bool *route_notified = nullptr)
 {
 	if (!xl_level_extensions_active() || index < 0 || index >= Num_triggers) return -1;
 	if (stock_bypass == index) return -1;
@@ -1263,6 +1287,7 @@ static int operate_wall(int index, int object_index, int shot, bool attached, in
 		activated[index] = false;
 		return 1;
 	}
+	bool notified = false;
 	if (action.type == TT_EXIT) {
 		MissionExitWorld world{ action, action.flags, index, shot };
 		if (xl_compat::operate_mission_exit(world, player ? Player_num : -1, world.flags, action.value)) return 1;
@@ -1290,7 +1315,16 @@ static int operate_wall(int index, int object_index, int shot, bool attached, in
 		// A dead player's teleport skips motion but still reaches post-action flags
 		if (attached) {
 			if (live) xl_object_teleport_action(&action, object_index, &object_destinations[index]);
-		} else xl_wall_teleport_action(index, object_index, shot);
+		} else {
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+			// Player teleports report a trigger event only for selected activations
+			const auto generation = escort_get_route_trigger_generation();
+#endif
+			xl_wall_teleport_action(index, object_index, shot);
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+			notified = generation != escort_get_route_trigger_generation();
+#endif
+		}
 	} else if (!chain && attached) {
 		xl_object_classic_action(&action);
 	} else if (!chain) {
@@ -1300,7 +1334,8 @@ static int operate_wall(int index, int object_index, int shot, bool attached, in
 		stock_bypass_shot = shot;
 #endif
 		stock_bypass = index;
-		check_trigger_sub(index, Player_num, shot);
+		// Successful stock dispatch already reports this trigger
+		notified = check_trigger_sub(index, Player_num, shot) == 0;
 		stock_bypass = previous;
 #ifdef DXX_XL_DEVELOPER_PROBE
 		stock_bypass_shot = previous_shot;
@@ -1316,23 +1351,29 @@ static int operate_wall(int index, int object_index, int shot, bool attached, in
 		}
 		const int target_index = linked_trigger(action, i);
 		if (target_index < 0) continue;
-		auto &target = Triggers[target_index];
 		if (action.type == 31) {
 			if (attached) operate_wall(target_index, object_index, 0, true, signature);
 			else if (player) check_trigger_sub(target_index, Player_num, 0);
 			else xl_wall_trigger(target_index, object_index, 0);
 			if (exit_generation != entry_exit) return 1;
-		} else if (action.type == 32) {
-			if (target.type == 31 && target.value > 0) --target.value;
-			if (target.type != 31 || target.value <= 0) target.flags &= ~TF_DISABLED;
-			if ((action.flags & (8 | TF_DISABLED)) == 8) state.operated = false;
 		} else {
-			target.flags |= TF_DISABLED;
-			if (target.type == 31) target.value = static_cast<std::int32_t>(std::uint32_t(target.value) + 1u);
+			xl_set_linked_trigger_enabled(target_index, action.type == 32);
+			if (action.type == 32 && (action.flags & (8 | TF_DISABLED)) == 8) state.operated = false;
 		}
 	}
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	const auto type = action.type;
+	const auto flags = action.flags;
+#endif
 	if (action.flags & TF_ONE_SHOT) action.flags |= TF_DISABLED;
 	if (action.flags & 16) action.type = opposite(action.type);
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	if (!notified && (type != action.type || ((flags ^ action.flags) & TF_DISABLED))) {
+		escort_route_notify_trigger_eligibility_changed(index);
+		notified = true;
+	}
+#endif
+	if (route_notified) *route_notified = notified;
 #ifdef DXX_XL_DEVELOPER_PROBE
 	if (exit_generation == entry_exit) observe_operation(index, shot, false);
 #endif
@@ -1395,6 +1436,16 @@ extern "C" int xl_object_master_supported(const trigger *action)
 	return 1;
 }
 
+static void consume_scheduled_trigger(int index, bool route_notified)
+{
+	auto &action = Triggers[index];
+	if (action.flags & TF_DISABLED) return;
+	action.flags |= TF_DISABLED;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	if (!route_notified) escort_route_notify_trigger_eligibility_changed(index);
+#endif
+}
+
 extern "C" void xl_wall_trigger_frame(void)
 {
 	if (!xl_level_extensions_active()) return;
@@ -1406,18 +1457,20 @@ extern "C" void xl_wall_trigger_frame(void)
 		auto &state = scheduled[index];
 		const auto generation = exit_generation;
 		if ((action.flags & 128) && !state.operated && (delayed(action) || !(action.flags & 8))) {
-			xl_wall_trigger(index, Players[Player_num].objnum, 0);
+			bool notified = false;
+			operate_wall(index, Players[Player_num].objnum, 0, false, -1, &notified);
 			if (exit_generation != generation) return;
-			if (!delayed(action)) action.flags |= TF_DISABLED;
+			if (!delayed(action)) consume_scheduled_trigger(index, notified);
 		}
 		xl_named_audio_wall_frame(index);
 		if (state.operated && delayed(action) && GameTime64 - state.started >= delay_ticks(state.delay_ms)) {
-			operate_wall(index, state.object, state.shot, state.attached, state.signature);
+			bool notified = false;
+			operate_wall(index, state.object, state.shot, state.attached, state.signature, &notified);
 			if (exit_generation != generation) return;
 			if (action.flags & 8) state.operated = false;
 			else {
 				action.time = 0;
-				action.flags |= TF_DISABLED;
+				consume_scheduled_trigger(index, notified);
 			}
 		}
 	}

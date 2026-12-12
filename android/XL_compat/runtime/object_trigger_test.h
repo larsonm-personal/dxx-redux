@@ -259,11 +259,20 @@ static int object_trigger_test(int argc, char **argv)
 		const auto master_facing = Objects[powerups[4]].orient;
 		const auto master_motion = Objects[powerups[4]].mtype.phys_info.velocity;
 		const auto ship_position = ConsoleObject->pos;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		guidebot_routing_set_mode(GUIDEBOT_ROUTING_ENHANCED);
+		escort_route_reset_activated_triggers();
+		const auto before_alternate = escort_get_route_trigger_generation();
+#endif
 		triggers_frame_process();
 		require(state(autoplay).operated && (state(autoplay).flags & TF_DISABLED) && (Walls[12].flags & WALL_ILLUSION_OFF), "permanent object autoplay did not fire and disable");
 		xl_trigger_state child;
 		require(xl_wall_trigger_state(2, &child) && child.destination > 0 && child.destination == Objects[powerups[4]].segnum && child.object == powerups[4] && state(master).operated && (state(master).flags & TF_DISABLED), "object master lost actor, object teleport context or destination history");
 		require(!(Walls[16].flags & WALL_ILLUSION_OFF) && Triggers[1].type == TT_ILLUSION_OFF, "nested master did not preserve ordered alternating children");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		require(escort_get_route_trigger_generation() == before_alternate + 2 && !escort_route_trigger_was_activated(1),
+		        "object master must report both alternating wall actions without recording player activation");
+#endif
 		xl_trigger_state classic_child;
 		require(xl_wall_trigger_state(1, &classic_child) && classic_child.operated && classic_child.object == powerups[4], "object master skipped its nonplayer classic leaf");
 		require(!std::memcmp(&master_facing, &Objects[powerups[4]].orient, sizeof(master_facing)) && !std::memcmp(&master_motion, &Objects[powerups[4]].mtype.phys_info.velocity, sizeof(master_motion)) && !std::memcmp(&ship_position, &ConsoleObject->pos, sizeof(ship_position)), "object master teleported with wall motion or moved the player");
@@ -273,9 +282,16 @@ static int object_trigger_test(int argc, char **argv)
 		require(state(pickup).owner == -1 && (state(pickup).flags & TF_DISABLED) && (Walls[10].flags & WALL_ILLUSION_OFF), "production removal did not consume one-shot object event");
 		Triggers[0].value = 0;
 		Triggers[0].flags = 0;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		const auto before_disable = escort_get_route_trigger_generation();
+#endif
 		Objects[powerups[2]].flags |= OF_SHOULD_BE_DEAD;
 		obj_delete_all_that_should_be_dead();
 		require(Triggers[0].value == 1 && (Triggers[0].flags & TF_DISABLED), "owner/type sorting did not preserve enable-before-disable order");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		require(escort_get_route_trigger_generation() == before_disable + 1 && !escort_route_trigger_was_activated(0),
+		        "object actions must report only the actual disabled transition");
+#endif
 		Objects[powerups[3]].flags |= OF_SHOULD_BE_DEAD;
 		obj_delete_all_that_should_be_dead();
 		require(state(disabled).owner == -1 && !state(disabled).operated && !(Walls[14].flags & WALL_ILLUSION_OFF), "disabled removal event was fired or left attached");
@@ -284,6 +300,10 @@ static int object_trigger_test(int argc, char **argv)
 		require(Triggers[0].value == 0 && !(Triggers[0].flags & TF_DISABLED), "reactor destruction event failed");
 		do_controlcen_destroyed_stuff(&Objects[reactor]);
 		require(Triggers[0].value == 0, "reactor event fired twice");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		require(escort_get_route_trigger_generation() == before_disable + 2 && !escort_route_trigger_was_activated(0),
+		        "reactor re-enable must report the change once without firing the target");
+#endif
 		Control_center_destroyed = 0;
 		stop_time();
 		require(state_save_all_sub(snapshot, description) != 0, "live object save failed");
