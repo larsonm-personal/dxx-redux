@@ -3249,14 +3249,22 @@ static int escort_decline_requested_object(void)
 	return 0;
 }
 
+/* A direct lookup runs before the indexed request owns the command. */
+static int escort_live_hostage(int index)
+{
+	return index >= 0 && index <= Highest_object_index && Objects[index].type == OBJ_HOSTAGE &&
+	       !(Objects[index].flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) &&
+	       escort_valid_segment(Objects[index].segnum) && Objects[index].segnum < LEVEL_METADATA_MAX_SEGMENTS;
+}
+
 /* Validate a pickup point from the entrance room. Neither a clear
  * line of sight nor a radius-zero trace proves the ship can reach it. */
 static int escort_reach_hostage(int from, int side, int index)
 {
-	if (!ConsoleObject || !escort_is_companion_object(Buddy_objnum) || !escort_object_available(index))
+	if (!ConsoleObject || !escort_is_companion_object(Buddy_objnum) || !escort_live_hostage(index))
 		return 0;
 	const object *target = &Objects[index];
-	if (target->type != OBJ_HOSTAGE || target->segnum != Segments[from].children[side] || target->size <= 0)
+	if (target->segnum != Segments[from].children[side] || target->size <= 0)
 		return 0;
 	object probe = { 0 };
 	probe.size = ConsoleObject->size > Objects[Buddy_objnum].size ? ConsoleObject->size : Objects[Buddy_objnum].size;
@@ -3617,7 +3625,7 @@ int escort_route_adopt_exit_command(void)
  * only when an adjoining room actually affords contact. */
 static int escort_hostage_needs_approach(int index)
 {
-	if (!ConsoleObject || (Game_mode & GM_MULTI) || !escort_object_available(index))
+	if (!ConsoleObject || (Game_mode & GM_MULTI) || !escort_live_hostage(index))
 		return 0;
 	const int room = Objects[index].segnum;
 	object ship = { 0 };
