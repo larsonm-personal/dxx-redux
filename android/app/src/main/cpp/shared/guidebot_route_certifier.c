@@ -2549,6 +2549,32 @@ int guidebot_route_select_exit_step_current_state(
 			*selected_segment = target_segment;
 		return 1;
 	}
+
+	/* A partial exit plan can end with several required bosses and no escape
+	 * step to select. The native objective count establishes whether defeating
+	 * the reachable pending boss can start the final countdown. */
+	if (live_plan && state->route_status == LEVEL_METADATA_ROUTE_PARTIAL &&
+	    !view->initial_control_center_destroyed && view->visit_level_objectives && view->robot_removal_countdown_seconds &&
+	    live_plan->first_pending_step >= 0 && live_plan->first_pending_step < state->route_step_count &&
+	    live_plan->first_pending_path_segment_count > 0 &&
+	    guidebot_valid_segment(view, live_plan->first_pending_path_terminal_segment)) {
+		const int pending = live_plan->first_pending_step;
+		level_metadata_route_step boss = state->route_steps[pending];
+		guidebot_countdown_objective owner = { boss.key_carrier_objnum, 0 };
+		if (boss.kind == LEVEL_METADATA_ROUTE_BOSS && guidebot_resolve_primary_object(view, &boss) &&
+		    boss.key_carrier_objnum == owner.owner && boss.seg == state->route_steps[pending].seg &&
+		    boss.seg == live_plan->first_pending_path_terminal_segment &&
+		    view->robot_removal_countdown_seconds(view->user, owner.owner) <= 0 &&
+		    view->visit_level_objectives(view->user, guidebot_find_countdown_objective, &owner) > 1 && owner.required) {
+			*selected_step = boss;
+			if (selected_index)
+				*selected_index = pending;
+			if (selected_segment)
+				*selected_segment = boss.seg;
+			return 1;
+		}
+	}
+
 	return 0;
 }
 
