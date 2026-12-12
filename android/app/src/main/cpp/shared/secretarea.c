@@ -6674,6 +6674,24 @@ static int level_metadata_panel_shot_from_pose(level_metadata_route_step *step, 
 	return 0;
 }
 
+static int level_metadata_find_panel_stance(level_metadata_route_step *step, const wall *panel,
+                                            int weapon, int room, const vms_vector *center,
+                                            const vms_vector *target, const vms_vector *approach,
+                                            secret_area_open_walls *opening)
+{
+	for (int side = -1; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		vms_vector pose = *center;
+		if (side >= 0) {
+			vms_vector face;
+			compute_center_point_on_side(&face, &Segments[room], side);
+			vm_vec_avg(&pose, center, &face);
+		}
+		if (level_metadata_panel_shot_from_pose(step, panel, weapon, room, &pose, target, approach, opening))
+			return 1;
+	}
+	return 0;
+}
+
 /* A switch in a dead end can be visible to the planner through an
  * unlocked automatic door while the player still needs to open that door.
  * Check a real firing position with just that pair of doors open. */
@@ -6734,16 +6752,21 @@ static int level_metadata_panel_entrance_step(level_metadata_route_step *step)
 	const int closed = !(WALL_IS_DOORWAY(&Segments[outer], reverse) & WID_FLY_FLAG);
 	secret_area_open_walls opening = { walls, 2 };
 	level_metadata_route_step candidate = *step;
-	int confirmed = 0;
-	for (int n = -1; n < MAX_SIDES_PER_SEGMENT && !confirmed; ++n) {
-		vms_vector pose = center;
-		if (n >= 0) {
-			vms_vector edge;
-			compute_center_point_on_side(&edge, &Segments[outer], n);
-			vm_vec_avg(&pose, &center, &edge);
+	/* Once the entrance is open, the pilot may already have a clear shot
+	 * from a nearer room. Verify the hull and the physical gun port there. */
+	const int current = ConsoleObject->segnum;
+	if (!closed && current >= 0 && current < Num_segments) {
+		vms_vector origin;
+		compute_segment_center(&origin, &Segments[current]);
+		const int64_t range = (int64_t) Weapon_info[id].speed[Difficulty_level] * Weapon_info[id].lifetime / F1_0;
+		if (vm_vec_dist_quick(&origin, &target) < range + i2f(64) &&
+		    level_metadata_find_panel_stance(&candidate, panel, id, current, &origin, &target, &ConsoleObject->pos, NULL)) {
+			*step = candidate;
+			return 1;
 		}
-		confirmed = level_metadata_panel_shot_from_pose(&candidate, panel, id, outer, &pose, &target, &center, closed ? &opening : NULL);
 	}
+	int confirmed = level_metadata_find_panel_stance(
+	    &candidate, panel, id, outer, &center, &target, &center, closed ? &opening : NULL);
 	if (!confirmed && triggered && !closed &&
 	    level_metadata_player_can_approach_current(chamber)) {
 		vms_vector inside;
