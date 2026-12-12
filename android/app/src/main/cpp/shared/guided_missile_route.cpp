@@ -4,6 +4,10 @@
 #include <vector>
 #include <cstring>
 
+#ifdef DXX_XL_RUNTIME
+#include "resource_validation.h"
+#endif
+
 extern "C" {
 #include "inferno.h"
 #include "fvi.h"
@@ -18,9 +22,6 @@ extern "C" {
 #include "secretarea.h"
 }
 
-#ifdef DXX_XL_RUNTIME
-#include "resource_validation.h"
-#endif
 namespace
 {
 struct route_point {
