@@ -2126,8 +2126,6 @@ static int advance_goal_search(
 				if (!search->side && (objects ? objects->by_room[room] != 0 : view->segment_special(view->user, room) == target_special)) {
 					if (cached_only && search->first_action[room] >= 0)
 						return GUIDEBOT_ROUTE_CERTIFIER_PENDING;
-					/* Fixed markers can also use the XL panel callback.
-					 * Other object requests leave it unset. */
 					const int pending = refine_local_switch(view, search, room);
 					if (pending > 0) {
 						++work;
