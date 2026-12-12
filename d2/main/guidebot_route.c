@@ -1057,12 +1057,21 @@ int escort_route_has_player_contact(void)
 	return Escort_route_goal.active && Escort_route_goal.player_approach_available && escort_route_goal_is_contact();
 }
 
-int escort_seeking_station(void)
+static int escort_seeking_station(void)
 {
 	return Escort_special_goal == ESCORT_GOAL_ENERGYCEN ||
 	       (Escort_special_goal == ESCORT_GOAL_SHIELD && Escort_objects.has_repair &&
 	        ((Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID && Escort_objects.selected < 0) ||
 	         (Escort_objects.next >= Escort_objects.count && !Escort_objects.has_loose && !Escort_objects.carrier_count)));
+}
+
+/* A marker can require the same live door checks and prepared
+ * switch approaches as a station. The marker number still selects
+ * the destination through the object index. */
+int escort_fixed_destination(void)
+{
+	return escort_seeking_station() ||
+	       (escort_route_is_marker_request(Escort_special_goal) && Escort_objects.goal == Escort_special_goal);
 }
 
 const char *escort_get_route_goal_instruction(void)
@@ -1096,11 +1105,11 @@ const char *escort_get_route_goal_instruction(void)
 		return "fire the Phoenix through the marked grate";
 	if (Escort_route_goal.requires_guided_missile)
 		return "shoot using guided missile";
-	if (escort_seeking_station() && Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID &&
+	if (escort_fixed_destination() && Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID &&
 	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH &&
 	    Escort_request_search.remote.flare_switch && Escort_request_search.remote.flare_switch == Escort_route_goal.objective_wall + 1)
 		return "follow me, then fire a flare at the marked switch";
-	if (escort_seeking_station() && Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID &&
+	if (escort_fixed_destination() && Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID &&
 	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH &&
 	    Escort_request_search.remote.laser_switch && Escort_request_search.remote.laser_switch == Escort_route_goal.objective_wall + 1)
 		return "follow me, then fire lasers through the grate at the marked switch";
@@ -1139,7 +1148,7 @@ const char *escort_get_route_goal_instruction(void)
 		case LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT:
 			return "follow me, then fly through the marked teleporter";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR:
-			if (escort_seeking_station() && Escort_request_search.door_laser > 0 &&
+			if (escort_fixed_destination() && Escort_request_search.door_laser > 0 &&
 			    Escort_route_goal.door_requires_shot)
 				return "follow me, then shoot the marked door with lasers";
 			if (Escort_route_goal.guidance_mode == ESCORT_ROUTE_GUIDANCE_REACH_SWITCH_AREA)
@@ -2017,7 +2026,7 @@ static int escort_keep_opening_goal(int wall_num, int opposite)
 		return escort_keep_countdown_switch(wall_num, opposite);
 	if (Walls[wall_num].state == WALL_DOOR_OPEN)
 		return 0;
-	if (escort_seeking_station())
+	if (escort_fixed_destination())
 		return escort_route_goal_is_contact() && Escort_request_search.contact_action[source] == 1 &&
 		       Escort_request_search.contact_action[wall_num] == 1 && Escort_request_search.contact_action[opposite] == 1;
 	/* An object command must have reached the firing room at the
@@ -3166,22 +3175,22 @@ int escort_route_prepare_destination(void)
 	const int player_room = ConsoleObject->segnum;
 	const int object_request = escort_requested_object();
 	const int selected = Escort_objects.selected;
-	const int station = escort_seeking_station();
+	const int fixed = escort_fixed_destination();
 	/* Withdraw published or pending repairs at the cap. A mixed
 	 * search keeps its pickup progress and checks the cap at dispatch. */
 	if (object_request && selected < 0 && Escort_objects.has_repair && !Escort_request_dirty &&
-	    (station || Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID) && !escort_needs_repair())
+	    (fixed || Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID) && !escort_needs_repair())
 		return escort_decline_requested_object();
-	if (station && Escort_request_status >= 0 && Escort_request_search.remote.grille_laser &&
+	if (fixed && Escort_request_status >= 0 && Escort_request_search.remote.grille_laser &&
 	    Escort_request_search.remote.grille_laser != level_metadata_grille_laser())
 		Escort_request_dirty = 1;
-	if (station && Escort_request_status >= 0 && Escort_request_search.door_laser &&
+	if (fixed && Escort_request_status >= 0 && Escort_request_search.door_laser &&
 	    Escort_request_search.door_laser != level_metadata_door_laser())
 		Escort_request_dirty = 1;
-	if (station && Escort_request_status >= 0 && Escort_request_search.phoenix_index &&
+	if (fixed && Escort_request_status >= 0 && Escort_request_search.phoenix_index &&
 	    Escort_request_search.phoenix_supply != level_metadata_phoenix_supply(Escort_request_search.phoenix_index))
 		Escort_request_dirty = 1;
-	if (station && Escort_request_status >= 0 && Escort_request_search.guided_supply &&
+	if (fixed && Escort_request_status >= 0 && Escort_request_search.guided_supply &&
 	    Escort_request_search.guided_supply != level_metadata_guided_supply())
 		Escort_request_dirty = 1;
 	if (object_request && Escort_request_status >= 0 && selected < 0 && Escort_objects.watch_amount && escort_below_drop_limit())
@@ -3258,23 +3267,24 @@ int escort_route_prepare_destination(void)
 			return 0;
 	}
 	const int facility = escort_seeking_station();
+	const int fixed_goal = escort_fixed_destination();
 	if (object_request && facility && !escort_needs_repair())
 		return escort_decline_requested_object();
-	Escort_request_search.prepared = facility ? level_metadata_get_canonical_state() : NULL;
+	Escort_request_search.prepared = fixed_goal ? level_metadata_get_canonical_state() : NULL;
 	Escort_request_search.after_open = level_metadata_switch_after_open;
 	Escort_request_search.prepared_reachable = level_metadata_prepared_pose_reachable;
-	Escort_request_search.phoenix_approach = facility ? level_metadata_phoenix_approach : NULL;
+	Escort_request_search.phoenix_approach = fixed_goal ? level_metadata_phoenix_approach : NULL;
 #ifdef DXX_XL_RUNTIME
-	Escort_request_search.panel_hit = !facility || !xl_level_extensions_active() ? NULL : level_metadata_live_panel_hit;
+	Escort_request_search.panel_hit = !fixed_goal || !xl_level_extensions_active() ? NULL : level_metadata_live_panel_hit;
 #endif
-	Escort_request_search.guided_approach = facility ? level_metadata_guided_approach : NULL;
-	Escort_request_search.grille_shot = facility ? level_metadata_grille_shot : NULL;
-	Escort_request_search.outside_shot = facility ? level_metadata_outside_shot : NULL;
-	Escort_request_search.alcove_shot = facility ? level_metadata_check_alcove_shot : NULL;
-	Escort_request_search.unlock_door = facility ? level_metadata_unlock_door : NULL;
-	Escort_request_search.switch_door = facility ? level_metadata_current_switch_door : NULL;
-	Escort_request_search.recess_shot = facility ? level_metadata_current_recess_shot : NULL;
-	Escort_request_search.door_approach = facility ? level_metadata_current_remote_door : NULL;
+	Escort_request_search.guided_approach = fixed_goal ? level_metadata_guided_approach : NULL;
+	Escort_request_search.grille_shot = fixed_goal ? level_metadata_grille_shot : NULL;
+	Escort_request_search.outside_shot = fixed_goal ? level_metadata_outside_shot : NULL;
+	Escort_request_search.alcove_shot = fixed_goal ? level_metadata_check_alcove_shot : NULL;
+	Escort_request_search.unlock_door = fixed_goal ? level_metadata_unlock_door : NULL;
+	Escort_request_search.switch_door = fixed_goal ? level_metadata_current_switch_door : NULL;
+	Escort_request_search.recess_shot = fixed_goal ? level_metadata_current_recess_shot : NULL;
+	Escort_request_search.door_approach = fixed_goal ? level_metadata_current_remote_door : NULL;
 	Escort_request_search.transits = level_metadata_request_transits();
 	view.start_segment = Escort_request_search.phase ? Escort_request_search.start : player_room;
 	guidebot_requested_route route;

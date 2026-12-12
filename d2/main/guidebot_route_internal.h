@@ -95,7 +95,7 @@ int escort_route_prepare_object(object *objp);
 int escort_route_is_object_request(int goal);
 int escort_route_is_marker_request(int goal);
 void escort_decline_marker(void);
-int escort_seeking_station(void);
+int escort_fixed_destination(void);
 int escort_route_prepare_destination(void);
 int escort_route_request_pending(void);
 void escort_route_align_request_endpoint(const object *objp);

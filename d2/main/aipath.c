@@ -1118,10 +1118,10 @@ cpp_done1: ;
 	validate_path(2, original_psegs, l_num_points);
 #endif
 	raw_num_points = l_num_points;
-	fix station_radius = 0;
+	fix clearance_radius = 0;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
-	if (guidebot_route && Escort_route_goal.active && escort_seeking_station() && ConsoleObject)
-		station_radius = objp->size > ConsoleObject->size ? objp->size : ConsoleObject->size;
+	if (guidebot_route && Escort_route_goal.active && escort_fixed_destination() && ConsoleObject)
+		clearance_radius = objp->size > ConsoleObject->size ? objp->size : ConsoleObject->size;
 	/* Preserve native path selection when the chosen rooms fit. Rejecting an
 	 * unrelated branch during the randomized search changes simulation RNG. */
 	if (guidebot_route == GUIDEBOT_ROUTE_CHECK_SELECTED_PATH) {
@@ -1170,7 +1170,7 @@ cpp_done1: ;
 			return -1;
 		} else {
 			// int	old_num_points = l_num_points;
-			insert_center_points(original_psegs, &l_num_points, station_radius);
+			insert_center_points(original_psegs, &l_num_points, clearance_radius);
 		}
 	}
 
@@ -1184,7 +1184,7 @@ cpp_done1: ;
 	if (objp->type == OBJ_ROBOT)
 		/* Outward smoothing can obstruct either adjacent leg after
 		 * a station path has already chosen its crossings. */
-		if (Robot_info[objp->id].companion && !station_radius)
+		if (Robot_info[objp->id].companion && !clearance_radius)
 			move_towards_outside(original_psegs, &l_num_points, objp, 0, guidebot_route);
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
@@ -1192,7 +1192,7 @@ cpp_done1: ;
 		int blocked_segment;
 		if (guidebot_route_find_blocked_segment(
 		        objp, original_psegs, &l_num_points, start_seg, end_seg,
-		        &blocked_segment, safety_flag && station_radius && avoid_seg < 0 && avoid_seg2 < 0 &&
+		        &blocked_segment, safety_flag && clearance_radius && avoid_seg < 0 && avoid_seg2 < 0 &&
 		                          avoid_edge_from < 0 && avoid_edge_from2 < 0 ? 2 * raw_num_points - 1 : 0)) {
 			const int retry_avoid = avoid_seg == -1 ? blocked_segment : avoid_seg;
 			const int retry_avoid2 = avoid_seg == -1 ? avoid_seg2 : blocked_segment;
