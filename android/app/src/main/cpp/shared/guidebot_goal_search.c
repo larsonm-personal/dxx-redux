@@ -535,16 +535,11 @@ static int describe_route(const level_metadata_scan_view *view, const guidebot_g
 	return GUIDEBOT_ROUTE_CERTIFIER_VALID;
 }
 
-int guidebot_find_facility(
+static int advance_facility_search(
     const level_metadata_scan_view *view, int target_special,
     guidebot_goal_search *search, guidebot_requested_route *route,
     const guidebot_route_certifier_budget *budget)
 {
-	if (!view || !search || !route || !view->segment_child || !view->segment_special ||
-	    view->num_segments <= 0 || view->num_segments > LEVEL_METADATA_MAX_SEGMENTS ||
-	    view->num_walls < 0 || view->num_walls > LEVEL_METADATA_MAX_WALLS ||
-	    view->start_segment < 0 || view->start_segment >= view->num_segments)
-		return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
 	if (!search->phase || search->start != view->start_segment || search->keys != view->initial_key_mask ||
 	    search->num_segments != view->num_segments || search->target_special != target_special)
 		begin_search(view, target_special, search);
@@ -609,4 +604,28 @@ int guidebot_find_facility(
 	}
 	search->phase = SEARCH_IDLE;
 	return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+}
+
+int guidebot_find_facility(
+    const level_metadata_scan_view *view, int target_special,
+    guidebot_goal_search *search, guidebot_requested_route *route,
+    const guidebot_route_certifier_budget *budget)
+{
+	if (!view || !search || !route || !view->segment_child || !view->segment_special ||
+	    view->num_segments <= 0 || view->num_segments > LEVEL_METADATA_MAX_SEGMENTS ||
+	    view->num_walls < 0 || view->num_walls > LEVEL_METADATA_MAX_WALLS ||
+	    view->start_segment < 0 || view->start_segment >= view->num_segments)
+		return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+	/* The load-time planner may have spent its entire collision allowance.
+	 * Give each live slice an independent pass and restore the analysis
+	 * counters even on pending or failed searches. Explicit diagnostic
+	 * limits still apply when the native view declines a separate pass. */
+	const int separate = view->route_recovery_collision_budget &&
+	                     view->route_recovery_collision_budget(view->user, 1);
+	const int result = advance_facility_search(view, target_special, search, route, budget);
+	if (separate && !view->route_recovery_collision_budget(view->user, 0)) {
+		guidebot_cancel_goal_search(search);
+		return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+	}
+	return result;
 }

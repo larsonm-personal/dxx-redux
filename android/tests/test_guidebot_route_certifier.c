@@ -3285,6 +3285,63 @@ static int can_damage_wall(void *user, int wall)
 	return !fixture->wall_open[wall] && !fixture->wall_restoring[wall];
 }
 
+typedef struct facility_collision_fixture {
+	certifier_fixture mine;
+	int active, passes, declined, cancelled;
+} facility_collision_fixture;
+
+static int facility_collision_pass(void *user, int begin)
+{
+	facility_collision_fixture *state = (facility_collision_fixture *) user;
+	assert(state->active != begin);
+	if (begin && state->declined)
+		return 0;
+	state->active = begin;
+	if (begin)
+		++state->passes;
+	return begin || !state->cancelled;
+}
+
+static int facility_live_check(void *user, int segment, const int position[3], int wall)
+{
+	facility_collision_fixture *state = (facility_collision_fixture *) user;
+	/* The outer pass has no checks left. Only a separate pass can see the wall. */
+	return state->active && wall_shootable_from_position(user, segment, position, wall);
+}
+
+static void test_facility_collision_pass(void)
+{
+	static guidebot_goal_search search;
+	facility_collision_fixture state = { 0 };
+	initialize_fixture(&state.mine);
+	level_metadata_scan_view view = make_view(&state.mine);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	view.wall_type_blastable = 4;
+	view.wall_can_be_damaged = can_damage_wall;
+	view.wall_shootable_from_live_pose = facility_live_check;
+	view.route_recovery_collision_budget = facility_collision_pass;
+	state.mine.special[2] = view.segment_special_fuelcen;
+	state.mine.detailed_geometry = 1;
+	state.mine.wall_type[1] = view.wall_type_blastable;
+	guidebot_requested_route route;
+	guidebot_route_certifier_budget one = { 0 };
+	one.work_limit = 1;
+	assert(guidebot_find_facility(&view, 7, &search, &route, &one) == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
+	assert(!state.active && state.passes == 1);
+	state.cancelled = 1;
+	assert(guidebot_find_facility(&view, 7, &search, &route, &one) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(!state.active && !search.phase && state.passes == 2);
+	state.cancelled = 0;
+	state.declined = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(!state.active && state.passes == 2);
+	state.declined = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(!state.active && state.passes > 2 && route.has_prerequisite);
+	assert(route.destination == 2 && route.prerequisite.wall_num == 1);
+}
+
 static void test_energy_center_breakable_wall(void)
 {
 	static guidebot_goal_search search;
@@ -3489,6 +3546,7 @@ int main(int argc, char **argv)
 		return run_benchmarks();
 	test_energy_center_dependencies();
 	test_energy_center_breakable_wall();
+	test_facility_collision_pass();
 	test_energy_center_switch_chain();
 	test_energy_center_keyed_contact();
 	test_player_only_energy_passage();
