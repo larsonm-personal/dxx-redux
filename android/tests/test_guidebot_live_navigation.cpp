@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <string>
 #include <nlohmann/json.hpp>
 
 extern "C" {
@@ -29,6 +30,7 @@ extern fix64 Buddy_last_seen_player, Buddy_last_player_path_created;
 extern int time_to_visit_player(object *objp, ai_local *ailp, ai_static *aip);
 extern int Buddy_messages_suppressed;
 extern void GameProcessFrame(void);
+extern int is_door_free(segment *seg, int side);
 }
 
 static nlohmann::ordered_json Results;
@@ -381,6 +383,95 @@ static void reactor_arrival(object *bot, bool public_demo)
 	                                                  Escort_route_goal.active && Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_REACTOR);
 }
 
+static void stock_door_notifications()
+{
+	for (int front = 0; front < Num_walls && Num_triggers > 0; ++front) {
+		const wall saved = Walls[front];
+		if (saved.type != WALL_DOOR || saved.clip_num < 0 || saved.clip_num >= Num_wall_anims)
+			continue;
+		const auto &clip = WallAnims[saved.clip_num];
+		auto &room = Segments[saved.segnum];
+		const int child = room.children[saved.sidenum];
+		if (child < 0 || clip.num_frames < 6 || clip.play_time < clip.num_frames)
+			continue;
+		const int reverse = find_connect_side(&room, &Segments[child]);
+		if (reverse < 0 || !is_door_free(&room, saved.sidenum))
+			continue;
+		const int back = Segments[child].sides[reverse].wall_num;
+		if (back < 0 || back >= Num_walls || front == back)
+			continue;
+		const wall saved_back = Walls[back];
+		const auto face = room.sides[saved.sidenum], opposite = Segments[child].sides[reverse];
+		const auto saved_trigger = Triggers[0];
+		const auto first = ActiveDoors[0], second = ActiveDoors[1];
+		const int count = Num_open_doors, original = guidebot_routing_mode();
+		const fix frame = FrameTime;
+		for (const int mode : { GUIDEBOT_ROUTING_ORIGINAL, GUIDEBOT_ROUTING_ENHANCED }) {
+			guidebot_routing_restore_mode(mode);
+			const unsigned int delta = mode == GUIDEBOT_ROUTING_ENHANCED;
+			const auto verify = [&](const char *name, bool ok) {
+				check((std::string(delta ? "enhanced_" : "original_") + name).c_str(), ok);
+			};
+			// A duplicated link and a repeated activation must each be harmless.
+			auto &action = Triggers[0];
+			action.flags = TF_NO_MESSAGE;
+			action.num_links = 2;
+			action.seg[0] = action.seg[1] = saved.segnum;
+			action.side[0] = action.side[1] = saved.sidenum;
+			const auto fire = [&](int type) {
+				action.type = type;
+				return check_trigger_sub(0, Player_num, 1) == 0;
+			};
+			Walls[front].flags &= ~WALL_DOOR_LOCKED;
+			Walls[front].keys = KEY_BLUE;
+			const auto before = escort_get_route_wall_generation();
+			verify("unlock_clears_key_once", fire(TT_UNLOCK_DOOR) && fire(TT_UNLOCK_DOOR) &&
+			                                     Walls[front].keys == KEY_NONE && escort_get_route_wall_generation() == before + delta);
+			verify("lock_once", fire(TT_LOCK_DOOR) && fire(TT_LOCK_DOOR) &&
+			                        (Walls[front].flags & WALL_DOOR_LOCKED) && escort_get_route_wall_generation() == before + 2 * delta);
+			verify("unlock_once", fire(TT_UNLOCK_DOOR) && !(Walls[front].flags & WALL_DOOR_LOCKED) &&
+			                          escort_get_route_wall_generation() == before + 3 * delta);
+
+			// Step through the last flyable frame and the next two closing frames.
+			Num_open_doors = 1;
+			auto &door = ActiveDoors[0];
+			door.n_parts = 1;
+			door.front_wallnum[0] = front;
+			door.back_wallnum[0] = back;
+			FrameTime = clip.play_time / clip.num_frames;
+			door.time = (clip.num_frames - clip.num_frames / 2 - 2) * FrameTime;
+			Walls[front].flags |= WALL_DOOR_AUTO | WALL_DOOR_OPENED;
+			Walls[back].flags |= WALL_DOOR_AUTO | WALL_DOOR_OPENED;
+			Walls[front].state = Walls[back].state = WALL_DOOR_CLOSING;
+			Escort_route_goal.active = 1;
+			Escort_route_goal.objective_wall = back;
+			const auto open = escort_get_route_wall_generation();
+			do_door_close(0);
+			verify("still_flyable", (Walls[front].flags & Walls[back].flags & WALL_DOOR_OPENED) &&
+			                            escort_get_route_wall_generation() == open);
+			do_door_close(0);
+			verify("both_faces_closed", !((Walls[front].flags | Walls[back].flags) & WALL_DOOR_OPENED) &&
+			                                escort_get_route_wall_generation() == open + 2 * delta &&
+			                                !!escort_get_route_pending_event_mask() == delta);
+			const auto closed = escort_get_route_wall_generation();
+			do_door_close(0);
+			verify("no_animation_churn", escort_get_route_wall_generation() == closed);
+		}
+		FrameTime = frame;
+		Num_open_doors = count;
+		ActiveDoors[0] = first;
+		ActiveDoors[1] = second;
+		Walls[front] = saved;
+		Walls[back] = saved_back;
+		room.sides[saved.sidenum] = face;
+		Segments[child].sides[reverse] = opposite;
+		Triggers[0] = saved_trigger;
+		guidebot_routing_restore_mode(original);
+		return;
+	}
+	check("stock_door_fixture_exists", false);
+}
+
 int test_guidebot_live_navigation(const char *output, const char *return_target)
 {
 	const bool public_demo = !std::strcmp(Current_mission_filename, "d2demo");
@@ -421,6 +512,8 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		reactor_arrival(bot, public_demo);
 	else
 		hostage_request(bot);
+	if (Current_level_num == 1)
+		stock_door_notifications();
 	Results["passed"] = Passed;
 	std::ofstream file(output);
 	file << Results.dump(2) << '\n';

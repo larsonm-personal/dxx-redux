@@ -1001,6 +1001,18 @@ void do_door_open(int door_num)
 
 }
 
+/* Only the first frame that stops passage changes the route graph.
+ * The two faces can have different state after a network correction. */
+static void clear_open_door_flag(int wall_num)
+{
+	if (wall_num < 0 || wall_num >= Num_walls || !(Walls[wall_num].flags & WALL_DOOR_OPENED))
+		return;
+	Walls[wall_num].flags &= ~WALL_DOOR_OPENED;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	escort_route_notify_wall_changed(wall_num);
+#endif
+}
+
 //-----------------------------------------------------------------
 // Animates and processes the closing of a door.
 // Called from the game loop.
@@ -1074,8 +1086,8 @@ void do_door_close(int door_num)
 		i = n-time_elapsed/one_frame-1;
 	
 		if (i < n/2) {
-			Walls[seg->sides[side].wall_num].flags &= ~WALL_DOOR_OPENED;
-			Walls[csegp->sides[Connectside].wall_num].flags &= ~WALL_DOOR_OPENED;
+			clear_open_door_flag(seg->sides[side].wall_num);
+			clear_open_door_flag(csegp->sides[Connectside].wall_num);
 		}
 	
 		// Animate door.
