@@ -958,6 +958,26 @@ static void countdown_station(object *bot, bool timed)
 		                     Escort_route_goal.target_seg, escort_get_route_goal_path_endpoint_seg(),
 		                     Escort_special_goal, Escort_route_goal.activation_kind };
 	check("countdown_complete_switch_path", selected() && escort_get_route_goal_path_endpoint_seg() == middle);
+	// Replacing an order can leave the next search pending or unsuccessful.
+	// The old approach must stop before another path is requested.
+	const auto &approach = bot->ctype.ai_info;
+	check("station_has_path_before_replacement", approach.path_length > 0);
+	set_escort_special_goal(KEY_1);
+	check("replacement_releases_station_path", !approach.path_length && !approach.cur_path_index);
+	set_escort_special_goal(KEY_2);
+	update();
+	path();
+	check("station_rebuilds_after_replacement", selected() && approach.path_length > 0);
+	const int return_length = approach.path_length;
+	Ai_local_info[Buddy_objnum].mode = AIM_GOTO_PLAYER;
+	set_escort_special_goal(KEY_1);
+	check("replacement_preserves_return_path", approach.path_length == return_length);
+	Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+	set_escort_special_goal(KEY_0);
+	check("cancel_releases_station_path", !approach.path_length && !approach.cur_path_index);
+	set_escort_special_goal(KEY_2);
+	update();
+	path();
 	const auto jobs = escort_route_energy_search_count(), events = escort_get_route_wall_generation();
 	settle();
 	update();

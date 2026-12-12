@@ -1970,16 +1970,24 @@ static void escort_route_record_wall_change(int wall_num)
 	    matches_objective);
 }
 
+/* A replacement can take several updates or fail outright. Drop the old
+ * destination immediately, preserving any trip back to the player. */
+void escort_route_release_object_path(void)
+{
+	if (escort_route_has_local_authority() && escort_is_companion_object(Buddy_objnum) &&
+	    Ai_local_info[Buddy_objnum].mode == AIM_GOTO_OBJECT) {
+		ai_static *ai = &Objects[Buddy_objnum].ctype.ai_info;
+		ai->path_length = 0;
+		ai->cur_path_index = 0;
+	}
+}
+
 static void escort_release_marker_path(void)
 {
 	Escort_goal_index = -1;
 	invalidate_escort_goal();
 	escort_goal_message_reset();
-	if (escort_is_companion_object(Buddy_objnum) && Ai_local_info[Buddy_objnum].mode == AIM_GOTO_OBJECT) {
-		ai_static *ai = &Objects[Buddy_objnum].ctype.ai_info;
-		ai->path_length = 0;
-		ai->cur_path_index = 0;
-	}
+	escort_route_release_object_path();
 }
 
 /* A direct marker has no search to invalidate. Check the short path
