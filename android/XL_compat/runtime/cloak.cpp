@@ -136,6 +136,8 @@ extern "C" int xl_cloak_frame_process(void)
 		}
 		auto &front = Walls[entry.front_wallnum];
 		auto *back = entry.back_wallnum >= 0 ? &Walls[entry.back_wallnum] : nullptr;
+		const int old_front_type = front.type;
+		const int old_back_type = back ? back->type : -1;
 		const bool opening = front.state == WALL_DOOR_CLOAKING;
 		if (!opening && front.state != WALL_DOOR_DECLOAKING) {
 			erase_entry(i);
@@ -167,8 +169,13 @@ extern "C" int xl_cloak_frame_process(void)
 			if (completed) back->state = front.state;
 			if (!completed && (opening ? entry.time > F1_0 / 2 : entry.time <= F1_0 / 2)) back->cloak_value = front.cloak_value;
 		}
-		notify_wall(entry.front_wallnum);
-		notify_wall(entry.back_wallnum);
+		// The start and any reversal already notified both faces. Light
+		// scaling and opacity within WALL_CLOAKED do not change passage or
+		// shot transparency. Completion also ends the restoring state.
+		if (completed || front.type != old_front_type || (back && back->type != old_back_type)) {
+			notify_wall(entry.front_wallnum);
+			notify_wall(entry.back_wallnum);
+		}
 		if (Newdemo_state == ND_STATE_RECORDING) {
 			const auto &face = Segments[front.segnum].sides[front.sidenum];
 			newdemo_record_cloaking_wall(entry.front_wallnum, entry.back_wallnum, front.type, front.state, front.cloak_value,

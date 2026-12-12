@@ -1,4 +1,11 @@
 #include "cloak.h"
+#include "texture_pixels.h"
+#include <array>
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+extern "C" {
+#include "guidebot_extensions.h"
+}
+#endif
 #include "../tests/cloak_fixture.h"
 
 static void write_cloak_fixture(const std::filesystem::path &root)
@@ -42,6 +49,30 @@ static void cloak_matrix(std::ostream &out)
 	const auto front_side = Segments[24].sides[5], back_side = Segments[21].sides[4];
 	out.precision(9);
 	unsigned samples = 0;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	const int previous_routing = guidebot_routing_mode();
+	guidebot_routing_set_mode(GUIDEBOT_ROUTING_ENHANCED);
+	const auto route_state = [](int index) {
+		const auto &face = Walls[index];
+		return std::array<int, 4>{ face.type, face.state,
+			                       WALL_IS_DOORWAY(&Segments[face.segnum], face.sidenum),
+			                       xl_face_pixel_transparency(face.segnum, face.sidenum, F1_0 / 2, F1_0 / 2) };
+	};
+#endif
+	const auto observe = [&](int paired, auto update) {
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		const auto a = route_state(0), b = route_state(1);
+		const auto before = escort_get_route_wall_generation();
+		update();
+		const bool changed = route_state(0) != a || (paired && route_state(1) != b);
+		const unsigned expected = changed ? paired + 1 : 0;
+		require(escort_get_route_wall_generation() - before == expected,
+		        "GuideBot must observe both cloak faces on route changes only");
+#else
+		(void) paired;
+		update();
+#endif
+	};
 	const auto sample = [&](int operation, int argument, int paired, int initial) {
 		out << operation << ' ' << argument << ' ' << paired << ' ' << initial;
 		for (int i : { 0, 1 }) out << ' ' << int(Walls[i].type) << ' ' << int(Walls[i].state) << ' ' << int(Walls[i].cloak_value);
@@ -69,17 +100,21 @@ static void cloak_matrix(std::ostream &out)
 						Walls[i].cloak_value = initial;
 						for (int c = 0; c < 4; ++c) Segments[Walls[i].segnum].sides[Walls[i].sidenum].uvls[c].l = (i * 4 + c + 1) * 8192;
 					}
-					if (opening) start_wall_cloak(&Segments[24], 5);
-					else start_wall_decloak(&Segments[24], 5);
+					observe(paired, [&] {
+						if (opening) start_wall_cloak(&Segments[24], 5);
+						else start_wall_decloak(&Segments[24], 5);
+					});
 					sample(0, opening, paired, initial);
 					for (int frame = 1; frame <= 65; ++frame) {
 						if (frame == reversal) {
-							if (opening) start_wall_decloak(&Segments[24], 5);
-							else start_wall_cloak(&Segments[24], 5);
+							observe(paired, [&] {
+								if (opening) start_wall_decloak(&Segments[24], 5);
+								else start_wall_cloak(&Segments[24], 5);
+							});
 							sample(2, !opening, paired, initial);
 						}
 						FrameTime = F1_0 / 64;
-						wall_frame_process();
+						observe(paired, [] { wall_frame_process(); });
 						sample(1, FrameTime, paired, initial);
 					}
 				}
@@ -88,6 +123,9 @@ static void cloak_matrix(std::ostream &out)
 	Segments[24].sides[5] = front_side;
 	Segments[21].sides[4] = back_side;
 	Num_cloaking_walls = 0;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	guidebot_routing_set_mode(previous_routing);
+#endif
 	std::cout << samples << " native cloak caller/frame/alpha samples written\n";
 }
 
