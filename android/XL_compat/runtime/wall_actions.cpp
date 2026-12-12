@@ -34,8 +34,10 @@ extern "C" int xl_trigger_texture_action(const trigger *action)
 	const auto change = xl_compat::texture_change(action->value);
 	for (int link = 0; link < action->num_links; ++link) {
 		auto &side = Segments[action->seg[link]].sides[action->side[link]];
+		const auto overlay = static_cast<short>(xl_compat::changed_overlay(side.tmap_num2, change.overlay));
+		if (side.tmap_num == change.base && side.tmap_num2 == overlay) continue;
 		side.tmap_num = static_cast<short>(change.base);
-		side.tmap_num2 = static_cast<short>(xl_compat::changed_overlay(side.tmap_num2, change.overlay));
+		side.tmap_num2 = overlay;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 		if (side.wall_num >= 0 && side.wall_num < Num_walls) escort_route_notify_wall_changed(side.wall_num);
 #endif
@@ -54,12 +56,15 @@ extern "C" int xl_trigger_illusion_action(const trigger *action)
 	const bool off = action->type == TT_ILLUSION_OFF;
 	const auto change = [&](int wall) {
 		if (wall < 0 || wall >= Num_walls) return;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		const bool was_off = (Walls[wall].flags & WALL_ILLUSION_OFF) != 0;
+#endif
 		if (off) {
 			Walls[wall].flags |= WALL_ILLUSION_OFF;
 			kill_stuck_objects(wall);
 		} else Walls[wall].flags &= ~WALL_ILLUSION_OFF;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
-		escort_route_notify_wall_changed(wall);
+		if (was_off != off) escort_route_notify_wall_changed(wall);
 #endif
 	};
 	for (int link = 0; link < action->num_links; ++link) {

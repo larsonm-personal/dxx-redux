@@ -226,6 +226,45 @@ static void energy_center_key_changes(object *bot)
 	place(&Objects[key], start);
 	update();
 	check("center_rebinds_returned_key", Escort_route_goal.active && Escort_route_goal.objective_object == key);
+
+	// A native fade changes access after the command has settled. A single
+	// face also exercises the absent reverse wall on the closing transition.
+	const int reverse = find_connect_side(&Segments[start], &Segments[center]);
+	const bool isolated = reverse >= 0 && Segments[center].sides[reverse].wall_num < 0 && !Num_cloaking_walls;
+	check("center_fade_fixture", isolated);
+	if (isolated) {
+		const auto saved_door = Walls[door];
+		const auto frame = FrameTime;
+		FrameTime = F1_0 / 60;
+		Walls[door].type = WALL_CLOSED;
+		Walls[door].keys = KEY_NONE;
+		Walls[door].segnum = start;
+		Walls[door].sidenum = side;
+		Walls[door].linked_wall = -1;
+		start_wall_cloak(&Segments[start], side);
+		update();
+		const auto pending = escort_route_energy_search_count();
+		bool early = false;
+		for (int i = 0; i < 70; ++i) {
+			wall_frame_process();
+			update();
+			early |= Walls[door].type != WALL_OPEN && Escort_route_goal.active;
+		}
+		check("center_waits_for_fade", !early && !Num_cloaking_walls && Escort_route_goal.active &&
+		                                   Escort_route_goal.objective_seg == center && Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
+		check("center_skips_lighting_ticks", escort_route_energy_search_count() == pending + 2);
+		start_wall_decloak(&Segments[start], side);
+		for (int i = 0; i < 70; ++i) {
+			wall_frame_process();
+			update();
+		}
+		check("center_single_face_closed", !Num_cloaking_walls && Walls[door].type == WALL_CLOSED &&
+		                                       !Escort_route_goal.active && Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
+		FrameTime = frame;
+		Walls[door] = saved_door;
+		escort_route_notify_wall_changed(door);
+		update();
+	}
 	set_escort_special_goal(KEY_1);
 	check("energy_pickup_command_replaces_center", Escort_special_goal == ESCORT_GOAL_ENERGY && !Escort_route_goal.active);
 	// Replace a pickup command before the companion builds the next path

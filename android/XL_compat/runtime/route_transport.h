@@ -39,6 +39,7 @@ std::optional<xl_route_gate> xl_route_find_pending_access(
 
 extern "C" {
 #endif
+int xl_route_trigger_pending(int index);
 int xl_route_master_opening_child(int root);
 int xl_route_transport_opening_child(int root);
 int xl_route_timed_contact_opening_child(int root, int *pending);

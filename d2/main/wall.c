@@ -609,6 +609,11 @@ void start_wall_cloak(segment *seg, int side)
 			w->type = WALL_OPEN;
 			if (cwall_num > -1)
 				Walls[cwall_num].type = WALL_OPEN;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+			escort_route_notify_wall_changed(seg->sides[side].wall_num);
+			if (cwall_num >= 0)
+				escort_route_notify_wall_changed(cwall_num);
+#endif
 			return;
 		}
 		d = &CloakingWalls[Num_cloaking_walls];
@@ -1417,7 +1422,9 @@ void do_decloaking_wall_frame(int cloaking_wall_num)
 		fix light_scale;
 		int i;
 
-		wfront->type = wback->type = WALL_CLOSED;
+		wfront->type = WALL_CLOSED;
+		if (wback)
+			wback->type = WALL_CLOSED;
 
 		light_scale = fixdiv(d->time-CLOAKING_WALL_TIME/2,CLOAKING_WALL_TIME/2);
 
@@ -1495,6 +1502,11 @@ void wall_frame_process()
 
 		d = &CloakingWalls[i];
 		w = &Walls[d->front_wallnum];
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		// A completed fade removes its slot. Keep the wall indices before the list shifts.
+		const int front = d->front_wallnum, back = d->back_wallnum;
+		const int type = w->type, state = w->state;
+#endif
 
 		if (w->state == WALL_DOOR_CLOAKING)
 			do_cloaking_wall_frame(i);
@@ -1503,6 +1515,13 @@ void wall_frame_process()
 #ifdef _DEBUG
 		else
 			Int3();	//unexpected wall state
+#endif
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		if (w->type != type || w->state != state) {
+			escort_route_notify_wall_changed(front);
+			if (back >= 0)
+				escort_route_notify_wall_changed(back);
+		}
 #endif
 	}
 }

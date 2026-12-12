@@ -260,6 +260,25 @@ static int trigger_scheduler_test(int argc, char **argv)
 		require((Triggers[5].flags & TF_DISABLED) && !state(5).operated && Triggers[6].value == 5, "one-shot permanent autoplay repeated");
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 		require(escort_get_route_trigger_generation() == before_stock + 6, "consumed one-shot must wake GuideBot exactly once");
+
+		// Pending timers must not be mistaken for activation, even after repeated input.
+		const auto original_switch = Triggers[4];
+		xl_wall_trigger_reset();
+		escort_route_reset_activated_triggers();
+		Triggers[4].flags = 8;
+		Triggers[4].time = 1000;
+		const auto before_timer = escort_get_route_trigger_generation();
+		require(!xl_route_trigger_pending(4) && xl_wall_trigger(4, player, 1) == 1 && xl_route_trigger_pending(4),
+		        "delayed opening did not become pending");
+		advance(F1_0 - 1);
+		require(xl_wall_trigger(4, player, 1) == 1 && xl_route_trigger_pending(4) &&
+		            !escort_route_trigger_was_activated(4) && escort_get_route_trigger_generation() == before_timer,
+		        "arming an opening must not publish a completed trigger");
+		advance(1);
+		require(!xl_route_trigger_pending(4) && escort_route_trigger_was_activated(4) &&
+		            escort_get_route_trigger_generation() == before_timer + 1 && (Walls[8].flags & WALL_ILLUSION_OFF),
+		        "delayed opening did not publish its stock event at the deadline");
+		Triggers[4] = original_switch;
 #endif
 		const auto old_enable = Triggers[2], old_autoplay = Triggers[5];
 		Triggers[2].flags = 128;

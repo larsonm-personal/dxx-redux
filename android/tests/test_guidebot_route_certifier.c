@@ -60,6 +60,7 @@ typedef struct certifier_fixture {
 	unsigned int segment_center_calls;
 	int trigger_flags[TEST_TRIGGERS];
 	int trigger_activated[TEST_TRIGGERS];
+	int trigger_pending[TEST_TRIGGERS];
 	int trigger_type[TEST_TRIGGERS];
 	int trigger_link_count[TEST_TRIGGERS];
 	int trigger_link_segment[TEST_TRIGGERS][LEVEL_METADATA_MAX_ROUTE_LINKS];
@@ -3225,6 +3226,11 @@ static void test_energy_center_robot_unlock(void)
 	assert(!route.has_prerequisite && search.examined_openers == 0);
 }
 
+static int trigger_is_pending(void *user, int trigger)
+{
+	return ((certifier_fixture *) user)->trigger_pending[trigger];
+}
+
 static void test_energy_center_switch_chain(void)
 {
 	static guidebot_goal_search search;
@@ -3257,12 +3263,38 @@ static void test_energy_center_switch_chain(void)
 	assert(search.observed_trigger[0] && search.observed_trigger[1]);
 	assert(fixture.wall_shootable_calls == 1);
 
+	/* A scheduled unlock has no visible wall effect until its timer fires.
+	 * Do not repeat it or rely on it to reach the next switch. */
+	view.trigger_is_pending = trigger_is_pending;
+	fixture.trigger_pending[0] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(search.observed_trigger[0] && search.waiting_for_opening && search.distance[2] < 0);
+	assert(fixture.wall_shootable_calls == 1);
+	fixture.special[1] = view.segment_special_fuelcen;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(!route.has_prerequisite && route.destination == 1);
+	fixture.special[1] = 0;
+	fixture.trigger_pending[0] = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(!search.waiting_for_opening && route.has_prerequisite && route.prerequisite.trigger_num == 0);
+
 	fixture.trigger_flags[0] = view.trigger_flag_disabled;
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
 	assert(search.observed_trigger[0]);
 	fixture.trigger_flags[0] = view.trigger_flag_one_shot;
 	fixture.trigger_activated[0] = 1;
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	/* XL can explicitly re-enable a consumed one-shot. Activation history
+	 * stays intact when the linked door is locked and unlocked again. */
+	view.one_shot_uses_disabled_flag = 1;
+	fixture.trigger_flags[0] |= view.trigger_flag_disabled;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.trigger_flags[0] &= ~view.trigger_flag_disabled;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.prerequisite.trigger_num == 0 && fixture.trigger_activated[0]);
+	fixture.trigger_pending[0] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID && search.waiting_for_opening);
+	fixture.trigger_pending[0] = view.one_shot_uses_disabled_flag = 0;
 	fixture.trigger_flags[0] = fixture.trigger_activated[0] = 0;
 	fixture.trigger_type[0] = view.trigger_type_close_door;
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
@@ -3294,6 +3326,17 @@ static int remote_switch_hit(void *user, int room, const int from[3], int wall, 
 	/* The live ray also reports a barrier independently of the gate. */
 	observed_wall[3] = 1;
 	return wall_shootable_from_position(user, room, from, wall);
+}
+
+static int remote_entry_pose(void *user, int room, int side, int position[3], unsigned char *observed)
+{
+	certifier_fixture *fixture = (certifier_fixture *) user;
+	assert(room == 2 && side == 3 && fixture->child[room][side] == 0);
+	observed[2] = 1;
+	position[0] = fixture->center_x[room];
+	position[1] = 17;
+	position[2] = -8;
+	return fixture->potentially_shootable_segment[room];
 }
 
 static void test_energy_center_remote_switch(void)
@@ -3340,7 +3383,30 @@ static void test_energy_center_remote_switch(void)
 	fixture.shootable_segment[2] = 0;
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
 	assert(search.remote.trials == 2);
+	/* A narrow room may have a clear shot only at its entrance. Both
+	 * the full-size approach and the hit from that exact pose must pass. */
+	view.live_switch_entry_pose = remote_entry_pose;
+	fixture.detailed_shootable_segment = 2;
+	fixture.potentially_shootable_segment[2] = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(search.remote.next_entry == 1 && search.remote.trials == 2);
+	fixture.potentially_shootable_segment[2] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(search.remote.trials == 3 && search.remote.stance_count == 1 && search.observed_wall[2]);
+	assert(step->activation_pos_valid && step->activation_pos[1] == 17 && step->activation_pos[2] == -8);
+	const int *stance = guidebot_goal_switch_position(&search, 1, 2);
+	assert(stance && !memcmp(stance, step->activation_pos, sizeof(step->activation_pos)));
+	assert(!guidebot_goal_switch_position(&search, 0, 2) && !guidebot_goal_switch_position(&search, 1, 0));
+	guidebot_cancel_goal_search(&search);
+	assert(!guidebot_goal_switch_position(&search, 1, 2));
+	assert(step->seg == 2 && step->path_terminal_segment == 2 && step->wall_num == 1 && step->aim_pos[0] == fixture.center_x[1]);
+	fixture.detailed_shootable_segment = -1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(search.remote.trials == 3 && !search.remote.stance_count);
 	fixture.shootable_segment[2] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(!search.remote.next_entry && !search.remote.stance_count && step->activation_pos[1] == 0);
+	view.live_switch_entry_pose = NULL;
 	fixture.wall_shootable[1] = 0;
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
 	assert(search.remote.trials == 0);
@@ -3423,6 +3489,90 @@ static void test_energy_center_remote_switch_prerequisite(void)
 	fixture.wall_open[2] = 1;
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
 	assert(!route.has_prerequisite && route.destination == 3 && !search.remote.work);
+}
+
+static int remote_pair_hit(void *user, int room, const int from[3], int wall, unsigned char *observed)
+{
+	certifier_fixture *fixture = (certifier_fixture *) user;
+	(void) from;
+	(void) observed;
+	assert(wall == 0 || wall == 1);
+	assert(!(fixture->potentially_shootable_segment[room] & (1 << wall)));
+	fixture->potentially_shootable_segment[room] |= 1 << wall;
+	++fixture->wall_shootable_calls;
+	return (wall == 0 && room == 4) ||
+	       (wall == 1 && room == (fixture->shootable_segment[3] ? 3 : 6));
+}
+
+static void test_energy_center_waits_for_remote_approach(void)
+{
+	static guidebot_goal_search search;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	fixture.num_segments = 7;
+	for (int room = 0; room < fixture.num_segments; ++room) {
+		for (int side = 0; side < LEVEL_METADATA_MAX_SIDES; ++side) {
+			fixture.child[room][side] = -1;
+			fixture.wall[room][side] = -1;
+		}
+	}
+	level_metadata_scan_view view = make_view(&fixture);
+	view.start_segment = 5;
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	view.next_linked_trigger_wall = center_opener;
+	view.wall_trigger = wall_trigger;
+	view.wall_shootable_from_live_pose = wall_shootable_from_position;
+	view.live_switch_center_hit = remote_pair_hit;
+	fixture.special[6] = view.segment_special_fuelcen;
+	fixture.detailed_geometry = 1;
+	/* Both switch rooms (0, 1) are inaccessible. The first gate
+	 * (2 -> 6) needs a shot from room 4, behind the other gate
+	 * (3 -> 4). That one has an immediate shot from room 3. */
+	fixture.child[5][0] = 2;
+	fixture.child[2][2] = 5;
+	fixture.child[5][1] = 3;
+	fixture.child[3][2] = 5;
+	for (int wall = 0; wall < TEST_WALLS; ++wall) {
+		const int other = wall == 2 ? 6 : wall + 1;
+		fixture.child[wall][0] = other;
+		fixture.child[other][1] = wall;
+		fixture.wall[wall][0] = fixture.wall[other][1] = wall;
+		fixture.wall_extra_flags[wall] = view.wall_flag_door_locked;
+	}
+	for (int trigger = 0; trigger < TEST_TRIGGERS; ++trigger) {
+		fixture.trigger_link_count[trigger] = 1;
+		fixture.trigger_link_segment[trigger][0] = trigger + 2;
+	}
+	guidebot_requested_route route;
+	fixture.shootable_segment[3] = 1;
+	/* Discovering the second gate first already works. */
+	fixture.child[5][0] = 3;
+	fixture.child[5][1] = 2;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 6 && route.prerequisite.trigger_num == 1);
+	fixture.child[5][0] = 2;
+	fixture.child[5][1] = 3;
+	memset(fixture.potentially_shootable_segment, 0, sizeof(fixture.potentially_shootable_segment));
+	fixture.wall_shootable_calls = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 6 && route.has_prerequisite && route.prerequisite.trigger_num == 1);
+	assert(route.prerequisite.seg == 3 && search.distance[0] < 0 && search.distance[1] < 0);
+	assert(search.remote.sources == 2 && search.remote.trials == (unsigned) fixture.wall_shootable_calls);
+	memset(fixture.potentially_shootable_segment, 0, sizeof(fixture.potentially_shootable_segment));
+	fixture.wall_open[3] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.prerequisite.trigger_num == 0 && route.prerequisite.seg == 4);
+	fixture.wall_open[2] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(!route.has_prerequisite && route.destination == 6 && !search.remote.work);
+	/* Making the second switch require room 6 closes the cycle.
+	 * Neither room may be admitted by assuming the other shot. */
+	memset(fixture.potentially_shootable_segment, 0, sizeof(fixture.potentially_shootable_segment));
+	fixture.wall_open[2] = fixture.wall_open[3] = 0;
+	fixture.shootable_segment[3] = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(search.distance[4] < 0 && search.distance[6] < 0 && search.remote.sources == 2);
 }
 
 static void test_energy_center_keyed_contact(void)
@@ -3646,6 +3796,54 @@ static int player_entry(void *user, int room, int side)
 	return wall_num(user, room, side) == 1 ? LEVEL_METADATA_ENTRY_KEYED : LEVEL_METADATA_ENTRY_NORMAL;
 }
 
+static void test_energy_center_waits_for_cloak(void)
+{
+	static guidebot_goal_search search;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	view.next_linked_trigger_wall = center_opener;
+	view.wall_trigger = wall_trigger;
+	view.wall_shootable_from_live_pose = wall_shootable_from_position;
+	view.side_entry_rule = companion_entry;
+	fixture.special[2] = view.segment_special_fuelcen;
+	fixture.detailed_geometry = 1;
+	fixture.wall_type[1] = 5;
+	fixture.trigger_link_count[0] = 1;
+	fixture.trigger_link_segment[0][0] = 1;
+	guidebot_requested_route route;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.prerequisite.trigger_num == 0);
+
+	/* A fading wall is still closed at first, then transparent, then open.
+	 * The player already triggered it. Do not offer the same switch again. */
+	fixture.wall_opening[1] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(search.waiting_for_opening && search.observed_wall[1] && search.distance[2] < 0);
+	fixture.special[1] = view.segment_special_fuelcen;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(!route.has_prerequisite && route.destination == 1);
+	fixture.special[1] = 0;
+	view.side_entry_rule = NULL;
+	fixture.wall_type[1] = 6;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(search.waiting_for_opening && search.observed_wall[1] && search.distance[2] < 0);
+	fixture.wall_opening[1] = 0;
+	fixture.wall_type[1] = view.wall_type_open;
+	fixture.wall_open[1] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(!route.has_prerequisite && route.destination == 2 && !search.waiting_for_opening);
+
+	/* Ordinary doors still admit strategic plans while opening. */
+	fixture.wall_open[1] = 0;
+	fixture.wall_type[1] = view.wall_type_door;
+	fixture.wall_opening[1] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(!route.has_prerequisite && route.destination == 2 && !search.waiting_for_opening);
+}
+
 static void test_player_only_energy_passage(void)
 {
 	static guidebot_goal_search search;
@@ -3683,6 +3881,74 @@ static void test_player_only_energy_passage(void)
 	assert(!guidebot_route_side_progress_reachable_current(&view, 1, 0));
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
 	assert(route.has_prerequisite && route.prerequisite.key_index == 0);
+}
+
+static int candidate_reads;
+static int live_candidate(void *user, int index)
+{
+	const certifier_fixture *fixture = user;
+	++candidate_reads;
+	return !fixture->object_dead && index == 1 ? 0 : -1;
+}
+
+static void test_indexed_object_destination(void)
+{
+	static guidebot_goal_search search;
+	static unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
+	guidebot_object_index goals = { by_room, 2, live_candidate };
+	guidebot_requested_route route;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.segment_special = NULL;
+	fixture.object_type = view.obj_type_powerup;
+	fixture.object_id = view.powerup_key_blue;
+	fixture.object_segment = 0;
+	fixture.wall[1][1] = 1;
+	fixture.wall_key[1] = view.wall_key_blue;
+	fixture.hard_blocked[1] = 1;
+	by_room[1] = LEVEL_METADATA_MAX_OBJECTS;
+	guidebot_route_certifier_budget budget = { 0 };
+	budget.work_limit = 1;
+	assert(guidebot_find_indexed_object(&view, NULL, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
+	int status = GUIDEBOT_ROUTE_CERTIFIER_PENDING;
+	for (int slice = 0; slice < 128 && status == GUIDEBOT_ROUTE_CERTIFIER_PENDING; ++slice)
+		status = guidebot_find_indexed_object(&view, &goals, &search, &route, &budget);
+	assert(status == GUIDEBOT_ROUTE_CERTIFIER_VALID && route.destination == 1 && route.has_prerequisite);
+	assert(route.destination_object == LEVEL_METADATA_MAX_OBJECTS - 1 && candidate_reads == 0);
+	assert(route.prerequisite.kind == LEVEL_METADATA_ROUTE_KEY && route.prerequisite.key_index == 0);
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
+	guidebot_cancel_goal_search(&search);
+	by_room[0] = 1;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 0 && !route.has_prerequisite && !search.examined_objects);
+	by_room[0] = by_room[1] = 0;
+	/* Defer the moving owner until the graph is complete. One candidate
+	 * consumes one unit, and the final lookup sees its latest position. */
+	fixture.object_segment = -1;
+	for (int slice = 0; slice < 128 && !candidate_reads; ++slice)
+		assert(guidebot_find_indexed_object(&view, &goals, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
+	assert(candidate_reads == 1);
+	const unsigned int edges = search.evaluated_edges;
+	fixture.object_segment = 0;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(candidate_reads == 2 && search.evaluated_edges == edges && route.destination_object == 0 && route.destination == 0);
+	fixture.object_dead = 1;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	goals.carrier_count = 0;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+
+	/* A moving owner can come within reach before a fading wall opens. */
+	initialize_fixture(&fixture);
+	goals.carrier_count = 2;
+	fixture.wall_type[1] = 5;
+	fixture.wall_opening[1] = 1;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(search.waiting_for_opening && search.distance[2] < 0);
+	fixture.object_segment = 1;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 1 && route.destination_object == 0 && !route.has_prerequisite);
 }
 
 static void test_energy_center_key_frontier(void)
@@ -3793,9 +4059,12 @@ int main(int argc, char **argv)
 	test_energy_center_remote_switch();
 	test_energy_center_remote_switch_prerequisite();
 	test_energy_center_robot_unlock();
+	test_energy_center_waits_for_remote_approach();
 	test_energy_center_keyed_contact();
+	test_energy_center_waits_for_cloak();
 	test_player_only_energy_passage();
 	test_energy_center_key_frontier();
+	test_indexed_object_destination();
 	test_energy_center_restricted_turns();
 	test_compiled_selector_never_restores_collected_key();
 	test_compiled_selector_blocks_removed_switch_surface();

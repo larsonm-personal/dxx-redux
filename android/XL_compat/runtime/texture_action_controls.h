@@ -296,6 +296,8 @@ inline void events()
 	require(fire(1) == 0, "Overlay clear action did not dispatch");
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 	const auto notified_generation = escort_get_route_wall_generation();
+	require(xl_trigger_texture_action(&Triggers[1]) == 0 && escort_get_route_wall_generation() == notified_generation,
+	        "unchanged rotated overlay invalidated GuideBot again");
 	guidebot_routing_set_mode(previous_routing);
 	require(notified_generation == wall_generation + 1, "Single-sided texture action did not notify the enhanced guidebot of one changed wall");
 #endif
