@@ -2054,11 +2054,14 @@ void escort_create_path_to_goal(object *objp)
 			else
 #endif
 				create_path_to_segment(objp, goal_seg, Max_escort_length, 1);	//	MK!: Last parm (safety_flag) used to be 1!!
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+			const int allocated = aip->path_length;
+#endif
 			if (aip->path_length > 3)
 				aip->path_length = polish_path(objp, &Point_segs[aip->hide_index], aip->path_length);
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 			if (using_route_goal)
-				escort_route_align_request_endpoint(objp);
+				escort_route_align_request_endpoint(objp, allocated);
 #endif
 			input_demo_log_escort_path_state("escort_create_path_to_goal to_segment", objp);
 			if ((aip->path_length > 0) && (Point_segs[aip->hide_index + aip->path_length - 1].segnum != path_goal_seg)) {

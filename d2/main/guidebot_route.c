@@ -3074,7 +3074,7 @@ static void escort_route_align_station(const object *objp, point_seg *last, int 
 }
 
 
-void escort_route_align_request_endpoint(const object *objp)
+void escort_route_align_request_endpoint(object *objp, int allocated)
 {
 	if ((Escort_special_goal != ESCORT_GOAL_ENERGYCEN && !escort_requested_object()) || !Escort_route_goal.active ||
 	    Escort_request_dirty || Escort_request_status != GUIDEBOT_ROUTE_CERTIFIER_VALID || !ConsoleObject)
@@ -3097,8 +3097,20 @@ void escort_route_align_request_endpoint(const object *objp)
 		if (Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_HOSTAGE &&
 		    Escort_route_goal.objective_seg != last->segnum && Escort_request_search.rescue_from == last->segnum &&
 		    Escort_request_search.rescue_room == Escort_route_goal.objective_seg && escort_object_available(n)) {
-			if (ai->path_length > 1 && guidebot_route_waypoint_leg_clear(objp, &last[-1].point, last[-1].segnum, &Escort_objects.rescue_position))
-				last->point = Escort_objects.rescue_position;
+			const vms_vector *contact = &Escort_objects.rescue_position;
+			if (ai->path_length > 1 && guidebot_route_waypoint_leg_clear(objp, &last[-1].point, last[-1].segnum, contact))
+				last->point = *contact;
+			else if (ai->path_length < Max_escort_length && last + 1 < Point_segs + MAX_POINT_SEGS &&
+			         (ai->path_length < allocated || last + 1 == Point_segs_free_ptr) &&
+			         guidebot_route_waypoint_leg_clear(objp, &last->point, last->segnum, contact)) {
+				/* A straight shortcut can clip the lip. Reuse a slot freed
+				 * by polishing or extend only the most recent allocation. */
+				if (last + 1 == Point_segs_free_ptr)
+					++Point_segs_free_ptr;
+				last[1] = *last;
+				last[1].point = *contact;
+				++objp->ctype.ai_info.path_length;
+			}
 			return;
 		}
 		if (n < 0 || n > Highest_object_index || Objects[n].segnum != last->segnum)
@@ -3600,6 +3612,31 @@ int escort_route_adopt_exit_command(void)
 	return 1;
 }
 
+/* A direct room lookup can return a hostage in a recess whose
+ * center is blocked. Ask the indexed search for a certified approach
+ * only when an adjoining room actually affords contact. */
+static int escort_hostage_needs_approach(int index)
+{
+	if (!ConsoleObject || (Game_mode & GM_MULTI) || !escort_object_available(index))
+		return 0;
+	const int room = Objects[index].segnum;
+	object ship = { 0 };
+	ship.segnum = room;
+	ship.size = ConsoleObject->size;
+	compute_segment_center(&ship.pos, &Segments[room]);
+	if (!route_object_intersects_blocking_wall(&ship))
+		return 0;
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		const int from = Segments[room].children[side];
+		if (from < 0 || from >= Num_segments || Segments[room].sides[side].wall_num >= 0)
+			continue;
+		const int reverse = find_connect_side(&Segments[room], &Segments[from]);
+		if (reverse >= 0 && Segments[from].sides[reverse].wall_num < 0 && escort_reach_hostage(from, reverse, index))
+			return 1;
+	}
+	return 0;
+}
+
 /* Keep ordinary escort navigation when a target is directly reachable.
  * A missing shield pickup can still leave an XL repair station. */
 int escort_route_prepare_object(object *objp)
@@ -3611,7 +3648,7 @@ int escort_route_prepare_object(object *objp)
 		const int type = marker ? OBJ_MARKER : hostage ? OBJ_HOSTAGE : OBJ_POWERUP;
 		const int id = marker ? Escort_special_goal - ESCORT_GOAL_MARKER1 : hostage ? -1 : escort_requested_powerup_id(Escort_special_goal);
 		const int direct = exists_in_mine(objp->segnum, type, id, -1);
-		if (direct >= 0 || !escort_route_has_local_authority())
+		if (!escort_route_has_local_authority() || (direct >= 0 && (!hostage || !escort_hostage_needs_approach(direct))))
 			return direct;
 		Escort_objects.has_repair = escort_has_repair_center();
 		if (direct == -1) {
