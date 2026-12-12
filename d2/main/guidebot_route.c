@@ -121,6 +121,7 @@ static struct {
 	unsigned short carriers[LEVEL_METADATA_MAX_OBJECTS];
 	int carrier_count, last_carrier, watch_amount, has_loose, has_carrier;
 	int has_repair, extended;
+	vms_vector rescue_position;
 } Escort_objects;
 
 int Escort_route_target_mode = ESCORT_ROUTE_TARGET_END_OF_LEVEL;
@@ -3093,6 +3094,13 @@ void escort_route_align_request_endpoint(const object *objp)
 	    Escort_route_goal.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL &&
 	    !Escort_route_goal.door_requires_shot) {
 		const int n = Escort_route_goal.objective_object;
+		if (Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_HOSTAGE &&
+		    Escort_route_goal.objective_seg != last->segnum && Escort_request_search.rescue_from == last->segnum &&
+		    Escort_request_search.rescue_room == Escort_route_goal.objective_seg && escort_object_available(n)) {
+			if (ai->path_length > 1 && guidebot_route_waypoint_leg_clear(objp, &last[-1].point, last[-1].segnum, &Escort_objects.rescue_position))
+				last->point = Escort_objects.rescue_position;
+			return;
+		}
 		if (n < 0 || n > Highest_object_index || Objects[n].segnum != last->segnum)
 			return;
 		const object *target = &Objects[n];
@@ -3229,6 +3237,51 @@ static int escort_decline_requested_object(void)
 	return 0;
 }
 
+/* Validate a pickup point from the entrance room. Neither a clear
+ * line of sight nor a radius-zero trace proves the ship can reach it. */
+static int escort_reach_hostage(int from, int side, int index)
+{
+	if (!ConsoleObject || !escort_is_companion_object(Buddy_objnum) || !escort_object_available(index))
+		return 0;
+	const object *target = &Objects[index];
+	if (target->type != OBJ_HOSTAGE || target->segnum != Segments[from].children[side] || target->size <= 0)
+		return 0;
+	object probe = { 0 };
+	probe.size = ConsoleObject->size > Objects[Buddy_objnum].size ? ConsoleObject->size : Objects[Buddy_objnum].size;
+	probe.segnum = from;
+	vms_vector start, dir;
+	compute_segment_center(&start, &Segments[from]);
+	if (!vm_vec_normalized_dir(&dir, &start, &target->pos))
+		return 0;
+	for (int i = 1; i <= 2; ++i) {
+		vm_vec_scale_add(&probe.pos, &target->pos, &dir, target->size / i);
+		if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe) ||
+		    vm_vec_dist(&probe.pos, &target->pos) - ConsoleObject->size >= target->size)
+			continue;
+		fvi_query q = { 0 };
+		fvi_info hit = { 0 };
+		q.p0 = &start;
+		q.p1 = &probe.pos;
+		q.startseg = from;
+		q.rad = probe.size;
+		q.thisobjnum = -1;
+		q.flags = FQ_GET_SEGLIST;
+		if (find_vector_intersection(&q, &hit) != HIT_NONE || hit.hit_seg != from ||
+		    hit.n_segs != 1 || hit.seglist[0] != from)
+			continue;
+		/* The hull can contact the hostage before its center crosses the
+		 * portal. Require the player's actual first collision to agree. */
+		q.flags = FQ_CHECK_OBJS;
+		q.thisobjnum = ConsoleObject - Objects;
+		q.rad = ConsoleObject->size;
+		if (find_vector_intersection(&q, &hit) != HIT_OBJECT || hit.hit_object != index || hit.hit_seg != from)
+			continue;
+		Escort_objects.rescue_position = probe.pos;
+		return 1;
+	}
+	return 0;
+}
+
 /* Keep the command across intermediate actions. A completed or blocked
  * search costs no graph work until a relevant world notification arrives. */
 int escort_route_prepare_destination(void)
@@ -3351,6 +3404,7 @@ int escort_route_prepare_destination(void)
 	Escort_request_search.switch_door = extended ? level_metadata_current_switch_door : NULL;
 	Escort_request_search.recess_shot = extended ? level_metadata_current_recess_shot : NULL;
 	Escort_request_search.door_approach = extended ? level_metadata_current_remote_door : NULL;
+	Escort_request_search.reach_hostage = object_request && extended && Escort_objects.goal == ESCORT_GOAL_HOSTAGE ? escort_reach_hostage : NULL;
 	Escort_request_search.transits = level_metadata_request_transits();
 	view.start_segment = Escort_request_search.phase ? Escort_request_search.start : player_room;
 	guidebot_requested_route route;
@@ -3445,6 +3499,8 @@ int escort_route_prepare_destination(void)
 				snprintf(goal.label, sizeof(goal.label), "marker %d", Escort_objects.goal - ESCORT_GOAL_MARKER1 + 1);
 			} else if (Escort_objects.goal == ESCORT_GOAL_HOSTAGE) {
 				goal.objective_kind = ESCORT_ROUTE_OBJECTIVE_HOSTAGE;
+				if (Escort_request_search.rescue_room == route.destination && Escort_request_search.distance[route.destination] < 0)
+					goal.target_seg = goal.guidance_seg = Escort_request_search.rescue_from;
 				snprintf(goal.label, sizeof(goal.label), "hostage");
 			} else {
 				const int energy = Escort_objects.goal == ESCORT_GOAL_ENERGY;

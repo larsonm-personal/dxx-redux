@@ -5829,6 +5829,37 @@ static int requested_repair_room(int room)
 	return room == repair_room;
 }
 
+static int touch_hostage(int from, int side, int index)
+{
+	return from == 0 && side == 0 && index == 6;
+}
+
+static void test_hostage_at_portal(void)
+{
+	static guidebot_goal_search search;
+	static unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
+	guidebot_object_index goals = { by_room, 0, NULL, NULL };
+	guidebot_requested_route route;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	fixture.wall[0][0] = fixture.wall[1][1] = -1;
+	fixture.narrow_wall = -1;
+	fixture.narrow_clearance = 1;
+	by_room[1] = 7;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	search.reach_hostage = touch_hostage;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 1 && route.destination_object == 6 && !route.has_prerequisite);
+	assert(search.distance[1] < 0 && search.distance[2] < 0 && search.rescue_trials == 1);
+	by_room[1] = 8;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	by_room[1] = 7;
+	fixture.wall[1][1] = 0;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(search.rescue_trials == 0);
+}
+
 static void test_indexed_object_destination(void)
 {
 	static guidebot_goal_search search;
@@ -6058,6 +6089,7 @@ int main(int argc, char **argv)
 	test_energy_center_waits_for_cloak();
 	test_player_only_energy_passage();
 	test_energy_center_key_frontier();
+	test_hostage_at_portal();
 	test_indexed_object_destination();
 	test_energy_center_restricted_turns();
 	test_live_station_slice();

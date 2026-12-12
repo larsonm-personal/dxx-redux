@@ -69,6 +69,8 @@ static void begin_search(const level_metadata_scan_view *view, int special, guid
 	search->keys = view->initial_key_mask;
 	search->target_special = special;
 	search->fallback_room = -1;
+	search->rescue_room = -1;
+	search->rescue_trials = 0;
 	search->num_segments = view->num_segments;
 	search->head = search->side = search->door_count = 0;
 	search->tail = 1;
@@ -1766,7 +1768,7 @@ static void visit_remote_switch(const level_metadata_scan_view *view, guidebot_g
 
 /* Leave the cursor on an uncached entrance for the next ordinary slice. */
 static int visit_side(const level_metadata_scan_view *view, guidebot_goal_search *search,
-                      guidebot_transit_cache *cache, int side, int cached_only)
+                      guidebot_transit_cache *cache, int side, int cached_only, const guidebot_object_index *objects)
 {
 	const guidebot_room_visit *visit = &search->queue[search->head];
 	const int from = visit->room;
@@ -1784,6 +1786,20 @@ static int visit_side(const level_metadata_scan_view *view, guidebot_goal_search
 	const unsigned int exits = available_exits(view, from, side, to, reverse, cache, cached_only);
 	if (exits == NEEDS_SWEEP)
 		return 0;
+	/* The player may touch a hostage just inside a shallow dead end.
+	 * Keep the approach separate from the traversal and prefer a full
+	 * route if one emerges. Only test open, untriggered faces. */
+	if (!exits && objects && search->reach_hostage && search->rescue_room < 0 &&
+	    search->rescue_trials < 4 && wall < 0 && visit->exits == ALL_EXITS && objects->by_room[to] &&
+	    reverse >= 0 && reverse < LEVEL_METADATA_MAX_SIDES && view->wall_num &&
+	    view->wall_num(view->user, to, reverse) < 0 && view->side_is_flyable &&
+	    view->side_is_flyable(view->user, from, side) && view->side_is_flyable(view->user, to, reverse)) {
+		++search->rescue_trials;
+		if (search->reach_hostage(from, side, objects->by_room[to] - 1)) {
+			search->rescue_room = to;
+			search->rescue_from = from;
+		}
+	}
 	if (!exits || (!contact && !(exits & ~search->seen_exits[to])))
 		return 1;
 	watch_wall(view, search, from, side);
@@ -2154,7 +2170,7 @@ static int advance_goal_search(
 				const unsigned int exits = search->queue[search->head].exits;
 				while (!(exits & (1u << search->side)))
 					++search->side;
-				if (!visit_side(view, search, cache, search->side, cached_only))
+				if (!visit_side(view, search, cache, search->side, cached_only, objects))
 					return GUIDEBOT_ROUTE_CERTIFIER_PENDING;
 				++search->evaluated_edges;
 				if (!(exits >> ++search->side)) {
@@ -2274,6 +2290,12 @@ static int advance_goal_search(
 		search->phase = search->head == search->tail && !search->ready ? SEARCH_REMOTE : SEARCH_ROOMS;
 	}
 	search->phase = SEARCH_IDLE;
+	if (objects && search->rescue_room >= 0 && search->reach_hostage) {
+		const int result = describe_route(view, search, search->rescue_from, route);
+		route->destination = search->rescue_room;
+		route->destination_object = objects->by_room[route->destination] - 1;
+		return result;
+	}
 	if (objects && objects->fallback && search->fallback_room >= 0 && objects->fallback(search->fallback_room)) {
 		route->destination_object = -1;
 		return describe_route(view, search, search->fallback_room, route);
