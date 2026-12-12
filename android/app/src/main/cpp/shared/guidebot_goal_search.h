@@ -65,11 +65,18 @@ typedef struct guidebot_switch_candidate {
 	unsigned short gate, source;
 } guidebot_switch_candidate;
 
+typedef struct guidebot_waiting_approach {
+	unsigned short room, source, next;
+} guidebot_waiting_approach;
+
 typedef struct guidebot_switch_search {
 	guidebot_switch_candidate candidates[GUIDEBOT_SWITCH_LINKS];
 	int count, next, head, tail;
 	unsigned short room[GUIDEBOT_SWITCH_NEIGHBORS];
 	unsigned char depth[GUIDEBOT_SWITCH_NEIGHBORS];
+	/* Sparse, one-based lists of skipped positions, grouped by room. */
+	unsigned short waiting[GUIDEBOT_SWITCH_LINKS], ready, saved;
+	guidebot_waiting_approach approaches[GUIDEBOT_SWITCH_SOURCES * GUIDEBOT_SWITCH_NEIGHBORS];
 	unsigned int sources, trials, work;
 } guidebot_switch_search;
 
@@ -89,6 +96,7 @@ typedef struct guidebot_goal_search {
 	unsigned char observed_robot[(LEVEL_METADATA_MAX_OBJECTS + 7) / 8];
 	unsigned char observed_exploration[LEVEL_METADATA_MAX_SEGMENTS];
 	int observed_reactor, observed_keys;
+	int waiting_for_opening;
 	/* Either face of a passage can own the only wall. */
 	guidebot_deferred_door doors[2 * LEVEL_METADATA_MAX_WALLS];
 	int door_count, next_door;

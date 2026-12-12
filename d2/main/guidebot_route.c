@@ -2428,6 +2428,8 @@ int escort_route_prepare_energy_center(void)
 		return 0;
 	}
 	if (Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_INVALID) {
+		if (Escort_center_search.waiting_for_opening)
+			return 0;
 		for (int i = 0; i < Num_fuelcenters; ++i)
 			if (Station[i].Type == SEGMENT_IS_FUELCEN) {
 				buddy_goal_message("Can't reach ENERGY CENTER yet.");
