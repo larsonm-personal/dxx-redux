@@ -195,9 +195,18 @@ void do_unlock_doors(const trigger *trig)
 
 	if (trig != NULL) {
 		for (i=0;i<trig->num_links;i++) {
-			Walls[Segments[trig->seg[i]].sides[trig->side[i]].wall_num].flags &= ~WALL_DOOR_LOCKED;
-			Walls[Segments[trig->seg[i]].sides[trig->side[i]].wall_num].keys = KEY_NONE;
-  		}
+			const int wall_num = Segments[trig->seg[i]].sides[trig->side[i]].wall_num;
+			if (wall_num < 0 || wall_num >= Num_walls)
+				continue;
+			/* Unlocking also removes a key requirement on an otherwise unlocked door. */
+			if (!(Walls[wall_num].flags & WALL_DOOR_LOCKED) && Walls[wall_num].keys == KEY_NONE)
+				continue;
+			Walls[wall_num].flags &= ~WALL_DOOR_LOCKED;
+			Walls[wall_num].keys = KEY_NONE;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+			escort_route_notify_wall_changed(wall_num);
+#endif
+		}
   	}
 }
 
@@ -235,8 +244,14 @@ void do_lock_doors(const trigger *trig)
 
 	if (trig != NULL) {
 		for (i=0;i<trig->num_links;i++) {
-			Walls[Segments[trig->seg[i]].sides[trig->side[i]].wall_num].flags |= WALL_DOOR_LOCKED;
-  		}
+			const int wall_num = Segments[trig->seg[i]].sides[trig->side[i]].wall_num;
+			if (wall_num < 0 || wall_num >= Num_walls || (Walls[wall_num].flags & WALL_DOOR_LOCKED))
+				continue;
+			Walls[wall_num].flags |= WALL_DOOR_LOCKED;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+			escort_route_notify_wall_changed(wall_num);
+#endif
+		}
   	}
 }
 
