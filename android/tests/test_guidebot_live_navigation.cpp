@@ -600,6 +600,23 @@ static void stock_door_firing_pose()
 		const int overlap[3] = { ship.pos.x, ship.pos.y, ship.pos.z };
 		check("door_rejects_intersecting_ship", !level_metadata_wall_shootable_from_position(gate.segnum, overlap, index));
 		check("door_retains_clear_pose", level_metadata_wall_shootable_from_position(gate.segnum, clear, index));
+
+		// Keep the view and the firing positions fixed as the doorway changes.
+		const auto *view = level_metadata_route_view_current(Players[Player_num].objnum);
+		const auto live = [&](const int *pose) {
+			return view && view->wall_shootable_from_live_pose &&
+			       view->wall_shootable_from_live_pose(view->user, gate.segnum, pose, index);
+		};
+		vms_vector nearby;
+		vm_vec_scale_add(&nearby, &center, &inward, F1_0 / 16);
+		const int adjacent[3] = { nearby.x, nearby.y, nearby.z };
+		check("live_closed_door_hit", live(clear));
+		const auto flags = gate.flags;
+		Walls[index].flags |= WALL_DOOR_OPENED;
+		check("live_open_door_clear", !live(clear));
+		check("live_open_door_adjacent", !live(adjacent));
+		Walls[index].flags = flags;
+		check("live_closed_door_again", live(adjacent));
 		return;
 	}
 	check("stock_door_firing_fixture_exists", false);

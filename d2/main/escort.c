@@ -1997,7 +1997,7 @@ void escort_create_path_to_goal(object *objp)
 				aip->path_length = polish_path(objp, &Point_segs[aip->hide_index], aip->path_length);
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 			if (using_route_goal)
-				escort_route_align_switch_endpoint(objp);
+				escort_route_align_request_endpoint(objp);
 #endif
 			input_demo_log_escort_path_state("escort_create_path_to_goal to_segment", objp);
 			if ((aip->path_length > 0) && (Point_segs[aip->hide_index + aip->path_length - 1].segnum != path_goal_seg)) {

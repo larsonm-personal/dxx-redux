@@ -3632,13 +3632,20 @@ static int secret_area_door_shot_aim_from_position(void *user, int seg, const in
 	return level_metadata_door_shot_aim_from_position(seg, from_pos, wall_num, aim_pos);
 }
 
+enum level_metadata_visibility_scope {
+	LEVEL_METADATA_VISIBILITY_SCAN,
+	LEVEL_METADATA_VISIBILITY_LIVE
+};
+
 static int level_metadata_wall_shootable_from_position_impl(
     int seg,
     const int from_pos[3],
     int wall_num,
     int allow_transparency,
-    int conditional_flags)
+    int conditional_flags,
+    enum level_metadata_visibility_scope scope)
 {
+	const int cache_visibility = scope == LEVEL_METADATA_VISIBILITY_SCAN;
 	level_metadata_visibility_key key;
 	fvi_info hit_data;
 	fvi_query query;
@@ -3690,7 +3697,7 @@ static int level_metadata_wall_shootable_from_position_impl(
 	memcpy(key.from_pos, from_pos, sizeof(key.from_pos));
 	key.target_id = wall_num;
 	key.clearance_radius = navigator_radius;
-	if (level_metadata_visibility_cache_lookup(&key, &fate)) {
+	if (cache_visibility && level_metadata_visibility_cache_lookup(&key, &fate)) {
 		if (fate)
 			Level_metadata_wall_shot_diagnostics.cache_accepts++;
 		else
@@ -3703,7 +3710,8 @@ static int level_metadata_wall_shootable_from_position_impl(
 	if (!secret_area_position_occupiable_cached(
 	        seg, &from, navigator_radius)) {
 		Level_metadata_wall_shot_diagnostics.unoccupiable_poses++;
-		level_metadata_visibility_cache_store(&key, 0);
+		if (cache_visibility)
+			level_metadata_visibility_cache_store(&key, 0);
 		return 0;
 	}
 	compute_center_point_on_side(&target, &Segments[wall_seg], wall_side);
@@ -3826,7 +3834,7 @@ static int level_metadata_wall_shootable_from_position_impl(
 	 * occupancy test only checks mine geometry, so validate the player's
 	 * full hull before caching a direct door or switch pose. */
 	int direct_switch_shot = 0;
-	if (fate && allow_transparency == 1 && !direct_door_shot) {
+	if (fate && cache_visibility && allow_transparency == 1 && !direct_door_shot) {
 		const int trigger = wall_trigger_index(Walls[wall_num].trigger);
 		direct_switch_shot = trigger >= 0 && trigger < Num_triggers &&
 		                     secret_area_wall_is_shootable_trigger(NULL, wall_num);
@@ -3841,7 +3849,8 @@ static int level_metadata_wall_shootable_from_position_impl(
 	}
 	if (allow_transparency == 3 && route_shot_context.conditional_multiple)
 		fate = 0;
-	level_metadata_visibility_cache_store(&key, fate);
+	if (cache_visibility)
+		level_metadata_visibility_cache_store(&key, fate);
 	return fate;
 }
 
@@ -3849,21 +3858,21 @@ int level_metadata_wall_shootable_from_position(
     int seg, const int from_pos[3], int wall_num)
 {
 	return level_metadata_wall_shootable_from_position_impl(
-	    seg, from_pos, wall_num, 1, 0);
+	    seg, from_pos, wall_num, 1, 0, LEVEL_METADATA_VISIBILITY_SCAN);
 }
 
 int level_metadata_wall_potentially_shootable_from_position(
     int seg, const int from_pos[3], int wall_num)
 {
 	return level_metadata_wall_shootable_from_position_impl(
-	    seg, from_pos, wall_num, 2, 0);
+	    seg, from_pos, wall_num, 2, 0, LEVEL_METADATA_VISIBILITY_SCAN);
 }
 
 int level_metadata_wall_conditionally_shootable_from_position(
     int seg, const int from_pos[3], int wall_num, int flags)
 {
 	return level_metadata_wall_shootable_from_position_impl(
-	    seg, from_pos, wall_num, 3, flags);
+	    seg, from_pos, wall_num, 3, flags, LEVEL_METADATA_VISIBILITY_SCAN);
 }
 
 int level_metadata_wall_first_shot_blocker_from_position(
@@ -4099,7 +4108,11 @@ static int secret_area_wall_shootable_from_live_pose(
     void *user, int seg, const int from_pos[3], int wall_num)
 {
 	object ship = { 0 };
-	if (!secret_area_wall_shootable_from_position(user, seg, from_pos, wall_num))
+	(void) user;
+	/* A door can open or close between metadata scans. A live check
+	 * must trace this ray against the current walls. Request searches
+	 * already remember the answer for each source during a search. */
+	if (!level_metadata_wall_shootable_from_position_impl(seg, from_pos, wall_num, 1, 0, LEVEL_METADATA_VISIBILITY_LIVE))
 		return 0;
 	ship.segnum = seg;
 	ship.size = secret_area_player_radius();
@@ -4175,7 +4188,7 @@ static int secret_area_wall_shootable_without_transparency_from_position(
 {
 	(void) user;
 	return level_metadata_wall_shootable_from_position_impl(
-	    seg, from_pos, wall_num, 0, 0);
+	    seg, from_pos, wall_num, 0, 0, LEVEL_METADATA_VISIBILITY_SCAN);
 }
 
 static int secret_area_trigger_opens_side(int trigger_num, int seg, int side)

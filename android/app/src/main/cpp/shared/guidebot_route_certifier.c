@@ -1524,7 +1524,9 @@ int guidebot_route_prepare_compiled_step_current(
 		const int incidence =
 		    step->switch_guidance_candidate_incidence[segment];
 		long long score;
-		if (prefer_keyed_frontier && quality == LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE &&
+		/* A stale scan miss cannot rule out a shot after a door opens.
+		 * The live check below runs only for reachable, competitive poses. */
+		if (!validate_live_pose && prefer_keyed_frontier && quality == LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE &&
 		    (!view->wall_shootable_from_position ||
 		     !view->wall_shootable_from_position(view->user, candidate_segment,
 		                                         step->switch_guidance_candidate_pos[segment], step->wall_num)))

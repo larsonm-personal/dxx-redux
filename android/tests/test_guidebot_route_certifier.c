@@ -46,6 +46,7 @@ typedef struct certifier_fixture {
 	int wall_trigger[TEST_WALLS];
 	int narrow_wall;
 	int narrow_clearance;
+	int transit_calls;
 	int position_sensitive_wall;
 	int shootable_segment[FIXTURE_SEGMENTS];
 	int potentially_shootable_segment[FIXTURE_SEGMENTS];
@@ -849,6 +850,45 @@ static void test_compiled_selector_chooses_reachable_switch_guidance(void)
 	assert(Live.route_steps[1].path_terminal_segment == view.start_segment);
 	assert(!Live.route_steps[1].activation_pos_valid);
 	assert(Prepared.route_steps[1].activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH);
+}
+
+static void test_compiled_approximate_pose_observes_live_door(void)
+{
+	certifier_fixture fixture;
+	route_planner_plan_summary compiled_plan;
+	guidebot_route_certifier_summary summary = { 0 };
+	initialize_fixture(&fixture);
+	initialize_plan(&compiled_plan);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	fixture.wall_key[1] = view.wall_key_blue;
+	fixture.wall_open[0] = 1;
+
+	/* Room 2 needs a player with the key. A previously blocked shot
+	 * from room 1 now reaches the switch without crossing that door. */
+	level_metadata_route_step step = Prepared.route_steps[1];
+	step.seg = step.path_terminal_segment = 2;
+	step.wall_num = 2;
+	step.opened_link_count = 0;
+	step.switch_guidance_candidate_count = 1;
+	step.switch_guidance_candidate_seg[0] = 1;
+	step.switch_guidance_candidate_pos[0][0] = fixture.center_x[1];
+	step.switch_guidance_candidate_quality[0] = LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE;
+	fixture.position_sensitive_wall = step.wall_num;
+	fixture.shootable_segment[1] = 1;
+	view.wall_shootable_from_position = wall_potentially_shootable_from_position;
+	view.wall_shootable_from_live_pose = wall_shootable_from_position;
+	level_metadata_route_step current = step;
+	assert(guidebot_route_prepare_compiled_step_current(&view, &current, &summary));
+	assert(current.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH);
+	assert(current.seg == 1 && current.activation_pos[0] == fixture.center_x[1]);
+	assert(fixture.wall_shootable_calls == 1);
+
+	fixture.shootable_segment[1] = 0;
+	fixture.potentially_shootable_segment[1] = 1;
+	current = step;
+	assert(guidebot_route_prepare_compiled_step_current(&view, &current, &summary));
+	assert(current.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER);
 }
 
 static void test_compiled_selector_recovers_access_without_completing_objective(void)
@@ -3617,7 +3657,8 @@ static unsigned int center_transit(void *user, int segment, int entry_side)
 {
 	/* Entering through the short branch only permits a turn. The longer
 	 * branch approaches the same room from the only side with a clear run. */
-	const certifier_fixture *fixture = (const certifier_fixture *) user;
+	certifier_fixture *fixture = (certifier_fixture *) user;
+	++fixture->transit_calls;
 	if (segment != 1)
 		return 0;
 	if (entry_side == 1)
@@ -3625,6 +3666,49 @@ static unsigned int center_transit(void *user, int segment, int entry_side)
 	if (entry_side == 3 && fixture->explored[3])
 		return 1u << 0;
 	return 0;
+}
+
+static void test_energy_center_narrow_portal(void)
+{
+	static guidebot_goal_search search;
+	certifier_fixture fixture;
+	guidebot_requested_route route;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.num_segments = 2;
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	view.side_is_narrow_portal = side_is_narrow_portal;
+	view.segment_transit_mask = center_transit;
+	fixture.special[1] = view.segment_special_fuelcen;
+	fixture.wall[1][1] = 1;
+	fixture.narrow_wall = 0;
+	fixture.narrow_clearance = 1;
+	fixture.wall_key[0] = view.wall_key_blue;
+	view.initial_key_mask = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(!fixture.transit_calls && !search.observed_wall[0] && !search.observed_wall[1]);
+
+	/* Only the approached face is marked too narrow */
+	view.start_segment = 1;
+	fixture.special[1] = 0;
+	fixture.special[0] = view.segment_special_fuelcen;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 0 && search.observed_wall[0] && search.observed_wall[1]);
+
+	/* A fading wall warrants a wait only when the portal can admit us */
+	view.start_segment = 0;
+	fixture.special[0] = 0;
+	fixture.special[1] = view.segment_special_fuelcen;
+	fixture.wall_key[0] = view.wall_key_none;
+	fixture.wall_type[0] = view.wall_type_illusion;
+	fixture.wall_opening[0] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(!fixture.transit_calls && !search.waiting_for_opening);
+	view.side_is_narrow_portal = NULL;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(fixture.transit_calls == 1 && search.waiting_for_opening);
+	assert(search.observed_wall[0] && search.observed_wall[1]);
 }
 
 static void test_energy_center_restricted_turns(void)
@@ -3679,6 +3763,7 @@ static int can_damage_wall(void *user, int wall)
 
 typedef struct facility_collision_fixture {
 	certifier_fixture mine;
+	int transit_calls;
 	int active, passes, declined, cancelled;
 } facility_collision_fixture;
 
@@ -3692,6 +3777,60 @@ static int facility_collision_pass(void *user, int begin)
 	if (begin)
 		++state->passes;
 	return begin || !state->cancelled;
+}
+
+static unsigned int counted_transit(void *user, int segment, int entry)
+{
+	facility_collision_fixture *state = (facility_collision_fixture *) user;
+	++state->transit_calls;
+	return segment == 1 && entry == 1 && state->mine.explored[1] ? 1u : 0u;
+}
+
+static void test_requested_transit_cache(void)
+{
+	static guidebot_goal_search search;
+	static guidebot_transit_cache cache;
+	facility_collision_fixture state = { 0 };
+	initialize_fixture(&state.mine);
+	level_metadata_scan_view view = make_view(&state.mine);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	view.route_recovery_collision_budget = facility_collision_pass;
+	view.segment_transit_mask = counted_transit;
+	state.mine.special[2] = view.segment_special_fuelcen;
+	state.mine.narrow_wall = 0;
+	state.mine.narrow_clearance = 1;
+	guidebot_requested_route route;
+	search.transits = &cache;
+	cache.num_segments = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	const int cold = state.transit_calls;
+	assert(cold > 0);
+	view.initial_key_mask = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(state.transit_calls == cold);
+	// A wall change clears blocked rows, including cached zero masks.
+	state.mine.explored[1] = 1;
+	cache.num_segments = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(state.transit_calls > cold && route.destination == 2);
+	const int open = state.transit_calls;
+	view.initial_key_mask = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(state.transit_calls == open);
+	view.passage_radius = view.navigator_radius + 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(state.transit_calls > open);
+	state.declined = 1;
+	state.mine.explored[1] = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	state.declined = 0;
+	/* Interrupt a complete pass after reading a previously open entry. */
+	state.cancelled = 1;
+	assert(guidebot_find_facility(&view, 7, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(!cache.num_segments && !search.phase);
+	state.cancelled = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
 }
 
 static int facility_live_check(void *user, int segment, const int position[3], int wall)
@@ -4066,6 +4205,8 @@ int main(int argc, char **argv)
 	test_energy_center_key_frontier();
 	test_indexed_object_destination();
 	test_energy_center_restricted_turns();
+	test_requested_transit_cache();
+	test_energy_center_narrow_portal();
 	test_compiled_selector_never_restores_collected_key();
 	test_compiled_selector_blocks_removed_switch_surface();
 	test_compiled_selector_waits_for_restoring_switch();
@@ -4075,6 +4216,7 @@ int main(int argc, char **argv)
 	test_compiled_selector_stops_at_reachable_key();
 	test_compiled_selector_preserves_reactor_firing_segment();
 	test_compiled_selector_chooses_reachable_switch_guidance();
+	test_compiled_approximate_pose_observes_live_door();
 	test_compiled_selector_recovers_access_without_completing_objective();
 	test_access_trigger_beyond_owned_key_door();
 	test_compiled_selector_replaces_switch_aim_with_local_fallback();

@@ -92,7 +92,7 @@ int escort_route_prepare_object(object *objp);
 int escort_route_is_object_request(int goal);
 int escort_route_prepare_destination(void);
 int escort_route_request_pending(void);
-void escort_route_align_switch_endpoint(const object *objp);
+void escort_route_align_request_endpoint(const object *objp);
 unsigned int escort_route_energy_search_count(void);
 void escort_route_invalidate_request(void);
 int escort_route_follows_objective(const object *objp);
