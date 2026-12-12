@@ -17,7 +17,8 @@ enum search_phase {
 	SEARCH_OPENERS,
 	SEARCH_KEYS,
 	SEARCH_DOORS,
-	SEARCH_REMOTE
+	SEARCH_REMOTE,
+	SEARCH_CARRIERS
 };
 
 void guidebot_cancel_goal_search(guidebot_goal_search *search)
@@ -830,7 +831,7 @@ static int describe_route(const level_metadata_scan_view *view, const guidebot_g
 }
 
 static int advance_goal_search(
-    const level_metadata_scan_view *view, int target_special, const unsigned short *object_by_room,
+    const level_metadata_scan_view *view, int target_special, const guidebot_object_index *objects,
     guidebot_goal_search *search, guidebot_requested_route *route,
     const guidebot_route_certifier_budget *budget)
 {
@@ -848,8 +849,9 @@ static int advance_goal_search(
 		if (search->phase == SEARCH_ROOMS) {
 			if (search->head < search->tail) {
 				const int room = search->queue[search->head].room;
-				if (!search->side && (object_by_room ? object_by_room[room] != 0 : view->segment_special(view->user, room) == target_special)) {
+				if (!search->side && (objects ? objects->by_room[room] != 0 : view->segment_special(view->user, room) == target_special)) {
 					search->phase = SEARCH_IDLE;
+					route->destination_object = objects ? objects->by_room[room] - 1 : -1;
 					return describe_route(view, search, room, route);
 				}
 				visit_side(view, search);
@@ -858,11 +860,30 @@ static int advance_goal_search(
 			}
 			search->phase = SEARCH_OPENERS;
 		}
+		if (search->phase == SEARCH_CARRIERS) {
+			if (!objects || search->next_object >= objects->carrier_count)
+				break;
+			const int object = objects->carrier_object(view->user, search->next_object++);
+			++work;
+			if (object < 0 || object >= LEVEL_METADATA_MAX_OBJECTS || object >= view->object_count(view->user))
+				continue;
+			const int room = view->object_segment(view->user, object);
+			if (room < 0 || room >= view->num_segments || search->distance[room] < 0)
+				continue;
+			search->phase = SEARCH_IDLE;
+			route->destination_object = object;
+			return describe_route(view, search, room, route);
+		}
 		if (search->phase == SEARCH_REMOTE) {
 			if (!view->live_switch_center_hit || !view->wall_shootable_from_live_pose ||
 			    (!search->remote.ready && search->remote.next >= search->remote.count &&
-			     search->remote.next_entry >= search->remote.entry_count))
-				break;
+			     search->remote.next_entry >= search->remote.entry_count)) {
+				if (!objects || !objects->carrier_count)
+					break;
+				search->phase = SEARCH_CARRIERS;
+				search->next_object = 0;
+				continue;
+			}
 			visit_remote_switch(view, search);
 			++work;
 			if (search->head < search->tail || search->ready)
@@ -914,11 +935,11 @@ static int advance_goal_search(
 }
 
 static int find_requested_goal(
-    const level_metadata_scan_view *view, int target_special, const unsigned short *object_by_room,
+    const level_metadata_scan_view *view, int target_special, const guidebot_object_index *objects,
     guidebot_goal_search *search, guidebot_requested_route *route,
     const guidebot_route_certifier_budget *budget)
 {
-	if (!view || !search || !route || !view->segment_child || (!object_by_room && !view->segment_special) ||
+	if (!view || !search || !route || !view->segment_child || (!objects && !view->segment_special) ||
 	    view->num_segments <= 0 || view->num_segments > LEVEL_METADATA_MAX_SEGMENTS ||
 	    view->num_walls < 0 || view->num_walls > LEVEL_METADATA_MAX_WALLS ||
 	    view->start_segment < 0 || view->start_segment >= view->num_segments)
@@ -929,7 +950,7 @@ static int find_requested_goal(
 	 * limits still apply when the native view declines a separate pass. */
 	const int separate = view->route_recovery_collision_budget &&
 	                     view->route_recovery_collision_budget(view->user, 1);
-	const int result = advance_goal_search(view, target_special, object_by_room, search, route, budget);
+	const int result = advance_goal_search(view, target_special, objects, search, route, budget);
 	if (separate && !view->route_recovery_collision_budget(view->user, 0)) {
 		guidebot_cancel_goal_search(search);
 		return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
@@ -946,11 +967,12 @@ int guidebot_find_facility(
 }
 
 int guidebot_find_indexed_object(
-    const level_metadata_scan_view *view, const unsigned short *object_by_room,
+    const level_metadata_scan_view *view, const guidebot_object_index *objects,
     guidebot_goal_search *search, guidebot_requested_route *route,
     const guidebot_route_certifier_budget *budget)
 {
-	if (!object_by_room)
+	if (!view || !objects || !objects->by_room || objects->carrier_count < 0 || objects->carrier_count > LEVEL_METADATA_MAX_OBJECTS ||
+	    (objects->carrier_count && (!objects->carrier_object || !view->object_count || !view->object_segment)))
 		return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
-	return find_requested_goal(view, -1, object_by_room, search, route, budget);
+	return find_requested_goal(view, -1, objects, search, route, budget);
 }

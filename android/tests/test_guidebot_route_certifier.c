@@ -3883,10 +3883,19 @@ static void test_player_only_energy_passage(void)
 	assert(route.has_prerequisite && route.prerequisite.key_index == 0);
 }
 
+static int candidate_reads;
+static int live_candidate(void *user, int index)
+{
+	const certifier_fixture *fixture = user;
+	++candidate_reads;
+	return !fixture->object_dead && index == 1 ? 0 : -1;
+}
+
 static void test_indexed_object_destination(void)
 {
 	static guidebot_goal_search search;
 	static unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
+	guidebot_object_index goals = { by_room, 2, live_candidate };
 	guidebot_requested_route route;
 	certifier_fixture fixture;
 	initialize_fixture(&fixture);
@@ -3902,19 +3911,44 @@ static void test_indexed_object_destination(void)
 	guidebot_route_certifier_budget budget = { 0 };
 	budget.work_limit = 1;
 	assert(guidebot_find_indexed_object(&view, NULL, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
-	assert(guidebot_find_indexed_object(&view, by_room, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
 	int status = GUIDEBOT_ROUTE_CERTIFIER_PENDING;
 	for (int slice = 0; slice < 128 && status == GUIDEBOT_ROUTE_CERTIFIER_PENDING; ++slice)
-		status = guidebot_find_indexed_object(&view, by_room, &search, &route, &budget);
+		status = guidebot_find_indexed_object(&view, &goals, &search, &route, &budget);
 	assert(status == GUIDEBOT_ROUTE_CERTIFIER_VALID && route.destination == 1 && route.has_prerequisite);
+	assert(route.destination_object == LEVEL_METADATA_MAX_OBJECTS - 1 && candidate_reads == 0);
 	assert(route.prerequisite.kind == LEVEL_METADATA_ROUTE_KEY && route.prerequisite.key_index == 0);
-	assert(guidebot_find_indexed_object(&view, by_room, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
 	guidebot_cancel_goal_search(&search);
 	by_room[0] = 1;
-	assert(guidebot_find_indexed_object(&view, by_room, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
 	assert(route.destination == 0 && !route.has_prerequisite && !search.examined_objects);
 	by_room[0] = by_room[1] = 0;
-	assert(guidebot_find_indexed_object(&view, by_room, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	/* Defer the moving owner until the graph is complete. One candidate
+	 * consumes one unit, and the final lookup sees its latest position. */
+	fixture.object_segment = -1;
+	for (int slice = 0; slice < 128 && !candidate_reads; ++slice)
+		assert(guidebot_find_indexed_object(&view, &goals, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
+	assert(candidate_reads == 1);
+	const unsigned int edges = search.evaluated_edges;
+	fixture.object_segment = 0;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, &budget) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(candidate_reads == 2 && search.evaluated_edges == edges && route.destination_object == 0 && route.destination == 0);
+	fixture.object_dead = 1;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	goals.carrier_count = 0;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+
+	/* A moving owner can come within reach before a fading wall opens. */
+	initialize_fixture(&fixture);
+	goals.carrier_count = 2;
+	fixture.wall_type[1] = 5;
+	fixture.wall_opening[1] = 1;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(search.waiting_for_opening && search.distance[2] < 0);
+	fixture.object_segment = 1;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 1 && route.destination_object == 0 && !route.has_prerequisite);
 }
 
 static void test_energy_center_key_frontier(void)

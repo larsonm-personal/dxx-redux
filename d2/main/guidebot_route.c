@@ -116,6 +116,8 @@ static struct {
 	int goal, next, count;
 	int selected, signature;
 	unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
+	unsigned short carriers[LEVEL_METADATA_MAX_OBJECTS];
+	int carrier_count, last_carrier, watch_amount;
 } Escort_objects;
 
 int Escort_route_target_mode = ESCORT_ROUTE_TARGET_END_OF_LEVEL;
@@ -1862,10 +1864,14 @@ void escort_route_reset_activated_triggers(void)
 	       sizeof(Escort_route_activated_triggers));
 }
 
+static int escort_request_room_known(int room)
+{
+	return room >= 0 && room < Escort_request_search.num_segments && Escort_request_search.distance[room] >= 0;
+}
+
 static int escort_request_room_reachable(int room)
 {
-	return room >= 0 && room < Escort_request_search.num_segments &&
-	       Escort_request_search.distance[room] >= 0 && Escort_request_search.first_action[room] < 0;
+	return escort_request_room_known(room) && Escort_request_search.first_action[room] < 0;
 }
 
 static int escort_object_matches_request(const object *objp)
@@ -1875,19 +1881,53 @@ static int escort_object_matches_request(const object *objp)
 	return objp->type == OBJ_POWERUP && objp->id == escort_requested_powerup_id(Escort_objects.goal);
 }
 
+/* Only authored, unambiguous single-player contents qualify. Never
+ * consult randomized robot-definition loot or roll the simulation RNG. */
+static int escort_resource_carrier(const object *objp)
+{
+	if (objp->type != OBJ_ROBOT || objp->id >= N_robot_types || objp->id >= MAX_ROBOT_TYPES ||
+	    Escort_objects.goal == ESCORT_GOAL_HOSTAGE || (Game_mode & GM_MULTI) ||
+	    objp->contains_type != OBJ_POWERUP || objp->contains_count <= 0 ||
+	    objp->contains_id != escort_requested_powerup_id(Escort_objects.goal) ||
+	    Robot_info[objp->id].companion || Robot_info[objp->id].boss_flag)
+		return 0;
+	return objp->contains_id != POW_ENERGY || objp->matcen_creator != BOSS_GATE_MATCEN_NUM;
+}
+
+static int escort_below_drop_limit(void)
+{
+	/* object_create_egg may suppress this resource at 100 or above */
+	const player *pilot = &Players[Player_num];
+	return (Escort_objects.goal == ESCORT_GOAL_ENERGY ? pilot->energy : pilot->shields) < i2f(100);
+}
+
 static int escort_object_available(int objnum)
 {
 	if (objnum < 0 || objnum > Highest_object_index)
 		return 0;
 	const object *objp = &Objects[objnum];
-	if (!escort_object_matches_request(objp) || (objp->flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) ||
+	if ((objp->flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) ||
 	    !escort_valid_segment(objp->segnum) || objp->segnum >= LEVEL_METADATA_MAX_SEGMENTS)
+		return 0;
+	if (objp->type == OBJ_ROBOT)
+		return !(objp->flags & OF_EXPLODING) && escort_resource_carrier(objp) && escort_below_drop_limit();
+	if (!escort_object_matches_request(objp))
 		return 0;
 #ifdef __ANDROID__
 	if (objp->type == OBJ_POWERUP && coop_powerup_duplication_hide(objp))
 		return 0;
 #endif
 	return 1;
+}
+
+static int escort_live_carrier(void *user, int index)
+{
+	(void) user;
+	const int n = Escort_objects.carriers[index];
+	Escort_objects.last_carrier = n;
+	if (n <= Highest_object_index && escort_request_room_known(Objects[n].segnum) && !escort_below_drop_limit())
+		Escort_objects.watch_amount = 1;
+	return escort_object_available(n) && Objects[n].type == OBJ_ROBOT ? n : -1;
 }
 
 static void escort_retarget_object(int room, int goal_index)
@@ -1906,13 +1946,46 @@ void escort_route_note_object_source(int objnum, int previous_seg)
 	if (objnum < 0 || objnum > Highest_object_index || objnum >= LEVEL_METADATA_MAX_OBJECTS || !escort_route_watches_request())
 		return;
 	const object *objp = &Objects[objnum];
-	if (escort_requested_object() && (objnum == Escort_objects.selected || escort_object_matches_request(objp))) {
+	const int unlock = Escort_request_search.observed_robot[objnum / 8] & (1u << (objnum % 8));
+	if (escort_requested_object() && escort_resource_carrier(objp)) {
+		if (previous_seg < 0) {
+			Escort_objects.next = -1;
+			Escort_request_dirty = 1;
+			return;
+		}
+		/* Moving candidates are read only after graph expansion. Once a
+		 * carrier is selected, a move inside the same region preserves the
+		 * first instruction. An independent gate dependency still applies. */
+		if (Escort_objects.selected < 0 && objnum <= Escort_objects.last_carrier &&
+		    !escort_request_room_known(previous_seg) && escort_request_room_known(objp->segnum)) {
+			/* This candidate was already examined, possibly before a
+			 * delayed switch left the request waiting in a blocked room. */
+			if (escort_below_drop_limit())
+				Escort_request_dirty = 1;
+			else
+				Escort_objects.watch_amount = 1;
+		} else if (objnum == Escort_objects.selected && previous_seg != objp->segnum) {
+			const int room = objp->segnum;
+			const guidebot_goal_search *q = &Escort_request_search;
+			if (previous_seg >= q->num_segments || room < 0 || room >= q->num_segments ||
+			    q->distance[previous_seg] < 0 || q->distance[room] < 0 ||
+			    q->first_action[previous_seg] != q->first_action[room])
+				Escort_request_dirty = 1;
+			else if (Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_RESOURCE_CARRIER)
+				escort_retarget_object(room, objnum);
+		}
+		if (!unlock)
+			return;
+	} else if (escort_requested_object() && (objnum == Escort_objects.selected || escort_object_matches_request(objp))) {
 		if (previous_seg >= 0 && (previous_seg == objp->segnum ||
 		                          (Escort_objects.next >= 0 && objnum >= Escort_objects.next && objnum < Escort_objects.count)))
 			return;
 		/* A drifting pickup can keep its proved approach. Rebuild the
 		 * candidate index only if a future event requires another search. */
 		Escort_objects.next = -1;
+		if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_INVALID && previous_seg >= 0 &&
+		    !escort_request_room_known(previous_seg) && !escort_request_room_known(objp->segnum))
+			return;
 		if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID && escort_object_available(objnum) &&
 		    escort_request_room_reachable(previous_seg) && escort_request_room_reachable(objp->segnum)) {
 			if (objnum != Escort_objects.selected)
@@ -1928,7 +2001,6 @@ void escort_route_note_object_source(int objnum, int previous_seg)
 	}
 	if (Escort_request_dirty)
 		return;
-	const int unlock = Escort_request_search.observed_robot[objnum / 8] & (1u << (objnum % 8));
 	if (!Escort_request_search.observed_keys && !unlock)
 		return;
 	int id = -1;
@@ -2497,13 +2569,16 @@ static int escort_index_requested_objects(guidebot_route_certifier_budget *budge
 		memset(Escort_objects.by_room, 0, sizeof(Escort_objects.by_room));
 		Escort_objects.count = Highest_object_index + 1;
 		Escort_objects.next = 0;
+		Escort_objects.carrier_count = 0;
 	}
 	while (Escort_objects.next < Escort_objects.count) {
 		if (!budget->work_limit || (budget->clock_us && budget->clock_us(budget->clock_user) >= budget->deadline_us))
 			return 0;
 		--budget->work_limit;
 		const int n = Escort_objects.next++;
-		if (escort_object_available(n))
+		if (n <= Highest_object_index && escort_resource_carrier(&Objects[n]))
+			Escort_objects.carriers[Escort_objects.carrier_count++] = (unsigned short) n;
+		else if (escort_object_available(n))
 			Escort_objects.by_room[Objects[n].segnum] = (unsigned short) (n + 1);
 	}
 	return budget->work_limit != 0;
@@ -2530,9 +2605,26 @@ int escort_route_prepare_destination(void)
 	const int player_room = ConsoleObject->segnum;
 	const int object_request = escort_requested_object();
 	const int selected = Escort_objects.selected;
+	if (object_request && Escort_request_status >= 0 && selected < 0 && Escort_objects.watch_amount && escort_below_drop_limit())
+		Escort_request_dirty = 1;
+	if (object_request && selected >= 0 && selected <= Highest_object_index &&
+	    (!Escort_request_dirty || Escort_objects.next >= 0) &&
+	    Objects[selected].signature == Escort_objects.signature && (Objects[selected].flags & OF_EXPLODING) &&
+	    !(Objects[selected].flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) && escort_resource_carrier(&Objects[selected]) && escort_below_drop_limit()) {
+		/* A door or inventory change does not end the secondary explosion.
+		 * Stop guiding to its owner. A matching object event invalidates
+		 * the index and releases this wait, including removal without loot. */
+		if (Escort_route_goal.active) {
+			escort_route_goal_initialize(&Escort_route_goal);
+			Escort_request_status = GUIDEBOT_ROUTE_CERTIFIER_PENDING;
+			Escort_goal_index = -1;
+			invalidate_escort_goal();
+		}
+		return 0;
+	}
 	if (object_request && selected >= 0 &&
 	    (!escort_object_available(selected) || Objects[selected].signature != Escort_objects.signature ||
-	     Escort_objects.by_room[Objects[selected].segnum] != selected + 1)) {
+	     (Objects[selected].type != OBJ_ROBOT && Escort_objects.by_room[Objects[selected].segnum] != selected + 1))) {
 		Escort_objects.next = -1;
 		Escort_request_dirty = 1;
 	}
@@ -2575,14 +2667,18 @@ int escort_route_prepare_destination(void)
 	budget.clock_us = escort_request_clock_us;
 	budget.deadline_us = escort_request_clock_us(NULL) + 2000;
 #endif
-	if (Escort_request_status < 0)
+	if (Escort_request_status < 0) {
 		++Escort_request_search_count;
+		Escort_objects.last_carrier = -1;
+		Escort_objects.watch_amount = 0;
+	}
 	Escort_request_slice_time = GameTime64;
 	if (object_request) {
 		Escort_request_status = GUIDEBOT_ROUTE_CERTIFIER_PENDING;
 		if (!escort_index_requested_objects(&budget))
 			return 0;
-		Escort_request_status = guidebot_find_indexed_object(&view, Escort_objects.by_room, &Escort_request_search, &route, &budget);
+		const guidebot_object_index goals = { Escort_objects.by_room, Escort_objects.carrier_count, escort_live_carrier };
+		Escort_request_status = guidebot_find_indexed_object(&view, &goals, &Escort_request_search, &route, &budget);
 	} else
 		Escort_request_status = guidebot_find_facility(&view, view.segment_special_fuelcen, &Escort_request_search, &route, &budget);
 	if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_PENDING)
@@ -2609,7 +2705,7 @@ int escort_route_prepare_destination(void)
 	}
 	escort_route_goal goal;
 	if (object_request) {
-		const int target = Escort_objects.by_room[route.destination] - 1;
+		const int target = route.destination_object;
 		if (!escort_object_available(target) || Objects[target].segnum != route.destination) {
 			Escort_objects.next = -1;
 			Escort_request_dirty = 1;
@@ -2633,7 +2729,11 @@ int escort_route_prepare_destination(void)
 		goal.target_seg = goal.objective_seg = goal.guidance_seg = route.destination;
 		if (object_request) {
 			goal.objective_object = Escort_objects.selected;
-			if (Escort_objects.goal == ESCORT_GOAL_HOSTAGE) {
+			if (Objects[Escort_objects.selected].type == OBJ_ROBOT) {
+				goal.objective_kind = ESCORT_ROUTE_OBJECTIVE_RESOURCE_CARRIER;
+				snprintf(goal.label, sizeof(goal.label), "follow me to the robot carrying %s",
+				         Escort_objects.goal == ESCORT_GOAL_ENERGY ? "energy" : "shields");
+			} else if (Escort_objects.goal == ESCORT_GOAL_HOSTAGE) {
 				goal.objective_kind = ESCORT_ROUTE_OBJECTIVE_HOSTAGE;
 				snprintf(goal.label, sizeof(goal.label), "hostage");
 			} else {

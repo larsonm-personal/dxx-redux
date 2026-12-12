@@ -30,6 +30,7 @@ enum escort_route_guidance_mode {
 #define ESCORT_ROUTE_OBJECTIVE_ENERGY_CENTER 1002
 #define ESCORT_ROUTE_OBJECTIVE_SHIELD        1003
 #define ESCORT_ROUTE_OBJECTIVE_ENERGY_PICKUP 1004
+#define ESCORT_ROUTE_OBJECTIVE_RESOURCE_CARRIER 1005
 #define ESCORT_OBJECT_PENDING                (-3)
 
 typedef struct escort_unexplored_route_target {

@@ -15,6 +15,7 @@ extern "C" {
  * published, since the world may change before the player performs it. */
 typedef struct guidebot_requested_route {
 	int destination;
+	int destination_object;
 	int has_prerequisite;
 	level_metadata_route_step prerequisite;
 } guidebot_requested_route;
@@ -143,10 +144,17 @@ int guidebot_find_facility(
     const level_metadata_scan_view *view, int target_special,
     guidebot_goal_search *search, guidebot_requested_route *route,
     const guidebot_route_certifier_budget *budget);
-/* A nonzero slot is the one-based object number of a candidate in that
- * room. Keep the index stable between slices, or cancel before updating it. */
+/* The stable room table stores one-based loose object numbers. Only
+ * when no loose goal is reachable, consult eligible moving carriers in
+ * their current rooms using the completed graph. */
+typedef struct guidebot_object_index {
+	const unsigned short *by_room;
+	int carrier_count;
+	int (*carrier_object)(void *user, int index);
+} guidebot_object_index;
+
 int guidebot_find_indexed_object(
-    const level_metadata_scan_view *view, const unsigned short *object_by_room,
+    const level_metadata_scan_view *view, const guidebot_object_index *objects,
     guidebot_goal_search *search, guidebot_requested_route *route,
     const guidebot_route_certifier_budget *budget);
 void guidebot_cancel_goal_search(guidebot_goal_search *search);
