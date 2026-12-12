@@ -1028,7 +1028,13 @@ void collide_weapon_and_wall( object * weapon, fix hitspeed, short hitseg, short
 		//because robots can shoot out wall triggers, and so the trigger better
 		//take effect
 		//	NO -- Changed by MK, 10/18/95.  We don't want robots blowing puzzles.  Only player or buddy can open!
-		check_trigger(seg,hitwall,weapon->ctype.laser_info.parent_num,1);
+		int trigger_actor = weapon->ctype.laser_info.parent_num;
+#ifdef DXX_XL_RUNTIME
+		// XL credits direct companion switch hits to the local player
+		if (robot_escort && !(Game_mode & GM_MULTI) && Objects[trigger_actor].type == OBJ_ROBOT && xl_level_extensions_active())
+			trigger_actor = Players[Player_num].objnum;
+#endif
+		check_trigger(seg, hitwall, trigger_actor, 1);
 	}
 
 	if (weapon->id == EARTHSHAKER_ID)
