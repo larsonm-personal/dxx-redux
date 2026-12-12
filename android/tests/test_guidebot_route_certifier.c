@@ -3296,6 +3296,17 @@ static int remote_switch_hit(void *user, int room, const int from[3], int wall, 
 	return wall_shootable_from_position(user, room, from, wall);
 }
 
+static int remote_entry_pose(void *user, int room, int side, int position[3], unsigned char *observed)
+{
+	certifier_fixture *fixture = (certifier_fixture *) user;
+	assert(room == 2 && side == 3 && fixture->child[room][side] == 0);
+	observed[2] = 1;
+	position[0] = fixture->center_x[room];
+	position[1] = 17;
+	position[2] = -8;
+	return fixture->potentially_shootable_segment[room];
+}
+
 static void test_energy_center_remote_switch(void)
 {
 	static guidebot_goal_search search;
@@ -3340,7 +3351,25 @@ static void test_energy_center_remote_switch(void)
 	fixture.shootable_segment[2] = 0;
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
 	assert(search.remote.trials == 2);
+	/* A narrow room may have a clear shot only at its entrance. Both
+	 * the full-size approach and the hit from that exact pose must pass. */
+	view.live_switch_entry_pose = remote_entry_pose;
+	fixture.detailed_shootable_segment = 2;
+	fixture.potentially_shootable_segment[2] = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(search.remote.next_entry == 1 && search.remote.trials == 2);
+	fixture.potentially_shootable_segment[2] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(search.remote.trials == 3 && search.remote.stance_count == 1 && search.observed_wall[2]);
+	assert(step->activation_pos_valid && step->activation_pos[1] == 17 && step->activation_pos[2] == -8);
+	assert(step->seg == 2 && step->path_terminal_segment == 2 && step->wall_num == 1 && step->aim_pos[0] == fixture.center_x[1]);
+	fixture.detailed_shootable_segment = -1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(search.remote.trials == 3 && !search.remote.stance_count);
 	fixture.shootable_segment[2] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(!search.remote.next_entry && !search.remote.stance_count && step->activation_pos[1] == 0);
+	view.live_switch_entry_pose = NULL;
 	fixture.wall_shootable[1] = 0;
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
 	assert(search.remote.trials == 0);

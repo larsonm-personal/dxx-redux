@@ -528,10 +528,48 @@ static int try_remote_position(const level_metadata_scan_view *view, guidebot_go
 	    !view->segment_center(view->user, room, position))
 		return 0;
 	++scan->trials;
-	if (!view->live_switch_center_hit(view->user, room, position, source, search->observed_wall))
+	if (!view->live_switch_center_hit(view->user, room, position, source, search->observed_wall)) {
+		if (view->live_switch_entry_pose && search->distance[room] > 0 && scan->entry_count < GUIDEBOT_SWITCH_TRIALS) {
+			guidebot_switch_entry *entry = &scan->entries[scan->entry_count++];
+			entry->room = (unsigned short) room;
+			entry->source = (unsigned short) source;
+		}
 		return 0;
+	}
 	search->remote_approach[source] = (short) (room + 1);
 	return 1;
+}
+
+/* Prefer all ordinary center hits. Use at most one full-ship sweep per
+ * missed center along an already reachable path, with the same first
+ * action on both sides. Never infer access from visibility alone. */
+static void visit_switch_entry(const level_metadata_scan_view *view, guidebot_goal_search *search)
+{
+	guidebot_switch_search *scan = &search->remote;
+	const guidebot_switch_entry entry = scan->entries[scan->next_entry++];
+	const int source = entry.source, room = entry.room;
+	if (!view->live_switch_entry_pose || source >= view->num_walls || search->remote_approach[source] >= 0 ||
+	    search->shot_checked[source] == 1 || scan->trials >= GUIDEBOT_SWITCH_TRIALS || scan->stance_count >= GUIDEBOT_SWITCH_SOURCES ||
+	    !view->wall_is_shootable_trigger(view->user, source) || guidebot_trigger_is_spent(view, view->wall_trigger(view->user, source)))
+		return;
+	for (int side = 0; side < LEVEL_METADATA_MAX_SIDES; ++side) {
+		const int other = view->segment_child(view->user, room, side);
+		if (other < 0 || other >= view->num_segments || search->distance[other] < 0 ||
+		    search->distance[other] + 1 != search->distance[room] || search->seen_exits[other] != ALL_EXITS ||
+		    search->first_action[other] != search->first_action[room])
+			continue;
+		guidebot_switch_stance *stance = &scan->stances[scan->stance_count];
+		if (!view->live_switch_entry_pose(view->user, room, side, stance->position, search->observed_wall))
+			return;
+		++scan->trials;
+		if (view->live_switch_center_hit(view->user, room, stance->position, source, search->observed_wall)) {
+			stance->source = source;
+			++scan->stance_count;
+			search->remote_approach[source] = (short) (room + 1);
+			scan->next = 0;
+		}
+		return;
+	}
 }
 
 /* Only after ordinary gates and keys stall, look through the nearby
@@ -551,6 +589,10 @@ static void visit_remote_switch(const level_metadata_scan_view *view, guidebot_g
 		    search->shot_checked[ready.source] != 1 && view->wall_is_shootable_trigger(view->user, ready.source) &&
 		    try_remote_position(view, search, ready.source, ready.room))
 			scan->next = 0;
+		return;
+	}
+	if (scan->next >= scan->count) {
+		visit_switch_entry(view, search);
 		return;
 	}
 	const guidebot_switch_candidate entry = scan->candidates[scan->next];
@@ -730,6 +772,14 @@ static int describe_route(const level_metadata_scan_view *view, const guidebot_g
 			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
 		level_metadata_route_step *step = &route->prerequisite;
 		guidebot_route_describe_access_trigger(view, source, room, search->distance, step);
+		for (unsigned int i = 0; i < search->remote.stance_count; ++i) {
+			const guidebot_switch_stance *stance = &search->remote.stances[i];
+			if (stance->source == source) {
+				memcpy(step->activation_pos, stance->position, sizeof(step->activation_pos));
+				step->activation_pos_valid = 1;
+				break;
+			}
+		}
 		if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER) {
 			step->switch_shot_quality = LEVEL_METADATA_SWITCH_SHOT_NONE;
 			step->switch_shot_incidence_cosine = 0;
@@ -793,7 +843,8 @@ static int advance_facility_search(
 		}
 		if (search->phase == SEARCH_REMOTE) {
 			if (!view->live_switch_center_hit || !view->wall_shootable_from_live_pose ||
-			    (!search->remote.ready && search->remote.next >= search->remote.count))
+			    (!search->remote.ready && search->remote.next >= search->remote.count &&
+			     search->remote.next_entry >= search->remote.entry_count))
 				break;
 			visit_remote_switch(view, search);
 			++work;

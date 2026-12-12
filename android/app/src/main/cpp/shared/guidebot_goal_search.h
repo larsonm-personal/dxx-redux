@@ -69,6 +69,14 @@ typedef struct guidebot_waiting_approach {
 	unsigned short room, source, next;
 } guidebot_waiting_approach;
 
+typedef struct guidebot_switch_entry {
+	unsigned short room, source;
+} guidebot_switch_entry;
+
+typedef struct guidebot_switch_stance {
+	int source, position[3];
+} guidebot_switch_stance;
+
 typedef struct guidebot_switch_search {
 	guidebot_switch_candidate candidates[GUIDEBOT_SWITCH_LINKS];
 	int count, next, head, tail;
@@ -77,6 +85,10 @@ typedef struct guidebot_switch_search {
 	/* Sparse, one-based lists of skipped positions, grouped by room. */
 	unsigned short waiting[GUIDEBOT_SWITCH_LINKS], ready, saved;
 	guidebot_waiting_approach approaches[GUIDEBOT_SWITCH_SOURCES * GUIDEBOT_SWITCH_NEIGHBORS];
+	/* One deferred entrance per missed center. Only accepted offsets need coordinates. */
+	guidebot_switch_entry entries[GUIDEBOT_SWITCH_TRIALS];
+	guidebot_switch_stance stances[GUIDEBOT_SWITCH_SOURCES];
+	unsigned int entry_count, next_entry, stance_count;
 	unsigned int sources, trials, work;
 } guidebot_switch_search;
 
