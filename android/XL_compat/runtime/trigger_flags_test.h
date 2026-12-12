@@ -107,6 +107,22 @@ static int trigger_flags_test(int argc, char **argv)
 		StartNewGame(1);
 		require(xl_level_extensions_active() && Num_triggers == 8 && xl_object_trigger_count() == 10, "flag source did not load");
 		const auto fire = [&](int index) { xl_wall_trigger_reset(); return check_trigger_sub(index, Player_num, 1); };
+		const auto openers = [](int wall) {
+			const auto *view = level_metadata_route_view_current(Players[Player_num].objnum);
+			const int segment = Walls[wall].segnum, side = Walls[wall].sidenum;
+			const int count = view->triggered_side_opener_count(view->user, segment, side);
+			std::vector<int> sources;
+			for (int i = 0; i < count; ++i)
+				sources.push_back(view->triggered_side_opener_wall_num(view->user, segment, side, i));
+			return sources;
+		};
+		// The source and target faces stay fixed as the action reverses
+		Triggers[0].flags |= 16;
+		require(openers(0) == std::vector<int>{ 1, 2 }, "closing forcefield counted as an opener");
+		require(fire(0) == 0 && Triggers[0].type == TT_OPEN_WALL, "forcefield failed to alternate to open");
+		require(openers(0) == std::vector<int>{ 0, 1, 2 }, "newly opening forcefield missing from route sources");
+		require(fire(0) == 0 && Triggers[0].type == TT_CLOSE_WALL, "forcefield failed to alternate to close");
+		require(openers(0) == std::vector<int>{ 1, 2 }, "reversed forcefield remained a route source");
 		const auto hum = [] { return xl_segment_sound_count(Walls[0].segnum, Walls[0].sidenum, SOUND_FORCEFIELD_HUM, 0); };
 		const auto illusion = [&](bool off) { require(bool(Walls[2].flags & WALL_ILLUSION_OFF) == off && bool(Walls[3].flags & WALL_ILLUSION_OFF) == off, "illusion connected-side pair differs"); };
 		for (int flags : { 0, 32, 64, 96 }) {
@@ -152,10 +168,13 @@ static int trigger_flags_test(int argc, char **argv)
 			} else require(!std::memcmp(&expected_orientation, &ConsoleObject->orient, sizeof(expected_orientation)) && !std::memcmp(&expected_velocity, &ConsoleObject->mtype.phys_info.velocity, sizeof(expected_velocity)) && rng == expected_rng, "inert flags changed teleport transform or RNG");
 		}
 		Triggers[3] = leaf;
+		require(openers(2) == std::vector<int>{ 3, 4, 6, 7 }, "initial illusion openers differ");
 		require(fire(5) == 0 && fire(4) == 0 && Triggers[4].flags == 102, "new bits lost one-shot state");
+		require(openers(2) == std::vector<int>{ 3, 6, 7 }, "disabled one-shot remained a route source");
 		require(fire(5) == 0 && fire(4) == 1, "one-shot repeated");
 		illusion(false);
 		require(fire(6) == 0 && Triggers[6].type == TT_ILLUSION_ON && Triggers[6].flags == 80, "new bits lost alternate state");
+		require(openers(2) == std::vector<int>{ 3, 7 }, "reversed illusion remained a route source");
 		illusion(true);
 		// Save a pending action and mutated byte flags, then restore through stock
 		xl_wall_trigger_reset();
@@ -167,14 +186,18 @@ static int trigger_flags_test(int argc, char **argv)
 		stop_time();
 		require(state_save_all_sub(save, description), "flag save failed");
 		require(load_base_mission("d2", error, sizeof(error)) && load_level("d2leva-1.rl2") == 0, "flag stock transition failed");
+		require(level_metadata_route_view_current(Players[Player_num].objnum)->trigger_flag_alternate == 0, "stock level retained the XL alternate mask");
 		trigger stock{};
 		stock.type = TT_ILLUSION_OFF;
 		stock.flags = 64;
 		require(!xl_trigger_illusion_action(&stock) && xl_trigger_cue_enabled(&stock, SOUND_FORCEFIELD_OFF) && xl_wall_trigger(0, ConsoleObject - Objects, 0) == -1, "XL flag handling contaminated Redux alternate");
 		require(state_restore_all_sub(save, 0), "flag restore failed");
+		require(level_metadata_route_view_current(Players[Player_num].objnum)->trigger_flag_alternate == 16, "restored XL level lost the alternate mask");
+		require(openers(2) == std::vector<int>{ 3, 7 }, "restore lost current opener eligibility");
 		xl_trigger_state restored;
 		require(xl_wall_trigger_state(7, &restored) && restored.elapsed == pending.elapsed && restored.delay_ms == 500 && Triggers[7].flags == 96 && Triggers[4].flags == 102 && Triggers[6].type == TT_ILLUSION_ON && Triggers[6].flags == 80, "disk lost flags, alternate or pending state");
 		require(check_trigger_sub(6, Player_num, 1) == 0 && Triggers[6].type == TT_ILLUSION_OFF, "restored alternate did not continue");
+		require(openers(2) == std::vector<int>{ 3, 6, 7 }, "restored illusion opener missing after reversal");
 		illusion(false);
 		const auto cue = xl_trigger_cue_queries(SOUND_WALL_REMOVED, 1);
 		GameTime64 += F1_0 / 4 - 1;
