@@ -93,7 +93,16 @@ typedef struct guidebot_switch_search {
 	unsigned int sources, trials, work;
 } guidebot_switch_search;
 
+/* Optional, owned by the live request controller. Clear num_segments on
+ * level or wall changes. Inventory and moving objects do not affect the
+ * ship hull sweep through an entrance. */
+typedef struct guidebot_transit_cache {
+	int num_segments, radius;
+	unsigned char exits[LEVEL_METADATA_MAX_SEGMENTS][LEVEL_METADATA_MAX_SIDES];
+} guidebot_transit_cache;
+
 typedef struct guidebot_goal_search {
+	guidebot_transit_cache *transits;
 	int phase;
 	int start;
 	int keys;
