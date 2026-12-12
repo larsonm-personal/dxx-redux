@@ -10,6 +10,7 @@ extern "C" {
 #include "route_collision.h"
 #include "gameseg.h"
 #include "object.h"
+#include "player.h"
 #include "segment.h"
 #include "wall.h"
 #include "weapon.h"
@@ -17,6 +18,9 @@ extern "C" {
 #include "secretarea.h"
 }
 
+#ifdef DXX_XL_RUNTIME
+#include "resource_validation.h"
+#endif
 namespace
 {
 struct route_point {
@@ -30,11 +34,30 @@ struct route_edge {
 	bool interior_bridge = false;
 	vms_vector approach{}, depart{};
 };
+struct door_faces {
+	int wall = -1, reverse = -1;
+};
+int pass_door_face(void *user, int room, int side)
+{
+	const auto &faces = *static_cast<const door_faces *>(user);
+	const int wall = Segments[room].sides[side].wall_num;
+	return wall >= 0 && (wall == faces.wall || wall == faces.reverse);
+}
 struct work_budget {
 	int (*consume)(void *);
 	void *user;
 	bool exhausted = false;
+	door_faces door;
 };
+void set_projectile_query(fvi_query &query, work_budget &budget)
+{
+	query.flags = FQ_TRANSPOINT;
+	if (budget.door.wall >= 0) {
+		query.flags |= FQ_PASSABLE_WALL_CALLBACK;
+		query.wall_is_passable = pass_door_face;
+		query.wall_is_passable_user = &budget.door;
+	}
+}
 
 bool spend(work_budget &budget)
 {
@@ -52,7 +75,7 @@ bool clear_leg(work_budget &budget, int segment, vms_vector from, vms_vector to,
 	query.startseg = segment;
 	query.thisobjnum = -1;
 	query.rad = radius;
-	query.flags = FQ_TRANSPOINT;
+	set_projectile_query(query, budget);
 	if (!spend(budget) || find_vector_intersection(&query, &hit) != HIT_NONE) return false;
 	const vms_vector start = from;
 	const int chunks = vm_vec_dist(&from, &to) / F1_0 + 1;
@@ -89,7 +112,7 @@ bool impact_leg(work_budget &budget, int segment, vms_vector from, vms_vector to
 		query.startseg = segment;
 		query.thisobjnum = -1;
 		query.rad = radius;
-		query.flags = FQ_TRANSPOINT;
+		set_projectile_query(query, budget);
 		if (!spend(budget)) return false;
 		const int fate = find_vector_intersection(&query, &hit);
 		if (fate == HIT_WALL) return hit.hit_side_seg == Walls[wall].segnum && hit.hit_side == Walls[wall].sidenum;
@@ -125,7 +148,7 @@ guided_missile_route_point export_point(const route_point &point)
 } // namespace
 
 static int find_route(int wall_num, const int *launch_segments, int launch_count, int player_radius,
-                      int (*consume_work)(void *), void *work_user, guided_missile_route *result, bool nearby, bool interior_crossings)
+                      int (*consume_work)(void *), void *work_user, guided_missile_route *result, bool nearby, bool interior_crossings, door_faces assumed_open = {})
 {
 	if (!result) return 0;
 	memset(result, 0, sizeof(*result));
@@ -133,6 +156,7 @@ static int find_route(int wall_num, const int *launch_segments, int launch_count
 	const int destination = Walls[wall_num].segnum;
 	const int target_side = Walls[wall_num].sidenum;
 	if (destination < 0 || destination >= Num_segments || target_side < 0 || target_side >= 6) return 0;
+	if (GUIDEDMISS_ID >= N_weapon_types || Difficulty_level < 0 || Difficulty_level >= NDL) return 0;
 	const fix radius = level_metadata_get_weapon_projectile_radius(GUIDEDMISS_ID);
 	if (radius <= 0) return 0;
 	const fix max_length = fixmul(Weapon_info[GUIDEDMISS_ID].speed[Difficulty_level], Weapon_info[GUIDEDMISS_ID].lifetime);
@@ -150,7 +174,7 @@ static int find_route(int wall_num, const int *launch_segments, int launch_count
 			    return segment >= 0 && segment < Num_segments && nearby_segments[segment];
 		    })) return 0;
 	}
-	work_budget budget = { consume_work, work_user };
+	work_budget budget = { consume_work, work_user, false, assumed_open };
 	std::vector<route_edge> edges;
 	std::vector<std::vector<int>> incoming(Num_segments);
 	for (int segment = 0; segment < Num_segments && !budget.exhausted; ++segment) {
@@ -343,4 +367,123 @@ extern "C" int guided_missile_route_find_nearby_interior(int wall, const int *la
                                                          guided_missile_route *result)
 {
 	return find_route(wall, launch_segments, launch_count, player_radius, consume_work, work_user, result, true, true);
+}
+
+namespace
+{
+// A closed door must separate the launch rooms from the target even for transparent projectile traces.
+std::vector<unsigned char> projectile_component(const int *rooms, int count)
+{
+	std::vector<unsigned char> seen(Num_segments);
+	std::vector<int> queue;
+	for (int i = 0; i < count; ++i) {
+		const int room = rooms[i];
+		if (room < 0 || room >= Num_segments || seen[room]) continue;
+		seen[room] = 1;
+		queue.push_back(room);
+	}
+	for (std::size_t i = 0; i < queue.size(); ++i) {
+		const int room = queue[i];
+		for (int side = 0; side < 6; ++side) {
+			const int next = Segments[room].children[side];
+			if (next < 0 || next >= Num_segments || seen[next] || !(WALL_IS_DOORWAY(&Segments[room], side) & (WID_FLY_FLAG | WID_RENDPAST_FLAG))) continue;
+			seen[next] = 1;
+			queue.push_back(next);
+		}
+	}
+	return seen;
+}
+
+bool ordinary_closed_door(int wall_num)
+{
+	if (wall_num < 0 || wall_num >= Num_walls) return false;
+	const auto &door = Walls[wall_num];
+	return door.type == WALL_DOOR && door.state == WALL_DOOR_CLOSED && !(door.flags & WALL_DOOR_LOCKED) &&
+	       (door.keys == 0 || door.keys == KEY_NONE) && door.trigger < 0;
+}
+
+bool laser_opens_door(work_budget &budget, int wall_num, const guided_missile_route_point &launch, int aim[3])
+{
+	const auto &door = Walls[wall_num];
+	object ship = *ConsoleObject;
+	ship.segnum = launch.segment;
+	ship.pos = { launch.position[0], launch.position[1], launch.position[2] };
+	const int level = Players[Player_num].laser_level;
+	const int laser = level <= MAX_LASER_LEVEL ? LASER_ID_L1 + level : SUPER_LASER_ID + level - MAX_LASER_LEVEL - 1;
+	if (level < 0 || level > MAX_SUPER_LASER_LEVEL || laser < 0 || laser >= N_weapon_types || Weapon_info[laser].speed[Difficulty_level] <= 0) return false;
+	int vertices[4];
+	if (get_side_verts(vertices, door.segnum, door.sidenum) != 4)
+		return false;
+	vms_vector center;
+	compute_center_point_on_side(&center, &Segments[door.segnum], door.sidenum);
+	for (int sample = -1; sample < 24 && !budget.exhausted; ++sample) {
+		vms_vector target = center, dir;
+		if (sample >= 0) {
+			vms_vector edge = Vertices[vertices[sample % 4]], offset;
+			if (sample >= 12) vm_vec_avg(&edge, &Vertices[vertices[sample % 4]], &Vertices[vertices[(sample + 1) % 4]]);
+			vm_vec_sub(&offset, &edge, &center);
+			vm_vec_scale_add2(&target, &offset, (sample % 12 / 4 + 1) * F1_0 / 4);
+		}
+		const fix distance = vm_vec_normalized_dir(&dir, &target, &ship.pos);
+		if (distance <= 0 || fixdiv(distance, Weapon_info[laser].speed[Difficulty_level]) >= Weapon_info[laser].lifetime) continue;
+		vm_vector_2_matrix(&ship.orient, &dir, nullptr, nullptr);
+		vms_matrix rotation;
+		vm_copy_transpose_matrix(&rotation, &ship.orient);
+		bool both = true;
+		for (int gun = 0; gun < 2 && both; ++gun) {
+			vms_vector local = Player_ship->gun_points[gun], offset, muzzle, end;
+#ifdef DXX_XL_RUNTIME
+			xl_model_gun_point(&ship, gun, &local);
+#endif
+			vm_vec_rotate(&offset, &local, &rotation);
+			vm_vec_add(&muzzle, &ship.pos, &offset);
+			const int start = find_point_seg(&muzzle, ship.segnum);
+			vm_vec_scale_add(&end, &muzzle, &dir, distance + i2f(6));
+			both = start >= 0 && clear_leg(budget, ship.segnum, ship.pos, muzzle, 0) &&
+			       impact_leg(budget, start, muzzle, end, level_metadata_get_weapon_projectile_radius(laser), wall_num);
+		}
+		if (both) {
+			aim[0] = target.x;
+			aim[1] = target.y;
+			aim[2] = target.z;
+			return true;
+		}
+	}
+	return false;
+}
+} // namespace
+
+extern "C" int guided_missile_route_after_door(int target, const int *rooms, int count, int radius,
+                                               int (*consume)(void *), void *user, guided_missile_route *shot, int *door_wall, int aim[3])
+{
+	if (!ConsoleObject || !Player_ship || !rooms || count <= 0 || !shot || !door_wall || !aim || target < 0 || target >= Num_walls) return 0;
+	const int destination = Walls[target].segnum;
+	if (destination < 0 || destination >= Num_segments) return 0;
+	const auto launch_side = projectile_component(rooms, count);
+	if (launch_side[destination]) return 0;
+	const auto target_side = projectile_component(&destination, 1);
+	work_budget validation{ consume, user };
+	for (int wall = 0; wall < Num_walls && !validation.exhausted; ++wall) {
+		if (!ordinary_closed_door(wall)) continue;
+		const auto &door = Walls[wall];
+		if (door.segnum < 0 || door.segnum >= Num_segments || door.sidenum < 0 || door.sidenum >= 6 || !launch_side[door.segnum]) continue;
+		const int child = Segments[door.segnum].children[door.sidenum];
+		if (child < 0 || child >= Num_segments || !target_side[child]) continue;
+		const int back = find_connect_side(&Segments[door.segnum], &Segments[child]);
+		if (back < 0) continue;
+		const int reverse = Segments[child].sides[back].wall_num;
+		if (!ordinary_closed_door(reverse)) continue;
+		guided_missile_route route{};
+		if (!find_route(target, rooms, count, radius, consume, user, &route, false, false, { wall, reverse }) || route.point_count > 4) continue;
+		// The first leg has to traverse this door before it closes. The player shoots from the launch pose.
+		const vms_vector start = { route.launch.position[0], route.launch.position[1], route.launch.position[2] };
+		const vms_vector first = { route.points[0].position[0], route.points[0].position[1], route.points[0].position[2] };
+		if (!impact_leg(validation, route.launch.segment, start, first, level_metadata_get_weapon_projectile_radius(GUIDEDMISS_ID), wall)) continue;
+		if ((door.flags & WALL_DOOR_AUTO) && vm_vec_dist(&start, &first) >= fixmul(DOOR_WAIT_TIME / 2, Weapon_info[GUIDEDMISS_ID].speed[Difficulty_level])) continue;
+		if (!laser_opens_door(validation, wall, route.launch, aim)) continue;
+		*shot = route;
+		*door_wall = wall;
+		return 1;
+	}
+	return 0;
 }

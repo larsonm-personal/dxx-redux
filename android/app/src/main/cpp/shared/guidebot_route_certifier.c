@@ -903,6 +903,39 @@ int guidebot_route_gate_robot_available(
 	       guidebot_has_closed_removal_gate(view, step->key_carrier_objnum, step);
 }
 
+/* A remote door shot and a guided launch can share one firing position.
+ * Once the missile has operated its switch and opened the linked passages,
+ * the launch door closing behind the missile does not undo that action. */
+static int guidebot_planned_step_required(const level_metadata_scan_view *view,
+                                          const level_metadata_state *state, int index)
+{
+	const level_metadata_route_step *step = &state->route_steps[index];
+	if (!level_metadata_route_step_required_by_world_state(view, step))
+		return 0;
+	if (step->kind != LEVEL_METADATA_ROUTE_HIDDEN_DOOR ||
+	    step->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR ||
+	    !step->activation_pos_valid || !step->aim_pos_valid || step->requires_guided_missile ||
+	    index + 1 >= state->route_step_count || !view->wall_segment || !view->side_is_flyable ||
+	    !view->trigger_was_activated || step->wall_num < 0 || step->wall_num >= view->num_walls ||
+	    step->seg == view->wall_segment(view->user, step->wall_num))
+		return 1;
+	const level_metadata_route_step *shot = &state->route_steps[index + 1];
+	if (shot->kind != LEVEL_METADATA_ROUTE_TRIGGER || shot->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH ||
+	    !shot->requires_guided_missile || !shot->activation_pos_valid || shot->seg != step->seg ||
+	    memcmp(shot->activation_pos, step->activation_pos, sizeof(step->activation_pos)) ||
+	    shot->trigger_type != view->trigger_type_open_wall || shot->trigger_num < 0 || shot->trigger_num >= view->num_triggers ||
+	    !view->trigger_was_activated(view->user, shot->trigger_num) ||
+	    shot->opened_link_count < 1 || shot->opened_link_count > LEVEL_METADATA_MAX_ROUTE_LINKS)
+		return 1;
+	for (int i = 0; i < shot->opened_link_count; ++i) {
+		const int room = shot->opened_link_seg[i], side = shot->opened_link_side[i];
+		if (!guidebot_valid_segment(view, room) || side < 0 || side >= LEVEL_METADATA_MAX_SIDES ||
+		    !view->side_is_flyable(view->user, room, side))
+			return 1;
+	}
+	return 0;
+}
+
 static int guidebot_step_usable(
     const level_metadata_scan_view *view,
     const level_metadata_route_step *step)
@@ -1544,7 +1577,7 @@ int guidebot_route_select_compiled_current_state(
 		level_metadata_route_step *candidate = &live_state->route_steps[step];
 
 		if (candidate->kind == LEVEL_METADATA_ROUTE_START ||
-		    !level_metadata_route_step_required_by_world_state(view, candidate))
+		    !guidebot_planned_step_required(view, live_state, step))
 			continue;
 		if (step < 64)
 			local_summary.required_steps_low |= 1ULL << step;
@@ -2469,8 +2502,7 @@ int guidebot_route_select_exit_step_current_state(
 		int target_segment;
 
 		if (candidate.kind == LEVEL_METADATA_ROUTE_START ||
-		    !level_metadata_route_step_required_by_world_state(
-		        view, &candidate))
+		    !guidebot_planned_step_required(view, state, step))
 			continue;
 		if (candidate.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT &&
 		    view->transport_has_arrived && view->transport_has_arrived(view, candidate.seg, candidate.side, candidate.trigger_num))
@@ -2628,7 +2660,7 @@ int guidebot_route_find_progress_past_hidden_door(
 	for (int index = vulcan_start >= 0 ? vulcan_start : start; index < state->route_step_count; ++index) {
 		level_metadata_route_step candidate = state->route_steps[index];
 		const int choice = require_key_checkpoint || vulcan_start >= 0 || (view->initial_control_center_destroyed ? candidate.kind == LEVEL_METADATA_ROUTE_EXIT : candidate.kind == LEVEL_METADATA_ROUTE_KEY || candidate.kind == LEVEL_METADATA_ROUTE_REACTOR);
-		if (!choice || !level_metadata_route_step_required_by_world_state(view, &candidate))
+		if (!choice || !guidebot_planned_step_required(view, state, index))
 			continue;
 		if (!guidebot_step_usable(view, &candidate)) {
 			if (require_key_checkpoint)
@@ -2683,7 +2715,7 @@ static int guidebot_later_required_target_reachable(
 		int target_segment;
 
 		if (candidate->kind == LEVEL_METADATA_ROUTE_START ||
-		    !level_metadata_route_step_required_by_world_state(view, candidate) ||
+		    !guidebot_planned_step_required(view, state, step) ||
 		    !guidebot_step_usable(view, candidate))
 			continue;
 		target_segment = guidebot_step_target_segment(view, candidate);
@@ -2760,8 +2792,7 @@ int guidebot_route_certify_current_state_budgeted(
 		    live_state->route_steps[step].kind == LEVEL_METADATA_ROUTE_BOSS)
 			requires_control_center = 1;
 		if (step < 64 &&
-		    level_metadata_route_step_required_by_world_state(
-		        view, &live_state->route_steps[step]))
+		    guidebot_planned_step_required(view, live_state, step))
 			local_summary.required_steps_low |= 1ULL << step;
 	}
 	for (step = 0; step < live_state->route_step_count; ++step) {
@@ -2770,7 +2801,7 @@ int guidebot_route_certify_current_state_budgeted(
 
 		if (candidate->kind == LEVEL_METADATA_ROUTE_START)
 			continue;
-		if (!level_metadata_route_step_required_by_world_state(view, candidate))
+		if (!guidebot_planned_step_required(view, live_state, step))
 			continue;
 		local_summary.evaluated_actions++;
 		/* An auto-closing hidden door behind the current start must not pull the
@@ -2833,8 +2864,7 @@ int guidebot_route_certify_current_state_budgeted(
 		}
 		/* A trigger can complete while a firing-position search is yielding.
 		 * Do not publish the now-obsolete action and force another job cycle */
-		if (!level_metadata_route_step_required_by_world_state(
-		        view, candidate))
+		if (!guidebot_planned_step_required(view, live_state, step))
 			continue;
 		target_segment = guidebot_step_target_segment(view, candidate);
 		if (!guidebot_valid_segment(view, target_segment) ||
@@ -2856,8 +2886,7 @@ int guidebot_route_certify_current_state_budgeted(
 		for (step = 0; step < live_state->route_step_count; ++step)
 			if (live_state->route_steps[step].kind !=
 			        LEVEL_METADATA_ROUTE_START &&
-			    level_metadata_route_step_required_by_world_state(
-			        view, &live_state->route_steps[step])) {
+			    guidebot_planned_step_required(view, live_state, step)) {
 				incomplete = 1;
 				break;
 			}
