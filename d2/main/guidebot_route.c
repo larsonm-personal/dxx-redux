@@ -2974,17 +2974,17 @@ static void escort_route_align_carrier_approach(const object *objp, point_seg *l
 		last[-i].point = adjusted[i];
 }
 
-static void escort_route_accept_key_point(const object *objp, point_seg *last, object *probe)
+static void escort_route_accept_pickup_point(const object *objp, point_seg *last, object *probe)
 {
 	if (check_obj_seg(probe) && !route_object_intersects_blocking_wall(probe) &&
 	    guidebot_route_waypoint_leg_clear(objp, &last[-1].point, last[-1].segnum, &probe->pos))
 		last->point = probe->pos;
 }
 
-/* A loose key can sit in a shallow alcove whose geometric center is
+/* A key or hostage can sit in a shallow alcove whose geometric center is
  * inside solid rock at ship radius. Stand just clear of that same face
- * at the key's lateral position and verify the actual incoming leg. */
-static void escort_route_align_key_approach(const object *objp, point_seg *last, const object *key)
+ * at the object's lateral position and verify the actual incoming leg. */
+static void escort_route_align_pickup_approach(const object *objp, point_seg *last, const object *target)
 {
 	object probe = { 0 };
 	probe.segnum = last->segnum;
@@ -2995,9 +2995,9 @@ static void escort_route_align_key_approach(const object *objp, point_seg *last,
 		return;
 	if (!get_seg_masks(&probe.pos, probe.segnum, probe.size, __FILE__, __LINE__).facemask) {
 		/* A clear room center can be well outside pickup range. */
-		if (vm_vec_dist(&probe.pos, &key->pos) - ConsoleObject->size >= key->size) {
-			probe.pos = key->pos;
-			escort_route_accept_key_point(objp, last, &probe);
+		if (vm_vec_dist(&probe.pos, &target->pos) - ConsoleObject->size >= target->size) {
+			probe.pos = target->pos;
+			escort_route_accept_pickup_point(objp, last, &probe);
 		}
 		return;
 	}
@@ -3006,12 +3006,12 @@ static void escort_route_align_key_approach(const object *objp, point_seg *last,
 	if (Segments[room].sides[side].type != SIDE_IS_QUAD ||
 	    Segments[room].children[side] != -1 || Segments[room].sides[side].wall_num >= 0) {
 		/* For a split face or a wall across a portal, try the near
-		 * edge of the key along the incoming line. */
+		 * edge of the object along the incoming line. */
 		vms_vector incoming;
-		if (key->size > 0 && vm_vec_normalized_dir(&incoming, &last[-1].point, &key->pos) > key->size) {
-			vm_vec_scale_add(&probe.pos, &key->pos, &incoming, key->size);
-			if (vm_vec_dist(&probe.pos, &key->pos) - ConsoleObject->size < key->size)
-				escort_route_accept_key_point(objp, last, &probe);
+		if (target->size > 0 && vm_vec_normalized_dir(&incoming, &last[-1].point, &target->pos) > target->size) {
+			vm_vec_scale_add(&probe.pos, &target->pos, &incoming, target->size);
+			if (vm_vec_dist(&probe.pos, &target->pos) - ConsoleObject->size < target->size)
+				escort_route_accept_pickup_point(objp, last, &probe);
 		}
 		return;
 	}
@@ -3027,12 +3027,12 @@ static void escort_route_align_key_approach(const object *objp, point_seg *last,
 	normal = Segments[room].sides[side].normals[0];
 #endif
 	const int vertex = Segments[room].verts[Side_to_verts[side][0]];
-	const fix clearance = vm_dist_to_plane(&key->pos, &normal, &Vertices[vertex]);
+	const fix clearance = vm_dist_to_plane(&target->pos, &normal, &Vertices[vertex]);
 	if (clearance < 0 || clearance > probe.size)
 		return;
-	vm_vec_scale_add(&probe.pos, &key->pos, &normal, probe.size + F1_0 / 64 - clearance);
-	if (vm_vec_dist(&probe.pos, &key->pos) - ConsoleObject->size < key->size)
-		escort_route_accept_key_point(objp, last, &probe);
+	vm_vec_scale_add(&probe.pos, &target->pos, &normal, probe.size + F1_0 / 64 - clearance);
+	if (vm_vec_dist(&probe.pos, &target->pos) - ConsoleObject->size < target->size)
+		escort_route_accept_pickup_point(objp, last, &probe);
 }
 
 /* The station is entered anywhere in its segment. Stop just clear of a
@@ -3100,6 +3100,55 @@ static void escort_route_align_station(const object *objp, point_seg *last, int 
 }
 
 
+static void escort_route_finish_rescue(object *objp, point_seg *last, int allocated, const vms_vector *contact)
+{
+	const ai_static *ai = &objp->ctype.ai_info;
+	if (ai->path_length > 1 && guidebot_route_waypoint_leg_clear(objp, &last[-1].point, last[-1].segnum, contact))
+		last->point = *contact;
+	else if (ai->path_length < Max_escort_length && last + 1 < Point_segs + MAX_POINT_SEGS &&
+	         (ai->path_length < allocated || last + 1 == Point_segs_free_ptr) &&
+	         guidebot_route_waypoint_leg_clear(objp, &last->point, last->segnum, contact)) {
+		/* A straight shortcut can clip the lip. Reuse a slot freed
+		 * by polishing or extend only the most recent allocation. */
+		if (last + 1 == Point_segs_free_ptr)
+			++Point_segs_free_ptr;
+		last[1] = *last;
+		last[1].point = *contact;
+		++objp->ctype.ai_info.path_length;
+	}
+}
+
+/* Ordinary hostage lookup and held requests share the same final
+ * leg. Leave intermediate actions and stops outside the room intact. */
+void escort_route_align_rescue(object *objp, int index, int allocated)
+{
+	if (!ConsoleObject || (Game_mode & GM_MULTI) || index < 0 || index > Highest_object_index ||
+	    (Escort_route_goal.active && Escort_route_goal.objective_kind != ESCORT_ROUTE_OBJECTIVE_HOSTAGE))
+		return;
+	const object *target = &Objects[index];
+	const ai_static *ai = &objp->ctype.ai_info;
+	if (target->type != OBJ_HOSTAGE || (target->flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) ||
+	    ai->hide_index < 0 || ai->path_length < 2 || ai->hide_index + ai->path_length > MAX_POINT_SEGS)
+		return;
+	point_seg *last = &Point_segs[ai->hide_index + ai->path_length - 1];
+	if (last->segnum != target->segnum || !escort_valid_segment(last->segnum) || target->size <= 0 ||
+	    vm_vec_dist(&last->point, &target->pos) - ConsoleObject->size < target->size)
+		return;
+	escort_route_align_pickup_approach(objp, last, target);
+	/* A hostage can be set flush against rock. Try the near edge
+	 * of the pickup sphere without crossing the segment boundary. */
+	vms_vector direction;
+	if (vm_vec_normalized_dir(&direction, &last->point, &target->pos) - ConsoleObject->size >= target->size) {
+		object probe = { 0 };
+		probe.size = objp->size > ConsoleObject->size ? objp->size : ConsoleObject->size;
+		probe.segnum = last->segnum;
+		vm_vec_scale_add(&probe.pos, &target->pos, &direction, target->size + ConsoleObject->size / 2);
+		if (vm_vec_dist(&probe.pos, &target->pos) - ConsoleObject->size < target->size &&
+		    check_obj_seg(&probe) && !route_object_intersects_blocking_wall(&probe))
+			escort_route_finish_rescue(objp, last, allocated, &probe.pos);
+	}
+}
+
 void escort_route_align_request_endpoint(object *objp, int allocated)
 {
 	if ((Escort_special_goal != ESCORT_GOAL_ENERGYCEN && !escort_requested_object()) || !Escort_route_goal.active ||
@@ -3123,20 +3172,7 @@ void escort_route_align_request_endpoint(object *objp, int allocated)
 		if (Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_HOSTAGE &&
 		    Escort_route_goal.objective_seg != last->segnum && Escort_request_search.rescue_from == last->segnum &&
 		    Escort_request_search.rescue_room == Escort_route_goal.objective_seg && escort_object_available(n)) {
-			const vms_vector *contact = &Escort_objects.rescue_position;
-			if (ai->path_length > 1 && guidebot_route_waypoint_leg_clear(objp, &last[-1].point, last[-1].segnum, contact))
-				last->point = *contact;
-			else if (ai->path_length < Max_escort_length && last + 1 < Point_segs + MAX_POINT_SEGS &&
-			         (ai->path_length < allocated || last + 1 == Point_segs_free_ptr) &&
-			         guidebot_route_waypoint_leg_clear(objp, &last->point, last->segnum, contact)) {
-				/* A straight shortcut can clip the lip. Reuse a slot freed
-				 * by polishing or extend only the most recent allocation. */
-				if (last + 1 == Point_segs_free_ptr)
-					++Point_segs_free_ptr;
-				last[1] = *last;
-				last[1].point = *contact;
-				++objp->ctype.ai_info.path_length;
-			}
+			escort_route_finish_rescue(objp, last, allocated, &Escort_objects.rescue_position);
 			return;
 		}
 		if (n < 0 || n > Highest_object_index || Objects[n].segnum != last->segnum)
@@ -3150,7 +3186,7 @@ void escort_route_align_request_endpoint(object *objp, int allocated)
 		         target->type == OBJ_POWERUP && !(target->flags & OF_SHOULD_BE_DEAD) &&
 		         !(Players[Player_num].flags & escort_route_key_flag(Escort_route_goal.objective_key_index)) &&
 		         target->id == escort_route_key_powerup_id(Escort_route_goal.objective_key_index))
-			escort_route_align_key_approach(objp, last, target);
+			escort_route_align_pickup_approach(objp, last, target);
 		return;
 	}
 	/* A narrow firing room may have a valid entrance but an obstructed
