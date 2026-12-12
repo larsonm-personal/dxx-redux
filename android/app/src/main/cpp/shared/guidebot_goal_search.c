@@ -516,8 +516,15 @@ static void visit_opener(const level_metadata_scan_view *view, guidebot_goal_sea
 	search->observed_wall[source] = 1;
 	search->observed_trigger[trigger] = 1;
 	const int wall = view->wall_num(view->user, room, side);
-	if (opener_matches_gate(view, trigger, wall, view->wall_num(view->user, gate->from, gate->side)))
-		try_opener(view, search, index, source, 0);
+	if (!opener_matches_gate(view, trigger, wall, view->wall_num(view->user, gate->from, gate->side)))
+		return;
+	/* A delayed switch is already armed. Its eventual action or a change
+	 * to its eligibility will wake this search. Keep other openers live. */
+	if (view->trigger_is_pending && view->trigger_is_pending(view->user, trigger)) {
+		search->waiting_for_opening = 1;
+		return;
+	}
+	try_opener(view, search, index, source, 0);
 }
 
 static int try_remote_position(const level_metadata_scan_view *view, guidebot_goal_search *search, int source, int room)

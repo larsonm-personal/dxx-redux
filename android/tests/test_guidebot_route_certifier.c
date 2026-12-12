@@ -60,6 +60,7 @@ typedef struct certifier_fixture {
 	unsigned int segment_center_calls;
 	int trigger_flags[TEST_TRIGGERS];
 	int trigger_activated[TEST_TRIGGERS];
+	int trigger_pending[TEST_TRIGGERS];
 	int trigger_type[TEST_TRIGGERS];
 	int trigger_link_count[TEST_TRIGGERS];
 	int trigger_link_segment[TEST_TRIGGERS][LEVEL_METADATA_MAX_ROUTE_LINKS];
@@ -3225,6 +3226,11 @@ static void test_energy_center_robot_unlock(void)
 	assert(!route.has_prerequisite && search.examined_openers == 0);
 }
 
+static int trigger_is_pending(void *user, int trigger)
+{
+	return ((certifier_fixture *) user)->trigger_pending[trigger];
+}
+
 static void test_energy_center_switch_chain(void)
 {
 	static guidebot_goal_search search;
@@ -3257,12 +3263,38 @@ static void test_energy_center_switch_chain(void)
 	assert(search.observed_trigger[0] && search.observed_trigger[1]);
 	assert(fixture.wall_shootable_calls == 1);
 
+	/* A scheduled unlock has no visible wall effect until its timer fires.
+	 * Do not repeat it or rely on it to reach the next switch. */
+	view.trigger_is_pending = trigger_is_pending;
+	fixture.trigger_pending[0] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(search.observed_trigger[0] && search.waiting_for_opening && search.distance[2] < 0);
+	assert(fixture.wall_shootable_calls == 1);
+	fixture.special[1] = view.segment_special_fuelcen;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(!route.has_prerequisite && route.destination == 1);
+	fixture.special[1] = 0;
+	fixture.trigger_pending[0] = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(!search.waiting_for_opening && route.has_prerequisite && route.prerequisite.trigger_num == 0);
+
 	fixture.trigger_flags[0] = view.trigger_flag_disabled;
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
 	assert(search.observed_trigger[0]);
 	fixture.trigger_flags[0] = view.trigger_flag_one_shot;
 	fixture.trigger_activated[0] = 1;
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	/* XL can explicitly re-enable a consumed one-shot. Activation history
+	 * stays intact when the linked door is locked and unlocked again. */
+	view.one_shot_uses_disabled_flag = 1;
+	fixture.trigger_flags[0] |= view.trigger_flag_disabled;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.trigger_flags[0] &= ~view.trigger_flag_disabled;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.prerequisite.trigger_num == 0 && fixture.trigger_activated[0]);
+	fixture.trigger_pending[0] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID && search.waiting_for_opening);
+	fixture.trigger_pending[0] = view.one_shot_uses_disabled_flag = 0;
 	fixture.trigger_flags[0] = fixture.trigger_activated[0] = 0;
 	fixture.trigger_type[0] = view.trigger_type_close_door;
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);

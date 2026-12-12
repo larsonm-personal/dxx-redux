@@ -1,3 +1,7 @@
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+#include "guidebot_route_certifier.h"
+#include "object_trigger.h"
+#endif
 // Derived 23/40 controls; authored dispatch without level navigation
 static void write_trigger_flags_fixture(const std::filesystem::path &root)
 {
@@ -138,9 +142,22 @@ static int trigger_flags_test(int argc, char **argv)
 			illusion(false);
 			Triggers[3].flags = flags;
 			const auto cue = xl_trigger_cue_queries(SOUND_WALL_REMOVED, !enabled);
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+			const int previous = guidebot_routing_mode();
+			guidebot_routing_set_mode(GUIDEBOT_ROUTING_ENHANCED);
+			const auto walls = escort_get_route_wall_generation();
+#endif
 			require(fire(3) == 0, "illusion toggle failed");
 			illusion(true);
 			require(xl_trigger_cue_queries(SOUND_WALL_REMOVED, !enabled) == cue + 1, "native illusion cue decision differs");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+			require(escort_get_route_wall_generation() == walls + 2, "each changed illusion face must notify GuideBot");
+			require(fire(3) == 0 && escort_get_route_wall_generation() == walls + 2,
+			        "unchanged illusion faces invalidated GuideBot again");
+			require(xl_trigger_cue_queries(SOUND_WALL_REMOVED, !enabled) == cue + 2,
+			        "repeated illusion effect lost its cue");
+			guidebot_routing_set_mode(previous);
+#endif
 		}
 		Triggers[0].flags = 32;
 		Triggers[1].flags = 64;
@@ -173,6 +190,18 @@ static int trigger_flags_test(int argc, char **argv)
 		require(openers(2) == std::vector<int>{ 3, 6, 7 }, "disabled one-shot remained a route source");
 		require(fire(5) == 0 && fire(4) == 1, "one-shot repeated");
 		illusion(false);
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		const auto *view = level_metadata_route_view_current(Players[Player_num].objnum);
+		require(escort_route_trigger_was_activated(4) && guidebot_trigger_is_spent(view, 4),
+		        "consumed one-shot must be unavailable");
+		xl_set_linked_trigger_enabled(4, true);
+		require(escort_route_trigger_was_activated(4) && !guidebot_trigger_is_spent(view, 4),
+		        "explicit enable did not restore one-shot eligibility");
+		require(fire(4) == 0 && guidebot_trigger_is_spent(view, 4), "re-enabled one-shot did not fire once");
+		illusion(true);
+		require(fire(5) == 0, "illusion reset after re-enabling one-shot failed");
+		illusion(false);
+#endif
 		require(fire(6) == 0 && Triggers[6].type == TT_ILLUSION_ON && Triggers[6].flags == 80, "new bits lost alternate state");
 		require(openers(2) == std::vector<int>{ 3, 7 }, "reversed illusion remained a route source");
 		illusion(true);
@@ -186,7 +215,9 @@ static int trigger_flags_test(int argc, char **argv)
 		stop_time();
 		require(state_save_all_sub(save, description), "flag save failed");
 		require(load_base_mission("d2", error, sizeof(error)) && load_level("d2leva-1.rl2") == 0, "flag stock transition failed");
-		require(level_metadata_route_view_current(Players[Player_num].objnum)->trigger_flag_alternate == 0, "stock level retained the XL alternate mask");
+		const auto *stock_view = level_metadata_route_view_current(Players[Player_num].objnum);
+		require(!stock_view->trigger_flag_alternate && !stock_view->one_shot_uses_disabled_flag,
+		        "stock level retained XL trigger eligibility rules");
 		trigger stock{};
 		stock.type = TT_ILLUSION_OFF;
 		stock.flags = 64;

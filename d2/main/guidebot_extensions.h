@@ -124,6 +124,7 @@ extern int escort_route_trigger_was_activated(int trigger_num);
 extern void escort_route_reset_activated_triggers(void);
 extern void escort_route_notify_object_changed(int objnum);
 extern void escort_route_note_key_source(int objnum, int previous_seg);
+extern void escort_route_note_trigger_schedule(int trigger_num);
 extern void escort_route_notify_reactor_changed(void);
 extern void escort_route_notify_automap_changed(int segnum);
 #ifdef INTROSPECT_ON

@@ -1127,6 +1127,12 @@ static int route_master_opening_child(int root, bool timed_contact, int *pending
 	return opening;
 }
 
+extern "C" int xl_route_trigger_pending(int index)
+{
+	return xl_level_extensions_active() && index >= 0 && index < Num_triggers && index < MAX_TRIGGERS &&
+	       scheduled[index].operated && !(Triggers[index].flags & TF_DISABLED) && delayed(Triggers[index]);
+}
+
 extern "C" int xl_route_master_opening_child(int root)
 {
 	return route_master_opening_child(root, false, nullptr);
@@ -1281,6 +1287,9 @@ static int operate_wall(int index, int object_index, int shot, bool attached, in
 				const int tenth = -action.time / 10;
 				state.delay_ms = tenth + tenth * (d_rand() % 10);
 			}
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+			escort_route_note_trigger_schedule(index);
+#endif
 		}
 	}
 	if (delayed(action) && GameTime64 - state.started < delay_ticks(state.delay_ms)) {
@@ -1467,8 +1476,13 @@ extern "C" void xl_wall_trigger_frame(void)
 			bool notified = false;
 			operate_wall(index, state.object, state.shot, state.attached, state.signature, &notified);
 			if (exit_generation != generation) return;
-			if (action.flags & 8) state.operated = false;
-			else {
+			if (action.flags & 8) {
+				state.operated = false;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+				// Attached effects or a rejected actor can rearm without a stock event.
+				if (!notified) escort_route_note_trigger_schedule(index);
+#endif
+			} else {
 				action.time = 0;
 				consume_scheduled_trigger(index, notified);
 			}

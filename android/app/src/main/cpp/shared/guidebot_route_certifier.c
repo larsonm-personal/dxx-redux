@@ -1024,12 +1024,13 @@ int guidebot_trigger_is_spent(
 	flags = view->trigger_flags
 	            ? view->trigger_flags(view->user, trigger)
 	            : 0;
-	return (view->trigger_flag_disabled != 0 &&
-	        (flags & view->trigger_flag_disabled) != 0) ||
-	       (view->trigger_flag_one_shot != 0 &&
-	        (flags & view->trigger_flag_one_shot) != 0 &&
-	        view->trigger_was_activated &&
-	        view->trigger_was_activated(view->user, trigger));
+	/* XL consumption sets the disabled bit. A later enable action clears
+	 * that bit without erasing the history of the original operation. */
+	if (view->trigger_flag_disabled && (flags & view->trigger_flag_disabled))
+		return 1;
+	return !view->one_shot_uses_disabled_flag && view->trigger_flag_one_shot &&
+	       (flags & view->trigger_flag_one_shot) && view->trigger_was_activated &&
+	       view->trigger_was_activated(view->user, trigger);
 }
 
 static int guidebot_prepare_switch_restorer(

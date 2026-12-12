@@ -2416,6 +2416,12 @@ static int secret_area_contact_master_transport_trigger(void *user, int wall, in
 	return xl_route_contact_master_transport_trigger(wall, opening, disabled, avoid, count);
 }
 
+static int secret_area_trigger_is_pending(void *user, int trigger_num)
+{
+	(void) user;
+	return xl_route_trigger_pending(trigger_num);
+}
+
 static int secret_area_master_opening_child(void *user, int root)
 {
 	(void) user;
@@ -4522,6 +4528,7 @@ static void level_metadata_initialize_scan_view(void)
 	view->recurring_door_shot = secret_area_recurring_door_shot;
 	view->chamber_departure = secret_area_chamber_departure;
 	view->contact_master_transport_trigger = secret_area_contact_master_transport_trigger;
+	view->trigger_is_pending = secret_area_trigger_is_pending;
 	view->master_opening_child = secret_area_master_opening_child;
 	view->timed_contact_opening_child = secret_area_timed_contact_opening_child;
 	view->opaque_switch_aim = secret_area_opaque_switch_aim;
@@ -4615,6 +4622,7 @@ static level_metadata_scan_view *level_metadata_refresh_scan_view(int start_objn
 #if defined(DXX_BUILD_DESCENT_II)
 #ifdef DXX_XL_RUNTIME
 	view->trigger_flag_alternate = xl_level_extensions_active() ? 0x10 : 0;
+	view->one_shot_uses_disabled_flag = xl_level_extensions_active() && !(Game_mode & GM_MULTI);
 #endif
 	view->guided_rounds = Players[Player_num].secondary_ammo[GUIDED_INDEX];
 	view->phoenix_door_aim = NULL;

@@ -244,6 +244,8 @@ typedef struct level_metadata_scan_view {
 	int trigger_type_illusory_wall;
 	int trigger_flag_one_shot;
 	int trigger_flag_disabled;
+	/* Explicitly re-enabled one-shots may fire again despite past activation. */
+	int one_shot_uses_disabled_flag;
 	int trigger_flag_alternate;
 	void *user;
 	int (*segment_child)(void *user, int seg, int side);
@@ -320,6 +322,7 @@ typedef struct level_metadata_scan_view {
 	int (*trigger_action_types)(void *user, int trigger_num, int types[LEVEL_METADATA_MAX_TRIGGER_ACTIONS]);
 	int (*trigger_flags)(void *user, int trigger_num);
 	int (*trigger_was_activated)(void *user, int trigger_num);
+	int (*trigger_is_pending)(void *user, int trigger_num);
 	int (*trigger_link_count)(void *user, int trigger_num);
 	int (*trigger_link_segment)(void *user, int trigger_num, int link_index);
 	int (*trigger_link_side)(void *user, int trigger_num, int link_index);

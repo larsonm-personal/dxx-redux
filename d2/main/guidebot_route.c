@@ -1777,10 +1777,17 @@ void escort_route_notify_wall_changed(int wall_num)
 	    matches_objective);
 }
 
-static void escort_route_record_trigger_change(int trigger_num)
+/* Arming a delayed switch changes its availability without activating it.
+ * Only the facility search tracks pending timers. */
+void escort_route_note_trigger_schedule(int trigger_num)
 {
 	if (trigger_num >= 0 && trigger_num < LEVEL_METADATA_MAX_TRIGGERS && Escort_center_search.observed_trigger[trigger_num])
 		escort_route_invalidate_energy_center();
+}
+
+static void escort_route_record_trigger_change(int trigger_num)
+{
+	escort_route_note_trigger_schedule(trigger_num);
 	escort_route_record_event(
 	    ESCORT_ROUTE_EVENT_TRIGGER,
 	    &Escort_route_trigger_generation,
