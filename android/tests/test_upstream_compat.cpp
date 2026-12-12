@@ -6897,6 +6897,50 @@ static void test_delta_light_compatibility()
 }
 #endif
 
+#ifdef DXX_BUILD_DESCENT_II
+static void test_classic_switch_approach()
+{
+	Mission mission = {};
+	mission.descent_version = 2;
+	Current_mission = &mission;
+	Game_mode = 0;
+	init_test_corridor();
+	Num_walls = 1;
+	Walls[0] = {};
+	Walls[0].segnum = 1;
+	Walls[0].sidenum = 4;
+	Walls[0].type = WALL_OVERLAY;
+	auto &face = Segments[1].sides[4];
+	face.wall_num = 0;
+	face.tmap_num2 = 1;
+	TmapInfo[1].eclip_num = -1;
+	TmapInfo[1].destroyed = 2;
+	Textures[1].index = 1;
+	unsigned char pixels[4] = { 255, 254, 1, 1 };
+	gr_init_bitmap(&GameBitmaps[1], BM_LINEAR, 0, 0, 2, 2, 2, pixels);
+	require(!collide_effect_pixel_opaque(1, 0, 0) && collide_effect_pixel_opaque(0x4001, 0, 0),
+	        "classic effects rotate the sampled texel and accept palette index 254");
+	const auto view = *level_metadata_route_view_current(0);
+	const int origin[3] = {};
+	unsigned char observed[LEVEL_METADATA_MAX_WALLS] = {};
+	require(view.live_switch_center_hit && view.live_switch_entry_pose &&
+	            view.live_switch_center_hit(view.user, 0, origin, 0, observed) && observed[0],
+	        "a classic switch is visible from the adjacent corridor");
+	std::memset(pixels, TRANSPARENCY_COLOR, sizeof(pixels));
+	require(!view.live_switch_center_hit(view.user, 0, origin, 0, observed),
+	        "a transparent target cannot operate the switch");
+	std::memset(pixels, 1, sizeof(pixels));
+	Game_mode = GM_MULTI;
+	require(!view.live_switch_center_hit(view.user, 0, origin, 0, observed) &&
+	            !level_metadata_route_view_current(0)->live_switch_center_hit,
+	        "multiplayer disables both pending and new switch probes");
+	Game_mode = 0;
+	GameBitmaps[1].bm_data = nullptr;
+	Num_walls = 0;
+	Current_mission = nullptr;
+}
+#endif
+
 static void test_d1_indestructible_lights()
 {
 	Mission mission = {};
@@ -13481,6 +13525,8 @@ int main(int argc, char **argv)
 	std::fprintf(stderr, "Testing embedded D2 sounds after registry replacement\n");
 	test_d2_embedded_sound_reload();
 	test_death_sound_timing();
+	std::fprintf(stderr, "Testing classic Guide-Bot switch positions\n");
+	test_classic_switch_approach();
 	std::fprintf(stderr, "Testing D1 light destruction policy\n");
 	test_d1_indestructible_lights();
 	std::fprintf(stderr, "Testing D1 simulation operation dispatch\n");

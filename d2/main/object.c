@@ -1432,7 +1432,7 @@ static void obj_link_from(int objnum, int segnum, int previous_seg)
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 	if ((Escort_special_goal == ESCORT_GOAL_ENERGYCEN || Escort_special_goal == ESCORT_GOAL_HOSTAGE ||
 	     Escort_special_goal == ESCORT_GOAL_SHIELD || Escort_special_goal == ESCORT_GOAL_ENERGY) &&
-	    (obj->type == OBJ_POWERUP || obj->type == OBJ_ROBOT || obj->type == OBJ_HOSTAGE))
+	    (obj == ConsoleObject || obj->type == OBJ_POWERUP || obj->type == OBJ_ROBOT || obj->type == OBJ_HOSTAGE))
 		escort_route_note_object_source(objnum, previous_seg);
 #else
 	(void) previous_seg;

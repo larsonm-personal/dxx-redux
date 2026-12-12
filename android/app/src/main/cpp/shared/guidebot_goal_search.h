@@ -78,8 +78,20 @@ typedef struct guidebot_switch_stance {
 	int source, position[3];
 } guidebot_switch_stance;
 
+/* Validate a switch inside an already approved hidden door. */
+enum guidebot_alcove_check {
+	GUIDEBOT_ALCOVE_BLOCKER,
+	GUIDEBOT_ALCOVE_DOOR,
+	GUIDEBOT_ALCOVE_CENTER,
+	GUIDEBOT_ALCOVE_EMITTER,
+	GUIDEBOT_ALCOVE_ENTRY
+};
+
 typedef struct guidebot_switch_search {
 	guidebot_switch_candidate candidates[GUIDEBOT_SWITCH_LINKS];
+	unsigned short paired_door[GUIDEBOT_SWITCH_SOURCES], paired_trigger[GUIDEBOT_SWITCH_SOURCES];
+	int next_alcove, alcove_trials, alcove_check, alcove_pose[3];
+	int next_pair;
 	int count, next, head, tail;
 	unsigned short room[GUIDEBOT_SWITCH_NEIGHBORS];
 	unsigned char depth[GUIDEBOT_SWITCH_NEIGHBORS];
@@ -90,7 +102,12 @@ typedef struct guidebot_switch_search {
 	guidebot_switch_entry entries[GUIDEBOT_SWITCH_TRIALS];
 	guidebot_switch_stance stances[GUIDEBOT_SWITCH_SOURCES];
 	unsigned int entry_count, next_entry, stance_count;
+	int next_prepared, prepared_room, opening;
+	unsigned int prepared_count;
+	unsigned short prepared_sources[GUIDEBOT_SWITCH_SOURCES], prepared_steps[GUIDEBOT_SWITCH_SOURCES];
 	unsigned int sources, trials, work;
+	int closer_cursor;
+	unsigned int closer_links;
 } guidebot_switch_search;
 
 /* Optional, owned by the live request controller. Clear num_segments on
@@ -101,7 +118,28 @@ typedef struct guidebot_transit_cache {
 	unsigned char exits[LEVEL_METADATA_MAX_SEGMENTS][LEVEL_METADATA_MAX_SIDES];
 } guidebot_transit_cache;
 
+/* Distinguish exact door misses from exhausted switch neighborhoods. */
+enum { GUIDEBOT_MISSED_REMOTE_DOOR = -2,
+	   GUIDEBOT_RESTORE_CONTACT_BASE = -3 };
+
 typedef struct guidebot_goal_search {
+	/* Optional live proof of an ordinary shot on the back of a locked door */
+	const level_metadata_route_step *(*door_approach)(int wall, unsigned char *observed, int *missed, int *laser);
+	const level_metadata_route_step *(*unlock_door)(int back, int source, unsigned char *observed);
+	int (*alcove_shot)(int room, int source, int door, int check, const int *entry, unsigned char *observed);
+	/* At most one fully prepared short guided opening per level. */
+	const level_metadata_route_step *(*guided_approach)(int source, int gate, unsigned char *observed, int *room, int *supply);
+	int guided_gate, guided_supply;
+	int (*switch_door)(int room, int source, const int *pose, unsigned char *observed);
+	int (*recess_shot)(int wall, unsigned char *observed);
+	unsigned int recess_trials;
+	unsigned int door_trials;
+	/* Zero when unused, -1 unavailable, positive for a specific laser level. */
+	int door_laser;
+	/* Borrowed for this request. Only current, verified positions may be used. */
+	const level_metadata_state *prepared;
+	int (*prepared_reachable)(const level_metadata_route_step *step, unsigned char *observed);
+	int (*after_open)(int room, const int position[3], int source, int wall, unsigned char *observed);
 	guidebot_transit_cache *transits;
 	int phase;
 	int start;
@@ -127,7 +165,7 @@ typedef struct guidebot_goal_search {
 	int contact_action[LEVEL_METADATA_MAX_WALLS];
 	unsigned char observed_trigger[LEVEL_METADATA_MAX_TRIGGERS];
 	unsigned char shot_checked[LEVEL_METADATA_MAX_WALLS];
-	/* 0 untried, -1 exhausted, otherwise the one-based firing room */
+	/* 0 untried, -1 exhausted, -2 missed door, positive room + 1, or -(contact + 3) */
 	short remote_approach[LEVEL_METADATA_MAX_WALLS];
 	guidebot_switch_search remote;
 	int waiting[LEVEL_METADATA_MAX_SEGMENTS + LEVEL_METADATA_MAX_WALLS];
@@ -167,6 +205,8 @@ int guidebot_find_indexed_object(
     guidebot_goal_search *search, guidebot_requested_route *route,
     const guidebot_route_certifier_budget *budget);
 void guidebot_cancel_goal_search(guidebot_goal_search *search);
+/* True when this search tested the face and could not hit it. */
+int guidebot_goal_missed_face(const guidebot_goal_search *search, int wall);
 /* Alternate switch position, valid until cancellation or the next search. */
 const int *guidebot_goal_switch_position(const guidebot_goal_search *search, int source, int room);
 

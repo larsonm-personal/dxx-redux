@@ -34,12 +34,14 @@
 /* Metadata schema 2 appends this fixed-size table to the three route plans.
  * An ordinary route without conditional departures keeps its original frame. */
 #define GB_LANDING_SCHEMA_TAG 0x32444e4c
+#define GB_LAUNCH_SCHEMA_TAG  0x33444e4c
 
 static void gb_save_landing_header(guidebot_save_stream *s)
 {
 	if (!s->omit_landing_departures) {
-		unsigned int tag = GB_LANDING_SCHEMA_TAG;
-		GB_LIMIT(s, tag, GB_UNSIGNED, GB_LANDING_SCHEMA_TAG, GB_LANDING_SCHEMA_TAG);
+		const unsigned int expected = s->omit_guided_launch ? GB_LANDING_SCHEMA_TAG : GB_LAUNCH_SCHEMA_TAG;
+		unsigned int tag = expected;
+		GB_LIMIT(s, tag, GB_UNSIGNED, expected, expected);
 	}
 }
 
@@ -66,11 +68,30 @@ static void gb_save_landing_table(guidebot_save_stream *s, level_metadata_state 
 	}
 }
 
+/* The framed v3 suffix follows all v2 fields. Never retain a launch
+ * from a different level when the save predates this extension. */
+static void gb_save_launch(guidebot_save_stream *s, level_metadata_launch *launch)
+{
+	if (s->omit_landing_departures || s->omit_guided_launch) {
+		if (!s->writing && s->apply)
+			memset(launch, 0, sizeof(*launch));
+		return;
+	}
+	GB_LIMIT(s, launch->step, GB_SIGNED, 0, LEVEL_METADATA_MAX_ROUTE_STEPS - 1);
+	for (int i = 0; i < LEVEL_METADATA_LAUNCH_POINTS; ++i) {
+		GB_LIMIT(s, launch->points[i].segment, GB_SIGNED, 0, LEVEL_METADATA_MAX_SEGMENTS - 1);
+		GB_ARRAY(s, launch->points[i].position, GB_SIGNED);
+	}
+}
+
 static void gb_save_landing_tables(guidebot_save_stream *s, level_metadata_state *canonical,
                                    level_metadata_state *live, level_metadata_state *candidate)
 {
 	gb_save_landing_table(s, canonical);
 	gb_save_landing_table(s, live);
 	gb_save_landing_table(s, candidate);
+	gb_save_launch(s, &canonical->launch);
+	gb_save_launch(s, &live->launch);
+	gb_save_launch(s, &candidate->launch);
 }
 #endif

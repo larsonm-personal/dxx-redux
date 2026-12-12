@@ -18,7 +18,7 @@ int route_object_intersects_blocking_wall(const object *objp)
 	return route_object_blocking_face(objp, NULL, NULL);
 }
 
-int route_object_blocking_face(const object *objp, int *hit_seg, int *hit_side)
+static int blocking_face(const object *objp, int *hit_seg, int *hit_side, int (*passable)(void *, int, int), void *user)
 {
 	unsigned char visited[MAX_SEGMENTS] = { 0 };
 	int pending[MAX_SEGMENTS];
@@ -54,8 +54,8 @@ int route_object_blocking_face(const object *objp, int *hit_seg, int *hit_side)
 				if (!hit)
 					continue;
 				const int child = seg->children[sidenum];
-				if (!(WALL_IS_DOORWAY(seg, sidenum) & WID_FLY_FLAG) ||
-				    child < 0 || child > Highest_segment_index) {
+				if (child < 0 || child > Highest_segment_index ||
+				    (!(WALL_IS_DOORWAY(seg, sidenum) & WID_FLY_FLAG) && (!passable || !passable(user, segnum, sidenum)))) {
 					if (hit_seg)
 						*hit_seg = segnum;
 					if (hit_side)
@@ -70,4 +70,14 @@ int route_object_blocking_face(const object *objp, int *hit_seg, int *hit_side)
 		}
 	}
 	return 0;
+}
+
+int route_object_blocking_face(const object *objp, int *hit_seg, int *hit_side)
+{
+	return blocking_face(objp, hit_seg, hit_side, NULL, NULL);
+}
+
+int route_object_intersects_projected_wall(const object *objp, int (*passable)(void *, int, int), void *user)
+{
+	return blocking_face(objp, NULL, NULL, passable, user);
 }

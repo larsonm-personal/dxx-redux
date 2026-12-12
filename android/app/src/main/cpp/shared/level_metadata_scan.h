@@ -11,6 +11,7 @@ extern "C" {
 /* Repeatable contact with several validated authored landing faces. */
 #define LEVEL_METADATA_ROUTE_MULTIPLE_LANDINGS (-3)
 
+#define LEVEL_METADATA_DOOR_APPROACH_ROOMS                  5
 #define LEVEL_METADATA_MAX_SEGMENTS                         9000
 #define LEVEL_METADATA_MAX_WALLS                            DXX_XL_MAX_WALLS
 #define LEVEL_METADATA_MAX_TRIGGERS                         DXX_XL_MAX_TRIGGERS
@@ -338,10 +339,15 @@ typedef struct level_metadata_scan_view {
 	/* Optional physical ship and shot check for a firing pose offered in the live mine */
 	int (*wall_shootable_from_live_pose)(void *user, int seg, const int from_pos[3], int wall_num);
 	int (*opaque_switch_aim)(void *user, int seg, const int from_pos[3], int wall_num, int aperture, int aim_pos[3]);
+	int (*adjust_panel_aim)(void *user, int room, const int position[3], int wall_num, int aim[3]);
 	/* Live hull and exact center hit. Mark intervening walls for event-driven invalidation. */
 	int (*live_switch_center_hit)(void *user, int seg, const int from_pos[3], int wall_num, unsigned char *observed_wall);
+	/* Project only a crossing that restores the currently absent switch face. */
+	int (*restored_switch_hit)(void *user, int seg, const int from_pos[3], int wall_num, unsigned char *observed_wall);
 	/* Full-size crossing from the adjacent room into a narrow switch approach. */
 	int (*live_switch_entry_pose)(void *user, int seg, int side, int position[3], unsigned char *observed_wall);
+	/* Last rooms of a reachable approach and one already opened trigger door. */
+	int (*doorway_aim)(void *user, const int *path, int count, int opened, int grate, int door, int position[3], int aim[3]);
 	int (*recessed_door_aim)(void *user, int room, int side, int grate, int door, int position[3], int aim[3]);
 	int (*door_shot_aim_from_position)(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3]);
 	int (*guided_route)(void *user, int wall, const int *segments, int count, guided_missile_route *result);
@@ -398,6 +404,13 @@ typedef struct level_metadata_visibility_cache_summary {
 	unsigned long long peak_allocated_bytes;
 } level_metadata_visibility_cache_summary;
 
+/* Keep one complete short launch path. A zero step means no prepared path. */
+enum { LEVEL_METADATA_LAUNCH_POINTS = 4 };
+typedef struct level_metadata_launch {
+	int step;
+	guided_missile_route_point points[LEVEL_METADATA_LAUNCH_POINTS];
+} level_metadata_launch;
+
 typedef struct level_metadata_state {
 	int energy_center_segment_count;
 	int energy_center_raw_count;
@@ -425,6 +438,7 @@ typedef struct level_metadata_state {
 	int unnecessary_key_mask;
 	int route_step_count;
 	level_metadata_route_step route_steps[LEVEL_METADATA_MAX_ROUTE_STEPS];
+	level_metadata_launch launch;
 	/* Share alternate departures across the route. Most steps have none. */
 	int landing_departure_count;
 	int landing_departure_step[LEVEL_METADATA_MAX_ROUTE_STEPS];

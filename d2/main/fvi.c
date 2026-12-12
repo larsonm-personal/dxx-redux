@@ -1324,6 +1324,17 @@ int check_trans_wall(vms_vector *pnt,segment *seg,int sidenum,int facenum)
 	return (bm->bm_data[bmy*bm->bm_w+bmx] == TRANSPARENCY_COLOR);
 }
 
+/* For a ray already traced through an open quad, test the exact impact
+ * on that face without changing the wall or the normal traversal policy. */
+int fvi_closed_side_impact(const fvi_query *query, int room, int side, vms_vector *point)
+{
+	if (room < 0 || room >= Num_segments || side < 0 || side >= MAX_SIDES_PER_SEGMENT ||
+	    Segments[room].sides[side].type != SIDE_IS_QUAD)
+		return 0;
+	return check_line_to_face(point, query->p0, query->p1, &Segments[room], side, 0, 4, query->rad) &&
+	       !check_trans_wall(point, &Segments[room], side, 0);
+}
+
 //new function for Mike
 //note: n_segs_visited must be set to zero before this is called
 int sphere_intersects_wall(vms_vector *pnt,int segnum,fix rad,int *hseg,int *hside,int *hface)
