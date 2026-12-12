@@ -5459,6 +5459,14 @@ static void test_energy_center_recess_shot(void)
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
 	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL);
 	assert(route.prerequisite.seg == 0 && route.prerequisite.wall_num == 1 && recess_calls == 4);
+	fixture.wall_trigger[1] = 0;
+	view.trigger_type_matcen = 44;
+	fixture.trigger_type[0] = view.trigger_type_exit;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.trigger_type[0] = view.trigger_type_matcen;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL);
+	assert(route.prerequisite.trigger_num < 0 && route.prerequisite.seg == 0 && recess_calls == 5);
 }
 
 static int alcove_calls, alcove_stop;

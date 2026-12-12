@@ -232,6 +232,7 @@ typedef struct level_metadata_scan_view {
 	int powerup_key_red;
 	int powerup_key_gold;
 	int trigger_type_open_door;
+	int trigger_type_matcen;
 	int trigger_type_close_door;
 	int trigger_type_toggle_door;
 	int trigger_type_exit;

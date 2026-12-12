@@ -6042,6 +6042,7 @@ static void level_metadata_initialize_scan_view(void)
 	view->powerup_key_gold = POW_KEY_GOLD;
 #ifdef DXX_BUILD_DESCENT_II
 	view->trigger_type_open_door = TT_OPEN_DOOR;
+	view->trigger_type_matcen = TT_MATCEN;
 	view->trigger_type_close_door = TT_CLOSE_DOOR;
 	view->trigger_type_toggle_door = TRIGGER_NAVIGATION_TOGGLE_DOOR;
 	view->trigger_type_exit = TT_EXIT;

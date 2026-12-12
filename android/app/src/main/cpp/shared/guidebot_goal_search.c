@@ -463,12 +463,20 @@ static int can_shoot_local_wall(const level_metadata_scan_view *view, guidebot_g
 	const int trigger = view->wall_trigger(view->user, wall);
 	if (trigger >= 0) {
 		if (trigger >= view->num_triggers || trigger >= LEVEL_METADATA_MAX_TRIGGERS ||
-		    view->wall_type(view->user, wall) != view->wall_type_door || !view->wall_is_shootable_trigger ||
-		    view->wall_is_shootable_trigger(view->user, wall))
+		    !view->wall_is_shootable_trigger || view->wall_is_shootable_trigger(view->user, wall))
 			return 0;
-		const int effect = level_metadata_trigger_effect_type(view, trigger);
-		if (effect != view->trigger_type_toggle_door && effect != view->trigger_type_open_door)
-			return 0;
+		if (view->wall_type(view->user, wall) == view->wall_type_blastable) {
+			/* A robot producer activates on crossing. It does not change
+			 * the passage or supply a shortcut through the intact wall. */
+			if (view->trigger_type_matcen <= 0 || !view->trigger_type ||
+			    view->trigger_type(view->user, trigger) != view->trigger_type_matcen)
+				return 0;
+		} else {
+			const int effect = level_metadata_trigger_effect_type(view, trigger);
+			if (view->wall_type(view->user, wall) != view->wall_type_door ||
+			    (effect != view->trigger_type_toggle_door && effect != view->trigger_type_open_door))
+				return 0;
+		}
 	}
 	++search->recess_trials;
 	search->remote_approach[wall] = -1;
