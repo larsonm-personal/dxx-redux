@@ -935,6 +935,16 @@ void detect_escort_goal_accomplished(int index)
 	 * even if the player is already at full energy */
 	if (guidebot_routing_is_enhanced() && Escort_special_goal == ESCORT_GOAL_ENERGYCEN && index != -4)
 		return;
+	/* The requested pickup can arrive before the first path or after a
+	 * slot has been reused. Use the requested pickup type for completion */
+	if (guidebot_routing_is_enhanced() &&
+	    (Escort_special_goal == ESCORT_GOAL_ENERGY || Escort_special_goal == ESCORT_GOAL_SHIELD)) {
+		const int pickup = Escort_special_goal == ESCORT_GOAL_ENERGY ? POW_ENERGY : POW_SHIELD_BOOST;
+		if (index < 0 || Objects[index].type != OBJ_POWERUP || Objects[index].id != pickup)
+			return;
+		detected = 1;
+		goto dega_ok;
+	}
 	if (guidebot_routing_is_enhanced() && Escort_special_goal == ESCORT_GOAL_HOSTAGE) {
 		if (index < 0 || index > Highest_object_index || Objects[index].type != OBJ_HOSTAGE)
 			return;
@@ -1142,6 +1152,10 @@ void set_escort_special_goal(int special_key)
 		return;
 	escort_clear_secret_goal();
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+	/* Completion callbacks can run before the new path selects its target.
+	 * An object or segment index from the previous command is no longer valid */
+	if (guidebot_routing_is_enhanced())
+		Escort_goal_index = -1;
 	escort_route_set_target_mode(ESCORT_ROUTE_TARGET_END_OF_LEVEL);
 	escort_route_clear_goal();
 	escort_route_note_replan("goal_command");
