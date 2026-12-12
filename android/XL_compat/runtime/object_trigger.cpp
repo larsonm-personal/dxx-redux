@@ -33,6 +33,9 @@ extern "C" {
 #include "switch.h"
 #include "wall.h"
 #include "robot.h"
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+#include "guidebot_route_internal.h"
+#endif
 #include "rng_shared.h"
 #include "boss_health_shared.h"
 int xl_object_classic_action(const trigger *action);
@@ -49,6 +52,8 @@ struct ObjectAction {
 	bool operated = false;
 };
 std::vector<ObjectAction> actions, authored;
+// One-based action indexes. Ambiguous owners have no live shortcut.
+short robot_unlock[DXX_XL_MAX_WALLS]{};
 constexpr int flags_mask = xl_compat::trigger_flags_mask;
 
 int opposite(int type)
@@ -597,10 +602,48 @@ void xl_object_trigger_load(const xl_compat::Inventory &level)
 	}
 	if (!actions.empty()) sort_actions(0, static_cast<int>(actions.size()) - 1);
 	authored = actions;
+	// Keep topology across lock changes. Only damage-time spawning (26)
+	// can accompany a single immediate unlock without another removal effect.
+	for (std::size_t i = 0; i < actions.size(); ++i) {
+		const auto &entry = actions[i];
+		const auto &action = entry.action;
+		if (entry.owner < 0 || action.type != TT_UNLOCK_DOOR || (action.flags & ~TF_ONE_SHOT) ||
+		    Objects[entry.owner].type != OBJ_ROBOT || (i && actions[i - 1].owner == entry.owner))
+			continue;
+		// Actions are sorted by owner then type.
+		std::size_t next = i + 1;
+		while (next < actions.size() && actions[next].owner == entry.owner && actions[next].action.type == 26)
+			++next;
+		if (next < actions.size() && actions[next].owner == entry.owner)
+			continue;
+		for (int j = 0; j < action.num_links; ++j) {
+			const int room = action.seg[j], side = action.side[j];
+			if (room < 0 || room >= Num_segments || side < 0 || side >= MAX_SIDES_PER_SEGMENT)
+				continue;
+			const int wall = Segments[room].sides[side].wall_num;
+			if (wall >= 0 && wall < Num_walls && wall < DXX_XL_MAX_WALLS) {
+				const short link = static_cast<short>(i + 1);
+				if (robot_unlock[wall] != link)
+					robot_unlock[wall] = robot_unlock[wall] ? -1 : link;
+			}
+		}
+	}
+}
+
+extern "C" int xl_route_robot_unlock_owner(void *, int wall)
+{
+	if (!xl_level_extensions_active() || wall < 0 || wall >= Num_walls || wall >= DXX_XL_MAX_WALLS || robot_unlock[wall] <= 0)
+		return -1;
+	const auto &entry = actions[robot_unlock[wall] - 1];
+	if (entry.operated || (entry.action.flags & TF_DISABLED) || !bound(entry))
+		return -1;
+	const auto &owner = Objects[entry.owner];
+	return owner.type == OBJ_ROBOT && !(owner.flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) ? entry.owner : -1;
 }
 
 extern "C" void xl_object_trigger_clear(void)
 {
+	std::fill_n(robot_unlock, DXX_XL_MAX_WALLS, short{});
 	actions.clear();
 	authored.clear();
 }
@@ -712,6 +755,12 @@ extern "C" int xl_object_trigger_restore(const xl_object_trigger_state *states, 
 		for (int i = 0; i < count; ++i) {
 			const auto &state = states[i];
 			auto &entry = actions[i];
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+			if (entry.action.type == TT_UNLOCK_DOOR &&
+			    (entry.owner != state.owner || entry.signature != state.signature || entry.action.flags != state.flags ||
+			     entry.operated != (state.operated != 0)))
+				escort_route_invalidate_energy_center();
+#endif
 			entry.owner = state.owner;
 			entry.signature = state.signature;
 			entry.action.type = state.type;

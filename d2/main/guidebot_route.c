@@ -1833,8 +1833,11 @@ static int escort_center_room_reachable(int room)
  * identity, including when a deleted carrier's slot holds the released key */
 void escort_route_note_key_source(int objnum, int previous_seg)
 {
-	if (!Escort_center_search.observed_keys || Escort_center_dirty || objnum < 0 || objnum > Highest_object_index ||
+	if (Escort_center_dirty || objnum < 0 || objnum > Highest_object_index || objnum >= LEVEL_METADATA_MAX_OBJECTS ||
 	    !escort_route_watches_energy_center())
+		return;
+	const int unlock = Escort_center_search.observed_robot[objnum / 8] & (1u << (objnum % 8));
+	if (!Escort_center_search.observed_keys && !unlock)
 		return;
 	const object *objp = &Objects[objnum];
 	int id = -1;
@@ -1851,16 +1854,18 @@ void escort_route_note_key_source(int objnum, int previous_seg)
 	for (int i = 0; i < 3; ++i)
 		if ((Escort_center_search.observed_keys & (1 << i)) && id == escort_route_key_powerup_id(i))
 			key = i;
-	if (key < 0 && !selected)
+	if (key < 0 && !selected && !unlock)
 		return;
-	if (previous_seg >= 0 && !(objp->flags & OF_SHOULD_BE_DEAD) && key >= 0 &&
-	    (!selected || (Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_KEY &&
-	                   Escort_route_goal.objective_key_index == key))) {
+	const int key_matches = key >= 0 && (!selected || (Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_KEY &&
+	                                                   Escort_route_goal.objective_key_index == key));
+	const int robot_matches = unlock && objp->type == OBJ_ROBOT &&
+	                          (!selected || Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT);
+	if (previous_seg >= 0 && !(objp->flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) && (key_matches || robot_matches)) {
 		/* The initial object scan reads live rooms. After that, moves inside
 		 * the known component keep the proof valid. The pending search reads
 		 * the carrier's current room again before publishing its first action */
 		if (previous_seg == objp->segnum ||
-		    (Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_PENDING && !Escort_center_search.examined_objects))
+		    (!unlock && Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_PENDING && !Escort_center_search.examined_objects))
 			return;
 		if (escort_center_room_reachable(previous_seg) && escort_center_room_reachable(objp->segnum)) {
 			if (selected) {

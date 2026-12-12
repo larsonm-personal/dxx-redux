@@ -4486,6 +4486,8 @@ static void level_metadata_initialize_scan_view(void)
 	view->timed_contact_opening_child = secret_area_timed_contact_opening_child;
 	view->opaque_switch_aim = secret_area_opaque_switch_aim;
 	view->visit_object_removal_openings = secret_area_visit_object_removal_openings;
+	if (xl_object_trigger_count())
+		view->robot_unlock_owner = xl_route_robot_unlock_owner;
 	view->robot_removal_countdown_seconds = secret_area_robot_removal_countdown_seconds;
 	view->visit_counted_gate_openings = secret_area_visit_counted_gate_openings;
 	view->visit_level_objectives = secret_area_visit_level_objectives;

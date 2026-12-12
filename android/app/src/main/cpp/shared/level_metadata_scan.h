@@ -291,6 +291,8 @@ typedef struct level_metadata_scan_view {
 	/* Negative means the classic single-objective rules apply. */
 	int (*visit_level_objectives)(void *user, void (*visit)(void *, int), void *context);
 	void (*visit_object_removal_openings)(void *user, void (*visit)(void *, int owner, int wall, int action), void *context);
+	/* A single live robot whose removal unlocks this face, or -1 */
+	int (*robot_unlock_owner)(void *user, int wall);
 	int (*robot_removal_countdown_seconds)(void *user, int owner);
 	void (*visit_counted_gate_openings)(void *user, void (*visit)(void *, int master, int opening, int timed_master, const int *owners, int count), void *context);
 	int (*object_is_boss)(void *user, int objnum);

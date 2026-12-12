@@ -3,10 +3,11 @@
 #include <stdio.h>
 #include <string.h>
 
-/* A first action identifies a key, trigger source or breakable face. */
+/* A first action identifies a key, trigger source, breakable face or robot's linked door. */
 enum {
 	FIRST_SWITCH = 3,
 	FIRST_BREAKABLE = FIRST_SWITCH + LEVEL_METADATA_MAX_WALLS,
+	FIRST_ROBOT = FIRST_BREAKABLE + LEVEL_METADATA_MAX_WALLS,
 	ALL_EXITS = (1u << LEVEL_METADATA_MAX_SIDES) - 1
 };
 
@@ -49,6 +50,7 @@ static void begin_search(const level_metadata_scan_view *view, int special, guid
 	memset(search->seen_exits, 0, view->num_segments);
 	search->seen_exits[search->start] = ALL_EXITS;
 	memset(search->observed_wall, 0, sizeof(search->observed_wall));
+	memset(search->observed_robot, 0, sizeof(search->observed_robot));
 	memset(search->observed_exploration, 0, view->num_segments);
 	search->observed_reactor = search->observed_keys = 0;
 	search->evaluated_edges = search->examined_objects = search->examined_doors = 0;
@@ -256,7 +258,7 @@ static int admit_door(const level_metadata_scan_view *view, guidebot_goal_search
 static void defer_gate(const level_metadata_scan_view *view, guidebot_goal_search *search,
                        int from, int side, int to, int reverse, int first, unsigned int exits)
 {
-	if ((!view->next_linked_trigger_wall && !view->wall_can_be_damaged) || !view->wall_num ||
+	if ((!view->next_linked_trigger_wall && !view->wall_can_be_damaged && !view->robot_unlock_owner) || !view->wall_num ||
 	    !view->wall_type || !view->wall_segment || !view->wall_side ||
 	    !view->segment_center || !view->side_center ||
 	    reverse < 0 || reverse >= LEVEL_METADATA_MAX_SIDES || view->segment_child(view->user, to, reverse) != from ||
@@ -342,6 +344,52 @@ static void try_breakable_wall(const level_metadata_scan_view *view, guidebot_go
 	reach(search, gate->from, gate->to, first, gate->exits);
 }
 
+static int robot_unlock_owner(const level_metadata_scan_view *view, int wall)
+{
+	if (!view->robot_unlock_owner || wall < 0 || wall >= view->num_walls ||
+	    view->wall_type(view->user, wall) != view->wall_type_door || !view->wall_flags ||
+	    !(view->wall_flags(view->user, wall) & view->wall_flag_door_locked) ||
+	    !view->wall_keys || !view->object_count || !view->object_type || !view->object_segment)
+		return -1;
+	const int key = view->wall_keys(view->user, wall);
+	if (key && key != view->wall_key_none)
+		return -1;
+	const int owner = view->robot_unlock_owner(view->user, wall);
+	if (owner < 0 || owner >= LEVEL_METADATA_MAX_OBJECTS || owner >= view->object_count(view->user) ||
+	    view->object_type(view->user, owner) != view->obj_type_robot ||
+	    (view->object_is_companion && view->object_is_companion(view->user, owner)) ||
+	    (view->object_flags && (view->object_flags(view->user, owner) & view->obj_flag_should_be_dead)))
+		return -1;
+	return owner;
+}
+
+static void try_robot_unlock(const level_metadata_scan_view *view, guidebot_goal_search *search, int index, int link)
+{
+	guidebot_trigger_gate *gate = &search->gates[index];
+	if (gate->resolved || !view->robot_unlock_owner)
+		return;
+	const int wall = view->wall_num(view->user, gate->from, gate->side);
+	const int owner = robot_unlock_owner(view, wall);
+	if (owner < 0)
+		return;
+	search->observed_robot[owner / 8] |= 1u << (owner % 8);
+	const int room = view->object_segment(view->user, owner);
+	if (room < 0 || room >= view->num_segments)
+		return;
+	if (search->distance[room] < 0) {
+		wait_for(search, room, index, LEVEL_METADATA_MAX_WALLS, link);
+		return;
+	}
+	int first = gate->first_action;
+	if (first < 0)
+		first = search->first_action[room];
+	if (first < 0)
+		first = FIRST_ROBOT + wall;
+	gate->resolved = 1;
+	open_contact(search, wall, first);
+	reach(search, gate->from, gate->to, first, gate->exits);
+}
+
 static void try_opener(const level_metadata_scan_view *view, guidebot_goal_search *search,
                        int index, int source, int link)
 {
@@ -402,7 +450,10 @@ static void visit_opener(const level_metadata_scan_view *view, guidebot_goal_sea
 			search->ready = 0;
 		else
 			last->next = entry.next;
-		try_opener(view, search, entry.gate, entry.source, link);
+		if (entry.source == LEVEL_METADATA_MAX_WALLS)
+			try_robot_unlock(view, search, entry.gate, link);
+		else
+			try_opener(view, search, entry.gate, entry.source, link);
 		return;
 	}
 	const int index = search->next_gate;
@@ -417,6 +468,7 @@ static void visit_opener(const level_metadata_scan_view *view, guidebot_goal_sea
 		if (gate->resolved || search->face || !indexed) {
 			if (!gate->resolved)
 				try_breakable_wall(view, search, gate);
+			try_robot_unlock(view, search, index, 0);
 			++search->next_gate;
 			search->face = 0;
 		} else
@@ -556,6 +608,33 @@ static int describe_route(const level_metadata_scan_view *view, const guidebot_g
 	route->has_prerequisite = action >= 0;
 	if (action < 0)
 		return GUIDEBOT_ROUTE_CERTIFIER_VALID;
+	if (action >= FIRST_ROBOT) {
+		const int wall = action - FIRST_ROBOT;
+		const int owner = robot_unlock_owner(view, wall);
+		if (owner < 0)
+			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+		const int room = view->object_segment(view->user, owner);
+		if (room < 0 || room >= view->num_segments || search->distance[room] < 0 || search->first_action[room] >= 0)
+			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+		level_metadata_route_step *step = &route->prerequisite;
+		memset(step, 0, sizeof(*step));
+		step->kind = LEVEL_METADATA_ROUTE_TRIGGER;
+		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT;
+		step->trigger_num = step->side = step->wall_num = step->key_index = -1;
+		step->trigger_type = view->trigger_type_unlock_door;
+		step->opened_link_count = 1;
+		step->opened_link_wall[0] = wall;
+		step->opened_link_seg[0] = view->wall_segment(view->user, wall);
+		step->opened_link_side[0] = view->wall_side(view->user, wall);
+		step->key_carrier_objnum = owner;
+		step->seg = step->path_terminal_segment = room;
+		step->path_segment_count = search->distance[room] + 1;
+		step->activation_pos_valid = view->object_position && view->object_position(view->user, owner, step->activation_pos);
+		step->label_pos_valid = step->activation_pos_valid;
+		memcpy(step->label_pos, step->activation_pos, sizeof(step->label_pos));
+		snprintf(step->label, sizeof(step->label), "Destroy robot to unlock door");
+		return GUIDEBOT_ROUTE_CERTIFIER_VALID;
+	}
 	if (action >= FIRST_BREAKABLE) {
 		const int wall = action - FIRST_BREAKABLE;
 		const int room = view->wall_segment(view->user, wall);

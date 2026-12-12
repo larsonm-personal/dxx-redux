@@ -46,6 +46,7 @@ typedef struct guidebot_trigger_gate {
 
 typedef struct guidebot_gate_link {
 	unsigned short gate;
+	/* LEVEL_METADATA_MAX_WALLS denotes the gate's robot unlock */
 	unsigned short source;
 	int next;
 } guidebot_gate_link;
@@ -85,6 +86,7 @@ typedef struct guidebot_goal_search {
 	int distance[LEVEL_METADATA_MAX_SEGMENTS];
 	int first_action[LEVEL_METADATA_MAX_SEGMENTS];
 	unsigned char observed_wall[LEVEL_METADATA_MAX_WALLS];
+	unsigned char observed_robot[(LEVEL_METADATA_MAX_OBJECTS + 7) / 8];
 	unsigned char observed_exploration[LEVEL_METADATA_MAX_SEGMENTS];
 	int observed_reactor, observed_keys;
 	/* Either face of a passage can own the only wall. */
@@ -100,8 +102,8 @@ typedef struct guidebot_goal_search {
 	guidebot_switch_search remote;
 	int waiting[LEVEL_METADATA_MAX_SEGMENTS + LEVEL_METADATA_MAX_WALLS];
 	int ready, link_count;
-	/* A wall has one trigger with at most ten links, usable from either face */
-	guidebot_gate_link links[2 * LEVEL_METADATA_MAX_WALLS * LEVEL_METADATA_MAX_ROUTE_LINKS];
+	/* Two faces per wall link and one approached face per robot unlock */
+	guidebot_gate_link links[(2 * LEVEL_METADATA_MAX_WALLS + LEVEL_METADATA_MAX_TRIGGERS) * LEVEL_METADATA_MAX_ROUTE_LINKS];
 	unsigned int examined_openers;
 	int object_count, next_object;
 	int key_object[3];

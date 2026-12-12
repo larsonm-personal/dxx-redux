@@ -3154,6 +3154,77 @@ static int center_opener(void *user, int room, int side, int *cursor)
 	return -1;
 }
 
+static int robot_unlock_owner(void *user, int wall)
+{
+	const certifier_fixture *fixture = (const certifier_fixture *) user;
+	return wall == 1 && fixture->gate_robot_bound ? 0 : -1;
+}
+
+static void test_energy_center_robot_unlock(void)
+{
+	static guidebot_goal_search search;
+	guidebot_requested_route route;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	view.obj_type_robot = 4;
+	view.wall_trigger = wall_trigger;
+	view.wall_shootable_from_live_pose = wall_shootable_from_position;
+	view.robot_unlock_owner = robot_unlock_owner;
+	fixture.special[2] = view.segment_special_fuelcen;
+	fixture.object_type = view.obj_type_robot;
+	fixture.object_segment = 1;
+	fixture.gate_robot_bound = 1;
+	fixture.wall_open[0] = 1;
+	fixture.wall_extra_flags[1] = view.wall_flag_door_locked;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 2 && route.has_prerequisite && route.prerequisite.seg == 1);
+	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT);
+	assert(route.prerequisite.key_carrier_objnum == 0 && route.prerequisite.opened_link_wall[0] == 1);
+	assert(search.examined_objects == 0 && (search.observed_robot[0] & 1));
+	/* Accept both unkeyed encodings, leaving colored locks to key planning */
+	view.wall_key_none = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT);
+	fixture.wall_key[1] = view.wall_key_red;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.wall_key[1] = view.wall_key_none;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	fixture.wall_key[1] = view.wall_key_none = 0;
+	fixture.object_dead = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.object_dead = 0;
+	fixture.gate_robot_bound = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.gate_robot_bound = 1;
+	fixture.object_segment = 3;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	/* Reaching the robot through a separate switch wakes the waiting door */
+	view.next_linked_trigger_wall = center_opener;
+	fixture.child[2][0] = -1;
+	fixture.child[1][2] = 3;
+	fixture.child[3][1] = 1;
+	fixture.wall[1][2] = 2;
+	fixture.wall_extra_flags[2] = view.wall_flag_door_locked;
+	fixture.trigger_type[0] = view.trigger_type_unlock_door;
+	fixture.trigger_link_count[0] = 1;
+	fixture.trigger_link_segment[0][0] = 1;
+	fixture.trigger_link_side[0][0] = 2;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 2 && route.has_prerequisite && route.prerequisite.trigger_num == 0);
+	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH);
+	assert(search.link_count == 1);
+	fixture.wall_extra_flags[2] = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.prerequisite.seg == 3);
+	fixture.wall_extra_flags[1] = 0;
+	fixture.object_dead = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(!route.has_prerequisite && search.examined_openers == 0);
+}
+
 static void test_energy_center_switch_chain(void)
 {
 	static guidebot_goal_search search;
@@ -3721,6 +3792,7 @@ int main(int argc, char **argv)
 	test_energy_center_switch_chain();
 	test_energy_center_remote_switch();
 	test_energy_center_remote_switch_prerequisite();
+	test_energy_center_robot_unlock();
 	test_energy_center_keyed_contact();
 	test_player_only_energy_passage();
 	test_energy_center_key_frontier();
