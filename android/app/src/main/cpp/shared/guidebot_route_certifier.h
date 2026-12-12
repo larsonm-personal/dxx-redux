@@ -129,6 +129,15 @@ static_assert(sizeof(guidebot_route_certifier_summary) == 72,
 typedef char guidebot_route_certifier_summary_size_must_be_72[sizeof(guidebot_route_certifier_summary) == 72 ? 1 : -1];
 #endif
 
+/* Read player permissions without rebinding the shared scan context or
+ * rebuilding clearance data for a different actor radius */
+static inline int guidebot_route_entry_rule(const level_metadata_scan_view *view, int segment, int side, int player)
+{
+	if (player && view->player_side_entry_rule)
+		return view->player_side_entry_rule(view->user, segment, side);
+	return view->side_entry_rule ? view->side_entry_rule(view->user, segment, side) : LEVEL_METADATA_ENTRY_NORMAL;
+}
+
 int guidebot_route_side_passable_current(
     const level_metadata_scan_view *view,
     int segment,
@@ -137,6 +146,13 @@ int guidebot_route_side_progress_reachable_current(
     const level_metadata_scan_view *view,
     int segment,
     int side);
+int guidebot_route_gate_player_accessible(
+    const level_metadata_scan_view *view, int segment, int side);
+int guidebot_key_powerup(const level_metadata_scan_view *view, int key);
+int guidebot_trigger_is_spent(const level_metadata_scan_view *view, int trigger);
+void guidebot_route_describe_access_trigger(
+    const level_metadata_scan_view *view, int wall, int approach,
+    const int *distance, level_metadata_route_step *step);
 int guidebot_route_segment_has_player_openable_door(
     const level_metadata_scan_view *view,
     int segment);

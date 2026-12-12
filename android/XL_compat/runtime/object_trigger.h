@@ -9,6 +9,7 @@ namespace xl_compat
 nlohmann::json object_trigger_snapshot();
 } // namespace xl_compat
 void xl_object_trigger_load(const xl_compat::Inventory &level);
+void xl_set_linked_trigger_enabled(int index, bool enabled);
 struct trigger;
 extern "C" int xl_object_teleport_action(const trigger *action, int object, int *destination);
 extern "C" {

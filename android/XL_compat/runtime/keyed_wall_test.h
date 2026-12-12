@@ -94,8 +94,22 @@ static void keyed_wall_robot_matrix(const std::filesystem::path &output)
 				samples << key << ' ' << flags << ' ' << locked << ' ' << ai_door_is_openable(&Objects[robot], &Segments[saved.segnum], saved.sidenum) << '\n';
 				++count;
 			}
-	obj_delete(robot);
 	Walls[0] = saved;
+	// The live route shares the navigator's geometry with a player command
+	for (int flags = 0; flags < 16; flags += 2) {
+		Players[Player_num].flags = flags;
+		const auto *view = level_metadata_route_view_current(robot);
+		require(view && view->side_entry_rule, "Missing live XL movement callback");
+		const int room = saved.segnum, side = saved.sidenum;
+		const bool player = (xl_wall_doorway(ConsoleObject - Objects, room, side) & WID_FLY_FLAG) != 0;
+		require(bool(guidebot_route_gate_player_accessible(view, room, side)) == player &&
+		            bool(guidebot_route_side_progress_reachable_current(view, room, side)) == player,
+		        "Robot navigation context lost the player key permission");
+		require(view->side_entry_rule(view->user, room, side) == LEVEL_METADATA_ENTRY_CLOSED &&
+		            !guidebot_route_side_passable_current(view, room, side),
+		        "Player strategy changed the robot's physical permissions");
+	}
+	obj_delete(robot);
 	Players[Player_num].flags = owned;
 	require(bool(samples) && count == 6144, "Incomplete raw wall-key robot matrix");
 	std::cout << count << " actual raw-key robot door samples written\n";

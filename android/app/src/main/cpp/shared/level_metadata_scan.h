@@ -260,6 +260,8 @@ typedef struct level_metadata_scan_view {
 	unsigned int (*segment_transit_mask)(void *user, int seg, int entry_side);
 	int (*side_is_hard_blocked)(void *user, int seg, int side);
 	int (*side_entry_rule)(void *user, int seg, int side);
+	/* Strategic access can differ from the actor following the physical path */
+	int (*player_side_entry_rule)(void *user, int seg, int side);
 	int (*side_is_control_center_link)(void *user, int seg, int side);
 	int (*wall_num)(void *user, int seg, int side);
 	int (*wall_segment)(void *user, int wall_num);
@@ -268,6 +270,7 @@ typedef struct level_metadata_scan_view {
 	int (*wall_is_restoring)(void *user, int wall_num);
 	int (*wall_flags)(void *user, int wall_num);
 	int (*wall_is_opening)(void *user, int wall_num);
+	int (*wall_can_be_damaged)(void *user, int wall_num);
 	int (*wall_keys)(void *user, int wall_num);
 	int (*wall_clip_flags)(void *user, int wall_num);
 	int (*wall_trigger)(void *user, int wall_num);
@@ -296,6 +299,9 @@ typedef struct level_metadata_scan_view {
 	int (*side_has_exit_trigger)(void *user, int seg, int side);
 	int (*triggered_side_opener_count)(void *user, int seg, int side);
 	int (*triggered_side_opener_wall_num)(void *user, int seg, int side, int index);
+	/* One unfiltered source per call, including disabled and alternating
+	 * triggers. Start with cursor zero. A negative result ends the list. */
+	int (*next_linked_trigger_wall)(void *user, int seg, int side, int *cursor);
 	int (*trigger_type)(void *user, int trigger_num);
 	int (*contact_transport_destination)(void *user, int wall);
 	/* Active master with one immediate teleport and one spawn-point action. */

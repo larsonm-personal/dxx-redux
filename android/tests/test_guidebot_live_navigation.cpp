@@ -129,6 +129,106 @@ static bool moves_after_arrival(object *bot, int reactor, bool require_live_play
 	return maximum_distance > 20 * F1_0;
 }
 
+static void energy_center_key_changes(object *bot)
+{
+	// Use the only passage out of a real cul-de-sac to control both faces
+	int start = -1, side = -1, center = -1, key = -1, door = -1;
+	for (int i = 0; i <= Highest_object_index; ++i)
+		if (Objects[i].type == OBJ_POWERUP && !(Objects[i].flags & OF_SHOULD_BE_DEAD)) {
+			key = i;
+			break;
+		}
+	for (int w = 0; w < Num_walls; ++w)
+		if (Walls[w].type == WALL_DOOR && Walls[w].state == WALL_DOOR_CLOSED && Walls[w].keys == KEY_NONE) {
+			door = w;
+			break;
+		}
+	for (int i = 0; i <= Highest_segment_index && start < 0; ++i) {
+		int exits = 0;
+		for (int j = 0; j < MAX_SIDES_PER_SEGMENT; ++j)
+			if (Segments[i].children[j] >= 0) {
+				++exits;
+				side = j;
+			}
+		if (exits != 1 || Segments[i].sides[side].wall_num >= 0 || Segment2s[i].special == SEGMENT_IS_FUELCEN)
+			continue;
+		start = i;
+		center = Segments[i].children[side];
+	}
+	check("center_key_fixture", start >= 0 && door >= 0 && key >= 0);
+	if (start < 0 || door < 0 || key < 0) return;
+	const auto saved_wall = Walls[door];
+	const auto saved_special = Segment2s[center].special;
+	const auto saved_flags = Players[Player_num].flags;
+	const auto saved_id = Objects[key].id;
+	const auto saved_room = Objects[key].segnum;
+	const auto saved_position = Objects[key].pos;
+	Segments[start].sides[side].wall_num = door;
+	Walls[door].keys = KEY_BLUE;
+	Walls[door].flags = 0;
+	Segment2s[center].special = SEGMENT_IS_FUELCEN;
+	Objects[key].id = POW_KEY_BLUE;
+	Players[Player_num].flags &= ~PLAYER_FLAGS_BLUE_KEY;
+	place(ConsoleObject, start);
+	place(bot, start);
+	place(&Objects[key], start);
+	set_escort_special_goal(KEY_0);
+	set_escort_special_goal(KEY_2);
+	auto update = []() {
+		GameTime64 += FrameTime;
+		escort_route_monitor_completion();
+	};
+	update();
+	check("center_points_to_reachable_key", Escort_special_goal == ESCORT_GOAL_ENERGYCEN &&
+	                                            Escort_route_goal.active && Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_KEY &&
+	                                            Escort_route_goal.objective_object == key && Escort_route_goal.objective_seg == start);
+	const auto searches = escort_route_energy_search_count();
+	for (int i = 0; i < 120; ++i) {
+		escort_route_notify_automap_changed(start);
+		escort_route_notify_object_changed(Buddy_objnum);
+		update();
+	}
+	Results["center_idle_searches"] = escort_route_energy_search_count() - searches;
+	check("center_stable_frames_reuse_route", escort_route_energy_search_count() == searches && Escort_route_goal.active);
+	const int old_flags = Players[Player_num].flags;
+	Players[Player_num].flags |= PLAYER_FLAGS_BLUE_KEY;
+	escort_note_player_key_flags(old_flags, Players[Player_num].flags);
+	update();
+	check("center_after_key_pickup", Escort_route_goal.active && Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_ENERGY_CENTER &&
+	                                     Escort_route_goal.target_seg == center);
+	Players[Player_num].flags = old_flags;
+	escort_note_player_key_flags(old_flags | PLAYER_FLAGS_BLUE_KEY, old_flags);
+	update();
+	check("center_replans_on_key_loss", Escort_route_goal.active && Escort_route_goal.objective_object == key);
+	Walls[door].flags |= WALL_DOOR_OPENED;
+	const auto before_open = escort_route_energy_search_count();
+	for (int i = 0; i < 20; ++i)
+		escort_route_notify_wall_changed(door);
+	update();
+	check("center_coalesces_door_events", escort_route_energy_search_count() == before_open + 1);
+	check("center_after_door_opened", Escort_route_goal.active && Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_ENERGY_CENTER);
+	Walls[door].flags &= ~WALL_DOOR_OPENED;
+	escort_route_notify_wall_changed(door);
+	update();
+	check("center_after_door_closed", Escort_route_goal.active && Escort_route_goal.objective_object == key);
+	place(&Objects[key], center);
+	update();
+	check("center_does_not_use_key_beyond_own_door", !Escort_route_goal.active && Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
+	place(&Objects[key], start);
+	update();
+	check("center_rebinds_returned_key", Escort_route_goal.active && Escort_route_goal.objective_object == key);
+	set_escort_special_goal(KEY_1);
+	check("energy_pickup_command_replaces_center", Escort_special_goal == ESCORT_GOAL_ENERGY && !Escort_route_goal.active);
+	set_escort_special_goal(KEY_0);
+	Segments[start].sides[side].wall_num = -1;
+	Walls[door] = saved_wall;
+	Segment2s[center].special = saved_special;
+	Players[Player_num].flags = saved_flags;
+	Objects[key].id = saved_id;
+	obj_relink(key, saved_room);
+	Objects[key].pos = saved_position;
+}
+
 static void energy_center_arrival(object *bot)
 {
 	// Give a pickup the same numeric index as a room adjoining the center.
@@ -136,8 +236,10 @@ static void energy_center_arrival(object *bot)
 	int pickup = -1, center = -1;
 	for (int i = 0; i <= Highest_object_index && i <= Highest_segment_index; ++i) {
 		if (Objects[i].type != OBJ_POWERUP) continue;
-		for (const auto child : Segments[i].children) {
-			if (child < 0 || child > Highest_segment_index || child == ConsoleObject->segnum) continue;
+		if (Segment2s[i].special == SEGMENT_IS_FUELCEN) continue;
+		for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+			const int child = Segments[i].children[side];
+			if (child < 0 || child > Highest_segment_index || Segments[i].sides[side].wall_num >= 0) continue;
 			pickup = i;
 			center = child;
 			break;
@@ -149,6 +251,7 @@ static void energy_center_arrival(object *bot)
 	const auto special = Segment2s[center].special;
 	Segment2s[center].special = SEGMENT_IS_FUELCEN;
 	place(bot, center);
+	place(ConsoleObject, pickup);
 	set_escort_special_goal(KEY_0);
 	set_escort_special_goal(KEY_2);
 	escort_create_path_to_goal(bot);
@@ -157,7 +260,7 @@ static void energy_center_arrival(object *bot)
 	check("energy_center_survives_pickup", Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
 	place(ConsoleObject, center);
 	fuelcen_give_fuel(&Segments[center], 0);
-	check("full_energy_arrival_completes_request", Escort_special_goal == -1 && Escort_goal_index == -1);
+	check("full_energy_arrival_completes_request", Escort_special_goal == -1 && Escort_goal_index == -1 && !Escort_route_goal.active);
 	Segment2s[center].special = special;
 }
 
@@ -503,8 +606,10 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		if (i != Buddy_objnum && Objects[i].type == OBJ_ROBOT) obj_delete(i);
 	Buddy_allowed_to_talk = 1;
 	endpoint_isolation(bot);
-	if (Current_level_num == 1)
+	if (Current_level_num == 1) {
+		energy_center_key_changes(bot);
 		energy_center_arrival(bot);
+	}
 	if (Current_level_num != 1) triggered_grate(bot);
 	if (Current_level_num == 11)
 		grate_detour(bot, return_target ? std::atoi(return_target) : 35);

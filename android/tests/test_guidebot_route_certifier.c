@@ -1,4 +1,5 @@
 #include "guidebot_route_certifier.h"
+#include "guidebot_goal_search.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -51,6 +52,7 @@ typedef struct certifier_fixture {
 	int incidence_cosine[FIXTURE_SEGMENTS];
 	int center_x[FIXTURE_SEGMENTS];
 	int explored[FIXTURE_SEGMENTS];
+	int special[FIXTURE_SEGMENTS];
 	int detailed_geometry;
 	int detailed_shootable_segment;
 	int wall_shootable_calls;
@@ -3082,10 +3084,474 @@ static int run_benchmarks(void)
 	return 0;
 }
 
+static int segment_special(void *user, int segment)
+{
+	return ((certifier_fixture *) user)->special[segment];
+}
+
+static int search_for_center(const level_metadata_scan_view *view, guidebot_goal_search *search, guidebot_requested_route *route)
+{
+	guidebot_route_certifier_budget one = { 0 };
+	one.work_limit = 1;
+	int result;
+	int slices = 0;
+	do {
+		result = guidebot_find_facility(view, view->segment_special_fuelcen, search, route, &one);
+		++slices;
+		assert(slices < 10000);
+	} while (result == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
+	assert(search->evaluated_edges <= (unsigned int) view->num_segments * LEVEL_METADATA_MAX_SIDES);
+	assert(search->evaluated_edges + search->examined_objects + search->examined_doors + search->examined_openers < (unsigned int) slices);
+	return result;
+}
+
+static int center_opener(void *user, int room, int side, int *cursor)
+{
+	int index = (*cursor)++;
+	const certifier_fixture *fixture = (const certifier_fixture *) user;
+	for (int source = 0; source < TEST_WALLS; ++source) {
+		const int trigger = fixture->wall_trigger[source];
+		if (trigger < 0 || trigger >= TEST_TRIGGERS)
+			continue;
+		for (int i = 0; i < fixture->trigger_link_count[trigger]; ++i)
+			if (fixture->trigger_link_segment[trigger][i] == room &&
+			    fixture->trigger_link_side[trigger][i] == side && index-- == 0)
+				return source;
+	}
+	return -1;
+}
+
+static void test_energy_center_switch_chain(void)
+{
+	static guidebot_goal_search search;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	fixture.special[4] = view.segment_special_fuelcen;
+	view.next_linked_trigger_wall = center_opener;
+	view.wall_trigger = wall_trigger;
+	view.wall_shootable_from_live_pose = wall_shootable_from_position;
+	fixture.detailed_geometry = 1;
+	fixture.trigger_type[0] = view.trigger_type_unlock_door;
+	fixture.trigger_type[1] = view.trigger_type_open_wall;
+	fixture.trigger_link_count[0] = fixture.trigger_link_count[1] = 1;
+	fixture.trigger_link_segment[0][0] = 1;
+	fixture.trigger_link_segment[1][0] = 2;
+	fixture.wall_shootable[1] = 0;
+	fixture.wall_extra_flags[1] = fixture.wall_extra_flags[2] = view.wall_flag_door_locked;
+	fixture.wall_key[3] = view.wall_key_blue;
+	fixture.object_type = view.obj_type_powerup;
+	fixture.object_id = view.powerup_key_blue;
+	fixture.object_segment = 3;
+	guidebot_requested_route route;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 4 && route.has_prerequisite && route.prerequisite.trigger_num == 0);
+	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH);
+	assert(route.prerequisite.switch_shot_quality == LEVEL_METADATA_SWITCH_SHOT_CONFIRMED);
+	assert(search.observed_trigger[0] && search.observed_trigger[1]);
+	assert(fixture.wall_shootable_calls == 1);
+
+	fixture.trigger_flags[0] = view.trigger_flag_disabled;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(search.observed_trigger[0]);
+	fixture.trigger_flags[0] = view.trigger_flag_one_shot;
+	fixture.trigger_activated[0] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.trigger_flags[0] = fixture.trigger_activated[0] = 0;
+	fixture.trigger_type[0] = view.trigger_type_close_door;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(search.observed_trigger[0]);
+	fixture.trigger_type[0] = view.trigger_type_unlock_door;
+	fixture.position_sensitive_wall = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.position_sensitive_wall = -1;
+
+	fixture.wall_extra_flags[1] = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.prerequisite.trigger_num == 1 && route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER);
+	fixture.wall_open[2] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.prerequisite.kind == LEVEL_METADATA_ROUTE_KEY && route.prerequisite.seg == 3);
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID && !route.has_prerequisite);
+	/* A real center on the near side must always beat a remote action */
+	fixture.wall_open[2] = 0;
+	fixture.special[1] = view.segment_special_fuelcen;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 1 && !route.has_prerequisite && search.examined_openers == 0);
+}
+
+static void test_energy_center_keyed_contact(void)
+{
+	static guidebot_goal_search search;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	view.next_linked_trigger_wall = center_opener;
+	view.wall_trigger = wall_trigger;
+	view.wall_shootable_from_live_pose = wall_shootable_from_position;
+	fixture.special[4] = view.segment_special_fuelcen;
+	fixture.detailed_geometry = 1;
+	fixture.wall_key[1] = view.wall_key_blue;
+	fixture.wall_shootable[1] = 0;
+	fixture.trigger_type[1] = view.trigger_type_open_wall;
+	fixture.trigger_link_count[1] = 1;
+	fixture.trigger_link_segment[1][0] = 3;
+	fixture.wall_extra_flags[3] = view.wall_flag_door_locked;
+	fixture.object_type = view.obj_type_powerup;
+	fixture.object_id = view.powerup_key_blue;
+	fixture.object_segment = 0;
+	guidebot_requested_route route;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.prerequisite.kind == LEVEL_METADATA_ROUTE_KEY);
+	/* An alternate way to the other room does not operate the contact */
+	fixture.child[0][2] = 2;
+	fixture.child[2][3] = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.prerequisite.kind == LEVEL_METADATA_ROUTE_KEY);
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.prerequisite.trigger_num == 1 && route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER);
+	assert(route.prerequisite.switch_shot_quality == LEVEL_METADATA_SWITCH_SHOT_NONE);
+	fixture.wall_open[3] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID && !route.has_prerequisite);
+}
+
+static unsigned int center_transit(void *user, int segment, int entry_side)
+{
+	/* Entering through the short branch only permits a turn. The longer
+	 * branch approaches the same room from the only side with a clear run. */
+	const certifier_fixture *fixture = (const certifier_fixture *) user;
+	if (segment != 1)
+		return 0;
+	if (entry_side == 1)
+		return 1u << 2;
+	if (entry_side == 3 && fixture->explored[3])
+		return 1u << 0;
+	return 0;
+}
+
+static void test_energy_center_restricted_turns(void)
+{
+	static guidebot_goal_search search;
+	certifier_fixture fixture;
+	guidebot_requested_route route;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	fixture.special[2] = view.segment_special_fuelcen;
+	fixture.narrow_wall = 0;
+	fixture.narrow_clearance = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	view.segment_transit_mask = center_transit;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.child[2][0] = -1;
+	fixture.child[3][1] = 0;
+	fixture.child[0][2] = 3;
+	fixture.wall[0][2] = -1;
+	fixture.wall[3][1] = -1;
+	fixture.child[3][2] = 1;
+	fixture.child[1][3] = 3;
+	fixture.wall[3][2] = 0;
+	fixture.wall[1][3] = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.explored[3] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(!route.has_prerequisite && route.destination == 2);
+}
+
+static int carrier_count(void *user, int object)
+{
+	(void) user;
+	(void) object;
+	return 1;
+}
+
+static int carrier_type(void *user, int object)
+{
+	(void) user;
+	(void) object;
+	return 2;
+}
+
+static int can_damage_wall(void *user, int wall)
+{
+	const certifier_fixture *fixture = (const certifier_fixture *) user;
+	return !fixture->wall_open[wall] && !fixture->wall_restoring[wall];
+}
+
+typedef struct facility_collision_fixture {
+	certifier_fixture mine;
+	int active, passes, declined, cancelled;
+} facility_collision_fixture;
+
+static int facility_collision_pass(void *user, int begin)
+{
+	facility_collision_fixture *state = (facility_collision_fixture *) user;
+	assert(state->active != begin);
+	if (begin && state->declined)
+		return 0;
+	state->active = begin;
+	if (begin)
+		++state->passes;
+	return begin || !state->cancelled;
+}
+
+static int facility_live_check(void *user, int segment, const int position[3], int wall)
+{
+	facility_collision_fixture *state = (facility_collision_fixture *) user;
+	/* The outer pass has no checks left. Only a separate pass can see the wall. */
+	return state->active && wall_shootable_from_position(user, segment, position, wall);
+}
+
+static void test_facility_collision_pass(void)
+{
+	static guidebot_goal_search search;
+	facility_collision_fixture state = { 0 };
+	initialize_fixture(&state.mine);
+	level_metadata_scan_view view = make_view(&state.mine);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	view.wall_type_blastable = 4;
+	view.wall_can_be_damaged = can_damage_wall;
+	view.wall_shootable_from_live_pose = facility_live_check;
+	view.route_recovery_collision_budget = facility_collision_pass;
+	state.mine.special[2] = view.segment_special_fuelcen;
+	state.mine.detailed_geometry = 1;
+	state.mine.wall_type[1] = view.wall_type_blastable;
+	guidebot_requested_route route;
+	guidebot_route_certifier_budget one = { 0 };
+	one.work_limit = 1;
+	assert(guidebot_find_facility(&view, 7, &search, &route, &one) == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
+	assert(!state.active && state.passes == 1);
+	state.cancelled = 1;
+	assert(guidebot_find_facility(&view, 7, &search, &route, &one) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(!state.active && !search.phase && state.passes == 2);
+	state.cancelled = 0;
+	state.declined = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(!state.active && state.passes == 2);
+	state.declined = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(!state.active && state.passes > 2 && route.has_prerequisite);
+	assert(route.destination == 2 && route.prerequisite.wall_num == 1);
+}
+
+static void test_energy_center_breakable_wall(void)
+{
+	static guidebot_goal_search search;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	view.wall_type_blastable = 4;
+	view.wall_can_be_damaged = can_damage_wall;
+	view.wall_shootable_from_live_pose = wall_shootable_from_position;
+	fixture.special[4] = view.segment_special_fuelcen;
+	fixture.detailed_geometry = 1;
+	fixture.wall_type[1] = view.wall_type_blastable;
+	fixture.wall_key[3] = view.wall_key_gold;
+	view.obj_type_robot = 4;
+	view.object_contains_count = carrier_count;
+	view.object_contains_type = carrier_type;
+	view.object_contains_id = object_id;
+	fixture.object_type = view.obj_type_robot;
+	fixture.object_segment = 2;
+	fixture.object_id = view.powerup_key_gold;
+	guidebot_requested_route route;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.prerequisite.kind == LEVEL_METADATA_ROUTE_BLASTABLE_WALL);
+	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL);
+	assert(route.prerequisite.seg == 1 && route.prerequisite.wall_num == 1 && route.prerequisite.side == 0);
+	assert(route.prerequisite.key_index == -1 && route.prerequisite.trigger_num == -1);
+	assert(route.prerequisite.aim_pos_valid && route.prerequisite.label_pos_valid && search.observed_wall[1]);
+	assert(fixture.wall_shootable_calls == 1);
+	fixture.wall_restoring[1] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.wall_restoring[1] = 0;
+	fixture.wall_shootable[1] = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.wall_shootable[1] = 1;
+	fixture.wall_type[1] = 5;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.wall_type[1] = view.wall_type_blastable;
+	fixture.wall_open[1] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_KEY_CARRIER);
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_GOLD;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID && !route.has_prerequisite);
+	/* A direct station must not cause a collision check at a blocked branch. */
+	fixture.wall_open[1] = 0;
+	fixture.special[1] = view.segment_special_fuelcen;
+	fixture.wall_shootable_calls = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID && !route.has_prerequisite);
+	assert(route.destination == 1 && fixture.wall_shootable_calls == 0);
+}
+
+static int companion_entry(void *user, int room, int side)
+{
+	return wall_num(user, room, side) == 1 ? LEVEL_METADATA_ENTRY_CLOSED : LEVEL_METADATA_ENTRY_NORMAL;
+}
+
+static int player_entry(void *user, int room, int side)
+{
+	return wall_num(user, room, side) == 1 ? LEVEL_METADATA_ENTRY_KEYED : LEVEL_METADATA_ENTRY_NORMAL;
+}
+
+static void test_player_only_energy_passage(void)
+{
+	static guidebot_goal_search search;
+	static guidebot_route_certifier_workspace workspace;
+	guidebot_requested_route route;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	view.side_entry_rule = companion_entry;
+	view.wall_type_closed = 4;
+	fixture.special[2] = view.segment_special_fuelcen;
+	fixture.wall_open[0] = 1;
+	fixture.wall_type[1] = view.wall_type_closed;
+	fixture.wall_key[1] = view.wall_key_blue;
+	fixture.object_type = view.obj_type_powerup;
+	fixture.object_id = view.powerup_key_blue;
+	fixture.object_segment = 0;
+	/* Keep the fallback by distance closer to the start than to the gate */
+	fixture.center_x[1] = 1000;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	view.player_side_entry_rule = player_entry;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 2 && route.has_prerequisite && route.prerequisite.key_index == 0);
+	assert(!guidebot_route_side_progress_reachable_current(&view, 1, 0));
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 2 && !route.has_prerequisite);
+	assert(guidebot_route_side_progress_reachable_current(&view, 1, 0));
+	assert(!guidebot_route_side_passable_current(&view, 1, 0));
+	assert(guidebot_route_best_physical_frontier(&view, 0, 2, 10, -1, -1, -1, -1, &workspace) == 1);
+	assert(workspace.strategic_distance[0] == 2 && workspace.physical_distance[2] < 0);
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_RED;
+	assert(!guidebot_route_side_progress_reachable_current(&view, 1, 0));
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.prerequisite.key_index == 0);
+}
+
+static void test_energy_center_key_frontier(void)
+{
+	static guidebot_goal_search search;
+	guidebot_requested_route route;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	view.obj_type_robot = 4;
+	view.object_contains_count = carrier_count;
+	view.object_contains_type = carrier_type;
+	view.object_contains_id = object_id;
+	fixture.object_type = view.obj_type_robot;
+	fixture.object_segment = 0;
+	fixture.object_id = view.powerup_key_blue;
+	fixture.special[1] = view.segment_special_fuelcen;
+	fixture.wall[1][1] = 1;
+	fixture.wall_key[1] = view.wall_key_blue;
+	fixture.hard_blocked[1] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 1 && route.has_prerequisite && route.prerequisite.seg == 0);
+	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_KEY_CARRIER);
+	assert(search.observed_wall[0] && search.observed_wall[1]);
+	fixture.wall_extra_flags[0] = view.wall_flag_door_locked;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.wall_extra_flags[0] = 0;
+	fixture.object_type = view.obj_type_powerup;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY);
+
+	/* Repeated doors of one color need a single release of the key frontier */
+	view.num_segments = fixture.num_segments = BENCHMARK_SEGMENTS;
+	fixture.special[1] = 0;
+	fixture.special[BENCHMARK_SEGMENTS - 1] = view.segment_special_fuelcen;
+	for (int i = 0; i < BENCHMARK_SEGMENTS; ++i) {
+		for (int side = 0; side < LEVEL_METADATA_MAX_SIDES; ++side) {
+			fixture.child[i][side] = -1;
+			fixture.wall[i][side] = -1;
+		}
+		if (i > 0) {
+			fixture.child[i][1] = i - 1;
+			fixture.wall[i][1] = 1;
+			fixture.child[i - 1][0] = i;
+			fixture.wall[i - 1][0] = 1;
+		}
+	}
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == BENCHMARK_SEGMENTS - 1 && route.has_prerequisite && route.prerequisite.key_index == 0);
+	assert(search.examined_doors == 1 && search.examined_objects == 1);
+}
+
+static void test_energy_center_dependencies(void)
+{
+	static guidebot_goal_search search;
+	certifier_fixture fixture;
+	guidebot_requested_route route;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	fixture.special[4] = view.segment_special_fuelcen;
+	fixture.wall_key[2] = view.wall_key_blue;
+	fixture.object_type = view.obj_type_powerup;
+	fixture.object_id = view.powerup_key_blue;
+	fixture.object_segment = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 4 && route.has_prerequisite);
+	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY);
+	assert(route.prerequisite.key_index == 0 && route.prerequisite.seg == 1 && route.prerequisite.key_carrier_objnum == 0);
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 4 && !route.has_prerequisite && !search.examined_objects);
+	view.initial_key_mask = 0;
+	fixture.object_segment = 3;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.object_segment = 1;
+	fixture.object_dead = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.object_dead = 0;
+	fixture.wall_extra_flags[2] = view.wall_flag_door_locked;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.wall_extra_flags[2] = 0;
+	fixture.wall_open[2] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID && !route.has_prerequisite);
+	fixture.wall_open[2] = 0;
+	fixture.special[2] = view.segment_special_fuelcen;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 2 && !route.has_prerequisite && !search.examined_objects);
+	fixture.special[2] = 0;
+	guidebot_route_certifier_budget one = { 0 };
+	one.work_limit = 1;
+	assert(guidebot_find_facility(&view, 7, &search, &route, &one) == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID && !route.has_prerequisite);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "--benchmark"))
 		return run_benchmarks();
+	test_energy_center_dependencies();
+	test_energy_center_breakable_wall();
+	test_facility_collision_pass();
+	test_energy_center_switch_chain();
+	test_energy_center_keyed_contact();
+	test_player_only_energy_passage();
+	test_energy_center_key_frontier();
+	test_energy_center_restricted_turns();
 	test_compiled_selector_never_restores_collected_key();
 	test_compiled_selector_blocks_removed_switch_surface();
 	test_compiled_selector_waits_for_restoring_switch();
