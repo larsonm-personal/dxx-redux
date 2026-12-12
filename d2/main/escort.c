@@ -915,7 +915,17 @@ void detect_escort_goal_accomplished(int index)
 {
 	int	i,j;
 	int	detected = 0;
-	/* Completion callers supply an object index or the fuel-center sentinel */
+	/* Completion callers supply an object index or a station event */
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+	if (index == ESCORT_REPAIR_CENTER_REACHED) {
+		if (!guidebot_routing_is_enhanced() || Escort_special_goal != ESCORT_GOAL_SHIELD ||
+		    !Buddy_allowed_to_talk || !Escort_route_goal.active ||
+		    Escort_route_goal.objective_kind != ESCORT_ROUTE_OBJECTIVE_REPAIR_CENTER)
+			return;
+		detected = 1;
+		goto dega_ok;
+	}
+#endif
 	if ((index < 0 && !(index == -4 && Escort_special_goal == ESCORT_GOAL_ENERGYCEN)) ||
 	    index > Highest_object_index)
 		return;
@@ -943,6 +953,16 @@ void detect_escort_goal_accomplished(int index)
 		if (index < 0 || Objects[index].type != OBJ_POWERUP || Objects[index].id != pickup)
 			return;
 		detected = 1;
+		goto dega_ok;
+	}
+	if (guidebot_routing_is_enhanced() && escort_route_is_marker_request(Escort_special_goal)) {
+		/* Neither a prerequisite nor a different marker completes this command. */
+		if (index < 0 || Objects[index].type != OBJ_MARKER || Objects[index].id != Escort_special_goal - ESCORT_GOAL_MARKER1)
+			return;
+		detected = 1;
+		escort_route_clear_goal();
+		escort_goal_message_reset();
+		escort_route_note_replan("marker_reached");
 		goto dega_ok;
 	}
 	if (guidebot_routing_is_enhanced() && Escort_special_goal == ESCORT_GOAL_HOSTAGE) {
@@ -1020,9 +1040,15 @@ dega_ok: ;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 		if (guidebot_routing_is_enhanced() && (Escort_special_goal == ESCORT_GOAL_ENERGYCEN ||
 		                                       Escort_special_goal == ESCORT_GOAL_ENERGY || Escort_special_goal == ESCORT_GOAL_SHIELD)) {
+			/* A pickup can satisfy a shield request during a repair
+			 * detour or after the monitor has selected the drop. */
+			if (Escort_special_goal == ESCORT_GOAL_SHIELD)
+				escort_goal_message_reset();
 			escort_route_clear_goal();
 			if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN)
 				escort_route_note_replan("energy_center_reached");
+			else if (index == ESCORT_REPAIR_CENTER_REACHED)
+				escort_route_note_replan("repair_center_reached");
 			else
 				escort_route_note_replan(Escort_special_goal == ESCORT_GOAL_SHIELD ? "shield_collected" : "energy_collected");
 		}
@@ -1169,6 +1195,12 @@ void set_escort_special_goal(int special_key)
 	special_key = special_key & (~KEY_SHIFTED);
 
 	marker_key = special_key;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+	/* Only a repeated command selects a marker. Do not carry the
+	 * previous marker over to a different numbered request. */
+	if (guidebot_routing_is_enhanced() && Last_buddy_key != special_key)
+		Looking_for_marker = -1;
+#endif
 	
 	if (Last_buddy_key == special_key)
 	{
@@ -1516,6 +1548,12 @@ int escort_get_secret_goal_side(void)
 }
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+void escort_decline_marker(void)
+{
+	buddy_goal_message("Can't reach marker %d.", Escort_special_goal - ESCORT_GOAL_MARKER1 + 1);
+	Looking_for_marker = -1;
+}
+
 int escort_get_looking_for_marker(void)
 {
 	return Looking_for_marker;
@@ -1818,7 +1856,11 @@ void escort_create_path_to_goal(object *objp)
 	}
 #endif
 
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+	if (!requested_object && Looking_for_marker != -1) {
+#else
 	if (Looking_for_marker != -1) {
+#endif
 
 		Escort_goal_index = exists_in_mine(objp->segnum, OBJ_MARKER, Escort_goal_object-ESCORT_GOAL_MARKER1, -1);
 		if (Escort_goal_index > -1)
@@ -2052,7 +2094,13 @@ void escort_create_path_to_goal(object *objp)
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 		if (using_route_goal) {
-			if (requested_object) {
+			if (requested_object && escort_route_is_marker_request(Escort_special_goal)) {
+				const int number = Escort_special_goal - ESCORT_GOAL_MARKER1 + 1;
+				if (Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_MARKER && !escort_route_rejoining() && !Escort_route_goal.frontier_player_openable_door)
+					buddy_goal_message("Finding marker %d", number);
+				else
+					buddy_goal_message("Marker %d: %s", number, escort_get_route_goal_instruction());
+			} else if (requested_object) {
 				const char *name = Escort_special_goal == ESCORT_GOAL_ENERGY ? "Energy" : "Shield";
 				if (Escort_special_goal == ESCORT_GOAL_HOSTAGE)
 					name = "Hostage";
@@ -2065,7 +2113,7 @@ void escort_create_path_to_goal(object *objp)
 					buddy_goal_message("%s: %s", name, escort_get_route_goal_instruction());
 			} else if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN) {
 				if (Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_ENERGY_CENTER &&
-				    !Escort_route_goal.frontier_player_openable_door)
+				    !escort_route_rejoining() && !Escort_route_goal.frontier_player_openable_door)
 					buddy_goal_message("Finding ENERGY CENTER");
 				else
 					buddy_goal_message("Energy center: %s", escort_get_route_goal_instruction());
@@ -2618,6 +2666,8 @@ static int escort_should_wander_after_goal_path(const ai_static *aip)
 	if (aip->path_length >= 3)
 		return 0;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+	if (escort_route_rejoining())
+		return 0;
 	/* Keep a valid one-edge route to the next room and let arrivals start their local patrol */
 	if (guidebot_routing_is_enhanced() && Escort_route_goal.active &&
 	    aip->path_length == 2 && aip->hide_index >= 0 &&
@@ -2781,7 +2831,16 @@ void do_escort_frame(object *objp, fix dist_to_player, int player_visibility)
 #endif
 	}
 
-	if ((Escort_special_goal != ESCORT_GOAL_SCRAM) && (replay_state_probe_active ? replay_should_visit_player : time_to_visit_player(objp, ailp, aip))) {
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+	/* A player who just teleported cannot be reached by the normal return
+	 * path. Keep following the verified contact until the robot crosses. */
+	const int rejoining = escort_route_rejoining();
+	if (rejoining)
+		ailp->mode = AIM_GOTO_OBJECT;
+#else
+	const int rejoining = 0;
+#endif
+	if (!rejoining && (Escort_special_goal != ESCORT_GOAL_SCRAM) && (replay_state_probe_active ? replay_should_visit_player : time_to_visit_player(objp, ailp, aip))) {
 		int	max_len;
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
@@ -2810,7 +2869,7 @@ void do_escort_frame(object *objp, fix dist_to_player, int player_visibility)
 		if (replay_rng_probe_active)
 			input_demo_log_escort_rng_progress("after time_to_visit_player create_path_to_player", &replay_rng_state, &replay_rng_call_count);
 		ailp->mode = AIM_GOTO_PLAYER;
-	} else if (GameTime64 - Buddy_last_seen_player > MAX_ESCORT_TIME_AWAY) {
+	} else if (!rejoining && GameTime64 - Buddy_last_seen_player > MAX_ESCORT_TIME_AWAY) {
 		//	This is to prevent buddy from looking for a goal, which he will do because we only allow path creation once/second.
 		return;
 	} else if (player_rejoined) {
@@ -2876,7 +2935,6 @@ void do_escort_frame(object *objp, fix dist_to_player, int player_visibility)
 			ailp->mode = AIM_GOTO_OBJECT;
 		}
 	}
-
 }
 
 void invalidate_escort_goal(void)

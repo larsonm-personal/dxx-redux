@@ -296,7 +296,7 @@ typedef struct level_metadata_scan_view {
 	/* Negative means the classic single-objective rules apply. */
 	int (*visit_level_objectives)(void *user, void (*visit)(void *, int), void *context);
 	void (*visit_object_removal_openings)(void *user, void (*visit)(void *, int owner, int wall, int action), void *context);
-	/* A single live robot whose removal unlocks this face, or -1 */
+	/* A single live robot whose removal unlocks a door or opens a wall, or -1 */
 	int (*robot_unlock_owner)(void *user, int wall);
 	int (*robot_removal_countdown_seconds)(void *user, int owner);
 	void (*visit_counted_gate_openings)(void *user, void (*visit)(void *, int master, int opening, int timed_master, const int *owners, int count), void *context);
@@ -311,6 +311,8 @@ typedef struct level_metadata_scan_view {
 	int (*next_linked_trigger_wall)(void *user, int seg, int side, int *cursor);
 	int (*trigger_type)(void *user, int trigger_num);
 	int (*contact_transport_destination)(void *user, int wall);
+	/* Live crossing to a fixed landing. -1 for ordinary passage, other negative for an uncertain landing. */
+	int (*live_contact_destination)(void *user, int wall, unsigned char *observed_trigger);
 	/* Active master with one immediate teleport and one spawn-point action. */
 	int (*transport_has_arrived)(const struct level_metadata_scan_view *, int segment, int side, int trigger);
 	int (*door_station_mode)(void *user, int root);
@@ -321,6 +323,8 @@ typedef struct level_metadata_scan_view {
 	int (*contact_master_transport_trigger)(void *user, int wall, int *opening, int *disabled, unsigned char *avoid, int count);
 	int (*master_opening_child)(void *user, int trigger_num);
 	int (*transport_opening_child)(void *user, int trigger_num);
+	/* Bounded immediate opening for a live request watching all contributing triggers. */
+	int (*live_master_opening_child)(void *user, int trigger_num, unsigned char *observed_trigger);
 	int (*timed_contact_opening_child)(void *user, int trigger_num, int *pending);
 	/* Optional ordered action list; single-action views use trigger_type */
 	int (*trigger_action_types)(void *user, int trigger_num, int types[LEVEL_METADATA_MAX_TRIGGER_ACTIONS]);
@@ -347,7 +351,9 @@ typedef struct level_metadata_scan_view {
 	/* Full-size crossing from the adjacent room into a narrow switch approach. */
 	int (*live_switch_entry_pose)(void *user, int seg, int side, int position[3], unsigned char *observed_wall);
 	/* Last rooms of a reachable approach and one already opened trigger door. */
+	int (*paired_door_aim)(void *user, int room, const int faces[4], int target, int position[3]);
 	int (*doorway_aim)(void *user, const int *path, int count, int opened, int grate, int door, int position[3], int aim[3]);
+	int (*slot_door_aim)(void *user, int room, const int position[3], int door, int aim[3]);
 	int (*recessed_door_aim)(void *user, int room, int side, int grate, int door, int position[3], int aim[3]);
 	int (*door_shot_aim_from_position)(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3]);
 	int (*guided_route)(void *user, int wall, const int *segments, int count, guided_missile_route *result);

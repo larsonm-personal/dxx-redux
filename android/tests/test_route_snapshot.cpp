@@ -1344,6 +1344,231 @@ static void test_finite_reactor_ammunition()
 	assert(plan().status != route_plan_status::ok);
 }
 
+// A switch and two door shots can open a different entrance to the
+// key room. The shot cell itself never admits the navigator.
+static void test_paired_door_shots(dxx_route::route_snapshot snapshot, dxx_route::route_query query)
+{
+	using namespace dxx_route;
+	constexpr int unit = LEVEL_METADATA_FIX_SCALE;
+	query.navigator.radius = 2 * unit;
+	snapshot.state.objects.resize(1);
+	for (int wall : { 0, 1 })
+		snapshot.state.walls[wall].key = route_key_requirement::none;
+	snapshot.topology.segments.resize(5);
+	snapshot.state.segments.resize(5);
+	snapshot.topology.segments[3].center = { { 5 * unit, 0, 0 }, true };
+	// An open door alone does not guarantee a full-radius transit.
+	snapshot.topology.segments[3].transit_exit_masks.fill(0);
+	// The second opening faces the back of a separate target door.
+	// A zero-radius probe cannot bypass the lock.
+	snapshot.topology.segments[4].center = { { 6 * unit, 0, 0 }, true };
+	snapshot.topology.walls.resize(9);
+	snapshot.state.walls.resize(9);
+	auto face = [&](int id, int room, int side, int peer, int reverse, int x) {
+		auto &s = snapshot.topology.segments[room].sides[side];
+		s.wall = id;
+		s.child = peer;
+		s.reverse_side = reverse;
+		s.center = { { x * unit, 0, 0 }, true };
+		s.clearance_radius = 1;
+		auto &w = snapshot.topology.walls[id];
+		w.segment = room;
+		w.side = side;
+		w.target = s.center;
+		snapshot.state.walls[id].kind = route_wall_kind::door;
+	};
+	face(4, 3, 0, 0, 2, 4);
+	face(5, 0, 2, 3, 0, 4);
+	face(6, 3, 2, 4, 1, 5);
+	face(7, 4, 1, 3, 2, 5);
+	face(8, 0, 3, -1, -1, -3);
+	snapshot.state.walls[5].locked = true;
+	snapshot.state.walls[6].hidden = true;
+	snapshot.state.walls[8].kind = route_wall_kind::overlay;
+	snapshot.state.walls[8].trigger = 0;
+	snapshot.topology.walls[8].shootable_trigger = true;
+	snapshot.topology.segments[3].sides[0].opener_walls = { 8 };
+	snapshot.topology.triggers.resize(1);
+	snapshot.state.triggers.resize(1);
+	auto &trigger = snapshot.topology.triggers.front();
+	trigger.actions = { route_trigger_kind::open_door };
+	trigger.links.push_back({ 3, 0 });
+	level_metadata_scan_view view{};
+	view.paired_door_aim = [](void *, int room, const int *faces, int target, int *position) {
+		if (room != 0 || target != 1 || faces[0] != 4 || faces[1] != 5 || faces[2] != 6 || faces[3] != 7)
+			return 0;
+		position[0] = LEVEL_METADATA_FIX_SCALE;
+		return 1;
+	};
+	route_visibility_query visibility;
+	visibility.native_recovery_view = &view;
+	visibility.wall_shootable = [](void *, int room, const route_position &, int wall) { return int(room == 0 && wall == 8); };
+	auto plan = [&]() { return plan_route(snapshot, query, visibility); };
+	const auto result = plan();
+	assert(result.status == route_plan_status::ok && result.steps.size() == 6);
+	assert(result.steps[1].trigger == 0 && result.steps[2].wall == 6 && result.steps[3].wall == 1);
+	for (int i : { 2, 3 }) {
+		assert(result.steps[i].segment == 0 && result.steps[i].path.terminal_segment == 0);
+		assert(result.steps[i].activation_position.valid && result.steps[i].activation_position.value[0] == unit);
+	}
+	assert(result.steps[4].key == route_key_requirement::gold);
+	// A hidden door on the walk to the key can wait until the local
+	// shot. Never leave an exposed target and then come back to it.
+	{
+		const auto saved = snapshot;
+		snapshot.topology.segments.resize(6);
+		snapshot.state.segments.resize(6);
+		snapshot.topology.segments[5].center = { { 8 * unit, 0, 0 }, true };
+		snapshot.topology.walls.resize(11);
+		snapshot.state.walls.resize(11);
+		face(0, 5, 0, 1, 0, 9);
+		snapshot.topology.segments[1].sides[0].child = 5;
+		face(9, 0, 0, 5, 1, 7);
+		face(10, 5, 1, 0, 0, 7);
+		for (int room : { 0, 5 })
+			for (int side : { 0, 1 })
+				snapshot.topology.segments[room].sides[side].clearance_radius = 4 * unit;
+		snapshot.state.walls[9].hidden = snapshot.state.walls[10].hidden = true;
+		const auto local = plan();
+		assert(local.status == route_plan_status::ok && local.steps.size() == 7);
+		assert(local.steps[1].trigger == 0 && local.steps[2].wall == 6 && local.steps[3].wall == 1);
+		assert(local.steps[4].wall == 9 && local.steps[5].key == route_key_requirement::gold);
+		snapshot = saved;
+	}
+	snapshot.state.walls[6].locked = true;
+	assert(plan().status != route_plan_status::ok);
+	snapshot.state.walls[6].locked = false;
+	snapshot.state.triggers[0].disabled = true;
+	assert(plan().status != route_plan_status::ok);
+	// A one-shot trigger may be spent while its entrance stays open.
+	snapshot.topology.segments[3].sides[0].opener_walls.clear();
+	snapshot.topology.walls[8].shootable_trigger = false;
+	assert(plan().status != route_plan_status::ok);
+	for (int wall : { 4, 5 })
+		snapshot.state.walls[wall].opened = true;
+	const auto opened = plan();
+	assert(opened.status == route_plan_status::ok && opened.steps.size() == 5);
+	assert(opened.steps[1].wall == 6 && opened.steps[2].wall == 1);
+	for (int wall : { 6, 7 })
+		snapshot.state.walls[wall].opened = true;
+	const auto exposed = plan();
+	assert(exposed.status == route_plan_status::ok && exposed.steps.size() == 4);
+	assert(exposed.steps[1].wall == 1 && exposed.steps[1].segment == 0);
+	for (int wall : { 6, 7 })
+		snapshot.state.walls[wall].opened = false;
+	const auto closed = plan();
+	assert(closed.status == route_plan_status::ok && closed.steps.size() == 5 && closed.steps[1].wall == 6);
+	snapshot.topology.segments[4].sides[1].reverse_side = -1;
+	assert(plan().status != route_plan_status::ok);
+	snapshot.topology.segments[4].sides[1].reverse_side = 2;
+	view.paired_door_aim = [](void *, int, const int *, int, int *) { return 0; };
+	assert(plan().status != route_plan_status::ok);
+}
+
+static void test_blocked_destination()
+{
+	using namespace dxx_route;
+	route_snapshot snapshot;
+	snapshot.topology.segments.resize(2);
+	snapshot.state.segments.resize(2);
+	constexpr int unit = LEVEL_METADATA_FIX_SCALE;
+	for (int i : { 0, 1 }) {
+		auto &room = snapshot.topology.segments[i];
+		room.center.valid = true;
+		room.center.value[0] = i * 10 * unit;
+		auto &opening = room.sides[0];
+		opening.child = 1 - i;
+		opening.reverse_side = 0;
+		opening.clearance_radius = unit;
+		room.transit_exit_masks[0] = 0;
+		snapshot.state.segments[i].sides[0].flyable = true;
+	}
+	snapshot.state.start_segment = 0;
+	snapshot.state.start_position = snapshot.topology.segments[0].center;
+	snapshot.state.segments[0].explored = true;
+	route_query query;
+	query.start = snapshot.state.start_position;
+	query.target_segment = 1;
+	for (const auto goal : { route_endpoint_kind::segment, route_endpoint_kind::unexplored }) {
+		query.endpoint = goal;
+		query.navigator.radius = 2 * unit;
+		assert(plan_route(snapshot, query).status != route_plan_status::ok);
+		query.navigator.radius = unit;
+		const auto small = plan_route(snapshot, query);
+		assert(small.status == route_plan_status::ok && small.steps.back().segment == 1);
+	}
+}
+
+static void test_door_firing_branch(dxx_route::route_snapshot snapshot, dxx_route::route_query query)
+{
+	using namespace dxx_route;
+	constexpr int unit = LEVEL_METADATA_FIX_SCALE;
+	query.navigator.radius = 2 * unit;
+	snapshot.topology.segments.resize(4);
+	snapshot.state.segments.resize(4);
+	snapshot.topology.walls.resize(6);
+	snapshot.state.walls.resize(6);
+	auto &rooms = snapshot.topology.segments;
+	query.endpoint = route_endpoint_kind::end_of_level;
+	query.start = snapshot.state.start_position;
+	snapshot.state.segments[2].sides[1].exit_trigger = true;
+	rooms[2].sides[1].center = rooms[2].center;
+	rooms[3].center = rooms[0].center;
+	rooms[3].center.value[1] = 10 * unit;
+	for (int w : { 0, 1 }) {
+		snapshot.state.walls[w].hidden = true;
+		snapshot.state.walls[w].key = route_key_requirement::none;
+	}
+	// A separate hidden door leads to a firing position. The opening
+	// looking into the locked room is too narrow to enter either way.
+	for (int w : { 4, 5 }) {
+		const int room = w == 4 ? 0 : 3;
+		auto &face = rooms[room].sides[2];
+		face.child = 3 - room;
+		face.reverse_side = 2;
+		face.wall = w;
+		face.center = rooms[room].center;
+		snapshot.topology.walls[w].segment = room;
+		snapshot.topology.walls[w].side = 2;
+		snapshot.state.walls[w].kind = route_wall_kind::door;
+		snapshot.state.walls[w].hidden = true;
+		snapshot.state.walls[w].key = route_key_requirement::none;
+	}
+	for (int room : { 1, 3 }) {
+		auto &face = rooms[room].sides[1];
+		face.child = 4 - room;
+		face.reverse_side = 1;
+		face.clearance_radius = unit;
+		rooms[room].transit_exit_masks[1] = 0;
+		snapshot.state.segments[room].sides[1].flyable = true;
+	}
+	level_metadata_scan_view view{};
+	route_visibility_query visibility;
+	visibility.native_recovery_view = &view;
+	visibility.wall_shootable = [](void *, int, const route_position &, int) { return 0; };
+	auto plan = [&]() { return plan_route(snapshot, query, visibility); };
+	assert(plan().status != route_plan_status::ok);
+	view.slot_door_aim = [](void *, int room, const int *from, int door, int *aim) {
+		assert(room == 3 && door == 1 && from[1] == 10 * LEVEL_METADATA_FIX_SCALE);
+		aim[0] = 9 * LEVEL_METADATA_FIX_SCALE;
+		return 1;
+	};
+	const auto route = plan();
+	assert(route.status == route_plan_status::ok);
+	const auto shot = std::find_if(route.steps.begin(), route.steps.end(), [](const auto &step) { return step.wall == 1; });
+	assert(shot != route.steps.end() && shot != route.steps.begin() && (shot - 1)->wall == 4);
+	assert(shot->path.terminal_segment == 3 && shot->aim_position.valid && shot->aim_position.value[0] == 9 * unit);
+	assert(shot->label_position.valid && shot->label_position.value == shot->aim_position.value);
+	snapshot.state.walls[4].locked = snapshot.state.walls[5].locked = true;
+	assert(plan().status != route_plan_status::ok);
+	snapshot.state.walls[4].locked = snapshot.state.walls[5].locked = false;
+	snapshot.state.segments[3].sides[1].flyable = false;
+	assert(plan().status != route_plan_status::ok);
+	snapshot.state.segments[3].sides[1].flyable = true;
+	view.slot_door_aim = [](void *, int, const int *, int, int *) { return 0; };
+	assert(plan().status != route_plan_status::ok);
+}
+
 static void test_recessed_door(dxx_route::route_snapshot snapshot, dxx_route::route_query query)
 {
 	using namespace dxx_route;
@@ -3751,7 +3976,10 @@ int main()
 	assert(remote_door_plan.steps[2].path.terminal_segment == 0);
 	assert(remote_door_plan.steps[2].path.terminal_position.value == door_visible.position.value);
 	assert(remote_door_plan.steps[3].key == dxx_route::route_key_requirement::gold);
+	test_blocked_destination();
+	test_door_firing_branch(remote_door_snapshot, asymmetric_key_query);
 	test_recessed_door(remote_door_snapshot, asymmetric_key_query);
+	test_paired_door_shots(remote_door_snapshot, asymmetric_key_query);
 	{
 		auto launch = door_visibility;
 		launch.wall_shootable = [](void *, int, const dxx_route::route_position &, int) { return 0; };

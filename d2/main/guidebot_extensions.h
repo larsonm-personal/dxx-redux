@@ -115,6 +115,7 @@ extern fix64 escort_get_navigation_liveness_age(void);
 extern int escort_get_route_next_waypoint_pending(void);
 extern void escort_route_monitor_completion(void);
 extern void escort_route_notify_wall_changed(int wall_num);
+extern void escort_route_notify_door_finished_opening(int wall_num, int opposite);
 extern void escort_route_note_door_opened(int wall_num);
 extern void escort_route_note_door_closed(int wall_num);
 #ifdef __ANDROID__

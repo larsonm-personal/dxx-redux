@@ -41,11 +41,20 @@ static void check_compound_transport_source(int wall)
 	            opening == -1 && disabled == -1,
 	        "compound source lost its native teleport child");
 	require(xl_route_scan_contact_destination(wall) == 1, "compound source lost its repeatable fixed arrival");
+	unsigned char observed[MAX_TRIGGERS]{};
+	require(xl_route_live_contact_destination(wall, observed) == 1 &&
+	            observed[root] && observed[root + 1] && observed[root + 2],
+	        "live crossing lost a compound trigger dependency");
+	travel.flags = TF_DISABLED;
+	require(xl_route_live_contact_destination(wall, observed) == -2, "disabled child still gave a landing");
+	travel.flags = 0;
+	require(xl_route_live_contact_destination(wall, observed) == 1, "restored child did not restore the landing");
 	spawn.side[0] = 6;
 	require(xl_route_contact_master_transport_trigger(wall, &opening, &disabled, nullptr, 0) < 0,
 	        "invalid native spawn marker was accepted");
 	spawn.side[0] = 0;
 	travel.time = 1000;
+	require(xl_route_live_contact_destination(wall, observed) == -2, "live crossing trusted a delayed arrival");
 	require(xl_route_contact_master_transport_trigger(wall, &opening, &disabled, nullptr, 0) < 0,
 	        "delayed teleport was projected as an immediate arrival");
 	restore();
@@ -305,6 +314,8 @@ static int teleport_test(int argc, char **argv)
 			const auto saved_child = Segments[segment].children[side];
 			Walls[0].type = WALL_OPEN;
 			Segments[segment].children[side] = 1;
+			unsigned char observed[MAX_TRIGGERS]{};
+			require(xl_route_live_contact_destination(0, observed) == single.destination, "live crossing lost the fixed arrival");
 			require(xl_route_contact_transport_destination(0) == single.destination, "compiled teleport disagreed with native landing");
 			trigger.flags = 32;
 			require(xl_route_contact_transport_destination(0) == single.destination, "orientation flag changed the compiled teleport landing");
@@ -319,13 +330,16 @@ static int teleport_test(int argc, char **argv)
 			require(ConsoleObject->segnum == single.destination, "illusion source did not transport the ordinary player");
 			trigger.num_links = 2;
 			require(xl_route_contact_transport_destination(0) == -2, "random arrival reported a single landing");
+			require(xl_route_live_contact_destination(0, observed) == -2, "live crossing trusted a random landing");
 			require(xl_route_scan_contact_destination(0) == LEVEL_METADATA_ROUTE_MULTIPLE_LANDINGS, "scan lost the authored landing set");
 			trigger.num_links = 1;
 			check_compound_transport_source(0);
 			trigger.flags = TF_DISABLED;
 			require(xl_route_contact_transport_destination(0) == -1, "disabled native source reported an arrival");
+			require(xl_route_live_contact_destination(0, observed) == -1, "disabled source replaced a live crossing");
 			trigger.flags = TF_ONE_SHOT;
 			require(xl_route_contact_transport_destination(0) == -2, "consumable source reported a repeatable crossing");
+			require(xl_route_live_contact_destination(0, observed) == -2, "live crossing trusted a consumable source");
 			trigger.flags = 0;
 			Walls[0].type = WALL_CLOSED;
 			require(xl_route_contact_transport_destination(0) == -2, "closed source reported a contact crossing");

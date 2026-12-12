@@ -1,4 +1,5 @@
 #include "../admission.h"
+#include "route_transport.h"
 #include "trigger_state.h"
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 extern "C" {
@@ -102,6 +103,22 @@ static int trigger_chain_test(int argc, char **argv)
 		require(fire(5) == 0 && (Walls[8].flags & WALL_ILLUSION_OFF), "master did not dispatch stock illusion-off child");
 		Triggers[1].type = TT_ILLUSION_ON;
 		require(fire(5) == 0 && !(Walls[8].flags & WALL_ILLUSION_OFF), "master did not dispatch stock illusion-on child");
+		const auto saved_disable = Triggers[7];
+		Triggers[1].type = TT_OPEN_WALL;
+		Triggers[5].num_links = 2;
+		Triggers[5].seg[1] = Walls[7].segnum;
+		Triggers[5].side[1] = Walls[7].sidenum;
+		unsigned char observed[MAX_TRIGGERS]{};
+		const auto live_opening = [&] { return xl_route_live_master_opening_child(nullptr, 5, observed); };
+		require(live_opening() < 0, "live opening ignored a wall disable");
+		Triggers[7].side[0] = -1;
+		require(live_opening() == 1 && observed[1] && observed[7], "live opening lost an object-only sibling or its dependencies");
+		require(xl_route_master_opening_child(5) < 0, "live opening relaxed the static disabler check");
+		require(fire(3) == 0 && live_opening() < 0, "disabled child still qualified");
+		require(fire(2) == 0 && live_opening() == 1, "re-enabled child did not qualify");
+		Triggers[1].time = 1000;
+		require(live_opening() < 0, "delayed child supplied an immediate opening");
+		Triggers[7] = saved_disable;
 		Triggers[1] = saved_leaf;
 		Triggers[5] = saved_nested;
 		Walls[8] = saved_wall;

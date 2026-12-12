@@ -31,6 +31,9 @@ enum escort_route_guidance_mode {
 #define ESCORT_ROUTE_OBJECTIVE_SHIELD        1003
 #define ESCORT_ROUTE_OBJECTIVE_ENERGY_PICKUP 1004
 #define ESCORT_ROUTE_OBJECTIVE_RESOURCE_CARRIER 1005
+#define ESCORT_ROUTE_OBJECTIVE_REPAIR_CENTER    1006
+#define ESCORT_ROUTE_OBJECTIVE_MARKER           1007
+#define ESCORT_REPAIR_CENTER_REACHED (-5)
 #define ESCORT_OBJECT_PENDING                (-3)
 
 typedef struct escort_unexplored_route_target {
@@ -90,6 +93,9 @@ void escort_route_reset_navigation(void);
 void escort_create_path_to_goal(object *objp);
 int escort_route_prepare_object(object *objp);
 int escort_route_is_object_request(int goal);
+int escort_route_is_marker_request(int goal);
+void escort_decline_marker(void);
+int escort_seeking_station(void);
 int escort_route_prepare_destination(void);
 int escort_route_request_pending(void);
 void escort_route_align_request_endpoint(const object *objp);
@@ -124,6 +130,7 @@ int escort_route_build_goal_for_step(const level_metadata_route_step *step,
 int escort_route_adopt_exit_command(void);
 int escort_route_publish_reachable_pickup(int goal_seg);
 int escort_route_has_player_contact(void);
+int escort_route_rejoining(void);
 int escort_route_physical_target(object *objp, int goal_seg, int max_depth);
 int guidebot_route_adjust_waypoint(const object *objp, int segnum, vms_vector *point);
 int guidebot_route_waypoint_leg_clear(const object *objp, const vms_vector *from,
