@@ -1770,28 +1770,37 @@ void escort_route_notify_wall_changed(int wall_num)
 	    matches_objective);
 }
 
+static void escort_route_record_trigger_change(int trigger_num)
+{
+	if (trigger_num >= 0 && trigger_num < LEVEL_METADATA_MAX_TRIGGERS && Escort_center_search.observed_trigger[trigger_num])
+		escort_route_invalidate_energy_center();
+	escort_route_record_event(
+	    ESCORT_ROUTE_EVENT_TRIGGER,
+	    &Escort_route_trigger_generation,
+	    Escort_route_goal.active && trigger_num >= 0 && trigger_num == Escort_route_goal.objective_trigger);
+}
+
+/* A switch can become usable or change action without being activated */
+void escort_route_notify_trigger_eligibility_changed(int trigger_num)
+{
+	if (!guidebot_routing_is_enhanced() || trigger_num < 0 || trigger_num >= Num_triggers)
+		return;
+	escort_route_record_trigger_change(trigger_num);
+}
+
 void escort_route_notify_trigger_changed(int trigger_num)
 {
-	int matches_objective;
-
 #ifdef INTROSPECT_ON
 	if (Escort_route_notifications_suppressed)
 		return;
 #endif
-	if (trigger_num >= 0 && trigger_num < LEVEL_METADATA_MAX_TRIGGERS && Escort_center_search.observed_trigger[trigger_num])
-		escort_route_invalidate_energy_center();
 	if (trigger_num >= 0 && trigger_num < MAX_TRIGGERS &&
 	    !Escort_route_activated_triggers[trigger_num]) {
 		Escort_route_activated_triggers[trigger_num] = 1;
 		debug_log(DLOG_GUIDEBOT,
 		          "route_trigger_latched trigger=%d", trigger_num);
 	}
-	matches_objective = Escort_route_goal.active && trigger_num >= 0 &&
-	                    trigger_num == Escort_route_goal.objective_trigger;
-	escort_route_record_event(
-	    ESCORT_ROUTE_EVENT_TRIGGER,
-	    &Escort_route_trigger_generation,
-	    matches_objective);
+	escort_route_record_trigger_change(trigger_num);
 }
 
 int escort_route_trigger_was_activated(int trigger_num)

@@ -120,15 +120,8 @@ void operate(ObjectAction &entry)
 			if (wall < 0 || wall >= Num_walls) continue;
 			const auto index = wall_trigger_index(Walls[wall].trigger);
 			if (index < 0 || index >= Num_triggers) continue;
-			auto &target = Triggers[index];
-			if (action.type == 32) {
-				if (target.type == 31 && target.value > 0) --target.value;
-				if (target.type != 31 || target.value <= 0) target.flags &= ~TF_DISABLED;
-				if ((action.flags & (8 | TF_DISABLED)) == 8) entry.operated = false;
-			} else {
-				target.flags |= TF_DISABLED;
-				if (target.type == 31) target.value = static_cast<std::int32_t>(std::uint32_t(target.value) + 1u);
-			}
+			xl_set_linked_trigger_enabled(index, action.type == 32);
+			if (action.type == 32 && (action.flags & (8 | TF_DISABLED)) == 8) entry.operated = false;
 		}
 	} else xl_object_classic_action(&action);
 	if (action.flags & TF_ONE_SHOT) action.flags |= TF_DISABLED;
