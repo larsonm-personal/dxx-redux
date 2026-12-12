@@ -30,6 +30,7 @@
 #include "route_analysis_cache.h"
 #include "route_confirmation.h"
 #ifdef DXX_XL_RUNTIME
+#include "doorway.h"
 #include "preview.h"
 #include "route_transport.h"
 #include "resource_validation.h"
@@ -1906,6 +1907,15 @@ static int secret_area_navigator_radius(int start_objnum)
 #endif
 	return secret_area_player_radius();
 }
+
+#ifdef DXX_XL_RUNTIME
+static int secret_area_side_entry_rule(void *user, int seg, int side)
+{
+	const level_metadata_game_context *context = (const level_metadata_game_context *) user;
+	const int actor = context->start_objnum;
+	return xl_route_entry_rule(actor < 0 ? Players[Player_num].objnum : actor, seg, side);
+}
+#endif
 
 static int secret_area_side_is_hard_blocked(void *user, int seg, int side)
 {
@@ -4421,6 +4431,9 @@ static level_metadata_scan_view *level_metadata_refresh_scan_view(int start_objn
 		secret_area_rebuild_level_topology(clearance_radius);
 	secret_area_ensure_level_topology();
 	Level_metadata_game_context.start_objnum = start_objnum;
+#ifdef DXX_XL_RUNTIME
+	view->side_entry_rule = xl_level_extensions_active() ? secret_area_side_entry_rule : NULL;
+#endif
 	view->num_segments = Num_segments;
 	view->num_walls = secret_area_safe_wall_count();
 	view->num_triggers = Num_triggers;

@@ -285,7 +285,10 @@ extern "C" int xl_speed_boost_drag(int index, int32_t time)
 
 extern "C" int xl_speed_boost_exit_blocked(int index, int segment, int side)
 {
-	if (index != Players[Player_num].objnum || xl_speed_boost_active(index) <= 0 || segment < 0 || segment > Highest_segment_index || side < 0 || side >= 6) return 0;
+	if (index != Players[Player_num].objnum || !live(index) || segment < 0 || segment > Highest_segment_index || side < 0 || side >= 6) return 0;
+	// Navigation snapshots must not repair a stale boost binding through state_for.
+	const auto &state = states[index];
+	if (state.owner != index || state.signature != Objects[index].signature || state.boosted <= 0) return 0;
 	const int child = Segments[segment].children[side];
 	if (child < 0 || !xl_speed_boost_segment(segment) || xl_speed_boost_segment(child)) return 0;
 	const int wall = Segments[segment].sides[side].wall_num;

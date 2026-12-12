@@ -1,4 +1,6 @@
 #include "doorway.h"
+#include "guidebot_route_certifier.h"
+#include "route_snapshot_c.h"
 #include "keyed_wall_fixture.h"
 static void keyed_wall_matrix(const std::filesystem::path &output)
 {
@@ -170,6 +172,49 @@ static void keyed_wall_crossings()
 	ConsoleObject->id = id;
 	std::cout << count << " actual keyed-wall actor crossings and visibility rays passed\n";
 }
+static void keyed_wall_route_controls()
+{
+	using namespace dxx_route;
+	const int player = ConsoleObject - Objects;
+	const auto saved_keys = Players[Player_num].flags;
+	Players[Player_num].flags &= ~(PLAYER_FLAGS_BLUE_KEY | PLAYER_FLAGS_RED_KEY | PLAYER_FLAGS_GOLD_KEY);
+	const auto *view = level_metadata_route_view_current(player);
+	route_snapshot snapshot;
+	require(view && build_route_snapshot(*view, snapshot), "Cannot snapshot keyed passages");
+	route_query query;
+	auto progress = initial_route_progress_state(snapshot, query);
+	// Compare projected inventory changes on a single snapshot with native live permissions.
+	for (int owned = 0; owned < 16; owned += 2) {
+		Players[Player_num].flags = owned;
+		view = level_metadata_route_view_current(player);
+		progress.key_mask = view->initial_key_mask;
+		for (int wall = 0; wall < 6; ++wall) {
+			const auto &face = Walls[wall];
+			const int room = face.segnum, side = face.sidenum;
+			const bool blocked = xl_blocked_entry(player, room, side);
+			const bool permitted = !blocked && (xl_wall_doorway(player, room, side) & WID_FLY_FLAG);
+			const auto edge = evaluate_route_edge(snapshot, query, progress, room, side);
+			if (permitted)
+				require(edge.progress_cost == LEVEL_METADATA_ROUTE_EDGE_PASSABLE, "Projected key failed to open a passage");
+			else if (!blocked && (face.keys == KEY_BLUE || face.keys == KEY_RED))
+				require(edge.action == route_required_action::acquire_key &&
+				            edge.key == (face.keys == KEY_BLUE ? route_key_requirement::blue : route_key_requirement::red),
+				        "Missing key must precede a keyed XL passage");
+			else
+				require(edge.progress_cost == LEVEL_METADATA_ROUTE_EDGE_BLOCKED, "Impassable XL face offered a key");
+			require(bool(guidebot_route_side_progress_reachable_current(view, room, side)) == permitted &&
+			            !guidebot_route_side_passable_current(view, room, side),
+			        "Live passage disagrees with player or companion access");
+			query.navigator.companion = true;
+			require(evaluate_route_edge(snapshot, query, progress, room, side).progress_cost == LEVEL_METADATA_ROUTE_EDGE_BLOCKED,
+			        "A companion inherited the pilot's closed-wall permission");
+			query.navigator.companion = false;
+		}
+	}
+	Players[Player_num].flags = saved_keys;
+	std::cout << "48 projected and live keyed passage decisions passed\n";
+}
+
 static void keyed_wall_lifecycle()
 {
 	const int player = ConsoleObject - Objects;
@@ -209,6 +254,24 @@ static void keyed_wall_lifecycle()
 	boost.seg[0] = 21;
 	boost.side[0] = 4;
 	require(xl_speed_boost_action(&boost, -1, ConsoleObject - Objects, 1) == 0 && xl_speed_boost_exit_blocked(ConsoleObject - Objects, 24, 5), "Keyed boost-boundary setup failed");
+	const auto check_route = [player](bool pass) {
+		const auto *view = level_metadata_route_view_current(player);
+		dxx_route::route_snapshot snapshot;
+		require(view && dxx_route::build_route_snapshot(*view, snapshot), "Cannot read boosted passage");
+		dxx_route::route_query route;
+		route.progression.key_mask = view->initial_key_mask;
+		require((dxx_route::evaluate_route_edge(snapshot, route, 24, 5).progress_cost == LEVEL_METADATA_ROUTE_EDGE_PASSABLE) == pass,
+		        "Boost boundary disagrees with route graph");
+		require(bool(guidebot_route_side_progress_reachable_current(view, 24, 5)) == pass &&
+		            !guidebot_route_side_passable_current(view, 24, 5),
+		        "Keyed passage confused strategic reachability with companion movement");
+		unsigned long long navigation;
+		require(route_snapshot_build_domain_hash(view, ROUTE_SNAPSHOT_DOMAIN_NAVIGATION, &navigation, nullptr) &&
+		            navigation == snapshot.state.fingerprints.navigation,
+		        "Live and snapshot navigation fingerprints differ");
+		return navigation;
+	};
+	const auto boosted = check_route(false);
 	vms_vector face, start, end;
 	compute_center_point_on_side(&face, &Segments[24], 5);
 	const auto normal = Segments[24].sides[5].normals[0];
@@ -223,6 +286,7 @@ static void keyed_wall_lifecycle()
 	fvi_info hit{};
 	require(find_vector_intersection(&query, &hit) == HIT_WALL, "Matching key bypassed active boost boundary");
 	xl_speed_boost_stop(ConsoleObject - Objects);
+	require(check_route(true) != boosted, "Boost release did not invalidate cached navigation");
 	require(find_vector_intersection(&query, &hit) == HIT_NONE, "Key passage did not resume after boost release");
 	std::cout << "Keyed-wall live permission/wall changes, disk through stock and Redux isolation passed\n";
 }
@@ -244,10 +308,12 @@ static int keyed_wall_test(int argc, char **argv)
 		keyed_wall_matrix(output);
 		keyed_wall_hit_matrix(output);
 		keyed_wall_robot_matrix(output);
+		keyed_wall_route_controls();
 		keyed_wall_crossings();
 		for (int key : { 16, 128, 255 }) {
 			const auto first = Walls[0].keys, second = Walls[1].keys;
 			Walls[0].keys = Walls[1].keys = key;
+			keyed_wall_route_controls();
 			keyed_wall_crossings();
 			Walls[0].keys = first;
 			Walls[1].keys = second;

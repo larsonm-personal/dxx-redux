@@ -23,6 +23,12 @@ class stable_hasher
 		add_byte(value ? 1u : 0u);
 	}
 
+	void add_entry(bool hard_blocked, unsigned int rule)
+	{
+		// Preserve the original byte for views with ordinary movement rules.
+		add_byte(static_cast<unsigned char>((rule << 1) | (hard_blocked ? 1 : 0)));
+	}
+
 	void add_int(int value)
 	{
 		const std::uint32_t bits = static_cast<std::uint32_t>(value);
@@ -276,7 +282,7 @@ route_state_fingerprints fingerprint_state(const route_state &state)
 	for (const auto &segment : state.segments) {
 		for (const auto &side : segment.sides) {
 			navigation.add_bool(side.flyable);
-			navigation.add_bool(side.hard_blocked);
+			navigation.add_entry(side.hard_blocked, side.entry_rule);
 			navigation.add_bool(side.control_center_link);
 			navigation.add_bool(side.exit_trigger);
 		}
@@ -383,9 +389,9 @@ bool fingerprint_view_domain(
 					hasher.add_bool(
 					    view.side_is_flyable &&
 					    view.side_is_flyable(view.user, segment, side));
-					hasher.add_bool(
-					    view.side_is_hard_blocked &&
-					    view.side_is_hard_blocked(view.user, segment, side));
+					hasher.add_entry(
+					    view.side_is_hard_blocked && view.side_is_hard_blocked(view.user, segment, side),
+					    view.side_entry_rule ? view.side_entry_rule(view.user, segment, side) : static_cast<int>(LEVEL_METADATA_ENTRY_NORMAL));
 					hasher.add_bool(
 					    view.side_is_control_center_link &&
 					    view.side_is_control_center_link(
@@ -640,7 +646,7 @@ std::uint64_t hash_state(const route_state &state)
 		hasher.add_bool(segment.explored);
 		for (const auto &side : segment.sides) {
 			hasher.add_bool(side.flyable);
-			hasher.add_bool(side.hard_blocked);
+			hasher.add_entry(side.hard_blocked, side.entry_rule);
 			hasher.add_bool(side.control_center_link);
 			hasher.add_bool(side.exit_trigger);
 		}
@@ -890,6 +896,8 @@ bool build_route_snapshot(const level_metadata_scan_view &view,
 			state_side.hard_blocked = view.side_is_hard_blocked &&
 			                          view.side_is_hard_blocked(
 			                              view.user, segment_index, side_index) != 0;
+			if (view.side_entry_rule)
+				state_side.entry_rule = static_cast<unsigned char>(view.side_entry_rule(view.user, segment_index, side_index));
 			state_side.control_center_link =
 			    view.side_is_control_center_link &&
 			    view.side_is_control_center_link(
@@ -1164,7 +1172,10 @@ std::string serialize_route_replay_fixture(
 			out << '[' << (state_side.flyable ? 1 : 0) << ", "
 			    << (state_side.hard_blocked ? 1 : 0) << ", "
 			    << (state_side.control_center_link ? 1 : 0) << ", "
-			    << (state_side.exit_trigger ? 1 : 0) << ']';
+			    << (state_side.exit_trigger ? 1 : 0);
+			if (state_side.entry_rule != LEVEL_METADATA_ENTRY_NORMAL)
+				out << ", " << static_cast<int>(state_side.entry_rule);
+			out << ']';
 		}
 		out << "]}";
 		out << (segment + 1 == fixture.state.segments.size() ? "\n" : ",\n");
