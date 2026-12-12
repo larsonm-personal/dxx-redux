@@ -687,6 +687,101 @@ static int test_route_key_step(void)
 	return failures;
 }
 
+typedef struct {
+	int calls[2];
+	int blocked;
+} key_contact_fixture;
+
+static int test_pocket_clearance(void *user, int seg, int side)
+{
+	(void) user;
+	return (seg == 0 && side == 2) || (seg == 3 && side == 3) ? 1 : 8 * TEST_FIX;
+}
+
+static unsigned int test_pocket_transit(void *user, int seg, int entry)
+{
+	(void) user;
+	return seg == 3 && entry == 3 ? 0 : 0x3f;
+}
+
+static int test_loose_key_contact(void *user, int object, int room, int xyz[3])
+{
+	key_contact_fixture *fixture = user;
+	if (object < 0 || object >= 2 || room != 0)
+		return 0;
+	++fixture->calls[object];
+	if (fixture->blocked)
+		return fixture->blocked < 0 ? -1 : 0;
+	xyz[0] = (object + 1) * TEST_FIX;
+	xyz[1] = xyz[2] = 0;
+	return 1;
+}
+
+static int test_route_adjacent_key_contacts(void)
+{
+	level_metadata_scan_view view = test_view();
+	level_metadata_state state;
+	key_contact_fixture fixture = { 0 };
+	int failures = 0;
+
+	/* Both keys lie within contact distance of room 0, but the ship cannot
+	 * enter room 3. Trying different key orders must reuse each valid pose. */
+	test_reset();
+	view.user = &fixture;
+	view.navigator_radius = 4 * TEST_FIX;
+	view.side_clearance_radius = test_pocket_clearance;
+	view.segment_transit_mask = test_pocket_transit;
+	view.loose_key_contact = test_loose_key_contact;
+	test_children[0][2] = 3;
+	test_children[3][3] = 0;
+	test_side_flyable[0][2] = test_side_flyable[3][3] = 1;
+	test_object_count_value = 2;
+	for (int i = 0; i < 2; ++i) {
+		const int front = 2 * i, back = front + 1;
+		test_wall_nums[i][0] = front;
+		test_wall_nums[i + 1][1] = back;
+		test_wall_type[front] = test_wall_type[back] = TEST_WALL_DOOR;
+		test_wall_key[front] = test_wall_key[back] = i ? TEST_KEY_RED : TEST_KEY_BLUE;
+		test_wall_seg[front] = i;
+		test_wall_sides[front] = 0;
+		test_wall_seg[back] = i + 1;
+		test_wall_sides[back] = 1;
+		test_object_type[i] = TEST_OBJ_POWERUP;
+		test_object_id[i] = i ? TEST_POWERUP_RED_KEY : TEST_POWERUP_BLUE_KEY;
+		test_object_seg[i] = 3;
+	}
+	failures += expect_int("plan contact route", 1, plan_route(&view, ROUTE_PLANNER_ENDPOINT_END_OF_LEVEL, -1, &state, NULL));
+	failures += expect_string("contact route status", "ok", level_metadata_route_status_name(state.route_status));
+	failures += expect_int("contact route steps", 4, state.route_step_count);
+	for (int i = 0; i < 2; ++i) {
+		const level_metadata_route_step *step = &state.route_steps[i + 1];
+		failures += expect_int("one contact sweep per key", 1, fixture.calls[i]);
+		failures += expect_int("contact activation", LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY, step->activation_kind);
+		failures += expect_int("contact approach room", 0, step->seg);
+		failures += expect_int("contact object", step->key_index, step->key_carrier_objnum);
+		failures += expect_int("contact point", (step->key_index + 1) * TEST_FIX, step->activation_pos[0]);
+	}
+
+	/* Geometry is live again on the next planning call, even for the same
+	 * object indices. An obstructed contact cannot unlock either door. */
+	fixture.blocked = 1;
+	failures += expect_int("replan blocked contact", 1, plan_route(&view, ROUTE_PLANNER_ENDPOINT_END_OF_LEVEL, -1, &state, NULL));
+	failures += expect_int("one new sweep for a stable miss", 2, fixture.calls[0]);
+	failures += expect_int("no blocked contact", 1, state.route_step_count);
+	fixture.blocked = -1;
+	fixture.calls[0] = fixture.calls[1] = 0;
+	failures += expect_int("replan interrupted contact", 1, plan_route(&view, ROUTE_PLANNER_ENDPOINT_END_OF_LEVEL, -1, &state, NULL));
+	failures += expect_int("interrupted sweeps are retried", 1, fixture.calls[0] > 1);
+	failures += expect_int("no interrupted pickup", 1, state.route_step_count);
+	fixture.blocked = 0;
+	fixture.calls[0] = fixture.calls[1] = 0;
+	test_side_hard_blocked[0][2] = 1;
+	failures += expect_int("replan restricted opening", 1, plan_route(&view, ROUTE_PLANNER_ENDPOINT_END_OF_LEVEL, -1, &state, NULL));
+	failures += expect_int("no restricted contact", 1, state.route_step_count);
+	failures += expect_int("skip restricted sweeps", 0, fixture.calls[0] + fixture.calls[1]);
+	return failures;
+}
+
 static int test_route_uses_initial_key_without_powerup(void)
 {
 	level_metadata_scan_view view = test_view();
@@ -1808,6 +1903,7 @@ int main(void)
 	failures += test_reactorless_reachable_exit();
 	failures += test_reactorless_missing_exit();
 	failures += test_route_key_step();
+	failures += test_route_adjacent_key_contacts();
 	failures += test_route_uses_initial_key_without_powerup();
 	failures += test_route_key_uses_longer_open_path();
 	failures += test_route_collects_only_required_keys();

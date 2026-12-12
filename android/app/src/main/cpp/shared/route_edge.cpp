@@ -392,6 +392,24 @@ route_edge_decision evaluate_route_edge(
 		return progress(route_edge_blocker::trigger,
 		                route_required_action::activate_trigger,
 		                wall, trigger);
+	// A paired D2 WALL_NORMAL face inherits WALL_DOOR_OPENED when its
+	// unlocked back door animates. Only an explicit, proved action may
+	// use this edge. The normal face itself never opens on contact.
+	constexpr int wall_normal = 0;
+	if (state.guided_back_doors && !query.navigator.companion &&
+	    wall_kind == route_wall_kind::other && wall_state.type == wall_normal &&
+	    !wall_locked && wall_key == route_key_requirement::none && !wall_state.buddy_proof && wall_state.trigger < 0 &&
+	    state_side.entry_rule == LEVEL_METADATA_ENTRY_NORMAL) {
+		const int back = snapshot.topology.segments[child].sides[reverse_side].wall;
+		if (valid_wall(snapshot, back) && !state_flag(state.avoided_remote_walls, back) &&
+		    route_progress_wall_kind(snapshot, state, back) == route_wall_kind::door &&
+		    !route_progress_wall_locked(snapshot, state, back) &&
+		    route_progress_wall_key(snapshot, state, back) == route_key_requirement::none &&
+		    snapshot.state.walls[back].hidden && !snapshot.state.walls[back].buddy_proof &&
+		    snapshot.state.walls[back].trigger < 0)
+			return progress(route_edge_blocker::remote_door,
+			                route_required_action::open_hidden_door, back);
+	}
 	if (wall_kind == route_wall_kind::door && wall_locked) {
 		const int reverse_wall = snapshot.topology.segments[child].sides[reverse_side].wall;
 		if (state.remote_door_shots && valid_wall(snapshot, reverse_wall) &&

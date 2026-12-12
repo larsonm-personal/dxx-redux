@@ -770,6 +770,21 @@ static int guidebot_resolve_key_object(
 	powerup = guidebot_key_powerup(view, step->key_index);
 	if (powerup < 0)
 		return 0;
+	/* Keep the reachable contact room when the loose key is assigned to
+	 * the neighboring pocket. Recheck the real object and geometry before
+	 * publishing its waypoint. */
+	object = step->key_carrier_objnum;
+	if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY &&
+	    step->activation_pos_valid && view->loose_key_contact &&
+	    guidebot_object_alive(view, object) &&
+	    view->object_type(view->user, object) == view->obj_type_powerup &&
+	    view->object_id(view->user, object) == powerup &&
+	    view->object_segment(view->user, object) != step->seg &&
+	    view->loose_key_contact(view->user, object, step->seg, step->activation_pos) > 0) {
+		memcpy(step->label_pos, step->activation_pos, sizeof(step->label_pos));
+		step->label_pos_valid = 1;
+		return 1;
+	}
 	count = view->object_count(view->user);
 	for (object = 0; object < count; ++object) {
 		if (!guidebot_object_alive(view, object))

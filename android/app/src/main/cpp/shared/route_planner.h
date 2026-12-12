@@ -166,6 +166,7 @@ struct route_visibility_query {
 	int (*guided_route_nearby_interior)(void *user, int wall, const int *segments, int count, guided_missile_route *result) = nullptr;
 	int guided_rounds = 0;
 	int normal_player_speed = 0;
+	bool (*loose_key_contact)(void *user, int object, int room, route_position &contact) = nullptr;
 	bool (*trigger_contact_poses)(void *user, int seg, int side, route_position &start, route_position &finish) = nullptr;
 };
 

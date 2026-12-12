@@ -1274,9 +1274,90 @@ static void test_recessed_door(dxx_route::route_snapshot snapshot, dxx_route::ro
 	assert(plan().status != route_plan_status::ok);
 }
 
+static void test_guided_back_door()
+{
+	using namespace dxx_route;
+	auto snapshot = make_fleeing_carrier_snapshot(false);
+	snapshot.state.segments[2].sides[1].exit_trigger = true;
+	snapshot.topology.segments[2].sides[1].center = snapshot.topology.segments[2].center;
+	auto &face = snapshot.state.walls[0];
+	face.kind = route_wall_kind::other;
+	face.type = 0;
+	auto &door = snapshot.state.walls[1];
+	door.locked = false;
+	door.hidden = true;
+	snapshot.topology.walls[1].target = snapshot.topology.segments[1].center;
+	auto &entrance = snapshot.topology.segments[0].sides[0];
+	entrance.clearance_radius = LEVEL_METADATA_FIX_SCALE;
+	snapshot.state.objects.resize(2);
+	auto &key = snapshot.state.objects[0];
+	key.kind = route_object_kind::powerup;
+	key.key = route_key_requirement::blue;
+	key.contains_count = 0;
+	key.contains_key = route_key_requirement::none;
+	auto &pack = snapshot.state.objects[1];
+	pack.kind = route_object_kind::powerup;
+	pack.id = 40;
+	pack.segment = 0;
+	pack.position = snapshot.state.start_position;
+
+	route_query query;
+	query.start = snapshot.state.start_position;
+	query.navigator.radius = LEVEL_METADATA_FIX_SCALE;
+	route_visibility_query visibility;
+	visibility.wall_shootable = [](void *, int, const route_position &, int) { return 0; };
+	int launch = 0;
+	visibility.user = &launch;
+	visibility.guided_route_nearby_interior = [](void *user, int wall, const int *segments, int count, guided_missile_route *route) {
+		assert(wall == 1 && count == 1 && segments[0] == 0);
+		*route = {};
+		route->wall = wall;
+		route->launch.segment = *static_cast<int *>(user);
+		route->point_count = 2;
+		route->points[1].segment = 1;
+		return 1;
+	};
+	auto plan = [&]() { return plan_route(snapshot, query, visibility); };
+	const auto result = plan();
+	assert(result.status == route_plan_status::ok);
+	assert(result.steps.size() == 6);
+	assert(result.steps[1].activation == route_activation_kind::pickup_powerup);
+	assert(result.steps[2].wall == 1 && result.steps[2].guided_shot.point_count == 2);
+	assert(result.steps[3].key == route_key_requirement::blue);
+	assert(result.steps[3].path.segments == std::vector<int>({ 0, 1 }));
+	// Returning after the pickup requires opening the hidden door again.
+	assert(result.steps[4].wall == 1 && result.steps[4].guided_shot.point_count == 0);
+	assert(result.steps[5].activation == route_activation_kind::enter_exit);
+
+	pack.segment = 1;
+	pack.position = snapshot.topology.segments[1].center;
+	assert(plan().status != route_plan_status::ok);
+	visibility.guided_rounds = 1;
+	const auto held = plan();
+	assert(held.status == route_plan_status::ok && held.steps.size() == 5);
+	assert(held.steps[1].wall == 1 && held.steps[1].guided_shot.point_count == 2);
+	launch = 1;
+	assert(plan().status != route_plan_status::ok);
+	launch = 0;
+	door.locked = true;
+	assert(plan().status != route_plan_status::ok);
+	door.locked = false;
+	face.type = 99;
+	assert(plan().status != route_plan_status::ok);
+	face.type = 0;
+	--entrance.clearance_radius;
+	assert(plan().status != route_plan_status::ok);
+	++entrance.clearance_radius;
+	query.navigator.blocked_entry_sides = { 1 };
+	assert(plan().status != route_plan_status::ok);
+	query.navigator.blocked_entry_sides.clear();
+	query.navigator.companion = true;
+	assert(plan().status != route_plan_status::ok);
+}
 
 int main()
 {
+	test_guided_back_door();
 	test_finite_reactor_ammunition();
 	test_locked_exit_prerequisites();
 	test_exit_through_contact_transport();
