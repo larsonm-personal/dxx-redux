@@ -2993,8 +2993,9 @@ static void escort_route_align_pickup_approach(const object *objp, point_seg *la
 	int room, side;
 	if (!escort_valid_segment(probe.segnum))
 		return;
-	if (!get_seg_masks(&probe.pos, probe.segnum, probe.size, __FILE__, __LINE__).facemask) {
-		/* A clear room center can be well outside pickup range. */
+	/* An off-center hostage can be clear even when the room center
+	 * clips a different face. Check contact directly before backing off. */
+	if (target->type == OBJ_HOSTAGE || !get_seg_masks(&probe.pos, probe.segnum, probe.size, __FILE__, __LINE__).facemask) {
 		if (vm_vec_dist(&probe.pos, &target->pos) - ConsoleObject->size >= target->size) {
 			probe.pos = target->pos;
 			escort_route_accept_pickup_point(objp, last, &probe);
