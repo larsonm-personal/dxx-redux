@@ -1747,15 +1747,21 @@ int escort_route_key_flag(int key_index)
 	}
 }
 
-void escort_route_invalidate_energy_center(void)
+static int escort_route_watches_energy_center(void)
 {
 	if (Escort_center_status < 0 || Escort_special_goal != ESCORT_GOAL_ENERGYCEN || !escort_route_has_local_authority())
-		return;
+		return 0;
 #ifdef INTROSPECT_ON
 	if (Escort_route_notifications_suppressed)
-		return;
+		return 0;
 #endif
-	Escort_center_dirty = 1;
+	return 1;
+}
+
+void escort_route_invalidate_energy_center(void)
+{
+	if (escort_route_watches_energy_center())
+		Escort_center_dirty = 1;
 }
 
 void escort_route_notify_wall_changed(int wall_num)
@@ -1817,11 +1823,18 @@ void escort_route_reset_activated_triggers(void)
 	       sizeof(Escort_route_activated_triggers));
 }
 
-/* Linked, moved, released and removed keys can all change which side of a
- * barrier holds the prerequisite. Ordinary object motion is irrelevant. */
-void escort_route_note_key_source(int objnum)
+static int escort_center_room_reachable(int room)
 {
-	if (Escort_center_status < 0 || !Escort_center_search.observed_keys || objnum < 0 || objnum > Highest_object_index)
+	return room >= 0 && room < Escort_center_search.num_segments &&
+	       Escort_center_search.distance[room] >= 0 && Escort_center_search.first_action[room] < 0;
+}
+
+/* A negative origin denotes creation or removal. Only a relink preserves
+ * identity, including when a deleted carrier's slot holds the released key */
+void escort_route_note_key_source(int objnum, int previous_seg)
+{
+	if (!Escort_center_search.observed_keys || Escort_center_dirty || objnum < 0 || objnum > Highest_object_index ||
+	    !escort_route_watches_energy_center())
 		return;
 	const object *objp = &Objects[objnum];
 	int id = -1;
@@ -1833,13 +1846,34 @@ void escort_route_note_key_source(int objnum)
 		else
 			id = level_metadata_guaranteed_definition_key(objnum);
 	}
-	if (Escort_route_goal.active && objnum == Escort_route_goal.objective_object) {
-		escort_route_invalidate_energy_center();
-		return;
-	}
+	const int selected = Escort_route_goal.active && objnum == Escort_route_goal.objective_object;
+	int key = -1;
 	for (int i = 0; i < 3; ++i)
 		if ((Escort_center_search.observed_keys & (1 << i)) && id == escort_route_key_powerup_id(i))
-			escort_route_invalidate_energy_center();
+			key = i;
+	if (key < 0 && !selected)
+		return;
+	if (previous_seg >= 0 && !(objp->flags & OF_SHOULD_BE_DEAD) && key >= 0 &&
+	    (!selected || (Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_KEY &&
+	                   Escort_route_goal.objective_key_index == key))) {
+		/* The initial object scan reads live rooms. After that, moves inside
+		 * the known component keep the proof valid. The pending search reads
+		 * the carrier's current room again before publishing its first action */
+		if (previous_seg == objp->segnum ||
+		    (Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_PENDING && !Escort_center_search.examined_objects))
+			return;
+		if (escort_center_room_reachable(previous_seg) && escort_center_room_reachable(objp->segnum)) {
+			if (selected) {
+				Escort_route_goal.objective_seg = Escort_route_goal.target_seg = objp->segnum;
+				if (Escort_route_goal.guidance_mode == ESCORT_ROUTE_GUIDANCE_REACH_OBJECTIVE)
+					Escort_route_goal.guidance_seg = objp->segnum;
+				Escort_goal_index = -1;
+				invalidate_escort_goal();
+			}
+			return;
+		}
+	}
+	Escort_center_dirty = 1;
 }
 
 void escort_route_notify_object_changed(int objnum)
@@ -1864,7 +1898,7 @@ void escort_route_notify_object_changed(int objnum)
 		else if (Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_REACTOR)
 			matches_objective = objp->type == OBJ_CNTRLCEN;
 	}
-	escort_route_note_key_source(objnum);
+	escort_route_note_key_source(objnum, -1);
 	escort_route_record_event(
 	    ESCORT_ROUTE_EVENT_OBJECT,
 	    &Escort_route_object_generation,
@@ -2344,8 +2378,7 @@ int escort_route_prepare_energy_center(void)
 	 * components with no door or inventory event. Ordinary movement inside
 	 * the accessible region leaves a finished decision intact. */
 	if (Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_VALID || Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_INVALID) {
-		if (player_room >= Escort_center_search.num_segments || Escort_center_search.distance[player_room] < 0 ||
-		    Escort_center_search.first_action[player_room] >= 0)
+		if (!escort_center_room_reachable(player_room))
 			Escort_center_dirty = 1;
 	}
 	if (Escort_center_dirty) {
@@ -2385,8 +2418,7 @@ int escort_route_prepare_energy_center(void)
 	Escort_center_status = guidebot_find_facility(&view, view.segment_special_fuelcen, &Escort_center_search, &route, &budget);
 	if (Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_PENDING)
 		return 0;
-	if (player_room >= Escort_center_search.num_segments || Escort_center_search.distance[player_room] < 0 ||
-	    Escort_center_search.first_action[player_room] >= 0) {
+	if (!escort_center_room_reachable(player_room)) {
 		Escort_center_dirty = 1;
 		return 0;
 	}

@@ -1418,7 +1418,7 @@ void list_seg_objects( int segnum )
 #endif
 
 //link the object into the list for its segment
-void obj_link(int objnum,int segnum)
+static void obj_link_from(int objnum, int segnum, int previous_seg)
 {
 	object *obj = &Objects[objnum];
 
@@ -1431,7 +1431,9 @@ void obj_link(int objnum,int segnum)
 	obj->segnum = segnum;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 	if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN && (obj->type == OBJ_POWERUP || obj->type == OBJ_ROBOT))
-		escort_route_note_key_source(objnum);
+		escort_route_note_key_source(objnum, previous_seg);
+#else
+	(void) previous_seg;
 #endif
 	
 	if (Segments[segnum].objects != objnum)
@@ -1453,6 +1455,11 @@ void obj_link(int objnum,int segnum)
 	Assert(Objects[0].prev != 0);
 	if (Objects[0].prev == 0)
 		Objects[0].prev = -1;
+}
+
+void obj_link(int objnum, int segnum)
+{
+	obj_link_from(objnum, segnum, -1);
 }
 
 void obj_unlink(int objnum)
@@ -2339,10 +2346,9 @@ void obj_relink(int objnum,int newsegnum)
 	Assert((objnum >= 0) && (objnum <= Highest_object_index));
 	Assert((newsegnum <= Highest_segment_index) && (newsegnum >= 0));
 
+	const int previous_seg = Objects[objnum].segnum;
 	obj_unlink(objnum);
-
-	obj_link(objnum,newsegnum);
-
+	obj_link_from(objnum, newsegnum, previous_seg);
 }
 
 // for getting out of messed up linking situations (i.e. caused by demo playback)

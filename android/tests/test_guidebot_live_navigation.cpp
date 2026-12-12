@@ -184,6 +184,7 @@ static void energy_center_key_changes(object *bot)
 	                                            Escort_route_goal.objective_object == key && Escort_route_goal.objective_seg == start);
 	const auto searches = escort_route_energy_search_count();
 	for (int i = 0; i < 120; ++i) {
+		obj_relink(key, start);
 		escort_route_notify_automap_changed(start);
 		escort_route_notify_object_changed(Buddy_objnum);
 		update();
@@ -211,6 +212,14 @@ static void energy_center_key_changes(object *bot)
 	escort_route_notify_wall_changed(door);
 	update();
 	check("center_after_door_closed", Escort_route_goal.active && Escort_route_goal.objective_object == key);
+	Objects[key].flags |= OF_SHOULD_BE_DEAD;
+	obj_relink(key, start);
+	update();
+	check("center_drops_invalid_key", !Escort_route_goal.active && Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
+	Objects[key].flags &= ~OF_SHOULD_BE_DEAD;
+	escort_route_notify_object_changed(key);
+	update();
+	check("center_recovers_valid_key", Escort_route_goal.active && Escort_route_goal.objective_object == key);
 	place(&Objects[key], center);
 	update();
 	check("center_does_not_use_key_beyond_own_door", !Escort_route_goal.active && Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
