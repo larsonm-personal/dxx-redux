@@ -120,7 +120,7 @@ static struct {
 	unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
 	unsigned short carriers[LEVEL_METADATA_MAX_OBJECTS];
 	int carrier_count, last_carrier, watch_amount, has_loose, has_carrier;
-	int has_repair;
+	int has_repair, extended;
 } Escort_objects;
 
 int Escort_route_target_mode = ESCORT_ROUTE_TARGET_END_OF_LEVEL;
@@ -1033,6 +1033,7 @@ void escort_route_clear_goal(void)
 	guidebot_cancel_goal_search(&Escort_request_search);
 	Escort_request_status = -1;
 	Escort_request_dirty = 0;
+	Escort_objects.extended = 0;
 	Escort_objects.goal = 0;
 	Escort_objects.has_repair = 0;
 	Escort_objects.next = Escort_objects.selected = -1;
@@ -3267,6 +3268,7 @@ int escort_route_prepare_destination(void)
 		Escort_request_status = -1;
 		Escort_request_dirty = 0;
 		Escort_objects.selected = -1;
+		Escort_objects.extended = 0;
 		escort_route_goal_initialize(&Escort_route_goal);
 		Escort_goal_index = -1;
 		invalidate_escort_goal();
@@ -3306,23 +3308,24 @@ int escort_route_prepare_destination(void)
 	const int facility = escort_seeking_station();
 	if (object_request && facility && !escort_needs_repair())
 		return escort_decline_requested_object();
-	/* Stations and indexed objects share the same live approaches.
-	 * Only the destination predicate differs. */
-	Escort_request_search.prepared = level_metadata_get_canonical_state();
+	/* Preserve an ordinary object approach before considering remote
+	 * switches that can change the order of reachable rooms. */
+	const int extended = facility || escort_route_is_marker_request(Escort_objects.goal) || Escort_objects.extended;
+	Escort_request_search.prepared = extended ? level_metadata_get_canonical_state() : NULL;
 	Escort_request_search.after_open = level_metadata_switch_after_open;
 	Escort_request_search.prepared_reachable = level_metadata_prepared_pose_reachable;
-	Escort_request_search.phoenix_approach = level_metadata_phoenix_approach;
+	Escort_request_search.phoenix_approach = extended ? level_metadata_phoenix_approach : NULL;
 #ifdef DXX_XL_RUNTIME
-	Escort_request_search.panel_hit = xl_level_extensions_active() ? level_metadata_live_panel_hit : NULL;
+	Escort_request_search.panel_hit = extended && xl_level_extensions_active() ? level_metadata_live_panel_hit : NULL;
 #endif
-	Escort_request_search.guided_approach = level_metadata_guided_approach;
-	Escort_request_search.grille_shot = level_metadata_grille_shot;
-	Escort_request_search.outside_shot = level_metadata_outside_shot;
-	Escort_request_search.alcove_shot = level_metadata_check_alcove_shot;
-	Escort_request_search.unlock_door = level_metadata_unlock_door;
-	Escort_request_search.switch_door = level_metadata_current_switch_door;
-	Escort_request_search.recess_shot = level_metadata_current_recess_shot;
-	Escort_request_search.door_approach = level_metadata_current_remote_door;
+	Escort_request_search.guided_approach = extended ? level_metadata_guided_approach : NULL;
+	Escort_request_search.grille_shot = extended ? level_metadata_grille_shot : NULL;
+	Escort_request_search.outside_shot = extended ? level_metadata_outside_shot : NULL;
+	Escort_request_search.alcove_shot = extended ? level_metadata_check_alcove_shot : NULL;
+	Escort_request_search.unlock_door = extended ? level_metadata_unlock_door : NULL;
+	Escort_request_search.switch_door = extended ? level_metadata_current_switch_door : NULL;
+	Escort_request_search.recess_shot = extended ? level_metadata_current_recess_shot : NULL;
+	Escort_request_search.door_approach = extended ? level_metadata_current_remote_door : NULL;
 	Escort_request_search.transits = level_metadata_request_transits();
 	view.start_segment = Escort_request_search.phase ? Escort_request_search.start : player_room;
 	guidebot_requested_route route;
@@ -3346,6 +3349,16 @@ int escort_route_prepare_destination(void)
 	if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_INVALID) {
 		if (Escort_request_search.waiting_for_opening || (object_request && escort_request_waits_for_closure()))
 			return 0;
+		if (object_request && !extended && (Escort_objects.has_loose || Escort_objects.carrier_count)) {
+			/* Reuse the index. Begin the single wider pass on a later
+			 * frame so it has its own work budget. */
+			guidebot_cancel_goal_search(&Escort_request_search);
+			Escort_objects.extended = 1;
+			Escort_request_status = GUIDEBOT_ROUTE_CERTIFIER_PENDING;
+			++Escort_request_search_count;
+			Escort_objects.last_carrier = -1;
+			return 0;
+		}
 		/* Like a station, a placed marker can become reachable again
 		 * on a later door or key event. Removal still ends the command. */
 		if (object_request && escort_route_is_marker_request(Escort_objects.goal) && Escort_objects.has_loose) {
