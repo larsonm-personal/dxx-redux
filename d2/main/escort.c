@@ -1200,11 +1200,8 @@ void set_escort_special_goal(int special_key)
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 	if (using_route_command) {
-		if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT &&
-		    Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_EXIT)
-			buddy_goal_message("Finding EXIT");
-		else if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT)
-			buddy_goal_message("Exit route: %s", escort_get_route_goal_instruction());
+		if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT)
+			escort_route_announce_exit_goal();
 		else
 			buddy_goal_message("Finding NEXT: %s", escort_get_route_goal_instruction());
 	}
@@ -2006,20 +2003,15 @@ void escort_create_path_to_goal(object *objp)
 			if (Escort_special_goal == ESCORT_GOAL_HOSTAGE)
 				buddy_goal_message("Hostages: %s", Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_HOSTAGE ?
 				    "can't reach them yet; following the closest route" : escort_route_goal_label());
-			else if (path_goal_seg != goal_seg &&
-			         (escort_route_publish_reachable_pickup(goal_seg) || escort_route_has_player_contact()))
-				buddy_goal_message("Exit route: %s", escort_get_route_goal_instruction());
-			else if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT &&
-			    path_goal_seg != goal_seg)
-				buddy_goal_message("Can't reach EXIT yet; navigating as close as possible");
-			else if (path_goal_seg != goal_seg &&
+			else if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT) {
+				if (path_goal_seg != goal_seg && !escort_route_publish_reachable_pickup(goal_seg) &&
+				    !Escort_route_goal.player_approach_available)
+					buddy_goal_message("Can't reach EXIT yet; navigating as close as possible");
+				else
+					escort_route_announce_exit_goal();
+			} else if (path_goal_seg != goal_seg &&
 			         !Escort_route_goal.frontier_player_openable_door)
 				buddy_goal_message("Can't reach next yet; navigating as close as possible");
-			else if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT &&
-			         Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_EXIT)
-				buddy_goal_message("Finding EXIT");
-			else if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT)
-				buddy_goal_message("Exit route: %s", escort_get_route_goal_instruction());
 			else
 				buddy_goal_message("Finding NEXT: %s", escort_get_route_goal_instruction());
 		}

@@ -77,6 +77,7 @@ extern int Escort_route_avoid_wall;
 
 int exists_in_mine(int start_seg, int objtype, int objid, int special);
 void escort_route_init_level(void);
+void escort_route_announce_exit_goal(void);
 void escort_route_frame(object *objp, fix dist_to_player, int player_visibility);
 int escort_route_path_recalc_begin(const char *reason);
 void escort_route_reset_navigation(void);
