@@ -407,7 +407,8 @@ static int opener_matches_gate(const level_metadata_scan_view *view, int trigger
 		return barrier == view->wall_type_door || barrier == view->wall_type_blastable;
 	if (type == view->trigger_type_illusion_off)
 		return barrier == view->wall_type_illusion;
-	return type == view->trigger_type_open_wall;
+	return type == view->trigger_type_open_wall ||
+	       (view->trigger_type_illusory_wall > 0 && type == view->trigger_type_illusory_wall && barrier == view->wall_type_closed);
 }
 
 int guidebot_goal_missed_face(const guidebot_goal_search *search, int wall)
