@@ -52,6 +52,24 @@ static inline int trigger_navigation_action_types(int trigger_num, int types[LEV
 	return count;
 }
 
+/* A producer contact is not an opener. Preserve its identity when a
+ * local wall approach needs to distinguish it from a passage action,
+ * without adding it to the ordered list of navigation effects. */
+static inline int trigger_navigation_primary_type(int trigger_num)
+{
+	int types[LEVEL_METADATA_MAX_TRIGGER_ACTIONS];
+	if (trigger_navigation_action_types(trigger_num, types))
+		return types[0];
+#ifdef DXX_BUILD_DESCENT_II
+	short flags;
+	if (trigger_num >= 0 && trigger_num < Num_triggers &&
+	    d1_in_d2_trigger_source_flags(&Triggers[trigger_num], &flags) &&
+	    (flags & ~(TRIGGER_ON | TRIGGER_ONE_SHOT)) == TRIGGER_MATCEN)
+		return TT_MATCEN;
+#endif
+	return -1;
+}
+
 static inline int trigger_navigation_opens_links(int trigger_num)
 {
 	short flags;
