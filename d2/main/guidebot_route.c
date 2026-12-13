@@ -3284,9 +3284,37 @@ void escort_route_align_request_endpoint(object *objp, int allocated)
 	probe.pos.z = position[2];
 	const int start = ai->path_length > 1 ? last[-1].segnum : objp->segnum;
 	const vms_vector *from = ai->path_length > 1 ? &last[-1].point : &objp->pos;
-	if (!route_object_intersects_blocking_wall(&probe) &&
-	    guidebot_route_waypoint_leg_clear(objp, from, start, &probe.pos))
+	if (route_object_intersects_blocking_wall(&probe))
+		return;
+	if (guidebot_route_waypoint_leg_clear(objp, from, start, &probe.pos)) {
 		last->point = probe.pos;
+		return;
+	}
+	/* The inset crossing of a narrow turn can block the final
+	 * approach. Slide it toward the recess only when the two
+	 * new legs fit and all points keep their rooms. */
+	if (Escort_special_goal != ESCORT_GOAL_HOSTAGE || ai->path_length < 3 || start != last->segnum ||
+	    Escort_route_goal.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL ||
+	    !escort_valid_wall(Escort_route_goal.objective_wall))
+		return;
+	const int face = Walls[Escort_route_goal.objective_wall].segnum;
+	if (!escort_valid_segment(face) || !escort_valid_segment(start) || !escort_valid_segment(last[-2].segnum))
+		return;
+	const int side = find_connect_side(&Segments[face], &Segments[start]);
+	if (side < 0 || !(WALL_IS_DOORWAY(&Segments[start], side) & WID_FLY_FLAG))
+		return;
+	vms_vector mouth;
+	compute_center_point_on_side(&mouth, &Segments[start], side);
+	object turn = { 0 };
+	turn.size = probe.size;
+	turn.segnum = start;
+	vm_vec_avg(&turn.pos, from, &mouth);
+	if (find_point_seg(&turn.pos, start) == start && !route_object_intersects_blocking_wall(&turn) &&
+	    guidebot_route_waypoint_leg_clear(objp, &last[-2].point, last[-2].segnum, &turn.pos) &&
+	    guidebot_route_waypoint_leg_clear(objp, &turn.pos, start, &probe.pos)) {
+		last[-1].point = turn.pos;
+		last->point = probe.pos;
+	}
 }
 
 unsigned int escort_route_energy_search_count(void)

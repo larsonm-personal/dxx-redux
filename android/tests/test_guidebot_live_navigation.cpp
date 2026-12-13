@@ -1280,6 +1280,24 @@ static void station_approach(object *bot, bool bend)
 			check("station_bend_incoming", guidebot_route_waypoint_leg_clear(bot, &start, entry, &crossing->point));
 			check("station_bend_outgoing", guidebot_route_waypoint_leg_clear(bot, &crossing->point, end, &last->point));
 		}
+		// Keep the tunnel and endpoints fixed while changing the order.
+		// The pilot needs the same clearance on a hostage approach.
+		constexpr int depth = 8;
+		if (Point_segs_free_ptr - Point_segs > MAX_POINT_SEGS - 2 * (depth + 1)) {
+			check("hostage_bend_capacity", false);
+			return;
+		}
+		const auto previous = Escort_special_goal;
+		Escort_special_goal = ESCORT_GOAL_HOSTAGE;
+		point_seg *points = Point_segs_free_ptr;
+		short count = 0;
+		const int result = create_guidebot_route_path_points(bot, entry, end, points, &count, depth, 0, 1);
+		Escort_special_goal = previous;
+		check("hostage_keeps_crossing", result == 0 && count == 3);
+		if (count == 3) {
+			check("hostage_bend_incoming", guidebot_route_waypoint_leg_clear(bot, &start, entry, &points[1].point));
+			check("hostage_bend_outgoing", guidebot_route_waypoint_leg_clear(bot, &points[1].point, points[1].segnum, &points[2].point));
+		}
 	}
 	probe.size = ConsoleObject->size;
 	probe.pos = last->point;
