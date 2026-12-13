@@ -1718,6 +1718,24 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 	Buddy_objnum = saved_buddy;
 	escort_route_monitor_completion();
 	check("restored_companion_resumes_route_work", escort_get_route_event_coalesced_rescan_count() > rescans);
+	if (public_demo && Current_level_num == 1) {
+		const auto refreshed = escort_get_route_metadata_rescan_count();
+		escort_route_refresh_metadata();
+		check("refresh_consumes_own_revision", escort_get_route_metadata_rescan_count() == refreshed);
+		// An unrelated wall should stay quiet, but a notification
+		// for the active objective still needs a fresh scan.
+		escort_route_notify_wall_changed(0);
+		escort_route_refresh_metadata();
+		const auto idle = escort_get_route_metadata_rescan_count();
+		check("refresh_ignores_unrelated_wall", idle == refreshed);
+		const auto saved_goal = Escort_route_goal;
+		Escort_route_goal.active = 1;
+		Escort_route_goal.objective_wall = 0;
+		escort_route_notify_wall_changed(0);
+		escort_route_refresh_metadata();
+		check("refresh_honors_objective_wall", escort_get_route_metadata_rescan_count() == idle + 1);
+		Escort_route_goal = saved_goal;
+	}
 	object *bot = &Objects[Buddy_objnum];
 	place(bot, ConsoleObject->segnum);
 	// Isolate navigation from combat and stationary unprocessed robot bodies

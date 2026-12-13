@@ -3899,8 +3899,14 @@ void escort_route_refresh_metadata(void)
 		level_metadata_rescan_route_from_object(Buddy_objnum);
 	else
 		level_metadata_rescan_current_level();
+	/* A completed scan can itself publish a new route revision.
+	 * With no active goal or separate destination search to update,
+	 * the next cache poll would only repeat this scan. */
 	if (level_metadata_live_route_work_pending())
 		Escort_route_metadata_dirty = 1;
+	else if (!Escort_route_goal.active && !escort_route_is_object_request(Escort_special_goal) &&
+	         Escort_special_goal != ESCORT_GOAL_ENERGYCEN)
+		Escort_route_seen_revision = level_metadata_get_route_revision();
 	escort_route_schedule_deferred_live_events();
 }
 
