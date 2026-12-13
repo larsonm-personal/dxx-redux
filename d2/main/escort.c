@@ -2055,9 +2055,8 @@ void escort_create_path_to_goal(object *objp)
 			} else if (using_route_goal)
 				create_guidebot_route_path_to_segment(
 				    objp, path_goal_seg, Max_escort_length, 1);
-			else if (requested_object && Escort_special_goal == ESCORT_GOAL_HOSTAGE &&
-			         requested_index >= 0 && !(Game_mode & GM_MULTI))
-				create_guidebot_rescue_path(objp, goal_seg, Max_escort_length);
+			else if (requested_object && requested_index >= 0 && !(Game_mode & GM_MULTI))
+				create_guidebot_direct_path(objp, goal_seg, Max_escort_length);
 			else
 #endif
 				create_path_to_segment(objp, goal_seg, Max_escort_length, 1);	//	MK!: Last parm (safety_flag) used to be 1!!
@@ -2069,8 +2068,8 @@ void escort_create_path_to_goal(object *objp)
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 			if (using_route_goal)
 				escort_route_align_request_endpoint(objp, allocated);
-			if (requested_object && Escort_special_goal == ESCORT_GOAL_HOSTAGE)
-				escort_route_align_rescue(objp, requested_index, allocated);
+			if (requested_object)
+				escort_route_align_object_contact(objp, requested_index, allocated);
 #endif
 			input_demo_log_escort_path_state("escort_create_path_to_goal to_segment", objp);
 			if ((aip->path_length > 0) && (Point_segs[aip->hide_index + aip->path_length - 1].segnum != path_goal_seg)) {

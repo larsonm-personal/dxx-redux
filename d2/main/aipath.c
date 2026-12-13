@@ -557,6 +557,49 @@ static int guidebot_open_link(int room, int child)
 	return side;
 }
 
+/* A room chosen by the direct lookup may have a center in solid
+ * rock at ship radius. Before adding portal points, try an equally
+ * short passage with two open links. Never bypass a wall action or
+ * change the endpoints, search depth or random stream. */
+static void guidebot_clear_direct_turns(const object *objp, point_seg *path, int count, fix radius)
+{
+	object probe = { 0 };
+	probe.size = radius;
+	int tries = 0;
+	for (int i = 1; i + 1 < count && tries < 16; ++i) {
+		point_seg *cur = &path[i];
+		const int from = cur[-1].segnum, room = cur->segnum, to = cur[1].segnum;
+		if (Segment2s[room].special != SEGMENT_IS_NOTHING ||
+		    !get_seg_masks(&cur->point, room, radius, __FILE__, __LINE__).sidemask ||
+		    guidebot_open_link(from, room) < 0 || guidebot_open_link(room, to) < 0)
+			continue;
+		probe.pos = cur->point;
+		probe.segnum = room;
+		if (!route_object_intersects_blocking_wall(&probe))
+			continue;
+		for (int side = 0; side < MAX_SIDES_PER_SEGMENT && tries < 16; ++side) {
+			const int alt = Segments[from].children[side];
+			if (alt < 0 || alt > Highest_segment_index || alt == room || alt == to ||
+			    Segment2s[alt].special != SEGMENT_IS_NOTHING || guidebot_open_link(from, alt) != side)
+				continue;
+			const int exit_side = guidebot_open_link(alt, to);
+			if (exit_side < 0 || !level_metadata_guidebot_side_passable_current(from, side) ||
+			    !level_metadata_guidebot_side_passable_current(alt, exit_side))
+				continue;
+			++tries;
+			compute_segment_center(&probe.pos, &Segments[alt]);
+			probe.segnum = alt;
+			if (check_obj_seg(&probe) && !route_object_intersects_blocking_wall(&probe) &&
+			    guidebot_route_waypoint_leg_clear(objp, &cur[-1].point, from, &probe.pos) &&
+			    guidebot_route_waypoint_leg_clear(objp, &probe.pos, alt, &cur[1].point)) {
+				cur->segnum = alt;
+				cur->point = probe.pos;
+				break;
+			}
+		}
+	}
+}
+
 static int guidebot_turn_clear(const object *objp, const point_seg turn[5], fix radius)
 {
 	object probe = { 0 };
@@ -780,7 +823,7 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 	int num_points = *count;
 	/* Bound local corrections per path, including rejected attempts. */
 	int repairs = 0;
-	if (!objp || !psegs || num_points < 2 || !avoid_segment)
+	if (!objp || !psegs || num_points < 2 || (!avoid_segment && !capacity))
 		return 0;
 	radius = objp->size;
 	if (ConsoleObject && ConsoleObject->size > radius)
@@ -817,6 +860,9 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 				continue;
 			}
 		}
+		/* Direct orders allow local repairs but no new graph search. */
+		if (!avoid_segment)
+			continue;
 		/* A shooting objective can occupy a shallow segment whose center
 		 * overlaps the switch itself. Keep its approach available so normal
 		 * aiming and collision handling can activate the wall from outside */
@@ -879,7 +925,7 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 enum {
 	GUIDEBOT_ROUTE_CHECK_SELECTED_PATH = 1,
 	GUIDEBOT_ROUTE_AVOID_IMPOSSIBLE_ROOMS = 2,
-	GUIDEBOT_DIRECT_RESCUE = 3
+	GUIDEBOT_DIRECT_REQUEST = 3
 };
 
 static int create_path_points_avoiding(object *objp, int start_seg, int end_seg, point_seg *psegs, short *num_points, int max_depth, int random_flag, int safety_flag, int avoid_seg, int avoid_seg2, int avoid_edge_from, int avoid_edge_to, int avoid_edge_from2, int avoid_edge_to2, int guidebot_route)
@@ -905,10 +951,10 @@ static int create_path_points_avoiding(object *objp, int start_seg, int end_seg,
 	int		raw_num_points = 0;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 	const int requested_end_seg = end_seg;
-	const int direct_rescue = guidebot_route == GUIDEBOT_DIRECT_RESCUE;
+	const int direct_request = guidebot_route == GUIDEBOT_DIRECT_REQUEST;
 	/* Direct targets came from the native companion search. Keep its
 	 * doorway rules and use the larger hull only for the crossings. */
-	if (direct_rescue)
+	if (direct_request)
 		guidebot_route = 0;
 	/* Beyond a reclosed door, the old approach is no longer available.
 	 * Plan the replacement corridor with the player's full hull from the start. */
@@ -1129,12 +1175,14 @@ cpp_done1: ;
 	raw_num_points = l_num_points;
 	fix clearance_radius = 0;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
-	/* The player also follows a hostage order through these bends,
-	 * including the path to a prerequisite before the rescue. */
+	/* The player follows the same bends to an object or station,
+	 * including the path to its first prerequisite. */
 	if (ConsoleObject &&
-	    (direct_rescue || (guidebot_route && Escort_route_goal.active &&
-	                       (escort_fixed_destination() || Escort_special_goal == ESCORT_GOAL_HOSTAGE))))
+	    (direct_request || (guidebot_route && Escort_route_goal.active &&
+	                       (escort_fixed_destination() || escort_route_is_object_request(Escort_special_goal)))))
 		clearance_radius = objp->size > ConsoleObject->size ? objp->size : ConsoleObject->size;
+	if (direct_request && clearance_radius && safety_flag)
+		guidebot_clear_direct_turns(objp, original_psegs, l_num_points, clearance_radius);
 	/* Preserve native path selection when the chosen rooms fit. Rejecting an
 	 * unrelated branch during the randomized search changes simulation RNG. */
 	if (guidebot_route == GUIDEBOT_ROUTE_CHECK_SELECTED_PATH) {
@@ -1201,6 +1249,9 @@ cpp_done1: ;
 			move_towards_outside(original_psegs, &l_num_points, objp, 0, guidebot_route);
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	if (direct_request && clearance_radius && safety_flag)
+		guidebot_route_find_blocked_segment(objp, original_psegs, &l_num_points, start_seg, end_seg,
+		                                    NULL, 2 * raw_num_points - 1);
 	if (guidebot_route) {
 		int blocked_segment;
 		if (guidebot_route_find_blocked_segment(
@@ -1530,7 +1581,7 @@ static int create_path_to_segment_internal(object *objp, int goalseg, int max_le
 		;
 	} else {
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
-		if (guidebot_route && guidebot_route != GUIDEBOT_DIRECT_RESCUE &&
+		if (guidebot_route && guidebot_route != GUIDEBOT_DIRECT_REQUEST &&
 		    !level_metadata_prepare_guidebot_path_view(objp - Objects))
 			return 0;
 #endif
@@ -1571,10 +1622,10 @@ void create_path_to_segment(object *objp, int goalseg, int max_length, int safet
 }
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
-void create_guidebot_rescue_path(object *objp, int goalseg, int max_length)
+void create_guidebot_direct_path(object *objp, int goalseg, int max_length)
 {
 	create_path_to_segment_internal(objp, goalseg, max_length, 1,
-	                                -1, -1, -1, -1, -1, -1, GUIDEBOT_DIRECT_RESCUE);
+	                                -1, -1, -1, -1, -1, -1, GUIDEBOT_DIRECT_REQUEST);
 }
 
 void create_guidebot_route_path_to_segment(object *objp, int goalseg, int max_length, int safety_flag)
