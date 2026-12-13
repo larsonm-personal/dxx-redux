@@ -110,6 +110,7 @@ static guidebot_goal_search Escort_request_search;
 static int Escort_request_status = -1;
 static fix64 Escort_request_slice_time;
 static int Escort_request_dirty;
+static int Escort_station_closing = -1;
 static unsigned int Escort_request_search_count;
 
 /* Only an indirect object request needs this index. One candidate per
@@ -1034,6 +1035,7 @@ void escort_route_clear_goal(void)
 	guidebot_cancel_goal_search(&Escort_request_search);
 	Escort_request_status = -1;
 	Escort_request_dirty = 0;
+	Escort_station_closing = -1;
 	Escort_objects.extended = 0;
 	Escort_objects.goal = 0;
 	Escort_objects.guided_source = -1;
@@ -2022,11 +2024,29 @@ static void escort_check_marker_lock(int wall_num)
 	}
 }
 
+/* The midpoint blocks the hull, but a hidden door's texture can
+ * still reject a contact until its last frame. Coalesce these two
+ * transitions only for an observed automatic station barrier. */
+static int escort_station_door_closing(int wall_num)
+{
+	if (!escort_valid_wall(wall_num))
+		return 0;
+	const wall *w = &Walls[wall_num];
+	const int clip = w->clip_num;
+	return w->type == WALL_DOOR && w->state == WALL_DOOR_CLOSING && w->keys == KEY_NONE &&
+	       (w->flags & (WALL_DOOR_AUTO | WALL_DOOR_LOCKED | WALL_DOOR_OPENED)) == WALL_DOOR_AUTO &&
+	       clip >= 0 && clip < Num_wall_anims && (WallAnims[clip].flags & WCF_HIDDEN);
+}
+
 void escort_route_notify_wall_changed(int wall_num)
 {
 	escort_check_marker_lock(wall_num);
-	if (wall_num >= 0 && wall_num < LEVEL_METADATA_MAX_WALLS && Escort_request_search.observed_wall[wall_num])
+	if (wall_num >= 0 && wall_num < LEVEL_METADATA_MAX_WALLS && Escort_request_search.observed_wall[wall_num]) {
+		if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN && Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID &&
+		    escort_station_door_closing(wall_num))
+			Escort_station_closing = wall_num;
 		escort_route_invalidate_request();
+	}
 	escort_route_record_wall_change(wall_num);
 }
 
@@ -3455,6 +3475,14 @@ int escort_route_prepare_destination(void)
 		escort_route_goal_initialize(&Escort_route_goal);
 		Escort_goal_index = -1;
 		invalidate_escort_goal();
+	}
+	if (Escort_station_closing >= 0) {
+		/* Do not keep flying towards the blocked portal. A reversal,
+		 * lock change or new starting room releases the wait too. */
+		if (!object_request && Escort_request_status < 0 && player_room == Escort_request_search.start &&
+		    escort_station_door_closing(Escort_station_closing))
+			return 0;
+		Escort_station_closing = -1;
 	}
 	if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID)
 		return Escort_route_goal.active;
