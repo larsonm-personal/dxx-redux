@@ -5672,7 +5672,7 @@ int level_metadata_check_alcove_shot(int room, int source, int door, int check, 
  * opposite entrance, or the only open entrance of a bent recess.
  * A supplied cover identifies a previously resolved entrance. Keep
  * the live geometry intact for both contact checks. */
-int level_metadata_current_recess_shot(int wall, int cover, unsigned char *observed, int aim[3])
+int level_metadata_current_recess_shot(int wall, int cover, unsigned char *observed, int position[3], int aim[3])
 {
 	if (!observed || !Current_mission || (Game_mode & GM_MULTI) || !secret_area_wall_index_valid(wall))
 		return -1;
@@ -5707,10 +5707,27 @@ int level_metadata_current_recess_shot(int wall, int cover, unsigned char *obser
 		entry = entry == -1 ? child : -2;
 	}
 	secret_area_watch_shot_room(entry, observed);
-	int position[3], center[3];
-	if (entry < 0 || !secret_area_segment_center(NULL, entry, position) || !secret_area_side_center(NULL, room, side, center) ||
-	    !secret_area_wall_shootable_from_live_pose(NULL, entry, position, wall))
+	int center[3];
+	if (entry < 0 || !secret_area_segment_center(NULL, entry, position) || !secret_area_side_center(NULL, room, side, center))
 		return -1;
+	if (!secret_area_wall_shootable_from_live_pose(NULL, entry, position, wall)) {
+		/* The entrance can also have a pinched center. Try one point
+		 * halfway to the shared face, staying inside the entrance room.
+		 * Keep the same clear approach and exact contact requirements. */
+		int portal[3];
+		const int back = find_connect_side(&Segments[room], &Segments[entry]);
+		if (cover >= 0 || Walls[wall].type != WALL_BLASTABLE || back < 0 ||
+		    !secret_area_side_center(NULL, entry, back, portal))
+			return -1;
+		vms_vector origin = { position[0], position[1], position[2] };
+		for (int i = 0; i < 3; ++i)
+			position[i] = (int) (((long long) position[i] + portal[i]) / 2);
+		if (!secret_area_passage_join(entry, position, &origin, ship.size, 1) ||
+		    !secret_area_wall_shootable_from_live_pose(NULL, entry, position, wall))
+			return -1;
+		memcpy(aim, center, sizeof(center));
+		return secret_area_emitter_reaches_door(entry, position, wall, aim, observed, FLARE_ID, 6) ? entry : -1;
+	}
 	memcpy(aim, center, sizeof(center));
 	if (secret_area_emitter_reaches_door(entry, position, wall, aim, observed, FLARE_ID, 6))
 		return entry;
