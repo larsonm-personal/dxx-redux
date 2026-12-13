@@ -49,10 +49,15 @@ struct work_budget {
 	void *user;
 	bool exhausted = false;
 	door_faces door;
+	bool check_objects = false;
 };
 void set_projectile_query(fvi_query &query, work_budget &budget)
 {
 	query.flags = FQ_TRANSPOINT;
+	if (budget.check_objects) {
+		query.flags |= FQ_CHECK_OBJS | FQ_IGNORE_POWERUPS;
+		query.thisobjnum = Players[Player_num].objnum;
+	}
 	if (budget.door.wall >= 0) {
 		query.flags |= FQ_PASSABLE_WALL_CALLBACK;
 		query.wall_is_passable = pass_door_face;
@@ -149,7 +154,7 @@ guided_missile_route_point export_point(const route_point &point)
 } // namespace
 
 static int find_route(int wall_num, const int *launch_segments, int launch_count, int player_radius,
-                      int (*consume_work)(void *), void *work_user, guided_missile_route *result, bool nearby, bool interior_crossings, door_faces assumed_open = {})
+                      int (*consume_work)(void *), void *work_user, guided_missile_route *result, bool nearby, bool interior_crossings, door_faces assumed_open = {}, bool check_objects = false)
 {
 	if (!result) return 0;
 	memset(result, 0, sizeof(*result));
@@ -243,6 +248,8 @@ static int find_route(int wall_num, const int *launch_segments, int launch_count
 	std::vector<unsigned char> ship_reachable(Num_segments, 0);
 	for (int index = 0; index < launch_count; ++index)
 		if (launch_segments[index] >= 0 && launch_segments[index] < Num_segments) ship_reachable[launch_segments[index]] = 1;
+	// Keep transient objects out of the topology but test actual legs against them
+	budget.check_objects = check_objects;
 	int best_count = GUIDED_MISSILE_ROUTE_MAX_POINTS + 1;
 	for (int source_index = 0; source_index < launch_count && !budget.exhausted; ++source_index) {
 		const int source = launch_segments[source_index];
@@ -368,6 +375,13 @@ extern "C" int guided_missile_route_find_nearby_interior(int wall, const int *la
                                                          guided_missile_route *result)
 {
 	return find_route(wall, launch_segments, launch_count, player_radius, consume_work, work_user, result, true, true);
+}
+
+extern "C" int guided_missile_route_find_optional(int wall, const int *launch_segments, int launch_count,
+                                                  int player_radius, int (*consume_work)(void *), void *work_user,
+                                                  guided_missile_route *result)
+{
+	return find_route(wall, launch_segments, launch_count, player_radius, consume_work, work_user, result, true, true, {}, true);
 }
 
 namespace

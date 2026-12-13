@@ -137,9 +137,9 @@ typedef struct guidebot_goal_search {
 	int (*grille_shot)(int room, int side, int source, int opening, int position[3], int *laser, unsigned char *observed);
 	int (*outside_shot)(int room, int side, int source, int position[3], int emitter, unsigned char *observed);
 	int (*alcove_shot)(int room, int source, int door, int check, const int *entry, unsigned char *observed);
-	/* At most one fully prepared short guided opening per level. */
+	/* One selected guided opening per search, including its supply dependency. */
 	const level_metadata_route_step *(*guided_approach)(int source, int gate, unsigned char *observed, int *room, int *supply);
-	int guided_gate, guided_supply;
+	int guided_gate, guided_supply, guided_source, guided_selected;
 	const level_metadata_route_step *(*phoenix_approach)(int index, int source, int gate, unsigned char *observed, int *supply);
 	int phoenix_index, phoenix_supply, phoenix_goal;
 	int (*switch_door)(int room, int source, const int *pose, unsigned char *observed);

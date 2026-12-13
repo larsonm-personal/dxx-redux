@@ -120,7 +120,7 @@ static struct {
 	unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
 	unsigned short carriers[LEVEL_METADATA_MAX_OBJECTS];
 	int carrier_count, last_carrier, watch_amount, has_loose, has_carrier;
-	int has_repair, extended;
+	int has_repair, extended, guided_source;
 	vms_vector rescue_position;
 } Escort_objects;
 
@@ -1036,6 +1036,7 @@ void escort_route_clear_goal(void)
 	Escort_request_dirty = 0;
 	Escort_objects.extended = 0;
 	Escort_objects.goal = 0;
+	Escort_objects.guided_source = -1;
 	Escort_objects.has_repair = 0;
 	Escort_objects.next = Escort_objects.selected = -1;
 	escort_route_consume_cache_improvement();
@@ -2327,6 +2328,11 @@ void escort_route_note_object_source(int objnum, int previous_seg)
 		}
 		return;
 	}
+	if (objp->type == OBJ_ROBOT && objnum != Buddy_objnum && previous_seg != objp->segnum &&
+	    (Escort_request_search.guided_selected || Escort_objects.guided_source >= 0) &&
+	    (level_metadata_guided_crossing(Escort_request_search.guided_source, previous_seg) ||
+	     level_metadata_guided_crossing(Escort_request_search.guided_source, objp->segnum)))
+		Escort_request_dirty = 1;
 	const int unlock = Escort_request_search.observed_robot[objnum / 8] & (1u << (objnum % 8));
 	if (escort_requested_object() && escort_resource_carrier(objp)) {
 		if (previous_seg < 0) {
@@ -3390,7 +3396,7 @@ int escort_route_prepare_destination(void)
 	    Escort_request_search.phoenix_supply != level_metadata_phoenix_supply(Escort_request_search.phoenix_index))
 		Escort_request_dirty = 1;
 	if (Escort_request_status >= 0 && Escort_request_search.guided_supply &&
-	    Escort_request_search.guided_supply != level_metadata_guided_supply())
+	    Escort_request_search.guided_supply != level_metadata_guided_supply(Escort_request_search.guided_source))
 		Escort_request_dirty = 1;
 	if (object_request && Escort_request_status >= 0 && selected < 0 && Escort_objects.watch_amount && escort_below_drop_limit())
 		Escort_request_dirty = 1;
@@ -3521,6 +3527,14 @@ int escort_route_prepare_destination(void)
 			Escort_objects.last_carrier = -1;
 			return 0;
 		}
+		/* Keep a proved request when its supply disappears or the
+		 * firing path is obstructed. An unrelated failed switch trial
+		 * cannot hold a new request open. */
+		if (object_request && Escort_objects.has_loose && Escort_objects.guided_source >= 0 &&
+		    Escort_request_search.guided_supply && Escort_request_search.guided_source == Escort_objects.guided_source) {
+			buddy_goal_message("Waiting for guided missile access.");
+			return 0;
+		}
 		/* Like a station, a placed marker can become reachable again
 		 * on a later door or key event. Removal still ends the command. */
 		if (object_request && escort_route_is_marker_request(Escort_objects.goal) && Escort_objects.has_loose) {
@@ -3554,6 +3568,7 @@ int escort_route_prepare_destination(void)
 		}
 		Escort_objects.selected = target;
 		Escort_objects.signature = Objects[target].signature;
+		Escort_objects.guided_source = Escort_request_search.guided_selected ? Escort_request_search.guided_source : -1;
 	}
 	if (route.has_prerequisite) {
 		if (escort_route_build_goal_for_step(&route.prerequisite, &goal) == ESCORT_GOAL_UNSPECIFIED) {

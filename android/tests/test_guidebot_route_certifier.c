@@ -3839,6 +3839,7 @@ static const level_metadata_route_step *test_prepared_shot(int source, int gate,
 	*supply = prepared_stage;
 	if (!prepared_stage || (prepared_blocked && prepared_calls > 1))
 		return NULL;
+	step.requires_guided_missile = prepared_stage == 3;
 	step.kind = prepared_stage == 1 ? LEVEL_METADATA_ROUTE_POWERUP : prepared_stage == 2 ? LEVEL_METADATA_ROUTE_HIDDEN_DOOR
 	                                                                                     : LEVEL_METADATA_ROUTE_TRIGGER;
 	step.activation_kind = prepared_stage == 1 ? LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP : prepared_stage == 2 ? LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR
@@ -3882,6 +3883,30 @@ static void test_energy_center_prepared_shot(void)
 		if (prepared_stage != 1)
 			assert(guidebot_goal_switch_position(&search, route.prerequisite.wall_num, 1)[0] == 21);
 	}
+	/* A second gate on the same switch must retain the guided launch
+	 * instead of treating the cached stance as an ordinary direct hit. */
+	fixture.special[2] = 0;
+	fixture.special[4] = view.segment_special_fuelcen;
+	fixture.child[1][2] = 4;
+	fixture.child[4][3] = 1;
+	fixture.wall[4][3] = 2;
+	fixture.wall[1][2] = 2;
+	fixture.wall_extra_flags[2] = view.wall_flag_door_locked;
+	fixture.wall_trigger[2] = -1;
+	fixture.trigger_link_count[0] = 2;
+	fixture.trigger_link_segment[0][1] = 1;
+	fixture.trigger_link_side[0][1] = 2;
+	prepared_stage = 3;
+	prepared_calls = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 4 && route.has_prerequisite && route.prerequisite.requires_guided_missile);
+	assert(route.prerequisite.wall_num == 3 && prepared_calls == 2);
+	fixture.special[4] = 0;
+	fixture.special[2] = view.segment_special_fuelcen;
+	fixture.child[1][2] = fixture.wall[1][2] = -1;
+	fixture.child[4][3] = fixture.wall[4][3] = -1;
+	fixture.wall_extra_flags[2] = 0;
+	fixture.trigger_link_count[0] = 1;
 	prepared_stage = 1;
 	prepared_pickup = 2;
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);

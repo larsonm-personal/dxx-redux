@@ -4958,6 +4958,147 @@ enum { GUIDED_PENDING = -3,
 	   GUIDED_PICKUP = 1,
 	   GUIDED_HELD = 2 };
 
+/* Geometry for optional destinations belongs to the loaded mine, independently
+ * of which (if any) switches were selected for the normal exit. */
+enum { MAX_OPTIONAL_SWITCHES = 4,
+	   OPTIONAL_SWITCH_WORK = 100000 };
+typedef struct {
+	level_metadata_route_step step;
+	guided_missile_route path;
+	unsigned char crossed[(LEVEL_METADATA_MAX_SEGMENTS + 7) / 8];
+} optional_switch;
+static struct {
+	level_metadata_route_step pickup;
+	int signature, count;
+	optional_switch switches[MAX_OPTIONAL_SWITCHES];
+} Optional_guidance;
+
+static int optional_switch_work(void *remaining)
+{
+	return --*(int *) remaining >= 0;
+}
+
+static int optional_switch_link(int source, int gate)
+{
+	if (!secret_area_wall_index_valid(source) || !secret_area_wall_is_shootable_trigger(NULL, source))
+		return 0;
+	const int t = wall_trigger_index(Walls[source].trigger);
+	const int count = secret_area_bounded_trigger_link_count(t);
+	if (!count || Triggers[t].type != TT_OPEN_DOOR)
+		return 0;
+	for (int i = 0; i < count; ++i) {
+		const int seg = Triggers[t].seg[i], side = Triggers[t].side[i];
+		if (seg < 0 || seg >= Num_segments || side < 0 || side >= 6)
+			continue;
+		const int w = secret_area_wall_num(NULL, seg, side);
+		if (secret_area_wall_index_valid(w) && (gate < 0 || w == gate) && Walls[w].type == WALL_DOOR && (Walls[w].flags & WALL_DOOR_LOCKED))
+			return 1;
+	}
+	return 0;
+}
+
+static void prepare_optional_switches(int start)
+{
+	Optional_guidance.count = 0;
+	if (!Current_mission || EMULATING_D1 || (Game_mode & GM_MULTI) || !Player_ship ||
+	    start < 0 || start >= Num_segments || Num_segments > LEVEL_METADATA_MAX_SEGMENTS || GUIDEDMISS_ID >= N_weapon_types)
+		return;
+	int first = 0;
+	while (first < secret_area_safe_wall_count() && !optional_switch_link(first, -1))
+		++first;
+	if (first == secret_area_safe_wall_count())
+		return;
+	/* This component only supplies candidate poses. The command search
+	 * must independently reach both poses before using the linked edge. */
+	static unsigned char seen[LEVEL_METADATA_MAX_SEGMENTS];
+	static int rooms[LEVEL_METADATA_MAX_SEGMENTS];
+	memset(seen, 0, Num_segments);
+	int count = 1;
+	rooms[0] = start;
+	seen[start] = 1;
+	for (int i = 0; i < count; ++i) {
+		const int seg = rooms[i];
+		for (int side = 0; side < 6; ++side) {
+			const int child = Segments[seg].children[side];
+			if (child < 0 || child >= Num_segments || seen[child])
+				continue;
+			const int w = secret_area_wall_num(NULL, seg, side);
+			if (!secret_area_side_is_flyable(NULL, seg, side) &&
+			    !(secret_area_wall_index_valid(w) && Walls[w].type == WALL_DOOR &&
+			      Walls[w].keys == KEY_NONE && !(Walls[w].flags & WALL_DOOR_LOCKED)))
+				continue;
+			seen[child] = 1;
+			rooms[count++] = child;
+		}
+	}
+	level_metadata_route_step *pickup = &Optional_guidance.pickup;
+	memset(pickup, 0, sizeof(*pickup));
+	pickup->key_carrier_objnum = -1;
+	for (int item = 0; item <= Highest_object_index && item < MAX_OBJECTS; ++item) {
+		const object *o = &Objects[item];
+		if (o->type != OBJ_POWERUP || (o->id != POW_GUIDED_MISSILE_1 && o->id != POW_GUIDED_MISSILE_4) ||
+		    o->segnum < 0 || o->segnum >= Num_segments || !seen[o->segnum])
+			continue;
+		snprintf(pickup->label, sizeof(pickup->label), "Guided missiles");
+		pickup->kind = LEVEL_METADATA_ROUTE_POWERUP;
+		pickup->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP;
+		pickup->key_carrier_objnum = item;
+		pickup->seg = o->segnum;
+		pickup->wall_num = pickup->trigger_num = pickup->key_index = pickup->side = -1;
+		pickup->activation_pos_valid = 1;
+		memcpy(pickup->activation_pos, &o->pos, sizeof(pickup->activation_pos));
+		Optional_guidance.signature = o->signature;
+		break;
+	}
+	if (pickup->key_carrier_objnum < 0 && !Players[Player_num].secondary_ammo[GUIDED_INDEX])
+		return;
+	/* Stable room order breaks ties between equal-length routes. */
+	count = 0;
+	for (int i = 0; i < Num_segments; ++i)
+		if (seen[i])
+			rooms[count++] = i;
+	int remaining = OPTIONAL_SWITCH_WORK;
+	for (int w = first; w < secret_area_safe_wall_count() && remaining > 0 && Optional_guidance.count < MAX_OPTIONAL_SWITCHES; ++w) {
+		const int seg = Walls[w].segnum;
+		if (seg < 0 || seg >= Num_segments || seen[seg] || !optional_switch_link(w, -1))
+			continue;
+		optional_switch *entry = &Optional_guidance.switches[Optional_guidance.count];
+		guided_missile_route *path = &entry->path;
+		if (!guided_missile_route_find_optional(w, rooms, count, secret_area_player_radius(), optional_switch_work, &remaining, path))
+			continue;
+		level_metadata_route_step *step = &entry->step;
+		memset(step, 0, sizeof(*step));
+		step->kind = LEVEL_METADATA_ROUTE_TRIGGER;
+		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
+		step->seg = path->launch.segment;
+		step->side = step->key_index = step->key_carrier_objnum = -1;
+		step->wall_num = w;
+		step->trigger_num = wall_trigger_index(Walls[w].trigger);
+		step->trigger_type = TT_OPEN_DOOR;
+		step->requires_guided_missile = 1;
+		snprintf(step->label, sizeof(step->label), "Guided missile switch");
+		step->guided_missile_point_count = path->point_count;
+		step->activation_pos_valid = step->aim_pos_valid = 1;
+		memcpy(step->activation_pos, path->launch.position, sizeof(step->activation_pos));
+		memcpy(step->aim_pos, path->points[0].position, sizeof(step->aim_pos));
+		++Optional_guidance.count;
+	}
+}
+
+static optional_switch *optional_switch_for(int source)
+{
+	for (int i = 0; i < Optional_guidance.count; ++i)
+		if (Optional_guidance.switches[i].step.wall_num == source)
+			return &Optional_guidance.switches[i];
+	return NULL;
+}
+
+int level_metadata_guided_crossing(int source, int room)
+{
+	const optional_switch *entry = optional_switch_for(source);
+	return entry && room >= 0 && room < LEVEL_METADATA_MAX_SEGMENTS && (entry->crossed[room / 8] & (1u << (room % 8)));
+}
+
 static int secret_area_guided_step(void)
 {
 	const level_metadata_state *state = &Level_metadata_canonical_state;
@@ -5033,8 +5174,30 @@ int level_metadata_grille_shot(int room, int side, int source, int opening, int 
 
 /* Compare just the relevant inventory and pickup during idle frames.
  * Never rebuild the projectile route or scan the objects here. */
-int level_metadata_guided_supply(void)
+static int guided_inventory(const level_metadata_route_step *supply, const int *signature)
 {
+	const player *pilot = &Players[Player_num];
+	if (pilot->energy < Weapon_info[GUIDEDMISS_ID].energy_usage)
+		return GUIDED_OUT;
+	if ((pilot->secondary_weapon_flags & (1 << GUIDED_INDEX)) && pilot->secondary_ammo[GUIDED_INDEX] > 0 &&
+	    pilot->secondary_ammo[GUIDED_INDEX] >= Weapon_info[GUIDEDMISS_ID].ammo_usage)
+		return GUIDED_HELD;
+	const int item = supply->key_carrier_objnum;
+	if (supply->kind != LEVEL_METADATA_ROUTE_POWERUP || supply->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP ||
+	    !supply->activation_pos_valid || item < 0 || item > Highest_object_index || item >= MAX_OBJECTS)
+		return GUIDED_OUT;
+	const object *obj = &Objects[item];
+	if ((signature && obj->signature != *signature) || obj->type != OBJ_POWERUP || (obj->flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED | OF_EXPLODING)) ||
+	    obj->segnum != supply->seg || (obj->id != POW_GUIDED_MISSILE_1 && obj->id != POW_GUIDED_MISSILE_4) ||
+	    obj->pos.x != supply->activation_pos[0] || obj->pos.y != supply->activation_pos[1] || obj->pos.z != supply->activation_pos[2])
+		return GUIDED_OUT;
+	return GUIDED_PICKUP;
+}
+
+int level_metadata_guided_supply(int source)
+{
+	if (optional_switch_for(source))
+		return guided_inventory(&Optional_guidance.pickup, &Optional_guidance.signature);
 	const int index = secret_area_guided_step();
 	if (!index) {
 		const int readiness = level_metadata_get_route_readiness();
@@ -5048,23 +5211,7 @@ int level_metadata_guided_supply(void)
 	if (state == WALL_DOOR_CLOSING || (state == WALL_DOOR_OPENING && !(Walls[face].flags & WALL_DOOR_OPENED)) ||
 	    (state == WALL_DOOR_CLOSED && secret_area_launch_laser() < 0))
 		return GUIDED_WAIT;
-	const player *pilot = &Players[Player_num];
-	if (pilot->energy < Weapon_info[GUIDEDMISS_ID].energy_usage)
-		return GUIDED_OUT;
-	if ((pilot->secondary_weapon_flags & (1 << GUIDED_INDEX)) && pilot->secondary_ammo[GUIDED_INDEX] > 0 &&
-	    pilot->secondary_ammo[GUIDED_INDEX] >= Weapon_info[GUIDEDMISS_ID].ammo_usage)
-		return GUIDED_HELD;
-	const level_metadata_route_step *supply = shot - 2;
-	const int item = supply->key_carrier_objnum;
-	if (supply->kind != LEVEL_METADATA_ROUTE_POWERUP || supply->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP ||
-	    !supply->activation_pos_valid || item < 0 || item > Highest_object_index || item >= MAX_OBJECTS)
-		return GUIDED_OUT;
-	const object *obj = &Objects[item];
-	if (obj->type != OBJ_POWERUP || (obj->flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED | OF_EXPLODING)) ||
-	    obj->segnum != supply->seg || (obj->id != POW_GUIDED_MISSILE_1 && obj->id != POW_GUIDED_MISSILE_4) ||
-	    obj->pos.x != supply->activation_pos[0] || obj->pos.y != supply->activation_pos[1] || obj->pos.z != supply->activation_pos[2])
-		return GUIDED_OUT;
-	return GUIDED_PICKUP;
+	return guided_inventory(shot - 2, NULL);
 }
 
 int level_metadata_prepared_pose_reachable(const level_metadata_route_step *step, unsigned char *observed)
@@ -5163,7 +5310,7 @@ const level_metadata_route_step *level_metadata_phoenix_approach(int index, int 
 /* The prepared path supplies candidates only. Trace every complete leg
  * against current geometry. Only a proved opening can be assumed on the
  * first leg, never on subsequent legs or on the pilot's route. */
-static int secret_area_launch_hits(const level_metadata_route_step *shot, const int pair[2], int closed, unsigned char *observed)
+static int secret_area_launch_hits(const level_metadata_route_step *shot, optional_switch *entry, const int pair[2], int closed, unsigned char *observed)
 {
 	const int count = shot->guided_missile_point_count;
 	if (count < 1 || count > LEVEL_METADATA_LAUNCH_POINTS)
@@ -5182,13 +5329,13 @@ static int secret_area_launch_hits(const level_metadata_route_step *shot, const 
 	if (speed <= 0 || query.rad <= 0)
 		return 0;
 	for (int i = 0; i < count; ++i) {
-		const guided_missile_route_point *p = &Level_metadata_canonical_state.launch.points[i];
+		const guided_missile_route_point *p = entry ? &entry->path.points[i] : &Level_metadata_canonical_state.launch.points[i];
 		if (p->segment < 0 || p->segment >= Num_segments)
 			return 0;
 		vms_vector to = { p->position[0], p->position[1], p->position[2] };
 		const fix distance = vm_vec_dist(&from, &to);
 		length += distance;
-		if (distance <= 0 || length >= range || (!i && (Walls[pair[0]].flags & WALL_DOOR_AUTO) && distance >= fixmul(DOOR_WAIT_TIME / 2, speed)))
+		if (distance <= 0 || length >= range || (!i && pair && (Walls[pair[0]].flags & WALL_DOOR_AUTO) && distance >= fixmul(DOOR_WAIT_TIME / 2, speed)))
 			return 0;
 		fvi_info hit = { 0 };
 		query.flags = FQ_GET_SEGLIST | FQ_TRANSPOINT | FQ_CHECK_OBJS | FQ_IGNORE_POWERUPS;
@@ -5210,6 +5357,19 @@ static int secret_area_launch_hits(const level_metadata_route_step *shot, const 
 			return 0;
 		const int fate = find_vector_intersection(&query, &hit);
 		secret_area_watch_shot_path(fate, &hit, observed);
+		if (entry) {
+			/* A large blocker may project into the ray from an adjacent room. */
+			if (fate == HIT_OBJECT && hit.hit_object >= 0 && hit.hit_object <= Highest_object_index) {
+				const int room = Objects[hit.hit_object].segnum;
+				if (room >= 0 && room < LEVEL_METADATA_MAX_SEGMENTS)
+					entry->crossed[room / 8] |= 1u << (room % 8);
+			}
+			for (int j = 0; j < hit.n_segs && j < MAX_FVI_SEGS; ++j) {
+				const int seg = hit.seglist[j];
+				if (seg >= 0 && seg < LEVEL_METADATA_MAX_SEGMENTS)
+					entry->crossed[seg / 8] |= 1u << (seg % 8);
+			}
+		}
 		if (hit.n_segs >= MAX_FVI_SEGS)
 			return 0;
 		if (i + 1 == count) {
@@ -5230,9 +5390,24 @@ static int secret_area_launch_hits(const level_metadata_route_step *shot, const 
 
 const level_metadata_route_step *level_metadata_guided_approach(int source, int gate, unsigned char *observed, int *room, int *supply)
 {
+	optional_switch *entry = optional_switch_for(source);
+	if (entry && observed && room && supply) {
+		const level_metadata_route_step *step = &entry->step;
+		if (!optional_switch_link(source, gate) || step->trigger_num != wall_trigger_index(Walls[source].trigger))
+			return NULL;
+		*room = step->seg;
+		*supply = level_metadata_guided_supply(source);
+		memset(entry->crossed, 0, sizeof(entry->crossed));
+		if (*supply <= 0 || !level_metadata_prepared_pose_reachable(step, observed) ||
+		    !secret_area_launch_hits(step, entry, NULL, 0, observed))
+			return NULL;
+		if (*supply == GUIDED_PICKUP)
+			return level_metadata_prepared_pose_reachable(&Optional_guidance.pickup, observed) ? &Optional_guidance.pickup : NULL;
+		return step;
+	}
 	const int index = secret_area_guided_step();
 	if (!index && supply)
-		*supply = level_metadata_guided_supply();
+		*supply = level_metadata_guided_supply(source);
 	if (!index || !observed || !room || !supply || !secret_area_wall_index_valid(source))
 		return NULL;
 	const level_metadata_route_step *shot = &Level_metadata_canonical_state.route_steps[index];
@@ -5266,7 +5441,7 @@ const level_metadata_route_step *level_metadata_guided_approach(int source, int 
 			return NULL;
 	}
 	*room = shot->seg;
-	*supply = level_metadata_guided_supply();
+	*supply = level_metadata_guided_supply(source);
 	const int closed = front->state == WALL_DOOR_CLOSED;
 	if (*supply <= 0 || !level_metadata_prepared_pose_reachable(shot, observed))
 		return NULL;
@@ -5277,7 +5452,7 @@ const level_metadata_route_step *level_metadata_guided_approach(int source, int 
 				return NULL;
 	} else if (!(WALL_IS_DOORWAY(&Segments[front->segnum], front->sidenum) & WID_FLY_FLAG))
 		return NULL;
-	if (!secret_area_launch_hits(shot, pair, closed, observed))
+	if (!secret_area_launch_hits(shot, NULL, pair, closed, observed))
 		return NULL;
 	if (*supply == GUIDED_PICKUP)
 		return level_metadata_prepared_pose_reachable(shot - 2, observed) ? shot - 2 : NULL;
@@ -8211,6 +8386,9 @@ static void secret_area_scan_current_level(int allow_expensive_planning)
 	secret_scan_finished_us = android_profile_monotonic_us();
 #endif
 	level_metadata_rescan_current_level();
+#ifdef DXX_BUILD_DESCENT_II
+	prepare_optional_switches(view.start_segment);
+#endif
 #ifdef LEVEL_METADATA_REQUEST_TRANSITS
 	Level_metadata_transits_prepared = Level_metadata_request_transits.num_segments != 0;
 #endif
