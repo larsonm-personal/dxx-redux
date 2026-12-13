@@ -5573,8 +5573,9 @@ static void test_facility_collision_pass(void)
 }
 
 static int recess_room, recess_calls;
-static int test_recess_shot(int wall, unsigned char *observed, int aim[3])
+static int test_recess_shot(int wall, int cover, unsigned char *observed, int aim[3])
 {
+	assert(cover < 0);
 	aim[0] = 76543;
 	assert(wall == 1);
 	++recess_calls;
@@ -5662,6 +5663,68 @@ static void test_energy_center_recess_shot(void)
 	assert(route.prerequisite.trigger_num < 0 && route.prerequisite.seg == 0 && recess_calls == 5);
 }
 
+static int recess_hit, expected_cover;
+static int test_covered_shot(int wall, int cover, unsigned char *observed, int aim[3])
+{
+	assert(wall == 2 && observed[wall]);
+	aim[0] = 54321;
+	return recess_hit && cover == expected_cover ? 1 : -1;
+}
+
+static void test_energy_center_covered_recess(void)
+{
+	static guidebot_goal_search search;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	view.next_linked_trigger_wall = center_opener;
+	view.wall_trigger = wall_trigger;
+	view.trigger_is_pending = trigger_is_pending;
+	view.wall_shootable_from_live_pose = wall_shootable_from_position;
+	view.wall_can_be_damaged = can_damage_wall;
+	view.wall_type_closed = 5;
+	fixture.special[3] = view.segment_special_fuelcen;
+	/* Cross 0 to open 1. From room 1 the player can then break
+	 * the wall in room 2 without squeezing into the recess. */
+	fixture.wall_open[0] = 1;
+	fixture.wall_type[0] = view.wall_type_open;
+	fixture.wall_shootable[0] = 0;
+	fixture.trigger_link_count[0] = 1;
+	fixture.trigger_link_segment[0][0] = 1;
+	fixture.wall[2][1] = 3;
+	fixture.wall_type[1] = fixture.wall_type[3] = view.wall_type_closed;
+	fixture.wall_type[2] = view.wall_type_blastable;
+	fixture.wall_trigger[1] = fixture.wall_trigger[2] = fixture.wall_trigger[3] = -1;
+	fixture.wall_shootable[2] = 0;
+	search.recess_shot = test_covered_shot;
+	guidebot_requested_route route;
+	expected_cover = 1;
+	recess_hit = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	recess_hit = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.destination == 3 && route.prerequisite.wall_num == 0);
+	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER);
+	assert(search.observed_wall[1] && search.observed_wall[3] && search.recess_trials == 1);
+	fixture.trigger_flags[0] = view.trigger_flag_disabled;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.trigger_flags[0] = 0;
+	fixture.trigger_pending[0] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.trigger_pending[0] = 0;
+	fixture.wall_type[3] = view.wall_type_open;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	expected_cover = -1;
+	fixture.wall_type[1] = view.wall_type_open;
+	fixture.wall_open[1] = fixture.wall_open[3] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.prerequisite.wall_num == 2 && route.prerequisite.seg == 1);
+	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL);
+	assert(route.prerequisite.aim_pos[0] == 54321);
+}
+
 static int alcove_calls, alcove_stop;
 
 static int test_alcove_shot(int room, int source, int door, int check, const int *entry, unsigned char *observed)
@@ -5675,8 +5738,9 @@ static int test_alcove_shot(int room, int source, int door, int check, const int
 
 static int alcove_entry_ok;
 
-static int test_alcove_entrance(int door, unsigned char *observed, int aim[3])
+static int test_alcove_entrance(int door, int cover, unsigned char *observed, int aim[3])
 {
+	assert(cover < 0);
 	(void) aim;
 	assert(door == 2 && observed[door]);
 	return 0;
@@ -6267,6 +6331,7 @@ int main(int argc, char **argv)
 		return run_benchmarks();
 	test_energy_center_dependencies();
 	test_energy_center_recess_shot();
+	test_energy_center_covered_recess();
 	test_energy_center_alcove();
 	test_energy_center_hidden_door();
 	test_energy_center_breakable_wall();

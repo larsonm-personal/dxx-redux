@@ -446,7 +446,44 @@ static int local_wall_action(const level_metadata_scan_view *view, int wall)
 	return -1;
 }
 
-enum { SHOT_FROM_ENTRANCE = 3 };
+/* A recessed action can have a passage on the far side. The
+ * other side must be the only entrance, with a reciprocal cover. */
+static int recess_cover(const level_metadata_scan_view *view, guidebot_goal_search *search, int source, int passage)
+{
+	const int target = view->wall_segment(view->user, source);
+	int room = -1, inside = -1;
+	for (int i = 0; i < LEVEL_METADATA_MAX_SIDES; ++i) {
+		if (i == passage) continue;
+		const int next = view->segment_child(view->user, target, i);
+		if (next < 0)
+			continue;
+		if (room >= 0 || next >= view->num_segments || view->wall_num(view->user, target, i) == source)
+			return -1;
+		room = next;
+		inside = view->wall_num(view->user, target, i);
+	}
+	if (room < 0 || inside < 0 || inside >= view->num_walls)
+		return -1;
+	const int side = view->reverse_side(view->user, target, room);
+	if (side < 0 || side >= LEVEL_METADATA_MAX_SIDES || view->segment_child(view->user, room, side) != target)
+		return -1;
+	const int wall = view->wall_num(view->user, room, side);
+	if (wall < 0 || wall >= view->num_walls || wall == source || (passage >= 0 && wall == inside) ||
+	    view->wall_segment(view->user, wall) != room || view->wall_side(view->user, wall) != side)
+		return -1;
+	search->observed_wall[wall] = search->observed_wall[inside] = 1;
+	if (view->wall_is_opening && (view->wall_is_opening(view->user, wall) || view->wall_is_opening(view->user, inside))) {
+		search->waiting_for_opening = 1;
+		return -1;
+	}
+	if (view->wall_type(view->user, wall) != view->wall_type_closed ||
+	    view->wall_type(view->user, inside) != view->wall_type_closed)
+		return -1;
+	return wall;
+}
+
+enum { SHOT_FROM_ENTRANCE = 3,
+	   SHOT_BEHIND_COVER = 4 };
 
 /* Cache an alternate shot only after the ordinary room center fails.
  * It must be reachable through the same chain of prerequisites. */
@@ -486,11 +523,25 @@ static int can_shoot_local_wall(const level_metadata_scan_view *view, guidebot_g
 	++search->recess_trials;
 	search->remote_approach[wall] = -1;
 	int aim[3] = { 0 };
-	const int room = search->recess_shot(wall, search->observed_wall, aim);
+	/* A previous action can already account for the closed entrance.
+	 * Verify the live shot through it, but return that earlier action.
+	 * Once the cover opens the ordinary approach is checked again. */
+	int cover = -1;
+	if (gate->first_action >= 0 && view->reverse_side && view->wall_type(view->user, wall) == view->wall_type_blastable) {
+		cover = recess_cover(view, search, wall, gate->side);
+		if (cover >= 0 && search->contact_action[cover] != gate->first_action + 2)
+			return 0;
+	}
+	const int room = search->recess_shot(wall, cover, search->observed_wall, aim);
 	if (room < 0 || room >= view->num_segments || search->distance[room] < 0 ||
 	    search->distance[room] + 1 != search->distance[gate->from] || search->seen_exits[room] != ALL_EXITS ||
-	    search->first_action[room] != gate->first_action)
+	    (cover >= 0 ? view->wall_segment(view->user, cover) != room : search->first_action[room] != gate->first_action))
 		return 0;
+	if (cover >= 0) {
+		/* Never publish this as an immediately available stance. */
+		search->shot_checked[wall] = SHOT_BEHIND_COVER;
+		return 1;
+	}
 	if (gate->first_action < 0) {
 		guidebot_switch_stance *stance = &search->remote.stances[search->remote.stance_count];
 		if (!view->segment_center(view->user, room, stance->position))
@@ -1237,34 +1288,7 @@ static int switch_cover(const level_metadata_scan_view *view, guidebot_goal_sear
 	    view->wall_type(view->user, source) != view->wall_type_overlay ||
 	    target < 0 || target >= view->num_segments || search->distance[target] >= 0)
 		return -1;
-	int room = -1, inside = -1;
-	for (int i = 0; i < LEVEL_METADATA_MAX_SIDES; ++i) {
-		const int next = view->segment_child(view->user, target, i);
-		if (next < 0)
-			continue;
-		if (room >= 0 || next >= view->num_segments || view->wall_num(view->user, target, i) == source)
-			return -1;
-		room = next;
-		inside = view->wall_num(view->user, target, i);
-	}
-	if (room < 0 || inside < 0 || inside >= view->num_walls)
-		return -1;
-	const int side = view->reverse_side(view->user, target, room);
-	if (side < 0 || side >= LEVEL_METADATA_MAX_SIDES || view->segment_child(view->user, room, side) != target)
-		return -1;
-	const int wall = view->wall_num(view->user, room, side);
-	if (wall < 0 || wall >= view->num_walls || wall == source ||
-	    view->wall_segment(view->user, wall) != room || view->wall_side(view->user, wall) != side)
-		return -1;
-	search->observed_wall[wall] = search->observed_wall[inside] = 1;
-	if (view->wall_is_opening && (view->wall_is_opening(view->user, wall) || view->wall_is_opening(view->user, inside))) {
-		search->waiting_for_opening = 1;
-		return -1;
-	}
-	if (view->wall_type(view->user, wall) != view->wall_type_closed ||
-	    view->wall_type(view->user, inside) != view->wall_type_closed)
-		return -1;
-	return wall;
+	return recess_cover(view, search, source, -1);
 }
 
 /* When the sole entrance to a recessed switch blocks the adjacent
