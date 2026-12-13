@@ -2945,16 +2945,10 @@ static int secret_area_laser_hits_reactor(object *ship, int reactor, int weapon,
 	return 0;
 }
 
-/* A grate can hide the reactor center while exposing part of its collision volume.
- * Confirm the ship fits at the stance and a native laser from a real emitter hits the reactor. */
-static int secret_area_reactor_shot_in_room(void *user, int room, int reactor, int stance[3], int aim[3])
+/* Zero means that a single confirmed barrel cannot finish the core.
+ * The one-based weapon ID is also a cheap live dependency token. */
+static int secret_area_reactor_laser(int reactor, int start_loadout)
 {
-	if (!ConsoleObject || !Player_ship || (Game_mode & GM_MULTI) || room < 0 || room >= Num_segments || reactor < 0 ||
-	    reactor > Highest_object_index || Objects[reactor].type != OBJ_CNTRLCEN || Objects[reactor].size <= 0 ||
-	    Objects[reactor].shields <= 0 || (Objects[reactor].flags & OF_SHOULD_BE_DEAD) ||
-	    Difficulty_level < 0 || Difficulty_level >= NDL || !stance || !aim) return 0;
-	const level_metadata_game_context *context = (const level_metadata_game_context *) user;
-	const int start_loadout = context && context->start_objnum < 0;
 	const int level = start_loadout ? 0 : Players[Player_num].laser_level;
 	const fix energy = start_loadout ? INITIAL_ENERGY : Players[Player_num].energy;
 	int weapon = LASER_ID_L1 + level;
@@ -2973,6 +2967,55 @@ static int secret_area_reactor_shot_in_room(void *user, int room, int reactor, i
 	/* One confirmed barrel must be able to pay for every hit needed to destroy the core. */
 	if (energy < (int64_t) energy_per_volley * (Objects[reactor].shields / damage + 1LL))
 		return 0;
+	return weapon + 1;
+}
+
+#ifdef DXX_BUILD_DESCENT_II
+int level_metadata_station_reactor_laser(void)
+{
+	const level_metadata_state *state = &Level_metadata_canonical_state;
+	if (state->route_status != LEVEL_METADATA_ROUTE_OK || state->route_step_count < 3 ||
+	    state->route_step_count > LEVEL_METADATA_MAX_ROUTE_STEPS || Difficulty_level < 0 || Difficulty_level >= NDL)
+		return 0;
+	const level_metadata_route_step *step = &state->route_steps[1];
+	const int owner = step->key_carrier_objnum;
+	if (step->kind != LEVEL_METADATA_ROUTE_REACTOR || owner < 0 || owner > Highest_object_index ||
+	    Objects[owner].type != OBJ_CNTRLCEN || Objects[owner].shields <= 0 || (Objects[owner].flags & OF_SHOULD_BE_DEAD))
+		return 0;
+	return secret_area_reactor_laser(owner, 0);
+}
+
+/* Recheck just the prepared emitter pose, never a new room-wide search. */
+int level_metadata_station_reactor_hit(const level_metadata_route_step *step, unsigned char *observed)
+{
+	const int weapon = level_metadata_station_reactor_laser() - 1;
+	if (weapon < 0 || !ConsoleObject || !Player_ship || !step || !step->activation_pos_valid || !step->aim_pos_valid ||
+	    step->key_carrier_objnum != Level_metadata_canonical_state.route_steps[1].key_carrier_objnum)
+		return 0;
+	level_metadata_route_step pose = *step;
+	pose.seg = step->path_terminal_segment;
+	if (!level_metadata_prepared_pose_reachable(&pose, observed))
+		return 0;
+	object ship = *ConsoleObject;
+	ship.segnum = pose.seg;
+	memcpy(&ship.pos, pose.activation_pos, sizeof(ship.pos));
+	vms_vector aim = { step->aim_pos[0], step->aim_pos[1], step->aim_pos[2] };
+	const int64_t range = (int64_t) Weapon_info[weapon].speed[Difficulty_level] * Weapon_info[weapon].lifetime / F1_0;
+	return secret_area_laser_hits_reactor(&ship, step->key_carrier_objnum, weapon, &aim, range);
+}
+#endif
+
+/* A grate can hide the reactor center while exposing part of its collision volume.
+ * Confirm the ship fits at the stance and a native laser from a real emitter hits the reactor. */
+static int secret_area_reactor_shot_in_room(void *user, int room, int reactor, int stance[3], int aim[3])
+{
+	if (!ConsoleObject || !Player_ship || (Game_mode & GM_MULTI) || room < 0 || room >= Num_segments || reactor < 0 ||
+	    reactor > Highest_object_index || Objects[reactor].type != OBJ_CNTRLCEN || Objects[reactor].size <= 0 ||
+	    Objects[reactor].shields <= 0 || (Objects[reactor].flags & OF_SHOULD_BE_DEAD) ||
+	    Difficulty_level < 0 || Difficulty_level >= NDL || !stance || !aim) return 0;
+	const level_metadata_game_context *context = (const level_metadata_game_context *) user;
+	const int weapon = secret_area_reactor_laser(reactor, context && context->start_objnum < 0) - 1;
+	if (weapon < 0) return 0;
 	const int64_t range = (int64_t) Weapon_info[weapon].speed[Difficulty_level] * Weapon_info[weapon].lifetime / F1_0;
 	object ship = *ConsoleObject;
 	ship.segnum = room;
