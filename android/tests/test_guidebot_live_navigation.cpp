@@ -541,6 +541,34 @@ static void hostage_request(object *bot)
 	check("no_hostages_clears_request", Escort_special_goal == -1 && !Escort_route_goal.active);
 }
 
+static void solid_wall_access(object *bot)
+{
+	for (int w = 0; w < Num_walls; ++w) {
+		wall &barrier = Walls[w];
+		if (barrier.segnum < 0 || barrier.sidenum < 0) continue;
+		auto *room = &Segments[barrier.segnum];
+		const int side = barrier.sidenum;
+		if (room->children[side] < 0 || room->sides[side].wall_num != w) continue;
+		const wall saved = barrier;
+		barrier.flags = 0;
+		barrier.keys = KEY_NONE;
+		barrier.state = WALL_DOOR_CLOSED;
+		const auto blocked = [&]() {
+			return !(WALL_IS_DOORWAY(room, side) & WID_FLY_FLAG) &&
+			       !ai_door_is_openable(nullptr, room, side) && !ai_door_is_openable(bot, room, side);
+		};
+		barrier.type = WALL_NORMAL;
+		check("solid_wall_blocks_companion", blocked());
+		barrier.type = WALL_CLOAKED;
+		check("cloaked_wall_blocks_companion", blocked());
+		barrier.type = WALL_OPEN;
+		check("opened_wall_allows_companion", WALL_IS_DOORWAY(room, side) & WID_FLY_FLAG);
+		barrier = saved;
+		return;
+	}
+	check("solid_wall_fixture_exists", false);
+}
+
 static void triggered_grate(object *bot)
 {
 	for (int w = 0; w < Num_walls; ++w) {
@@ -1221,6 +1249,53 @@ static void countdown_station(object *bot, bool timed)
 	texture = found;
 	update();
 	check("keyed_rescue_rechecks_obstructed_switch", escort_route_energy_search_count() > before);
+
+	// A carrier behind the switch cannot promise a drop at the cap.
+	set_escort_special_goal(KEY_0);
+	int carrier = -1;
+	for (int i = 0; i <= Highest_object_index; ++i) {
+		const auto &item = Objects[i];
+		if (item.type == OBJ_ROBOT && !Robot_info[item.id].boss_flag && !Robot_info[item.id].companion) {
+			carrier = i;
+			break;
+		}
+	}
+	check("carrier_fixture", carrier >= 0);
+	if (carrier < 0) return;
+	auto &owner = Objects[carrier];
+	place(&owner, center);
+	owner.contains_type = OBJ_POWERUP;
+	owner.contains_id = POW_ENERGY;
+	owner.contains_count = 1;
+	owner.matcen_creator = 0;
+	Players[Player_num].energy = i2f(100);
+	set_escort_special_goal(KEY_1);
+	path();
+	update();
+	check("carrier_waits_at_cap", Escort_special_goal == ESCORT_GOAL_ENERGY && !Escort_route_goal.active && Escort_goal_index < 0);
+	const auto paused = escort_route_energy_search_count();
+	update();
+	check("carrier_quiet_at_cap", paused == escort_route_energy_search_count());
+	Players[Player_num].energy = i2f(99);
+	update();
+	path();
+	check("carrier_resumes_below_cap", Escort_special_goal == ESCORT_GOAL_ENERGY && Escort_route_goal.active &&
+	                                       Escort_goal_index == carrier && Escort_route_goal.objective_wall == source);
+	Players[Player_num].energy = i2f(100);
+	update();
+	check("carrier_waits_again", Escort_special_goal == ESCORT_GOAL_ENERGY && !Escort_route_goal.active);
+	set_escort_special_goal(KEY_0);
+	Players[Player_num].energy = i2f(99);
+	update();
+	check("carrier_cancel_wins", Escort_special_goal != ESCORT_GOAL_ENERGY && !Escort_route_goal.active);
+	Players[Player_num].energy = i2f(100);
+	set_escort_special_goal(KEY_1);
+	path();
+	update();
+	check("carrier_reissued_at_cap", Escort_special_goal == ESCORT_GOAL_ENERGY && !Escort_route_goal.active);
+	obj_delete(carrier);
+	update();
+	check("carrier_removal_ends_wait", Escort_special_goal != ESCORT_GOAL_ENERGY && !Escort_route_goal.active);
 }
 
 // Use unmodified demo geometry for both the shallow destination and
@@ -1737,6 +1812,7 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		const bool bend = !std::strcmp(return_target, "station-bend");
 		check("station_approach_level", Current_level_num == (bend ? 2 : 1));
 		station_approach(&Objects[Buddy_objnum], bend);
+		if (bend) solid_wall_access(&Objects[Buddy_objnum]);
 		return write_navigation_results(output);
 	}
 	if (public_demo && return_target &&
