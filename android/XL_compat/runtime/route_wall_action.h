@@ -14,6 +14,7 @@ struct xl_counted_gate_opening {
 };
 
 xl_counted_gate_opening xl_route_counted_master_opening(int root);
+bool xl_route_autoplay_queued(int index);
 
 enum class xl_route_action_kind { none,
 	                              boost,

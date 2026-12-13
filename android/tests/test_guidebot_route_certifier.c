@@ -3425,10 +3425,23 @@ static int center_opener(void *user, int room, int side, int *cursor)
 	return -1;
 }
 
-static int robot_unlock_owner(void *user, int wall)
+static int robot_unlock_owners(void *user, int wall, int *owners, int capacity)
 {
 	const certifier_fixture *fixture = (const certifier_fixture *) user;
-	return wall == 1 && fixture->gate_robot_bound ? 0 : -1;
+	if (wall != 1 || !fixture->gate_robot_bound || capacity < 1)
+		return 0;
+	if (fixture->gate_robot_bound < 0)
+		return -1;
+	if (fixture->gate_robot_bound > capacity)
+		return 0;
+	for (int i = 0; i < fixture->gate_robot_bound; ++i)
+		owners[i] = i;
+	return fixture->gate_robot_bound;
+}
+
+static int gate_robot_segment(void *user, int object)
+{
+	return object ? object_segment(user, object) : 1;
 }
 
 static void test_energy_center_robot_unlock(void)
@@ -3443,7 +3456,7 @@ static void test_energy_center_robot_unlock(void)
 	view.obj_type_robot = 4;
 	view.wall_trigger = wall_trigger;
 	view.wall_shootable_from_live_pose = wall_shootable_from_position;
-	view.robot_unlock_owner = robot_unlock_owner;
+	view.robot_unlock_owners = robot_unlock_owners;
 	fixture.special[2] = view.segment_special_fuelcen;
 	fixture.object_type = view.obj_type_robot;
 	fixture.object_segment = 1;
@@ -3455,6 +3468,29 @@ static void test_energy_center_robot_unlock(void)
 	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT);
 	assert(route.prerequisite.key_carrier_objnum == 0 && route.prerequisite.opened_link_wall[0] == 1);
 	assert(search.examined_objects == 0 && (search.observed_robot[0] & 1));
+	/* A second required robot behind the very gate it opens cannot
+	 * justify a route, even with the first robot in reach. */
+	fixture.required_countdown_objects = fixture.gate_robot_bound = 2;
+	view.object_segment = gate_robot_segment;
+	fixture.object_segment = 2;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert((search.observed_robot[0] & 3) == 3);
+	fixture.object_segment = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.prerequisite.key_carrier_objnum == 0);
+	assert((search.observed_robot[0] & 3) == 3);
+	/* Final removal only queues the opening. Never cross early. */
+	fixture.gate_robot_bound = -1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(search.waiting_for_opening);
+	fixture.wall_open[1] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(!route.has_prerequisite);
+	fixture.wall_open[1] = 0;
+	fixture.gate_robot_bound = 1;
+	fixture.required_countdown_objects = 0;
+	view.object_segment = object_segment;
+	fixture.object_segment = 1;
 	/* Accept both unkeyed encodings, leaving colored locks to key planning */
 	view.wall_key_none = 1;
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
@@ -3530,7 +3566,7 @@ static void test_energy_center_robot_and_teleport(void)
 	view.obj_type_robot = 4;
 	view.wall_type_closed = 5;
 	view.wall_trigger = wall_trigger;
-	view.robot_unlock_owner = robot_unlock_owner;
+	view.robot_unlock_owners = robot_unlock_owners;
 	view.live_contact_destination = live_contact_destination;
 	fixture.special[4] = view.segment_special_fuelcen;
 	fixture.object_type = view.obj_type_robot;

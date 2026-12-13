@@ -6347,7 +6347,7 @@ static void level_metadata_initialize_scan_view(void)
 #endif
 	view->visit_object_removal_openings = secret_area_visit_object_removal_openings;
 	if (xl_object_trigger_count())
-		view->robot_unlock_owner = xl_route_robot_unlock_owner;
+		view->robot_unlock_owners = xl_route_robot_unlock_owners;
 	view->robot_removal_countdown_seconds = secret_area_robot_removal_countdown_seconds;
 	view->visit_counted_gate_openings = secret_area_visit_counted_gate_openings;
 	view->visit_level_objectives = secret_area_visit_level_objectives;
