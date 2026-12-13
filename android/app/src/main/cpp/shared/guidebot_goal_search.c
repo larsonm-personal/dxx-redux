@@ -1267,6 +1267,72 @@ static int switch_cover(const level_metadata_scan_view *view, guidebot_goal_sear
 	return wall;
 }
 
+/* When the sole entrance to a recessed switch blocks the adjacent
+ * shot, check its first indexed opener before trying distant positions.
+ * Both shots must be possible without flying into the recess. */
+static int try_partition_switch(const level_metadata_scan_view *view, guidebot_goal_search *search, int source, int room)
+{
+	guidebot_switch_search *scan = &search->remote;
+	if (!view->wall_type || !view->next_linked_trigger_wall || !view->trigger_link_count ||
+	    !view->trigger_link_segment || !view->trigger_link_side || scan->closer_links >= GUIDEBOT_SWITCH_LINKS ||
+	    scan->trials + 2 > GUIDEBOT_SWITCH_TRIALS || search->distance[room] < 0 ||
+	    search->first_action[room] >= 0 || search->seen_exits[room] != ALL_EXITS)
+		return 0;
+	const int cover = switch_cover(view, search, source);
+	if (cover < 0 || view->wall_segment(view->user, cover) != room)
+		return 0;
+	const int side = view->wall_side(view->user, cover);
+	int cursor = 0;
+	const int panel = view->next_linked_trigger_wall(view->user, room, side, &cursor);
+	if (panel < 0 || panel >= view->num_walls || panel == source ||
+	    view->wall_type(view->user, panel) != view->wall_type_overlay)
+		return 0;
+	++scan->closer_links;
+	const int trigger = view->wall_trigger(view->user, panel);
+	if (trigger < 0 || trigger >= view->num_triggers || trigger >= LEVEL_METADATA_MAX_TRIGGERS)
+		return 0;
+	search->observed_wall[panel] = search->observed_trigger[trigger] = 1;
+	const int effect = level_metadata_trigger_effect_type(view, trigger);
+	if ((effect != view->trigger_type_open_wall &&
+	     (view->trigger_type_illusory_wall <= 0 || effect != view->trigger_type_illusory_wall)) ||
+	    guidebot_trigger_is_spent(view, trigger) || !view->wall_is_shootable_trigger(view->user, panel))
+		return 0;
+	/* An author can list either the outside face alone or both faces.
+	 * Do not project unrelated changes at the firing position. */
+	const int count = view->trigger_link_count(view->user, trigger);
+	if (count < 1 || count > 2)
+		return 0;
+	const int recess = view->wall_segment(view->user, source);
+	int faces = 0;
+	for (int i = 0; i < count; ++i) {
+		const int seg = view->trigger_link_segment(view->user, trigger, i);
+		const int face = view->trigger_link_side(view->user, trigger, i);
+		if (seg == room && face == side)
+			faces |= 1;
+		else if (seg == recess && face >= 0 && face < LEVEL_METADATA_MAX_SIDES &&
+		         view->segment_child(view->user, seg, face) == room)
+			faces |= 2;
+	}
+	const int from = view->wall_segment(view->user, panel);
+	int position[3];
+	if (faces != (count == 1 ? 1 : 3) || from < 0 || from >= view->num_segments ||
+	    search->distance[from] < 0 || search->first_action[from] >= 0 || !view->segment_center(view->user, room, position))
+		return 0;
+	if (view->trigger_is_pending && view->trigger_is_pending(view->user, trigger)) {
+		search->waiting_for_opening = 1;
+		return 0;
+	}
+	if (!search->shot_checked[panel])
+		++scan->trials;
+	if (!clear_from_room_center(view, search, from, panel))
+		return 0;
+	++scan->trials;
+	if (!search->after_open(room, position, source, cover, search->observed_wall))
+		return 0;
+	search->remote_approach[source] = (short) (GUIDEBOT_RESTORE_CONTACT_BASE - panel);
+	return 1;
+}
+
 /* A reachable crossing may restore a removed switch or uncover a recessed
  * one. Enumerate one indexed link per slice unit. Recheck the actual shot
  * after the contact fires and its wall finishes changing. */
@@ -1753,6 +1819,10 @@ static void visit_remote_switch(const level_metadata_scan_view *view, guidebot_g
 		scan->tail = 0;
 		++scan->next;
 		try_opener(view, search, entry.gate, source, 0);
+		return;
+	}
+	if (index == 1 && try_partition_switch(view, search, source, room)) {
+		scan->tail = 0;
 		return;
 	}
 	/* Past the normal branching radius, a corridor can still lead to

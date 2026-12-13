@@ -5038,6 +5038,13 @@ static int hit_recess(int room, const int position[3], int source, int wall, uns
 	return can_hit_after_open;
 }
 
+static int hit_through_partition(int room, const int position[3], int source, int wall, unsigned char *observed)
+{
+	assert(room == 2 && position[0] == 102 && source == 1 && wall == 2 && observed[wall]);
+	++opened_shot_calls;
+	return can_hit_after_open;
+}
+
 static void test_energy_center_recess_contact(void)
 {
 	static guidebot_goal_search search;
@@ -5111,6 +5118,37 @@ static void test_energy_center_recess_contact(void)
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
 	assert(route.has_prerequisite && route.prerequisite.seg == 3 && route.prerequisite.wall_num == 1);
 	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH && search.distance[1] < 0);
+
+	/* Now only a reachable switch can reveal the panel in room 1.
+	 * Both listed faces belong to the same partition. */
+	fixture.shootable_segment[3] = 0;
+	fixture.wall_type[2] = view.wall_type_closed;
+	fixture.wall_open[2] = 0;
+	fixture.wall_shootable[0] = 1;
+	fixture.wall_type[0] = view.wall_type_overlay;
+	view.trigger_type_illusory_wall = 13;
+	fixture.trigger_type[0] = view.trigger_type_illusory_wall;
+	fixture.trigger_link_count[0] = 2;
+	fixture.trigger_link_segment[0][1] = 1;
+	fixture.trigger_link_side[0][1] = 1;
+	search.after_open = hit_through_partition;
+	opened_shot_calls = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.prerequisite.wall_num == 0 && route.destination == 4);
+	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH);
+	assert(search.distance[1] < 0 && search.remote.trials <= GUIDEBOT_SWITCH_TRIALS && opened_shot_calls == 1);
+	assert(search.observed_trigger[0] && search.observed_trigger[1] && search.observed_wall[2]);
+	fixture.trigger_flags[0] = view.trigger_flag_disabled;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.trigger_flags[0] = 0;
+	fixture.trigger_pending[0] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID && search.waiting_for_opening);
+	fixture.trigger_pending[0] = 0;
+	fixture.trigger_link_segment[0][1] = 3;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.trigger_link_segment[0][1] = 1;
+	can_hit_after_open = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
 }
 
 static int remote_pair_hit(void *user, int room, const int from[3], int wall, unsigned char *observed)
