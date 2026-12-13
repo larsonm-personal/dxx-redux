@@ -1005,6 +1005,54 @@ static void countdown_station(object *bot, bool timed)
 	update();
 	check("countdown_does_not_cancel_open_gate", escort_route_energy_search_count() == changed + 1 &&
 	                                                 Escort_route_goal.active && Escort_route_goal.target_seg == center);
+
+	// Reuse the three-room fixture with an ordinary blue entrance
+	// and a hostage behind the switch. Only the last animation frame
+	// can be ignored, and only while the same shot still works.
+	set_escort_special_goal(KEY_0);
+	Control_center_destroyed = 0;
+	ControlCenterTriggers.num_links = 0;
+	Walls[gate].flags &= ~WALL_DOOR_OPENED;
+	for (int face : { front, rear }) {
+		Walls[face].keys = KEY_BLUE;
+		Walls[face].flags = WALL_DOOR_AUTO | WALL_DOOR_OPENED;
+		Walls[face].state = WALL_DOOR_OPENING;
+	}
+	Players[Player_num].flags |= PLAYER_FLAGS_BLUE_KEY;
+	int rescue = -1;
+	for (int i = 0; i <= Highest_object_index; ++i) {
+		if (Objects[i].type == OBJ_HOSTAGE)
+			Objects[i].flags |= OF_SHOULD_BE_DEAD;
+		if (Objects[i].type == OBJ_POWERUP && !(Objects[i].flags & OF_SHOULD_BE_DEAD))
+			rescue = i;
+	}
+	check("keyed_rescue_fixture", rescue >= 0);
+	if (rescue < 0) return;
+	Objects[rescue].type = OBJ_HOSTAGE;
+	place(&Objects[rescue], center);
+	set_escort_special_goal(KEY_6);
+	path();
+	update();
+	path();
+	const auto rescue_selected = [&]() {
+		return Escort_special_goal == ESCORT_GOAL_HOSTAGE && Escort_route_goal.active &&
+		       Escort_route_goal.objective_wall == source && Escort_goal_index == rescue;
+	};
+	check("keyed_rescue_switch", rescue_selected());
+	const auto before = escort_route_energy_search_count();
+	const auto generation = escort_get_route_wall_generation();
+	Walls[front].state = WALL_DOOR_WAITING;
+	escort_route_notify_door_finished_opening(front, rear);
+	Walls[rear].state = WALL_DOOR_WAITING;
+	escort_route_notify_door_finished_opening(rear, front);
+	update();
+	check("keyed_rescue_retains_switch", rescue_selected() && escort_route_energy_search_count() == before);
+	check("keyed_rescue_keeps_events", escort_get_route_wall_generation() == generation + 2);
+	texture = 0;
+	escort_route_notify_door_finished_opening(front, rear);
+	texture = found;
+	update();
+	check("keyed_rescue_rechecks_obstructed_switch", escort_route_energy_search_count() > before);
 }
 
 // Use unmodified demo geometry for both the shallow destination and

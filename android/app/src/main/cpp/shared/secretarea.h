@@ -59,7 +59,7 @@ int level_metadata_grille_shot(int room, int side, int source, int opening, int 
 int level_metadata_outside_shot(int room, int side, int source, int position[3], int emitter, unsigned char *observed);
 int level_metadata_check_alcove_shot(int room, int source, int door, int check, const int *entry, unsigned char *observed);
 int level_metadata_current_switch_door(int room, int source, const int *pose, unsigned char *observed);
-int level_metadata_current_recess_shot(int wall, unsigned char *observed);
+int level_metadata_current_recess_shot(int wall, unsigned char *observed, int aim[3]);
 const level_metadata_route_step *level_metadata_current_remote_door(int wall, unsigned char *observed, int *missed, int *laser);
 int level_metadata_prepared_pose_reachable(const level_metadata_route_step *step, unsigned char *observed);
 #ifdef DXX_XL_RUNTIME
