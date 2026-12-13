@@ -4032,6 +4032,42 @@ static int live_master_opening_child(void *user, int root, unsigned char *observ
 	return root == 0 && fixture->trigger_type[root] == 99 ? 1 : -1;
 }
 
+static void test_energy_center_illusory_wall(void)
+{
+	static guidebot_goal_search search;
+	guidebot_requested_route route;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	view.wall_type_closed = 5;
+	view.trigger_type_illusory_wall = 13;
+	view.next_linked_trigger_wall = center_opener;
+	view.wall_trigger = wall_trigger;
+	view.wall_shootable_from_live_pose = wall_shootable_from_position;
+	fixture.special[2] = view.segment_special_fuelcen;
+	fixture.wall_open[0] = 1;
+	fixture.wall_type[1] = view.wall_type_closed;
+	fixture.wall_trigger[1] = -1;
+	fixture.trigger_type[0] = view.trigger_type_illusory_wall;
+	fixture.trigger_link_count[0] = 1;
+	fixture.trigger_link_segment[0][0] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 2 && route.has_prerequisite);
+	assert(route.prerequisite.trigger_num == 0 && route.prerequisite.trigger_type == view.trigger_type_illusory_wall);
+	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH);
+	assert(search.observed_trigger[0] && search.observed_wall[1]);
+	fixture.trigger_flags[0] = view.trigger_flag_disabled;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.trigger_flags[0] = 0;
+	fixture.trigger_type[0] = view.trigger_type_close_wall;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.wall_open[1] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(!route.has_prerequisite);
+}
+
 static void test_energy_center_master_opening(void)
 {
 	static guidebot_goal_search search;
@@ -6203,6 +6239,7 @@ int main(int argc, char **argv)
 	test_energy_center_reactor_link();
 	test_energy_center_switch_chain();
 	test_energy_center_keyed_switch_door();
+	test_energy_center_illusory_wall();
 	test_energy_center_master_opening();
 	test_energy_center_rebound();
 	test_energy_center_remote_switch();
