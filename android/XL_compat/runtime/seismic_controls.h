@@ -37,9 +37,44 @@ inline void events()
 	xl_wall_trigger_reset();
 	check_trigger(&Segments[front.segnum], short(front.sidenum), short(Players[Player_num].objnum), 0);
 	check(seismic_gameplay_snapshot()[0] == 3 * F1_0 && seismic_gameplay_snapshot()[1] == 99 * F1_0, "Mine-shake wall lost strength or seconds");
-	check(fire(1) == 0 && seismic_gameplay_snapshot()[1] == 1000 * F1_0 && fire(1) == 1, "Long seismic action delayed or one-shot repeated");
-	xl_trigger_state schedule{};
-	check(xl_wall_trigger_state(1, &schedule) && schedule.delay_ms == -1, "Mine-shake seconds entered the millisecond scheduler");
+	// IsDelayed schedules the wall action in milliseconds. The
+	// eventual shake uses the same authored number as seconds.
+	const auto start = GameTime64;
+	const auto before = seismic_gameplay_snapshot();
+	check(fire(1) == 1 && seismic_gameplay_snapshot() == before, "Long seismic action started early");
+	xl_trigger_state saved[8]{};
+	GameTime64 += F1_0 - 1;
+	xl_wall_trigger_frame();
+	check(seismic_gameplay_snapshot() == before && !(Triggers[1].flags & TF_DISABLED), "Early seismic countdown expired");
+	for (int i = 0; i < 8; ++i)
+		check(xl_wall_trigger_state(i, &saved[i]), "Cannot capture pending shake");
+	check(saved[1].delay_ms == 1000 && saved[1].elapsed == F1_0 - 1, "Wrong seismic deadline");
+	xl_wall_trigger_reset();
+	check(xl_wall_trigger_restore(saved, 8), "Cannot restore pending shake");
+	++GameTime64;
+	xl_wall_trigger_frame();
+	check(seismic_gameplay_snapshot()[1] == 1000 * F1_0 && (Triggers[1].flags & TF_DISABLED) &&
+	          !Triggers[1].time,
+	      "Seismic countdown lost duration or repeated");
+	// Older saves already applied the shake, without a timer.
+	Triggers[1].time = 1000;
+	saved[1].delay_ms = -1;
+	check(xl_wall_trigger_restore(saved, 8), "Legacy immediate shake rejected");
+	xl_trigger_state prior{};
+	check(xl_wall_trigger_state(1, &prior) && !prior.operated && fire(1) == 1, "Legacy shake queued again");
+	// CTrigger::Read keeps the wall field even when negative.
+	// The randomized delay precedes the ten-second default.
+	const auto original = Triggers[3];
+	Triggers[3].time = -100;
+	check(fire(3) == 1 && xl_wall_trigger_state(3, &prior) && prior.delay_ms >= 10 &&
+	          prior.delay_ms <= 100 && prior.delay_ms % 10 == 0,
+	      "Negative shake delay out of range");
+	GameTime64 += F1_0;
+	xl_wall_trigger_frame();
+	check(seismic_gameplay_snapshot()[1] == 10 * F1_0 && (Triggers[3].flags & TF_DISABLED),
+	      "Negative wall delay lost its default duration");
+	Triggers[3] = original;
+	GameTime64 = start;
 	check(fire(2) == 0 && seismic_gameplay_snapshot()[0] == 0 && seismic_gameplay_snapshot()[1] == 0, "Negative seismic strength or zero duration differs");
 	check(fire(3) == 0 && seismic_gameplay_snapshot()[1] == 10 * F1_0, "Negative seismic time lost its ten-second default");
 	check(fire(4) == 0 && seismic_gameplay_snapshot()[1] == 99 * F1_0, "Master did not dispatch seismic child");
@@ -55,7 +90,7 @@ inline void events()
 	check(owner >= 0 && Objects[owner].type == OBJ_POWERUP, "Seismic removal owner missing");
 	Objects[owner].flags |= OF_SHOULD_BE_DEAD;
 	obj_delete_all_that_should_be_dead();
-	check(Objects[owner].type == OBJ_NONE && seismic_gameplay_snapshot()[0] == 5 * F1_0 && seismic_gameplay_snapshot()[1] == 120 * F1_0, "Attached mine-shake lost authored time during removal");
+	check(Objects[owner].type == OBJ_NONE && seismic_gameplay_snapshot()[0] == 5 * F1_0 && seismic_gameplay_snapshot()[1] == 10 * F1_0, "Attached mine-shake did not use the XL object trigger default");
 }
 inline nlohmann::json prepare()
 {
