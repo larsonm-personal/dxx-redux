@@ -118,6 +118,7 @@ void escort_route_record_event(unsigned int event_mask,
                                unsigned int *generation,
                                int matches_objective);
 void escort_route_sync_target_mode(void);
+void escort_route_release_object_path(void);
 void escort_route_clear_goal(void);
 const char *escort_route_goal_label(void);
 int escort_valid_segment(int segnum);
