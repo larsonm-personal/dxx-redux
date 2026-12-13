@@ -442,20 +442,21 @@ static void print_trigger_message(int pnum, int trig, int shot, const char *mess
 }
 
 
-void do_matcen(const trigger *trig)
+static void do_matcen(const trigger *trig, int player)
 {
-	int i;
-
-	if (trig != NULL) {
-		for (i=0;i<trig->num_links;i++) {
+	if (!trig)
+		return;
 #ifdef DXX_XL_RUNTIME
-			if (xl_equipment_trigger(trig->seg[i])) continue;
+	if (xl_level_extensions_active()) {
+		xl_trigger_producers(trig, player == Player_num);
+		return;
+	}
+#else
+	(void)player;
 #endif
-			trigger_matcen(trig->seg[i] );
-  		}
-  	}
+	for (int i = 0; i < trig->num_links; ++i)
+		trigger_matcen(trig->seg[i]);
 }
-
 
 void do_il_on(const trigger *trig)
 {
@@ -577,7 +578,7 @@ int xl_object_classic_action(const trigger *trig)
 		case TT_OPEN_WALL:
 		case TT_CLOSE_WALL:
 		case TT_ILLUSORY_WALL: do_change_walls(trig); break;
-		case TT_MATCEN: do_matcen(trig); break;
+		case TT_MATCEN: do_matcen(trig, -1); break;
 		case TT_ILLUSION_ON: do_il_on(trig); break;
 		case TT_ILLUSION_OFF: do_il_off(trig); break;
 		case TT_LIGHT_OFF: do_light_off(trig); break;
@@ -764,7 +765,7 @@ int check_trigger_sub(int trigger_num, int pnum,int shot)
 
 		case TT_MATCEN:
 			if (!(Game_mode & GM_MULTI) || (Game_mode & GM_MULTI_ROBOTS))
-				do_matcen(trig);
+				do_matcen(trig, pnum);
 			break;
 
 		case TT_ILLUSION_ON:

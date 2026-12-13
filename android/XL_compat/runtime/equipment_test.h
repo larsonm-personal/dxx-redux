@@ -9,7 +9,8 @@
 extern "C" {
 #include "powerup.h"
 #include "fuelcen.h"
-void do_matcen(const trigger *action);
+#include "hudmsg.h"
+int xl_object_classic_action(const trigger *action);
 void drop_player_eggs(object *playerobj);
 void collide_player_and_powerup(object *, object *, vms_vector *);
 }
@@ -597,7 +598,24 @@ static int equipment_test(int argc, char **argv)
 		stop_time();
 		require(state_save_all_sub(initial, description), "equipment initial save failed");
 		require(!game_is_time_paused(), "Native save/restore left the simulation paused");
+		HUD_clear_messages();
 		require(check_trigger_sub(0, Player_num, 1) == 0 && state(0).enabled && state(1).enabled && Station[matcen_get_station_num(0)].Enabled, "authored action did not activate mixed producers");
+		// The existing HUD API returns zero for a duplicate of the last message.
+		require(!HUD_init_message_literal(HM_DEFAULT, "equipment generators activated"), "mixed producer count included the robot maker or missed the HUD message");
+		trigger attached{};
+		attached.type = TT_MATCEN;
+		attached.num_links = 1;
+		attached.seg[0] = 20;
+		HUD_clear_messages();
+		require(!xl_object_classic_action(&attached) && !state(0).enabled && state(1).enabled, "attached producer did not toggle its target");
+		require(HUD_init_message_literal(HM_DEFAULT, "equipment generator deactivated"), "attached producer announced a player action");
+		require(!xl_object_classic_action(&attached) && state(0).enabled, "attached producer did not restore its target");
+		HUD_clear_messages();
+		xl_trigger_producers(&attached, 1);
+		require(!state(0).enabled && !HUD_init_message_literal(HM_DEFAULT, "equipment generator deactivated"), "single equipment stop message missing");
+		xl_trigger_producers(&attached, 1);
+		require(state(0).enabled && !HUD_init_message_literal(HM_DEFAULT, "equipment generator activated"), "single equipment start message missing");
+		HUD_clear_messages();
 		FrameTime = i2f(9);
 		fuelcen_update_all();
 		require(!state(0).pending && state(0).timer == i2f(9) - 1, "equipment delay ignored initial minus-one tick");

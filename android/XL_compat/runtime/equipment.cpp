@@ -14,6 +14,8 @@ extern "C" {
 #include "segment.h"
 #include "gameseg.h"
 #include "fuelcen.h"
+#include "switch.h"
+#include "hudmsg.h"
 #include "game.h"
 #include "player.h"
 #include "powerup.h"
@@ -191,6 +193,25 @@ extern "C" int xl_equipment_trigger(int segment)
 		}
 	return 0;
 }
+
+extern "C" void xl_trigger_producers(const trigger *action, int announce)
+{
+	int enabled = 0, disabled = 0;
+	for (int i = 0; i < action->num_links; ++i) {
+		const int segment = action->seg[i];
+		switch (xl_equipment_trigger(segment)) {
+			case 1: ++enabled; break;
+			case 2: ++disabled; break;
+			default: trigger_matcen(segment); break;
+		}
+	}
+	// CTrigger::DoObjectProducer reports both totals for a local player,
+	// including fly-through activations. Object events have no player.
+	if (!announce) return;
+	if (enabled) HUD_init_message_literal(HM_DEFAULT, enabled == 1 ? "equipment generator activated" : "equipment generators activated");
+	if (disabled) HUD_init_message_literal(HM_DEFAULT, disabled == 1 ? "equipment generator deactivated" : "equipment generators deactivated");
+}
+
 extern "C" void xl_equipment_frame(int first_segment, int end_segment)
 {
 	// XL's SUSP_POWERUPS bit is separate from Redux's robot suspension
