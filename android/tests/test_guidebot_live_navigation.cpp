@@ -1454,6 +1454,60 @@ static void station_transfer(object *bot)
 	update();
 	check("transfer_marker_landing", Escort_goal_index == marker && Escort_route_goal.guidance_seg == station &&
 	                                     bot->segnum == landing && escort_route_energy_search_count() == initial + 1);
+
+	// A master contact can combine a teleport with a new respawn point.
+	// Arriving through the child alone does not prove the master was used.
+	const bool capacity = Num_triggers + 2 <= MAX_TRIGGERS && Num_triggers + 2 <= 127 && Num_walls + 2 <= MAX_WALLS;
+	check("transfer_master_capacity", capacity);
+	if (!capacity) return;
+	const int root = Num_triggers++, spawn = Num_triggers++;
+	auto &master = Triggers[root];
+	master = {};
+	master.type = 31;
+	master.time = -1;
+	master.num_links = 2;
+	auto &respawn = Triggers[spawn];
+	respawn = {};
+	respawn.type = 28;
+	respawn.time = -1;
+	respawn.num_links = 1;
+	respawn.seg[0] = landing;
+	for (int link = 0; link < 2; ++link) {
+		const int index = Num_walls++;
+		auto &panel = Walls[index];
+		panel = {};
+		panel.type = WALL_OVERLAY;
+		panel.segnum = child;
+		panel.sidenum = link;
+		panel.clip_num = panel.linked_wall = -1;
+		panel.trigger = link ? spawn : trigger;
+		Segments[child].sides[link].wall_num = index;
+		master.seg[link] = child;
+		master.side[link] = link;
+	}
+	Walls[Segments[source].sides[5].wall_num].trigger = root;
+	auto request = [&]() {
+		place(ConsoleObject, source);
+		place(bot, source);
+		set_escort_special_goal(KEY_0);
+		set_escort_special_goal(KEY_2);
+		update();
+		check("transfer_master_entrance", Escort_route_goal.active && Escort_route_goal.objective_trigger == root);
+	};
+	request();
+	check_trigger(&Segments[child], 0, Players[Player_num].objnum, 0);
+	update();
+	check("transfer_unrelated_child", ConsoleObject->segnum == landing && endpoint(source) && hint());
+	request();
+	const auto prior = escort_route_energy_search_count();
+	check_trigger(&Segments[source], 5, Players[Player_num].objnum, 0);
+	update();
+	check("transfer_master_routes_via_contact", ConsoleObject->segnum == landing && bot->segnum == source &&
+	                                                endpoint(child) && !hint() && escort_route_energy_search_count() == prior + 1);
+	Triggers[trigger].flags |= TF_DISABLED;
+	escort_route_notify_trigger_eligibility_changed(trigger);
+	update();
+	check("transfer_master_child_disabled", endpoint(source) && hint());
 }
 #endif
 

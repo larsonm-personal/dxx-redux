@@ -1499,8 +1499,22 @@ static int operate_wall(int index, int object_index, int shot, bool attached, in
 		if (target_index < 0) continue;
 		if (action.type == 31) {
 			if (attached) operate_wall(target_index, object_index, 0, true, signature);
-			else if (player) check_trigger_sub(target_index, Player_num, 0);
-			else xl_wall_trigger(target_index, object_index, 0);
+			else if (player) {
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+				// The child reports its own index. A companion following this
+				// contact also needs the identity of the entrance the pilot used.
+				const int from = Objects[object_index].segnum;
+				const bool entrance = !depth && !shot && action.num_links == 2 &&
+				                      escort_get_route_goal_objective_trigger() == index &&
+				                      escort_get_route_goal_activation_kind() == LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT &&
+				                      master_contact_teleport(index, false) == target_index;
+#endif
+				check_trigger_sub(target_index, Player_num, 0);
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+				if (entrance && exit_generation == entry_exit && Objects[object_index].segnum != from)
+					escort_route_notify_trigger_changed(index);
+#endif
+			} else xl_wall_trigger(target_index, object_index, 0);
 			if (exit_generation != entry_exit) return 1;
 		} else {
 			xl_set_linked_trigger_enabled(target_index, action.type == 32);
