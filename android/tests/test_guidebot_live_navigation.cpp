@@ -1268,8 +1268,7 @@ static void countdown_station(object *bot, bool timed)
 	owner.contains_id = POW_ENERGY;
 	owner.contains_count = 1;
 	owner.matcen_creator = 0;
-	auto &energy = Players[Player_num].energy;
-	energy = i2f(100);
+	Players[Player_num].energy = i2f(100);
 	set_escort_special_goal(KEY_1);
 	path();
 	update();
@@ -1277,19 +1276,19 @@ static void countdown_station(object *bot, bool timed)
 	const auto paused = escort_route_energy_search_count();
 	update();
 	check("carrier_quiet_at_cap", paused == escort_route_energy_search_count());
-	energy = i2f(99);
+	Players[Player_num].energy = i2f(99);
 	update();
 	path();
 	check("carrier_resumes_below_cap", Escort_special_goal == ESCORT_GOAL_ENERGY && Escort_route_goal.active &&
 	                                       Escort_goal_index == carrier && Escort_route_goal.objective_wall == source);
-	energy = i2f(100);
+	Players[Player_num].energy = i2f(100);
 	update();
 	check("carrier_waits_again", Escort_special_goal == ESCORT_GOAL_ENERGY && !Escort_route_goal.active);
 	set_escort_special_goal(KEY_0);
-	energy = i2f(99);
+	Players[Player_num].energy = i2f(99);
 	update();
 	check("carrier_cancel_wins", Escort_special_goal != ESCORT_GOAL_ENERGY && !Escort_route_goal.active);
-	energy = i2f(100);
+	Players[Player_num].energy = i2f(100);
 	set_escort_special_goal(KEY_1);
 	path();
 	update();
