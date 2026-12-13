@@ -1315,6 +1315,31 @@ static void station_approach(object *bot, bool bend)
 		check("shallow_station_reports_arrival",
 		      Escort_special_goal == -1 && Escort_goal_index == -1 && !Escort_route_goal.active);
 	}
+	if (!bend) return;
+
+	// A directly reachable hostage uses the native room search.
+	int rescue = -1;
+	for (int i = 0; i <= Highest_object_index; ++i) {
+		if (Objects[i].type == OBJ_HOSTAGE)
+			Objects[i].flags |= OF_SHOULD_BE_DEAD;
+		if (Objects[i].type == OBJ_POWERUP && !(Objects[i].flags & OF_SHOULD_BE_DEAD))
+			rescue = i;
+	}
+	check("direct_bend_fixture", rescue >= 0);
+	if (rescue < 0) return;
+	Objects[rescue].type = OBJ_HOSTAGE;
+	place(&Objects[rescue], end);
+	set_escort_special_goal(KEY_6);
+	Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+	escort_create_path_to_goal(bot);
+	check("direct_bend_selected", Escort_special_goal == ESCORT_GOAL_HOSTAGE && !Escort_route_goal.active && Escort_goal_index == rescue);
+	const bool crossing = ai.hide_index >= 0 && ai.path_length == 3 && ai.hide_index + ai.path_length <= MAX_POINT_SEGS;
+	check("direct_bend_crossing", crossing);
+	if (crossing) {
+		const auto *points = Point_segs + ai.hide_index;
+		check("direct_bend_incoming", guidebot_route_waypoint_leg_clear(bot, &start, entry, &points[1].point));
+		check("direct_bend_outgoing", points[2].segnum == end && guidebot_route_waypoint_leg_clear(bot, &points[1].point, points[1].segnum, &points[2].point));
+	}
 }
 
 // Retain the demo's shallow chamber and put the requested station behind a

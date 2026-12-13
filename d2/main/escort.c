@@ -2055,6 +2055,9 @@ void escort_create_path_to_goal(object *objp)
 			} else if (using_route_goal)
 				create_guidebot_route_path_to_segment(
 				    objp, path_goal_seg, Max_escort_length, 1);
+			else if (requested_object && Escort_special_goal == ESCORT_GOAL_HOSTAGE &&
+			         requested_index >= 0 && !(Game_mode & GM_MULTI))
+				create_guidebot_rescue_path(objp, goal_seg, Max_escort_length);
 			else
 #endif
 				create_path_to_segment(objp, goal_seg, Max_escort_length, 1);	//	MK!: Last parm (safety_flag) used to be 1!!
