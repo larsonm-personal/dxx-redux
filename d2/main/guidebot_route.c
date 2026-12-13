@@ -13,6 +13,7 @@
 #include "timer.h"
 
 #include "object.h"
+#include "d1_in_d2/d1_in_d2.h"
 #include "dxxerror.h"
 #include "ai.h"
 #include "robot.h"
@@ -2014,13 +2015,7 @@ static int escort_direct_object(void)
 	    Escort_goal_index < 0 || Escort_goal_index > Highest_object_index ||
 	    !guidebot_routing_is_enhanced() || !escort_route_has_local_authority())
 		return 0;
-	const object *target = &Objects[Escort_goal_index];
-	if (escort_object_matches_goal(target, Escort_special_goal))
-		return 1;
-	/* The direct lookup can also select an authored carrier. */
-	return (Escort_special_goal == ESCORT_GOAL_ENERGY || Escort_special_goal == ESCORT_GOAL_SHIELD) &&
-	       target->contains_count > 0 && target->contains_type == OBJ_POWERUP &&
-	       target->contains_id == escort_requested_powerup_id(Escort_special_goal);
+	return escort_object_matches_goal(&Objects[Escort_goal_index], Escort_special_goal);
 }
 
 static int escort_direct_marker(void)
@@ -2317,7 +2312,9 @@ static int escort_needs_repair(void)
 
 static int escort_below_drop_limit(void)
 {
-	/* object_create_egg may suppress this resource at 100 or above */
+	/* D1 gameplay skips object_create_egg's resource suppression. */
+	if (d1_in_d2_use_d1_gameplay())
+		return 1;
 	const player *pilot = &Players[Player_num];
 	return (Escort_objects.goal == ESCORT_GOAL_ENERGY ? pilot->energy : pilot->shields) < i2f(100);
 }
@@ -3224,12 +3221,26 @@ static void escort_route_align_shallow_pickup(object *objp, point_seg *last, con
 	vms_vector mouth, offset;
 	compute_center_point_on_side(&mouth, &Segments[probe.segnum], entry);
 	vm_vec_sub(&offset, &last->point, &mouth);
-	vm_vec_scale_add(&probe.pos, &mouth, &offset, F1_0 / 32);
-	if (vm_vec_dist(&probe.pos, &target->pos) - ConsoleObject->size < target->size &&
-	    check_obj_seg(&probe) && !route_object_intersects_blocking_wall(&probe) &&
-	    guidebot_route_waypoint_leg_clear(objp, &from->point, from->segnum, &probe.pos)) {
-		last[1 - steps].point = probe.pos;
-		ai->path_length -= steps - 1;
+	/* Try the mouth first, then one hull radius inward from each side. */
+	for (int side = -1; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		probe.segnum = last->segnum;
+		vm_vec_scale_add(&probe.pos, &mouth, &offset, F1_0 / 32);
+		if (side >= 0) {
+			vms_vector normal;
+#ifdef COMPACT_SEGS
+			get_side_normal(&Segments[probe.segnum], side, 0, &normal);
+#else
+			normal = Segments[probe.segnum].sides[side].normals[0];
+#endif
+			vm_vec_scale_add2(&probe.pos, &normal, probe.size);
+		}
+		if (vm_vec_dist(&probe.pos, &target->pos) - ConsoleObject->size < target->size &&
+		    check_obj_seg(&probe) && !route_object_intersects_blocking_wall(&probe) &&
+		    guidebot_route_waypoint_leg_clear(objp, &from->point, from->segnum, &probe.pos)) {
+			last[1 - steps].point = probe.pos;
+			ai->path_length -= steps - 1;
+			return;
+		}
 	}
 }
 
