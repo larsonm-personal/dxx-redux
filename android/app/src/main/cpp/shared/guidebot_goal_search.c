@@ -2443,7 +2443,10 @@ static int advance_goal_search(
 					++work;
 					continue;
 				}
-				if (!objects && !search->waiting_for_opening && target_special == view->segment_special_fuelcen &&
+				/* Rescue searches get the same last resort as stations, but
+				 * only after testing contact from a neighboring room */
+				if (!search->waiting_for_opening &&
+				    (objects ? search->reach_hostage && search->rescue_room < 0 : target_special == view->segment_special_fuelcen) &&
 				    search->next_reactor_gate < search->gate_count &&
 				    station_reactor(view, search)) {
 					visit_reactor_gate(view, search);

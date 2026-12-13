@@ -3895,6 +3895,11 @@ static int station_reactor_hit(const level_metadata_route_step *step, unsigned c
 	return 1;
 }
 
+static int touch_hostage(int from, int side, int index)
+{
+	return from == 0 && side == 0 && index == 6;
+}
+
 static void test_energy_center_reactor_link(void)
 {
 	static guidebot_goal_search search;
@@ -3924,6 +3929,25 @@ static void test_energy_center_reactor_link(void)
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
 	assert(route.destination == 2 && route.has_prerequisite && route.prerequisite.kind == LEVEL_METADATA_ROUTE_REACTOR);
 	assert(route.prerequisite.path_terminal_segment == 1 && route.prerequisite.path_segment_count == 2);
+
+	/* A secret rescue can depend on the same link. Avoid that
+	 * action for other object orders or an already reachable hostage */
+	static unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
+	guidebot_object_index goals = { by_room, 0, NULL, NULL };
+	by_room[2] = 7;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	search.reach_hostage = touch_hostage;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 2 && route.destination_object == 6 && route.has_prerequisite &&
+	       route.prerequisite.kind == LEVEL_METADATA_ROUTE_REACTOR);
+	by_room[0] = 6;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination_object == 5 && !route.has_prerequisite);
+	by_room[0] = 0;
+	search.station_reactor = 0;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	search.station_reactor = 1;
+	search.reach_hostage = NULL;
 
 	/* A closed face between the ship and core requires a current firing pose. */
 	fixture.object_segment = step->seg = 3;
@@ -6117,11 +6141,6 @@ static int repair_room;
 static int requested_repair_room(int room)
 {
 	return room == repair_room;
-}
-
-static int touch_hostage(int from, int side, int index)
-{
-	return from == 0 && side == 0 && index == 6;
 }
 
 static void test_hostage_at_portal(void)
