@@ -710,12 +710,13 @@ static const level_metadata_route_step *remote_door_pose(guidebot_goal_search *s
 }
 
 /* A locked face may share a door with an unlocked reverse face. Use an
- * existing firing pose only when the player can already reach both the
- * front of the door and the firing room without this opening */
+ * existing firing pose only if both approaches are reachable without
+ * this opening, possibly after collecting a missing key. */
 static void try_remote_door(const level_metadata_scan_view *view, guidebot_goal_search *search, int index, int unlock)
 {
 	guidebot_trigger_gate *gate = &search->gates[index];
-	if (!search->door_approach || gate->resolved || gate->first_action >= 0 ||
+	if (!search->door_approach || gate->resolved || gate->first_action >= FIRST_SWITCH ||
+	    (unlock >= 0 && gate->first_action >= 0) ||
 	    search->door_trials >= GUIDEBOT_SWITCH_SOURCES || search->remote.stance_count >= GUIDEBOT_SWITCH_SOURCES ||
 	    !view->wall_flags || !view->wall_keys || !view->wall_trigger)
 		return;
@@ -748,7 +749,8 @@ static void try_remote_door(const level_metadata_scan_view *view, guidebot_goal_
 	++search->door_trials;
 	const level_metadata_route_step *step = unlock < 0 ? remote_door_pose(search, back) : search->unlock_door(back, unlock, search->observed_wall);
 	if (!step || step->wall_num != back || step->seg < 0 || step->seg >= view->num_segments ||
-	    search->distance[step->seg] < 0 || search->first_action[step->seg] >= 0)
+	    search->distance[step->seg] < 0 ||
+	    (search->first_action[step->seg] >= 0 && search->first_action[step->seg] != gate->first_action))
 		return;
 	if (unlock >= 0) {
 		const int room = view->wall_segment(view->user, unlock);
@@ -757,6 +759,13 @@ static void try_remote_door(const level_metadata_scan_view *view, guidebot_goal_
 		    view->live_switch_center_hit(view->user, room, center, unlock, search->observed_wall) &&
 		    clear_from_room_center(view, search, room, unlock))
 			try_opener(view, search, index, unlock, 0);
+		return;
+	}
+	/* The same missing key can guard both approaches. Offer only
+	 * the key and let the inventory change trigger a fresh pose check. */
+	if (gate->first_action >= 0) {
+		gate->resolved = 1;
+		reach(search, gate->from, gate->to, gate->first_action, gate->exits);
 		return;
 	}
 	guidebot_switch_stance *stance = &search->remote.stances[search->remote.stance_count++];
