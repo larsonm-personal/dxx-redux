@@ -1062,9 +1062,7 @@ if (!guidebot_route && (objp->type == OBJ_ROBOT) && (objp->ctype.ai_info.behavio
 				    ai_door_is_openable(objp, segp, snum);
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
-			if (direct_request && side_passable && segp->sides[snum].wall_num >= 0 &&
-			    segp->sides[snum].wall_num < Num_walls && Walls[segp->sides[snum].wall_num].type == WALL_DOOR &&
-			    Walls[segp->sides[snum].wall_num].keys == KEY_NONE && !level_metadata_guidebot_side_open_current(cur_seg, snum))
+			if (direct_request && side_passable && escort_route_direct_door_blocked(cur_seg, snum))
 				side_passable = 0;
 			if (guidebot_route && guidebot_route_recovery_edge_blocked(objp, end_seg, cur_seg, segp->children[snum]))
 				side_passable = 0;
