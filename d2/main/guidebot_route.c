@@ -1992,20 +1992,28 @@ static void escort_release_marker_path(void)
 	escort_route_release_object_path();
 }
 
-/* A direct marker has no search to invalidate. Check the short path
- * only on a locked door event, in the direction the companion uses. */
-static void escort_check_marker_lock(int wall_num)
+/* A directly reachable marker has no search subscription. */
+static int escort_direct_marker(void)
 {
-	if (!escort_route_is_marker_request(Escort_special_goal) || escort_requested_object() ||
-	    wall_num < 0 || wall_num >= Num_walls || Walls[wall_num].type != WALL_DOOR ||
-	    !(Walls[wall_num].flags & WALL_DOOR_LOCKED) || !guidebot_routing_is_enhanced() ||
-	    !escort_route_has_local_authority() || !escort_is_companion_object(Buddy_objnum) ||
-	    Ai_local_info[Buddy_objnum].mode != AIM_GOTO_OBJECT || Escort_goal_index < 0)
-		return;
 #ifdef INTROSPECT_ON
 	if (Escort_route_notifications_suppressed)
-		return;
+		return 0;
 #endif
+	return escort_route_is_marker_request(Escort_special_goal) && !escort_requested_object() &&
+	       Escort_goal_index >= 0 && Escort_goal_index <= Highest_object_index &&
+	       Objects[Escort_goal_index].type == OBJ_MARKER &&
+	       Objects[Escort_goal_index].id == Escort_special_goal - ESCORT_GOAL_MARKER1 &&
+	       guidebot_routing_is_enhanced() && escort_route_has_local_authority();
+}
+
+/* Check the short path only on a locked door event, in the direction
+ * the companion uses. */
+static void escort_check_marker_lock(int wall_num)
+{
+	if (wall_num < 0 || wall_num >= Num_walls || Walls[wall_num].type != WALL_DOOR ||
+	    !(Walls[wall_num].flags & WALL_DOOR_LOCKED) || !escort_direct_marker() ||
+	    !escort_is_companion_object(Buddy_objnum) || Ai_local_info[Buddy_objnum].mode != AIM_GOTO_OBJECT)
+		return;
 	const int from = Walls[wall_num].segnum, side = Walls[wall_num].sidenum;
 	const ai_static *ai = &Objects[Buddy_objnum].ctype.ai_info;
 	if (!escort_valid_segment(from) || side < 0 || side >= 6 || ai->hide_index < 0 ||
@@ -2341,9 +2349,12 @@ static void escort_retarget_object(int room, int goal_index)
  * identity, including when a deleted carrier's slot holds the released key */
 void escort_route_note_object_source(int objnum, int previous_seg)
 {
-	if (objnum < 0 || objnum > Highest_object_index || objnum >= LEVEL_METADATA_MAX_OBJECTS || !escort_route_watches_request())
+	if (objnum < 0 || objnum > Highest_object_index || objnum >= LEVEL_METADATA_MAX_OBJECTS)
 		return;
 	const object *objp = &Objects[objnum];
+	const int direct = objp == ConsoleObject && escort_direct_marker();
+	if (!direct && !escort_route_watches_request())
+		return;
 	if (objp == ConsoleObject) {
 		/* A one-way crossing can leave the player inside the search's
 		 * forward region but unable to return to its chosen action */
@@ -2353,6 +2364,16 @@ void escort_route_note_object_source(int objnum, int previous_seg)
 		const int side = find_connect_side(&Segments[previous_seg], &Segments[objp->segnum]);
 		if (side >= 0) {
 			const level_metadata_scan_view *view = level_metadata_route_view_current(Buddy_objnum);
+			if (direct) {
+				/* The companion may still be on the open side. Start the
+				 * next search from the player's new room before it can
+				 * rebuild the same direct path from its own position. */
+				if (view && !guidebot_route_gate_player_accessible(view, objp->segnum, side)) {
+					escort_release_marker_path();
+					Escort_objects.goal = Escort_special_goal;
+				}
+				return;
+			}
 			if (!view || !guidebot_route_gate_player_accessible(view, objp->segnum, side)) {
 				/* A replacement action may be ready in the same update,
 				 * before the usual return-to-player path is requested. */
@@ -2472,10 +2493,7 @@ void escort_route_notify_object_changed(int objnum)
 	/* A directly reachable marker has no graph subscription. The map
 	 * deletes its old object before placing a replacement, often in
 	 * the same slot. Resolve the number on the next path request. */
-	if (objnum == Escort_goal_index && objnum >= 0 && objnum <= Highest_object_index &&
-	    Objects[objnum].type == OBJ_MARKER && escort_route_is_marker_request(Escort_special_goal) &&
-	    Objects[objnum].id == Escort_special_goal - ESCORT_GOAL_MARKER1 && !escort_requested_object() &&
-	    guidebot_routing_is_enhanced() && escort_route_has_local_authority()) {
+	if (objnum == Escort_goal_index && escort_direct_marker()) {
 		escort_release_marker_path();
 	}
 

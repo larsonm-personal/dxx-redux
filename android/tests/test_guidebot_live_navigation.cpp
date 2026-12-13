@@ -324,6 +324,26 @@ static void energy_center_key_changes(object *bot)
 				update();
 			check("crossing_marker_rechecks_return", escort_route_energy_search_count() == ready + 1 &&
 			                                             Escort_special_goal == ESCORT_GOAL_MARKER2 && !Escort_route_goal.active);
+
+			// A new order on the open side goes straight to the marker.
+			// It still needs to stop if the player cannot come back.
+			set_escort_special_goal(KEY_0);
+			place(ConsoleObject, center);
+			place(bot, center);
+			const auto direct = escort_route_energy_search_count();
+			set_escort_special_goal(KEY_2);
+			set_escort_special_goal(KEY_2);
+			Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+			escort_create_path_to_goal(bot);
+			check("direct_crossing_no_search", Escort_goal_index == marker && path.path_length > 0 &&
+			                                       !Escort_route_goal.active && escort_route_energy_search_count() == direct);
+			place(ConsoleObject, start);
+			check("direct_crossing_releases_path", !path.path_length && Escort_goal_index == -1);
+			place(bot, start);
+			for (int i = 0; i < 32; ++i)
+				update();
+			check("direct_crossing_keeps_marker", escort_route_energy_search_count() == direct + 1 &&
+			                                          Escort_special_goal == ESCORT_GOAL_MARKER2 && !Escort_route_goal.active);
 			obj_delete(marker);
 			set_escort_special_goal(KEY_0);
 		}
