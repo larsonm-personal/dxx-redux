@@ -5669,8 +5669,10 @@ int level_metadata_check_alcove_shot(int room, int source, int door, int check, 
 }
 
 /* A closed door or side wall can overlap the room center. Try the
- * opposite entrance, or the only open entrance of a bent recess. */
-int level_metadata_current_recess_shot(int wall, unsigned char *observed, int aim[3])
+ * opposite entrance, or the only open entrance of a bent recess.
+ * A supplied cover identifies a previously resolved entrance. Keep
+ * the live geometry intact for both contact checks. */
+int level_metadata_current_recess_shot(int wall, int cover, unsigned char *observed, int aim[3])
 {
 	if (!observed || !Current_mission || (Game_mode & GM_MULTI) || !secret_area_wall_index_valid(wall))
 		return -1;
@@ -5688,10 +5690,15 @@ int level_metadata_current_recess_shot(int wall, unsigned char *observed, int ai
 	int entry = -1;
 	for (int i = 0; i < MAX_SIDES_PER_SEGMENT; ++i) {
 		const int child = Segments[room].children[i];
-		if (i == side || child < 0 || child >= Num_segments || !secret_area_side_is_flyable(NULL, room, i))
+		if (i == side || child < 0 || child >= Num_segments)
 			continue;
 		const int back = find_connect_side(&Segments[room], &Segments[child]);
-		if (back < 0 || !secret_area_side_is_flyable(NULL, child, back))
+		if (back < 0)
+			continue;
+		if (cover >= 0) {
+			if (Segments[child].sides[back].wall_num != cover)
+				continue;
+		} else if (!secret_area_side_is_flyable(NULL, room, i) || !secret_area_side_is_flyable(NULL, child, back))
 			continue;
 		if (i == Side_opposite[side]) {
 			entry = child;
