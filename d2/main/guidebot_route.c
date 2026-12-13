@@ -2353,8 +2353,13 @@ void escort_route_note_object_source(int objnum, int previous_seg)
 		const int side = find_connect_side(&Segments[previous_seg], &Segments[objp->segnum]);
 		if (side >= 0) {
 			const level_metadata_scan_view *view = level_metadata_route_view_current(Buddy_objnum);
-			if (!view || !guidebot_route_gate_player_accessible(view, objp->segnum, side))
+			if (!view || !guidebot_route_gate_player_accessible(view, objp->segnum, side)) {
+				/* A replacement action may be ready in the same update,
+				 * before the usual return-to-player path is requested. */
+				if (Escort_route_goal.active)
+					escort_route_release_object_path();
 				Escort_request_dirty = 1;
+			}
 		}
 		return;
 	}
