@@ -637,9 +637,9 @@ static int guidebot_plain_door(int room, int side)
 	       wall_trigger_index(Walls[w].trigger) < 0 && level_metadata_guidebot_side_passable_current(room, side);
 }
 
-static int guidebot_crossing_clear(const object *objp, point_seg turn[5], fix radius)
+static int guidebot_crossing_clear(const object *objp, point_seg *turn, int count, fix radius)
 {
-	for (int j = 2; j <= 4; ++j) {
+	for (int j = 1; j < count; ++j) {
 		if (get_seg_masks(&turn[j].point, turn[j].segnum, 0, __FILE__, __LINE__).centermask)
 			return 0;
 		fvi_query q = { 0 };
@@ -700,9 +700,46 @@ static int guidebot_try_taper(const object *objp, point_seg *p, int count, int i
 		const fix depth = vm_dist_to_plane(&trial[j].point, &normal, &mouth);
 		vm_vec_scale_add(&trial[j].point, &mouth, &normal, depth);
 	}
-	if (keep_approach ? !guidebot_crossing_clear(objp, trial, radius) : !guidebot_turn_clear(objp, trial, radius))
+	if (keep_approach ? !guidebot_crossing_clear(objp, trial + 1, 4, radius) : !guidebot_turn_clear(objp, trial, radius))
 		return 0;
 	memcpy(p + i, trial + 1, 3 * sizeof(*p));
+	return 1;
+}
+
+/* An oblique room can put both the inset and center against the
+ * same rim. Try a single point near the entrance, biased
+ * toward the opposite side. Require the original two open links. */
+static int guidebot_skew_crossing(const object *objp, point_seg *p, int *count, int i, const fvi_info *hit, fix radius)
+{
+	if (i + 3 >= *count || p[i+1].segnum != p[i+2].segnum || hit->hit_side_seg != p[i+1].segnum)
+		return 0;
+	const int room = p[i+1].segnum;
+	const int entry = guidebot_open_link(room, p[i].segnum);
+	if (entry < 0 || Segment2s[room].special != SEGMENT_IS_NOTHING ||
+	    guidebot_open_link(room, p[i+3].segnum) != Side_opposite[entry])
+		return 0;
+	const int side = Side_opposite[hit->hit_side];
+	if (side == entry || side == Side_opposite[entry])
+		return 0;
+	vms_vector mouth, exit_center, across, delta;
+	compute_center_point_on_side(&mouth, &Segments[room], entry);
+	compute_center_point_on_side(&exit_center, &Segments[room], Side_opposite[entry]);
+	compute_center_point_on_side(&across, &Segments[room], side);
+	vm_vec_sub(&delta, &exit_center, &mouth);
+	vm_vec_scale_add2(&mouth, &delta, F1_0 / 4);
+	vm_vec_sub(&delta, &across, &mouth);
+	point_seg turn[3] = { p[i], p[i+1], p[i+3] };
+	vm_vec_scale_add(&turn[1].point, &mouth, &delta, F1_0 / 4);
+	object probe = { 0 };
+	probe.segnum = room;
+	probe.size = radius;
+	probe.pos = turn[1].point;
+	if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe) ||
+	    !guidebot_crossing_clear(objp, turn, 3, radius))
+		return 0;
+	p[i+1] = turn[1];
+	memmove(p + i + 2, p + i + 3, (*count - i - 3) * sizeof(*p));
+	--*count;
 	return 1;
 }
 
@@ -905,7 +942,8 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 		    Segments[hit_data.hit_side_seg].children[hit_data.hit_side] == -1) {
 			++repairs;
 			if ((repairs == 1 && (guidebot_try_taper(objp, psegs, *count, i, radius) ||
-			                      guidebot_try_station_bend(objp, psegs, count, i, radius))) ||
+			                      guidebot_try_station_bend(objp, psegs, count, i, radius) ||
+			                      guidebot_skew_crossing(objp, psegs, count, i, &hit_data, radius))) ||
 			    guidebot_restore_turn(objp, psegs, count, capacity, i, radius) ||
 			    guidebot_shift_clearance(objp, psegs, *count, i, &hit_data, radius, !avoid_segment)) {
 				num_points = *count;

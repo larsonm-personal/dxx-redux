@@ -1429,6 +1429,38 @@ static void countdown_station(object *bot, bool timed, bool alcove)
 	path();
 	check("loose_before_carrier", Escort_goal_index == rescue && !Escort_route_goal.active);
 	set_escort_special_goal(KEY_0);
+	// A loose item behind the switch is the only option at the cap.
+	// When the nearby carrier becomes eligible it needs no switch.
+	place(&loose, center);
+	Players[Player_num].energy = i2f(100);
+	set_escort_special_goal(KEY_1);
+	path();
+	update();
+	path();
+	check("capped_remote_pickup", Escort_goal_index == rescue && Escort_route_goal.active && Escort_route_goal.objective_wall == source);
+	Players[Player_num].energy = i2f(99);
+	update();
+	path();
+	check("prefer_local_carrier", Escort_goal_index == carrier && Escort_route_goal.active &&
+	                                  Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_RESOURCE_CARRIER);
+	const auto direct_jobs = escort_route_energy_search_count();
+	update();
+	check("local_carrier_stable", escort_route_energy_search_count() == direct_jobs && Escort_goal_index == carrier);
+	Players[Player_num].energy = i2f(100);
+	update();
+	path();
+	check("restore_remote_pickup", Escort_goal_index == rescue && Escort_route_goal.active && Escort_route_goal.objective_wall == source);
+	place(&owner, center);
+	Players[Player_num].energy = i2f(99);
+	update();
+	path();
+	check("remote_carrier_keeps_pickup", Escort_goal_index == rescue);
+	place(&owner, start);
+	update();
+	path();
+	check("moved_carrier_avoids_switch", Escort_goal_index == carrier && Escort_route_goal.active &&
+	                                         Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_RESOURCE_CARRIER);
+	set_escort_special_goal(KEY_0);
 	loose.flags |= OF_SHOULD_BE_DEAD;
 	Players[Player_num].energy = i2f(100);
 	set_escort_special_goal(KEY_1);

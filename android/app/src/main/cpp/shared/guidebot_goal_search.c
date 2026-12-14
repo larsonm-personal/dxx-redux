@@ -36,7 +36,8 @@ enum search_phase {
 	SEARCH_REMOTE,
 	SEARCH_CARRIERS,
 	SEARCH_DIRECT_CARRIERS,
-	SEARCH_DEFERRED_CARRIERS
+	SEARCH_DEFERRED_CARRIERS,
+	SEARCH_PICKUP_CARRIERS
 };
 
 void guidebot_cancel_goal_search(guidebot_goal_search *search)
@@ -2385,6 +2386,14 @@ static int advance_goal_search(
 					search->phase = SEARCH_IDLE;
 					if (pending < 0)
 						return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+					/* Before committing to a detour, check the already
+					 * expanded direct component for eligible carriers. Keep
+					 * the loose destination at the head of the queue. */
+					if (objects && objects->prefer_direct_carrier && objects->carrier_count && search->first_action[room] >= 0) {
+						search->phase = SEARCH_PICKUP_CARRIERS;
+						search->next_object = 0;
+						continue;
+					}
 					route->destination_object = objects ? objects->by_room[room] - 1 : -1;
 					return describe_route(view, search, room, route);
 				}
@@ -2408,8 +2417,14 @@ static int advance_goal_search(
 			search->phase = SEARCH_OPENERS;
 		}
 		if (search->phase == SEARCH_CARRIERS || search->phase == SEARCH_DIRECT_CARRIERS ||
-		    search->phase == SEARCH_DEFERRED_CARRIERS) {
+		    search->phase == SEARCH_DEFERRED_CARRIERS || search->phase == SEARCH_PICKUP_CARRIERS) {
 			if (!objects || search->next_object >= objects->carrier_count) {
+				if (objects && search->phase == SEARCH_PICKUP_CARRIERS) {
+					const int room = search->queue[search->head].room;
+					search->phase = SEARCH_IDLE;
+					route->destination_object = objects->by_room[room] - 1;
+					return describe_route(view, search, room, route);
+				}
 				if (objects && search->phase == SEARCH_DIRECT_CARRIERS) {
 					/* No direct carrier remains. Recheck moving owners under
 					 * the same budget before choosing a prerequisite. */
@@ -2427,7 +2442,8 @@ static int advance_goal_search(
 			if (room < 0 || room >= view->num_segments || search->distance[room] < 0)
 				continue;
 			if (search->phase != SEARCH_DEFERRED_CARRIERS && search->first_action[room] >= 0) {
-				search->phase = SEARCH_DIRECT_CARRIERS;
+				if (search->phase != SEARCH_PICKUP_CARRIERS)
+					search->phase = SEARCH_DIRECT_CARRIERS;
 				continue;
 			}
 			search->phase = SEARCH_IDLE;
