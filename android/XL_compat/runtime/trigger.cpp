@@ -1504,6 +1504,9 @@ static int operate_wall(int index, int object_index, int shot, bool attached, in
 		stock_bypass_shot = previous_shot;
 #endif
 		if (exit_generation != entry_exit) return 1;
+		// XL announces a shot even when the wall was already illusory.
+		if (notified && action.type == TT_ILLUSORY_WALL && shot && !(action.flags & TF_NO_MESSAGE))
+			HUD_init_message_literal(HM_DEFAULT, "Creating Illusion!");
 	}
 	for (int i = 0; chain && i < action.num_links; ++i) {
 		if (action.type != 31 && action.side[i] < 0) {
