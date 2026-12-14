@@ -135,6 +135,7 @@ void operate(ObjectAction &entry)
 			xl_set_linked_trigger_enabled(index, action.type == 32);
 			if (action.type == 32 && (action.flags & (8 | TF_DISABLED)) == 8) entry.operated = false;
 		}
+		xl_announce_trigger_toggle(action);
 	} else xl_object_classic_action(&action);
 	if (action.flags & TF_ONE_SHOT) action.flags |= TF_DISABLED;
 	if (action.flags & 16) action.type = opposite(action.type);

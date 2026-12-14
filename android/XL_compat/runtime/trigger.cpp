@@ -32,6 +32,7 @@ extern "C" {
 #include "game.h"
 #include "segment.h"
 #include "switch.h"
+#include "hudmsg.h"
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 #include "guidebot_extensions.h"
 #endif
@@ -1357,6 +1358,14 @@ std::vector<xl_route_gate> xl_route_flight_gates(int segment, int side)
 	return result;
 }
 
+// XL reports the operation once, including on contact and removal.
+// Use the action before alternation, independent of the target count.
+void xl_announce_trigger_toggle(const trigger &action)
+{
+	if (!(action.flags & TF_NO_MESSAGE))
+		HUD_init_message_literal(HM_DEFAULT, action.type == 32 ? "Triggers have been enabled!" : "Triggers have been disabled!");
+}
+
 // Object and wall chains share counted masters. Changing a count alone
 // does not change whether a linked switch can be used
 void xl_set_linked_trigger_enabled(int index, bool enabled)
@@ -1529,6 +1538,8 @@ static int operate_wall(int index, int object_index, int shot, bool attached, in
 			if (action.type == 32 && (action.flags & (8 | TF_DISABLED)) == 8) state.operated = false;
 		}
 	}
+	if (action.type == 32 || action.type == 33)
+		xl_announce_trigger_toggle(action);
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 	const auto type = action.type;
 	const auto flags = action.flags;
