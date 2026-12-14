@@ -864,6 +864,38 @@ static int guidebot_restore_turn(const object *objp, point_seg *path, int *count
 	return 1;
 }
 
+/* At a sloping opening the two consecutive points can both graze
+ * the same rock face. Move them together across an open link. Keep
+ * the neighboring legs and both endpoint rooms fixed. */
+static int guidebot_shift_pair(const object *objp, point_seg *path, int count, int i, const fvi_info *hit, fix radius)
+{
+	/* A hit inside the room needs only a small nudge at the next
+	 * opening. A hit across rooms needs more space at the lip. */
+	const int interior = path[i].segnum == path[i+1].segnum;
+	if (interior)
+		++i;
+	if (!i || i + 2 >= count || guidebot_open_link(path[i].segnum, path[i+1].segnum) < 0)
+		return 0;
+	point_seg turn[4] = { path[i-1], path[i], path[i+1], path[i+2] };
+	const vms_vector normal = guidebot_side_normal(hit->hit_side_seg, hit->hit_side);
+	for (int j = 1; j <= 2; ++j) {
+		const int room = turn[j].segnum;
+		const int other = turn[j == 1 ? 0 : 3].segnum;
+		if (room == Escort_route_goal.target_seg || Segment2s[room].special != SEGMENT_IS_NOTHING ||
+		    (room != other && guidebot_open_link(room, other) < 0))
+			return 0;
+		vm_vec_scale_add2(&turn[j].point, &normal, interior ? radius / 4 : 3 * radius / 4);
+	}
+	/* Different radii can visit different faces at a shared edge. */
+	const fix smaller = ConsoleObject && ConsoleObject->size < objp->size ? ConsoleObject->size : objp->size;
+	if (!guidebot_crossing_clear(objp, turn, 4, radius) ||
+	    (radius != smaller && !guidebot_crossing_clear(objp, turn, 4, smaller)))
+		return 0;
+	path[i].point = turn[1].point;
+	path[i+1].point = turn[2].point;
+	return 1;
+}
+
 /* If a leg brushes a slope, move one interior point away from rock.
  * At a crossing, slide along the opening to preserve the point's depth.
  * Both adjacent legs must clear the larger hull in their original rooms. */
@@ -945,7 +977,8 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 			                      guidebot_try_station_bend(objp, psegs, count, i, radius) ||
 			                      guidebot_skew_crossing(objp, psegs, count, i, &hit_data, radius))) ||
 			    guidebot_restore_turn(objp, psegs, count, capacity, i, radius) ||
-			    guidebot_shift_clearance(objp, psegs, *count, i, &hit_data, radius, !avoid_segment)) {
+			    guidebot_shift_clearance(objp, psegs, *count, i, &hit_data, radius, !avoid_segment) ||
+			    (repairs == 1 && guidebot_shift_pair(objp, psegs, *count, i, &hit_data, radius))) {
 				num_points = *count;
 				--i;
 				continue;
