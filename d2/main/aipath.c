@@ -637,7 +637,7 @@ static int guidebot_plain_door(int room, int side)
 	       wall_trigger_index(Walls[w].trigger) < 0 && level_metadata_guidebot_side_passable_current(room, side);
 }
 
-static int guidebot_door_turn_clear(const object *objp, point_seg turn[5], fix radius)
+static int guidebot_crossing_clear(const object *objp, point_seg turn[5], fix radius)
 {
 	for (int j = 2; j <= 4; ++j) {
 		if (get_seg_masks(&turn[j].point, turn[j].segnum, 0, __FILE__, __LINE__).centermask)
@@ -666,6 +666,11 @@ static int guidebot_door_turn_clear(const object *objp, point_seg turn[5], fix r
  * original depth in its room and check the approach and departure. */
 static int guidebot_try_taper(const object *objp, point_seg *p, int count, int i, fix radius)
 {
+	/* The first rejected leg may join the two waypoints inside
+	 * the taper. In that case the incoming leg already passed. */
+	const int interior = p[i].segnum == p[i+1].segnum;
+	if (interior)
+		--i;
 	if (i < 1 || i + 3 >= count)
 		return 0;
 	const int room = p[i+1].segnum, from = p[i].segnum;
@@ -678,21 +683,24 @@ static int guidebot_try_taper(const object *objp, point_seg *p, int count, int i
 	const int far = p[i+3].segnum;
 	const int side = Side_opposite[entry];
 	const int door = guidebot_plain_door(room, side);
+	/* A double point in the preceding room already describes its
+	 * entrance. Leave both points there untouched. */
+	const int keep_approach = door || interior || p[i-1].segnum == from;
 	if (door) {
 		const int back = find_connect_side(&Segments[room], &Segments[far]);
 		if (Segments[room].children[side] != far || back < 0 || !guidebot_plain_door(far, back))
 			return 0;
-	} else if (p[i-1].segnum == from || guidebot_open_link(p[i-1].segnum, from) < 0 ||
+	} else if ((!keep_approach && guidebot_open_link(p[i-1].segnum, from) < 0) ||
 	           guidebot_open_link(room, far) != side)
 		return 0;
 	vms_vector normal = guidebot_side_normal(room, entry), mouth;
 	compute_center_point_on_side(&mouth, &Segments[room], Side_opposite[entry]);
 	point_seg trial[5] = { p[i-1], p[i], p[i+1], p[i+2], p[i+3] };
-	for (int j = door ? 2 : 1; j <= 3; ++j) {
+	for (int j = keep_approach ? 2 : 1; j <= 3; ++j) {
 		const fix depth = vm_dist_to_plane(&trial[j].point, &normal, &mouth);
 		vm_vec_scale_add(&trial[j].point, &mouth, &normal, depth);
 	}
-	if (door ? !guidebot_door_turn_clear(objp, trial, radius) : !guidebot_turn_clear(objp, trial, radius))
+	if (keep_approach ? !guidebot_crossing_clear(objp, trial, radius) : !guidebot_turn_clear(objp, trial, radius))
 		return 0;
 	memcpy(p + i, trial + 1, 3 * sizeof(*p));
 	return 1;
