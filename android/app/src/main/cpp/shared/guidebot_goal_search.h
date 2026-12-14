@@ -221,15 +221,16 @@ int guidebot_find_facility(
 int guidebot_find_live_station(const level_metadata_scan_view *view,
                                guidebot_goal_search *search, guidebot_requested_route *route,
                                guidebot_route_certifier_clock clock_us, void *clock_user);
-/* The stable room table stores one-based loose object numbers. Only
- * when no loose goal is reachable, consult eligible moving carriers in
- * their current rooms using the completed graph. */
+/* The stable room table stores one-based loose object numbers. A direct
+ * loose goal always wins. Callers may check live carriers in the direct
+ * component before committing to a prerequisite for a loose goal. */
 typedef struct guidebot_object_index {
 	const unsigned short *by_room;
 	int carrier_count;
 	int (*carrier_object)(void *user, int index);
 	/* Keep the first facility without superseding a pickup or carrier */
 	int (*fallback)(int room);
+	int prefer_direct_carrier;
 } guidebot_object_index;
 
 int guidebot_find_indexed_object(

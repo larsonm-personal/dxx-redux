@@ -3969,7 +3969,7 @@ static void test_energy_center_reactor_link(void)
 	/* A secret rescue can depend on the same link. Avoid that
 	 * action for other object orders or an already reachable hostage */
 	static unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
-	guidebot_object_index goals = { by_room, 0, NULL, NULL };
+	guidebot_object_index goals = { by_room, 0, NULL, NULL, 0 };
 	by_room[2] = 7;
 	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
 	search.reach_hostage = touch_hostage;
@@ -6244,7 +6244,7 @@ static void test_hostage_at_portal(void)
 {
 	static guidebot_goal_search search;
 	static unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
-	guidebot_object_index goals = { by_room, 0, NULL, NULL };
+	guidebot_object_index goals = { by_room, 0, NULL, NULL, 0 };
 	guidebot_requested_route route;
 	certifier_fixture fixture;
 	initialize_fixture(&fixture);
@@ -6270,7 +6270,7 @@ static void test_indexed_object_destination(void)
 {
 	static guidebot_goal_search search;
 	static unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
-	guidebot_object_index goals = { by_room, 2, live_candidate, NULL };
+	guidebot_object_index goals = { by_room, 2, live_candidate, NULL, 0 };
 	guidebot_requested_route route;
 	certifier_fixture fixture;
 	initialize_fixture(&fixture);
@@ -6391,6 +6391,28 @@ static void test_indexed_object_destination(void)
 		if (missing)
 			assert(route.prerequisite.kind == LEVEL_METADATA_ROUTE_KEY && route.prerequisite.key_index == 0);
 	}
+	/* An available carrier in the starting room saves a trip for a
+	 * locked pickup. A direct loose item still wins without a scan. */
+	goals.prefer_direct_carrier = 1;
+	goals.carrier_count = 2;
+	by_room[1] = 1;
+	candidate_reads = 0;
+	status = GUIDEBOT_ROUTE_CERTIFIER_PENDING;
+	for (int slice = 0; slice < 128 && status == GUIDEBOT_ROUTE_CERTIFIER_PENDING; ++slice) {
+		const int reads = candidate_reads;
+		status = guidebot_find_indexed_object(&view, &goals, &search, &route, &budget);
+		assert(candidate_reads <= reads + 1);
+	}
+	assert(status == GUIDEBOT_ROUTE_CERTIFIER_VALID && candidate_reads == 2);
+	assert(route.destination_object == 2 && !route.has_prerequisite);
+	goals.carrier_count = 1;
+	candidate_reads = 0;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 1 && route.destination_object == 0 && route.has_prerequisite && candidate_reads == 1);
+	by_room[0] = 1;
+	candidate_reads = 0;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination_object == 0 && !route.has_prerequisite && !candidate_reads);
 }
 
 static void test_energy_center_key_frontier(void)
