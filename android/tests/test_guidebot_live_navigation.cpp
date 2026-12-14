@@ -899,9 +899,9 @@ static void check_prepared_transits()
 	check("prepared_transits_match_live_hull", same);
 }
 
-// Each public fixture runs in its own process. Keep the pilot at the demo
-// spawn and isolate three connected rooms without changing their geometry.
-static void countdown_station(object *bot, bool timed)
+// Each fixture isolates three connected demo rooms in its own process.
+// The alcove case narrows the first room and starts in the middle one.
+static void countdown_station(object *bot, bool timed, bool alcove)
 {
 	const int start = ConsoleObject->segnum;
 	int middle = -1, center = -1, enter = -1, leave = -1, panel = -1;
@@ -1057,6 +1057,88 @@ static void countdown_station(object *bot, bool timed)
 		Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
 		escort_create_path_to_goal(bot);
 	};
+	if (alcove) {
+		Control_center_destroyed = 0;
+		ControlCenterTriggers.num_links = 0;
+		int rescue = -1;
+		for (int i = 0; i <= Highest_object_index; ++i) {
+			if (Objects[i].type == OBJ_HOSTAGE)
+				Objects[i].flags |= OF_SHOULD_BE_DEAD;
+			if (Objects[i].type == OBJ_POWERUP && !(Objects[i].flags & OF_SHOULD_BE_DEAD))
+				rescue = i;
+		}
+		check("alcove_rescue_fixture", rescue >= 0);
+		if (rescue < 0) return;
+		Objects[rescue].type = OBJ_HOSTAGE;
+		place(&Objects[rescue], center);
+		int hidden = -1;
+		for (int i = 0; i < Num_wall_anims; ++i)
+			if (WallAnims[i].flags & WCF_HIDDEN) {
+				hidden = i;
+				break;
+			}
+		check("alcove_fixture", hidden >= 0 && Num_open_doors < MAX_DOORS && found);
+		if (hidden < 0 || Num_open_doors >= MAX_DOORS || !found) return;
+		set_escort_special_goal(KEY_0);
+		for (int w : { front, rear }) {
+			Walls[w].clip_num = hidden;
+			Walls[w].flags = WALL_DOOR_AUTO;
+			Walls[w].state = WALL_DOOR_CLOSED;
+			Walls[w].keys = KEY_NONE;
+			escort_route_notify_wall_changed(w);
+		}
+		place(bot, middle);
+		place(ConsoleObject, middle);
+		const auto spawn = ConsoleObject->pos;
+		// Recess the switch behind the only entrance to the starting room.
+		const int far = Side_opposite[enter];
+		vms_vector nearpt, farpt, delta;
+		compute_center_point_on_side(&nearpt, &Segments[start], enter);
+		compute_center_point_on_side(&farpt, &Segments[start], far);
+		vm_vec_sub(&delta, &nearpt, &farpt);
+		vm_vec_scale(&delta, F1_0 * 7 / 8);
+		for (int i = 0; i < 4; ++i)
+			vm_vec_add2(&Vertices[Segments[start].verts[Side_to_verts[far][i]]], &delta);
+		validate_segment(&Segments[start]);
+		Segments[middle].sides[panel].wall_num = -1;
+		Segments[start].sides[far].wall_num = source;
+		Walls[source].segnum = start;
+		Walls[source].sidenum = far;
+		Segments[start].sides[far].tmap_num2 = found;
+		escort_route_notify_wall_changed(source);
+		set_escort_special_goal(KEY_6);
+		path();
+		update();
+		path();
+		check("opening_hidden_first", Escort_special_goal == ESCORT_GOAL_HOSTAGE && Escort_route_goal.active && Escort_route_goal.objective_wall == rear);
+		auto &opening = ActiveDoors[Num_open_doors++];
+		opening = {};
+		opening.n_parts = 1;
+		opening.front_wallnum[0] = front;
+		opening.back_wallnum[0] = rear;
+		for (int w : { front, rear }) {
+			Walls[w].state = WALL_DOOR_OPENING;
+			escort_route_notify_wall_changed(w);
+		}
+		update();
+		check("opening_hidden_waits", Escort_special_goal == ESCORT_GOAL_HOSTAGE && !Escort_route_goal.active);
+		const auto waiting = escort_route_energy_search_count();
+		update();
+		check("opening_hidden_idle", escort_route_energy_search_count() == waiting);
+		for (int w : { front, rear }) {
+			Walls[w].flags |= WALL_DOOR_OPENED;
+			escort_route_note_door_opened(w);
+		}
+		update();
+		path();
+		check("opening_hidden_to_switch", Escort_special_goal == ESCORT_GOAL_HOSTAGE && Escort_route_goal.active &&
+		                                      Escort_route_goal.objective_wall == source && Escort_goal_index == rescue);
+		check("opening_hidden_once", escort_route_energy_search_count() == waiting + 1);
+		--Num_open_doors;
+		check("alcove_player_fixed", spawn.x == ConsoleObject->pos.x && spawn.y == ConsoleObject->pos.y &&
+		                                 spawn.z == ConsoleObject->pos.z && ConsoleObject->segnum == middle);
+		return;
+	}
 	auto settle = [&]() {
 		Walls[rear].state = WALL_DOOR_OPENING;
 		Walls[front].state = WALL_DOOR_OPEN;
@@ -1847,10 +1929,12 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		return write_navigation_results(output);
 	}
 	if (public_demo && return_target &&
-	    (!std::strcmp(return_target, "countdown-timer") || !std::strcmp(return_target, "countdown-finish"))) {
+	    (!std::strcmp(return_target, "countdown-timer") || !std::strcmp(return_target, "countdown-finish") || !std::strcmp(return_target, "opening-alcove"))) {
 		Results["scope"] = return_target;
 		const auto initial = ConsoleObject->pos;
-		countdown_station(&Objects[Buddy_objnum], !std::strcmp(return_target, "countdown-timer"));
+		const bool alcove = !std::strcmp(return_target, "opening-alcove");
+		countdown_station(&Objects[Buddy_objnum], !std::strcmp(return_target, "countdown-timer"), alcove);
+		if (alcove) return write_navigation_results(output);
 		check("countdown_player_fixed", initial.x == ConsoleObject->pos.x &&
 		                                    initial.y == ConsoleObject->pos.y && initial.z == ConsoleObject->pos.z);
 		return write_navigation_results(output);
