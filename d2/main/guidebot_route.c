@@ -3201,20 +3201,59 @@ static void escort_route_finish_rescue(object *objp, point_seg *last, int alloca
 	}
 }
 
-/* Ordinary hostage lookup and held requests share the same final
- * leg. Leave intermediate actions and stops outside the room intact. */
-void escort_route_align_rescue(object *objp, int index, int allocated)
+/* A shallow pickup room can fit the player at its entrance but not
+ * at its center. Replace the final approach only when the same pickup
+ * is within contact distance and the incoming leg fits both hulls. */
+static void escort_route_align_shallow_pickup(object *objp, point_seg *last, const object *target)
+{
+	ai_static *ai = &objp->ctype.ai_info;
+	object probe = { 0 };
+	probe.size = objp->size > ConsoleObject->size ? objp->size : ConsoleObject->size;
+	probe.segnum = last->segnum;
+	probe.pos = last->point;
+	if (!route_object_intersects_blocking_wall(&probe))
+		return;
+	/* An explicit crossing may already occupy a slot in this room. */
+	const int steps = ai->path_length > 2 && last[-1].segnum == last->segnum ? 2 : 1;
+	const point_seg *from = last - steps;
+	if (!escort_valid_segment(from->segnum) || from->segnum == probe.segnum)
+		return;
+	const int entry = find_connect_side(&Segments[from->segnum], &Segments[probe.segnum]);
+	if (entry < 0 || !(WALL_IS_DOORWAY(&Segments[probe.segnum], entry) & WID_FLY_FLAG))
+		return;
+	vms_vector mouth, offset;
+	compute_center_point_on_side(&mouth, &Segments[probe.segnum], entry);
+	vm_vec_sub(&offset, &last->point, &mouth);
+	vm_vec_scale_add(&probe.pos, &mouth, &offset, F1_0 / 32);
+	if (vm_vec_dist(&probe.pos, &target->pos) - ConsoleObject->size < target->size &&
+	    check_obj_seg(&probe) && !route_object_intersects_blocking_wall(&probe) &&
+	    guidebot_route_waypoint_leg_clear(objp, &from->point, from->segnum, &probe.pos)) {
+		last[1 - steps].point = probe.pos;
+		ai->path_length -= steps - 1;
+	}
+}
+
+/* Leave intermediate actions and stops outside the room intact. */
+void escort_route_align_object_contact(object *objp, int index, int allocated)
 {
 	if (!ConsoleObject || (Game_mode & GM_MULTI) || index < 0 || index > Highest_object_index ||
 	    (Escort_route_goal.active && Escort_route_goal.objective_kind != ESCORT_ROUTE_OBJECTIVE_HOSTAGE))
 		return;
 	const object *target = &Objects[index];
 	const ai_static *ai = &objp->ctype.ai_info;
-	if (target->type != OBJ_HOSTAGE || (target->flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) ||
-	    ai->hide_index < 0 || ai->path_length < 2 || ai->hide_index + ai->path_length > MAX_POINT_SEGS)
+	if ((target->flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) || ai->hide_index < 0 ||
+	    ai->path_length < 2 || ai->hide_index + ai->path_length > MAX_POINT_SEGS)
 		return;
 	point_seg *last = &Point_segs[ai->hide_index + ai->path_length - 1];
-	if (last->segnum != target->segnum || !escort_valid_segment(last->segnum) || target->size <= 0 ||
+	if (last->segnum != target->segnum || !escort_valid_segment(last->segnum) || target->size <= 0)
+		return;
+	if (!Escort_route_goal.active && target->type == OBJ_POWERUP &&
+	    (Escort_special_goal == ESCORT_GOAL_SHIELD || Escort_special_goal == ESCORT_GOAL_ENERGY) &&
+	    target->id == escort_requested_powerup_id(Escort_special_goal)) {
+		escort_route_align_shallow_pickup(objp, last, target);
+		return;
+	}
+	if (target->type != OBJ_HOSTAGE || Escort_special_goal != ESCORT_GOAL_HOSTAGE ||
 	    vm_vec_dist(&last->point, &target->pos) - ConsoleObject->size < target->size)
 		return;
 	escort_route_align_pickup_approach(objp, last, target);
