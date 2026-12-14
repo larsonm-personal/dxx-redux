@@ -5041,7 +5041,7 @@ static int optional_switch_link(int source, int gate, int type)
 	return 0;
 }
 
-static void prepare_optional_links(int first, int type, const unsigned char *seen, const int *rooms, int count, int *remaining)
+static void prepare_optional_links(int first, int type, const unsigned short *seen, const int *rooms, int count, int *remaining)
 {
 	for (int w = first; w < secret_area_safe_wall_count() && *remaining > 0 && Optional_guidance.count < MAX_OPTIONAL_SWITCHES; ++w) {
 		const int seg = Walls[w].segnum;
@@ -5083,39 +5083,59 @@ static void prepare_optional_switches(int start)
 		return;
 	/* This component only supplies candidate poses. The command search
 	 * must independently reach both poses before using the linked edge. */
-	static unsigned char seen[LEVEL_METADATA_MAX_SEGMENTS];
+	static unsigned short seen[LEVEL_METADATA_MAX_SEGMENTS];
 	static int rooms[LEVEL_METADATA_MAX_SEGMENTS];
-	memset(seen, 0, Num_segments);
+	memset(seen, 0, Num_segments * sizeof(*seen));
 	int count = 1;
 	rooms[0] = start;
 	seen[start] = 1;
-	for (int i = 0; i < count; ++i) {
-		const int seg = rooms[i];
-		for (int side = 0; side < 6; ++side) {
-			const int child = Segments[seg].children[side];
-			if (child < 0 || child >= Num_segments || seen[child])
-				continue;
-			const int w = secret_area_wall_num(NULL, seg, side);
-			if (!secret_area_side_is_flyable(NULL, seg, side) &&
-			    !(secret_area_wall_index_valid(w) && Walls[w].type == WALL_DOOR &&
-			      Walls[w].keys == KEY_NONE && !(Walls[w].flags & WALL_DOOR_LOCKED)))
-				continue;
-			seen[child] = 1;
-			rooms[count++] = child;
-		}
-	}
 	level_metadata_route_step *pickup = &Optional_guidance.pickup;
 	memset(pickup, 0, sizeof(*pickup));
 	pickup->key_carrier_objnum = -1;
-	for (int item = 0; item <= Highest_object_index && item < MAX_OBJECTS; ++item) {
-		const object *o = &Objects[item];
-		if (o->type != OBJ_POWERUP || (o->id != POW_GUIDED_MISSILE_1 && o->id != POW_GUIDED_MISSILE_4) ||
-		    o->segnum < 0 || o->segnum >= Num_segments || !seen[o->segnum])
+	/* Keep the original component and item order when it has a supply.
+	 * Otherwise extend the same queue through unlocked key doors and
+	 * prefer the earliest newly reached pickup. The live search must
+	 * still prove a common key for the gate, launch and pickup. */
+	for (int keyed = 0; keyed <= 1; ++keyed) {
+		for (int i = 0; i < count; ++i) {
+			const int seg = rooms[i];
+			for (int side = 0; side < 6; ++side) {
+				const int child = Segments[seg].children[side];
+				if (child < 0 || child >= Num_segments || seen[child])
+					continue;
+				const int w = secret_area_wall_num(NULL, seg, side);
+				if (!secret_area_side_is_flyable(NULL, seg, side) &&
+				    !(secret_area_wall_index_valid(w) && Walls[w].type == WALL_DOOR &&
+				      (keyed || Walls[w].keys == KEY_NONE) && !(Walls[w].flags & WALL_DOOR_LOCKED)))
+					continue;
+				seen[child] = count + 1;
+				rooms[count++] = child;
+			}
+		}
+		int best = -1;
+		int placed = 0;
+		for (int item = 0; item <= Highest_object_index && item < MAX_OBJECTS; ++item) {
+			const object *o = &Objects[item];
+			if (o->type != OBJ_POWERUP || (o->id != POW_GUIDED_MISSILE_1 && o->id != POW_GUIDED_MISSILE_4) ||
+			    o->segnum < 0 || o->segnum >= Num_segments)
+				continue;
+			placed = 1;
+			if (!seen[o->segnum] || (best >= 0 && seen[o->segnum] >= seen[Objects[best].segnum]))
+				continue;
+			best = item;
+			if (!keyed)
+				break;
+		}
+		if (best < 0) {
+			if (!placed && !Players[Player_num].secondary_ammo[GUIDED_INDEX])
+				return;
 			continue;
+		}
+		const object *o = &Objects[best];
 		snprintf(pickup->label, sizeof(pickup->label), "Guided missiles");
 		pickup->kind = LEVEL_METADATA_ROUTE_POWERUP;
 		pickup->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP;
-		pickup->key_carrier_objnum = item;
+		pickup->key_carrier_objnum = best;
 		pickup->seg = o->segnum;
 		pickup->wall_num = pickup->trigger_num = pickup->key_index = pickup->side = -1;
 		pickup->activation_pos_valid = 1;

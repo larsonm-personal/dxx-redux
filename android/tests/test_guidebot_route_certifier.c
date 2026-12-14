@@ -4064,6 +4064,37 @@ static void test_energy_center_prepared_shot(void)
 	assert(search_for_center(&view, &search, &route) != GUIDEBOT_ROUTE_CERTIFIER_VALID);
 	assert(prepared_calls == 2);
 	prepared_blocked = 0;
+	/* A single key is actionable when it leads to the closed barrier,
+	 * the launch and the pickup. Revalidate before publishing the key. */
+	fixture.wall_open[0] = 0;
+	fixture.wall_key[0] = view.wall_key_blue;
+	fixture.object_type = view.obj_type_powerup;
+	fixture.object_id = view.powerup_key_blue;
+	fixture.object_segment = 0;
+	prepared_calls = 0;
+	prepared_stage = 1;
+	prepared_pickup = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 2 && route.has_prerequisite && route.prerequisite.kind == LEVEL_METADATA_ROUTE_KEY);
+	assert(route.prerequisite.key_index == 0 && prepared_calls == 2 && search.guided_selected);
+	prepared_calls = 0;
+	prepared_blocked = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(prepared_calls == 2);
+	prepared_blocked = 0;
+	prepared_pickup = 2;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	prepared_pickup = 1;
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.prerequisite.kind == LEVEL_METADATA_ROUTE_POWERUP);
+	view.initial_key_mask = 0;
+	prepared_pickup = 0;
+	fixture.wall_open[0] = 1;
+	fixture.wall_key[0] = view.wall_key_none;
+	fixture.object_type = view.obj_type_control_center;
+	fixture.object_id = 0;
+	fixture.object_segment = 2;
 	view.live_switch_center_hit = NULL;
 	fixture.wall_type[1] = door_type;
 	fixture.wall_extra_flags[1] = view.wall_flag_door_locked;
