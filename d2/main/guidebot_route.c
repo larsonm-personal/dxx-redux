@@ -1843,6 +1843,20 @@ int escort_route_is_marker_request(int goal)
 	return goal >= ESCORT_GOAL_MARKER1 && goal <= ESCORT_GOAL_MARKER9;
 }
 
+/* Use the same physical frontier for direct lookup and path creation.
+ * A pickup or hostage needs contact. Even with the key, the player
+ * must open the door first. Markers retain their player-assisted path
+ * and its directional lock watch. */
+int escort_route_direct_door_blocked(int room, int side)
+{
+	const int w = Segments[room].sides[side].wall_num;
+	if (w < 0 || w >= Num_walls || Walls[w].type != WALL_DOOR)
+		return 0;
+	if (Walls[w].keys != KEY_NONE && escort_route_is_marker_request(Escort_special_goal))
+		return 0;
+	return !level_metadata_guidebot_side_open_current(room, side);
+}
+
 int escort_route_is_object_request(int goal)
 {
 	return escort_route_is_marker_request(goal) || goal == ESCORT_GOAL_HOSTAGE || goal == ESCORT_GOAL_SHIELD || goal == ESCORT_GOAL_ENERGY;
