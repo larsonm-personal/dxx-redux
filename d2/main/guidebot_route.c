@@ -1847,8 +1847,14 @@ int escort_route_is_marker_request(int goal)
  * A pickup or hostage needs contact. Even with the key, the player
  * must open the door first. Markers retain their player-assisted path
  * and its directional lock watch. */
-int escort_route_direct_door_blocked(int room, int side)
+int escort_route_direct_side_blocked(int room, int side)
 {
+	/* Match the indexed supply search on narrow passages. A marker
+	 * can be approached from outside and a hostage may overlap an
+	 * adjacent room, so keep their own contact checks. */
+	if ((Escort_special_goal == ESCORT_GOAL_ENERGY || Escort_special_goal == ESCORT_GOAL_SHIELD) &&
+	    level_metadata_guidebot_side_excludes_hull(room, side))
+		return 1;
 	const int w = Segments[room].sides[side].wall_num;
 	if (w < 0 || w >= Num_walls || Walls[w].type != WALL_DOOR)
 		return 0;
