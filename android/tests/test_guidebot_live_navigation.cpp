@@ -1435,6 +1435,19 @@ static void countdown_station(object *bot, bool timed, bool alcove)
 	path();
 	update();
 	check("retired_pickup_ignored", Escort_special_goal == ESCORT_GOAL_ENERGY && Escort_goal_index < 0);
+
+	// Isolate the carrier. A loose pickup elsewhere in the mine can
+	// legitimately require another pass for remote switches.
+	set_escort_special_goal(KEY_0);
+	for (int i = 0; i <= Highest_object_index; ++i)
+		if (Objects[i].type == OBJ_POWERUP && Objects[i].id == POW_ENERGY)
+			Objects[i].flags |= OF_SHOULD_BE_DEAD;
+	const auto before_wait = escort_route_energy_search_count();
+	set_escort_special_goal(KEY_1);
+	path();
+	update();
+	check("reachable_carrier_single_pass", Escort_special_goal == ESCORT_GOAL_ENERGY && Escort_goal_index < 0 &&
+	                                           !Escort_route_goal.active && escort_route_energy_search_count() == before_wait + 1);
 	obj_delete(carrier);
 	update();
 	check("carrier_removal_ends_wait", Escort_special_goal != ESCORT_GOAL_ENERGY && !Escort_route_goal.active);
