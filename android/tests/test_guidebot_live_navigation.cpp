@@ -1547,21 +1547,30 @@ static void station_approach(object *bot, bool bend)
 		item.id = POW_SHIELD_BOOST;
 		place(&item, end);
 		item.pos = probe.pos;
-		set_escort_special_goal(KEY_0);
-		set_escort_special_goal(KEY_3);
-		Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
-		escort_create_path_to_goal(bot);
-		const bool direct = Escort_special_goal == ESCORT_GOAL_SHIELD && !Escort_route_goal.active &&
-		                    Escort_goal_index == rescue && ai.hide_index >= 0 && ai.path_length > 1 &&
-		                    ai.hide_index + ai.path_length <= MAX_POINT_SEGS;
-		check("shallow_direct_pickup", direct);
-		if (!direct) return;
-		const auto *stop = Point_segs + ai.hide_index + ai.path_length - 1;
-		probe.pos = stop->point;
-		probe.size = ConsoleObject->size;
-		check("shallow_direct_approach", stop->segnum == end && !route_object_intersects_blocking_wall(&probe) &&
-		                                     guidebot_route_waypoint_leg_clear(bot, &stop[-1].point, stop[-1].segnum, &stop->point));
-		check("shallow_direct_overlap", vm_vec_dist(&item.pos, &stop->point) < item.size + ConsoleObject->size);
+		const auto check_pickup = [&](bool offset) {
+			set_escort_special_goal(KEY_0);
+			set_escort_special_goal(KEY_3);
+			Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+			escort_create_path_to_goal(bot);
+			const bool direct = Escort_special_goal == ESCORT_GOAL_SHIELD && !Escort_route_goal.active &&
+			                    Escort_goal_index == rescue && ai.hide_index >= 0 && ai.path_length > 1 &&
+			                    ai.hide_index + ai.path_length <= MAX_POINT_SEGS;
+			check(offset ? "offset_direct_pickup" : "shallow_direct_pickup", direct);
+			if (!direct) return;
+			const auto *stop = Point_segs + ai.hide_index + ai.path_length - 1;
+			probe.pos = stop->point;
+			probe.size = ConsoleObject->size;
+			check(offset ? "offset_direct_approach" : "shallow_direct_approach", stop->segnum == end && find_point_seg(&probe.pos, stop[-1].segnum) == end &&
+			                                                                         !route_object_intersects_blocking_wall(&probe) &&
+			                                                                         guidebot_route_waypoint_leg_clear(bot, &stop[-1].point, stop[-1].segnum, &stop->point));
+			check(offset ? "offset_direct_overlap" : "shallow_direct_overlap", vm_vec_dist(&item.pos, &stop->point) < item.size + ConsoleObject->size);
+		};
+		check_pickup(false);
+		// Move the same shield out of reach of the entrance center.
+		vms_vector side;
+		compute_center_point_on_side(&side, &Segments[end], 0);
+		vm_vec_avg(&item.pos, &item.pos, &side);
+		check_pickup(true);
 		return;
 	}
 	Objects[rescue].type = OBJ_HOSTAGE;
