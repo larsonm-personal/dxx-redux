@@ -4006,6 +4006,16 @@ static void test_energy_center_reactor_link(void)
 	assert(route.destination == 1 && !route.has_prerequisite);
 }
 
+static int reject_direct_shot(void *user, int room, const int position[3], int source, unsigned char *observed)
+{
+	(void) user;
+	(void) room;
+	(void) position;
+	(void) source;
+	(void) observed;
+	return 0;
+}
+
 static void test_energy_center_prepared_shot(void)
 {
 	static guidebot_goal_search search;
@@ -4037,6 +4047,26 @@ static void test_energy_center_prepared_shot(void)
 		if (prepared_stage != 1)
 			assert(guidebot_goal_switch_position(&search, route.prerequisite.wall_num, 1)[0] == 21);
 	}
+	/* A prepared open-wall trigger can also remove a solid barrier
+	 * without door flags. Reject it if the live validation fails. */
+	view.live_switch_center_hit = reject_direct_shot;
+	const int door_type = fixture.wall_type[1];
+	view.wall_type_closed = 4;
+	fixture.wall_type[1] = view.wall_type_closed;
+	fixture.wall_extra_flags[1] = 0;
+	prepared_stage = 3;
+	prepared_calls = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(search.remote.next_guided > 1);
+	assert(route.destination == 2 && route.has_prerequisite && route.prerequisite.requires_guided_missile && prepared_calls == 2);
+	prepared_calls = 0;
+	prepared_blocked = 1;
+	assert(search_for_center(&view, &search, &route) != GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(prepared_calls == 2);
+	prepared_blocked = 0;
+	view.live_switch_center_hit = NULL;
+	fixture.wall_type[1] = door_type;
+	fixture.wall_extra_flags[1] = view.wall_flag_door_locked;
 	/* A second gate on the same switch must retain the guided launch
 	 * instead of treating the cached stance as an ordinary direct hit. */
 	fixture.special[2] = 0;
