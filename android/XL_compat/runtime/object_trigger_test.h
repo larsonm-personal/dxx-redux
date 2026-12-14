@@ -1,3 +1,6 @@
+extern "C" {
+#include "hudmsg.h"
+}
 #include "object_trigger.h"
 #include "trigger_state.h"
 #include "input_demo_world_trace.h"
@@ -285,9 +288,11 @@ static int object_trigger_test(int argc, char **argv)
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 		const auto before_disable = escort_get_route_trigger_generation();
 #endif
+		HUD_clear_messages();
 		Objects[powerups[2]].flags |= OF_SHOULD_BE_DEAD;
 		obj_delete_all_that_should_be_dead();
 		require(Triggers[0].value == 1 && (Triggers[0].flags & TF_DISABLED), "owner/type sorting did not preserve enable-before-disable order");
+		require(!HUD_init_message_literal(HM_DEFAULT, "Triggers have been disabled!"), "object action omitted the final disable cue");
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 		require(escort_get_route_trigger_generation() == before_disable + 1 && !escort_route_trigger_was_activated(0),
 		        "object actions must report only the actual disabled transition");
