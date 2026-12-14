@@ -3236,11 +3236,19 @@ static void escort_route_align_shallow_pickup(object *objp, point_seg *last, con
 	vms_vector mouth, offset;
 	compute_center_point_on_side(&mouth, &Segments[probe.segnum], entry);
 	vm_vec_sub(&offset, &last->point, &mouth);
-	/* Try the mouth first, then one hull radius inward from each side. */
-	for (int side = -1; side < MAX_SIDES_PER_SEGMENT; ++side) {
+	/* Try the mouth, then one hull radius inward from each side.
+	 * For an offset pickup beyond reach of the mouth, approach its
+	 * near edge along the incoming leg instead. */
+	vm_vec_scale_add2(&mouth, &offset, F1_0 / 32);
+	for (int side = -1; side <= MAX_SIDES_PER_SEGMENT; ++side) {
 		probe.segnum = last->segnum;
-		vm_vec_scale_add(&probe.pos, &mouth, &offset, F1_0 / 32);
-		if (side >= 0) {
+		probe.pos = mouth;
+		if (side == MAX_SIDES_PER_SEGMENT) {
+			vms_vector incoming;
+			if (vm_vec_normalized_dir(&incoming, &from->point, &target->pos) <= target->size)
+				return;
+			vm_vec_scale_add(&probe.pos, &target->pos, &incoming, target->size);
+		} else if (side >= 0) {
 			vms_vector normal;
 #ifdef COMPACT_SEGS
 			get_side_normal(&Segments[probe.segnum], side, 0, &normal);
