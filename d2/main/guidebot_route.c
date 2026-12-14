@@ -122,7 +122,7 @@ static struct {
 	unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
 	unsigned short carriers[LEVEL_METADATA_MAX_OBJECTS];
 	int carrier_count, last_carrier, watch_amount, has_loose, has_carrier;
-	int has_repair, extended, guided_source;
+	int has_repair, extended, guided_source, reactor_selected;
 	int from_player;
 	vms_vector rescue_position;
 } Escort_objects;
@@ -1042,6 +1042,7 @@ void escort_route_clear_goal(void)
 	Escort_objects.goal = 0;
 	Escort_objects.from_player = 0;
 	Escort_objects.guided_source = -1;
+	Escort_objects.reactor_selected = 0;
 	Escort_objects.has_repair = 0;
 	Escort_objects.next = Escort_objects.selected = -1;
 	escort_route_consume_cache_improvement();
@@ -3556,7 +3557,7 @@ int escort_route_prepare_destination(void)
 	const int player_room = ConsoleObject->segnum;
 	const int object_request = escort_requested_object();
 	const int selected = Escort_objects.selected;
-	const int station_reactor = !object_request && Current_level_num < 0 && Control_center_present &&
+	const int station_reactor = (!object_request || Escort_objects.goal == ESCORT_GOAL_HOSTAGE) && Current_level_num < 0 && Control_center_present &&
 	                            !Control_center_destroyed && !(Game_mode & GM_MULTI) ? level_metadata_station_reactor_laser() : 0;
 	if (Escort_request_status >= 0 && Escort_request_search.observed_reactor &&
 	    (Escort_request_status != GUIDEBOT_ROUTE_CERTIFIER_VALID || Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_REACTOR) &&
@@ -3735,6 +3736,11 @@ int escort_route_prepare_destination(void)
 		/* A known carrier can become eligible without moving. Keep the
 		 * failed search dormant until its drop is reliable or the request
 		 * changes. Never direct the player to a possible drop as a pickup. */
+		/* Preserve a proven reactor dependency when the player is
+		 * temporarily unable to fire. Resume on a capability change */
+		if (object_request && Escort_objects.reactor_selected && Escort_objects.has_loose &&
+		    Escort_request_search.observed_reactor && !station_reactor && !Control_center_destroyed)
+			return 0;
 		if (object_request && Escort_objects.watch_amount && !escort_below_drop_limit()) {
 			buddy_goal_message("Waiting for %s below 100.", Escort_objects.goal == ESCORT_GOAL_ENERGY ? "energy" : "shields");
 			return 0;
@@ -3766,6 +3772,7 @@ int escort_route_prepare_destination(void)
 		}
 		Escort_objects.selected = target;
 		Escort_objects.signature = Objects[target].signature;
+		Escort_objects.reactor_selected = route.has_prerequisite && route.prerequisite.kind == LEVEL_METADATA_ROUTE_REACTOR;
 		Escort_objects.guided_source = Escort_request_search.guided_selected ? Escort_request_search.guided_source : -1;
 	}
 	if (route.has_prerequisite) {
