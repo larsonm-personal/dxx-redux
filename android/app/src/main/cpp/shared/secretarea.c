@@ -9985,6 +9985,16 @@ int level_metadata_guidebot_segment_excludes_hull(int segment)
 	       segment < Level_metadata_topology_num_segments && Level_metadata_no_hull_position[segment];
 }
 
+/* The direct lookup and its path builder can use cached hull limits
+ * without taking on the indexed search's door and trigger policies. */
+int level_metadata_guidebot_side_excludes_hull(int segment, int side)
+{
+	return Level_metadata_topology_valid && segment >= 0 && segment < Level_metadata_topology_num_segments &&
+	       side >= 0 && side < MAX_SIDES_PER_SEGMENT &&
+	       (secret_area_side_is_narrow_portal(NULL, segment, side) ||
+	        level_metadata_guidebot_segment_excludes_hull(Segments[segment].children[side]));
+}
+
 int level_metadata_guidebot_side_open_current(int segment, int side)
 {
 	return Level_metadata_scan_view_initialized && guidebot_route_side_passable_current(

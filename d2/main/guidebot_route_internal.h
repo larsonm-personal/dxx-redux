@@ -94,7 +94,7 @@ void escort_create_path_to_goal(object *objp);
 int escort_route_prepare_object(object *objp);
 int escort_route_is_object_request(int goal);
 int escort_route_is_marker_request(int goal);
-int escort_route_direct_door_blocked(int room, int side);
+int escort_route_direct_side_blocked(int room, int side);
 void escort_decline_marker(void);
 int escort_fixed_destination(void);
 int escort_route_prepare_destination(void);
