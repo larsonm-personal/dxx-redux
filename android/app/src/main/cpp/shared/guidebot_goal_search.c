@@ -781,25 +781,29 @@ static void try_remote_door(const level_metadata_scan_view *view, guidebot_goal_
 static void try_guided_opener(const level_metadata_scan_view *view, guidebot_goal_search *search, int index, int source)
 {
 	guidebot_trigger_gate *gate = &search->gates[index];
-	if (!search->guided_approach || gate->resolved || gate->first_action >= 0 || search->guided_supply ||
+	if (!search->guided_approach || gate->resolved || gate->first_action >= FIRST_SWITCH || search->guided_supply ||
 	    search->remote.stance_count >= GUIDEBOT_SWITCH_SOURCES || !view->wall_is_shootable_trigger(view->user, source) ||
 	    guidebot_route_entry_rule(view, gate->from, gate->side, 1) != LEVEL_METADATA_ENTRY_NORMAL)
 		return;
 	const int wall = view->wall_num(view->user, gate->from, gate->side);
+	const int key = gate->first_action;
+	if (key >= 0 && view->wall_type(view->user, wall) != view->wall_type_closed)
+		return;
 	int room = -1;
 	search->guided_source = source;
 	const level_metadata_route_step *step = search->guided_approach(source, wall, search->observed_wall, &room, &search->guided_supply);
-	if (!step || room < 0 || room >= view->num_segments || search->distance[room] < 0 || search->first_action[room] >= 0 ||
-	    step->seg < 0 || step->seg >= view->num_segments || search->distance[step->seg] < 0 || search->first_action[step->seg] >= 0)
+	if (!step || room < 0 || room >= view->num_segments || search->distance[room] < 0 || search->first_action[room] != key ||
+	    step->seg < 0 || step->seg >= view->num_segments || search->distance[step->seg] < 0 || search->first_action[step->seg] != key)
 		return;
-	if (step->kind != LEVEL_METADATA_ROUTE_POWERUP) {
-		if (step->wall_num < 0 || step->wall_num >= view->num_walls || step->seg != room)
-			return;
+	if (step->kind != LEVEL_METADATA_ROUTE_POWERUP && (step->wall_num < 0 || step->wall_num >= view->num_walls || step->seg != room))
+		return;
+	if (key < 0 && step->kind != LEVEL_METADATA_ROUTE_POWERUP) {
 		guidebot_switch_stance *stance = &search->remote.stances[search->remote.stance_count++];
 		stance->source = (unsigned short) step->wall_num;
 		memcpy(stance->position, step->activation_pos, sizeof(stance->position));
 		search->remote_approach[step->wall_num] = (short) (room + 1);
 	}
+	search->guided_key = key;
 	search->guided_gate = wall;
 	gate->resolved = 1;
 	open_contact(search, wall, FIRST_GUIDED + source);
@@ -2072,10 +2076,33 @@ static void visit_reactor_gate(const level_metadata_scan_view *view, guidebot_go
 	}
 }
 
+static int describe_key(const level_metadata_scan_view *view, guidebot_goal_search *search, int key, guidebot_requested_route *route)
+{
+	static const char *const names[] = { "blue key", "red key", "gold key" };
+	const int object = search->key_object[key];
+	const int room = live_key_room(view, object, key);
+	if (room < 0 || search->distance[room] < 0 || search->first_action[room] >= 0)
+		return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+	level_metadata_route_step *step = &route->prerequisite;
+	memset(step, 0, sizeof(*step));
+	step->kind = LEVEL_METADATA_ROUTE_KEY;
+	const int carrier = view->object_type(view->user, object) == view->obj_type_robot;
+	step->activation_kind = carrier ? LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_KEY_CARRIER : LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY;
+	step->wall_num = step->trigger_num = step->side = -1;
+	step->seg = step->path_terminal_segment = room;
+	step->path_segment_count = search->distance[room] + 1;
+	step->key_index = key;
+	step->key_carrier_objnum = object;
+	step->activation_pos_valid = view->object_position && view->object_position(view->user, object, step->activation_pos);
+	step->label_pos_valid = step->activation_pos_valid;
+	memcpy(step->label_pos, step->activation_pos, sizeof(step->label_pos));
+	snprintf(step->label, sizeof(step->label), "%s%s", carrier ? "destroy robot carrying " : "", names[key]);
+	return GUIDEBOT_ROUTE_CERTIFIER_VALID;
+}
+
 static int describe_route(const level_metadata_scan_view *view, guidebot_goal_search *search,
                           int destination, guidebot_requested_route *route)
 {
-	static const char *const names[] = { "blue key", "red key", "gold key" };
 	const int action = search->first_action[destination];
 	route->destination = destination;
 	route->has_prerequisite = action >= 0;
@@ -2163,8 +2190,15 @@ static int describe_route(const level_metadata_scan_view *view, guidebot_goal_se
 		int room = -1, supply = 0;
 		const level_metadata_route_step *step = search->guided_approach(source, search->guided_gate, search->observed_wall, &room, &supply);
 		if (!step || supply != search->guided_supply || step->seg < 0 || step->seg >= view->num_segments ||
-		    search->distance[step->seg] < 0 || search->first_action[step->seg] >= 0)
+		    search->distance[step->seg] < 0 || search->first_action[step->seg] != search->guided_key ||
+		    room < 0 || room >= view->num_segments || search->distance[room] < 0 || search->first_action[room] != search->guided_key)
 			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+		if (search->guided_key >= 0) {
+			/* Publish just the key. A new search after collection must
+			 * validate the inventory and both positions again. */
+			search->guided_selected = 1;
+			return describe_key(view, search, search->guided_key, route);
+		}
 		if (step->kind != LEVEL_METADATA_ROUTE_POWERUP) {
 			const int *pose = guidebot_goal_switch_position(search, step->wall_num, step->seg);
 			if (!pose || memcmp(pose, step->activation_pos, sizeof(step->activation_pos)))
@@ -2316,26 +2350,7 @@ static int describe_route(const level_metadata_scan_view *view, guidebot_goal_se
 		}
 		return GUIDEBOT_ROUTE_CERTIFIER_VALID;
 	}
-	const int key = action;
-	const int object = search->key_object[key];
-	const int room = live_key_room(view, object, key);
-	if (room < 0 || search->distance[room] < 0 || search->first_action[room] >= 0)
-		return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
-	level_metadata_route_step *step = &route->prerequisite;
-	memset(step, 0, sizeof(*step));
-	step->kind = LEVEL_METADATA_ROUTE_KEY;
-	const int carrier = view->object_type(view->user, object) == view->obj_type_robot;
-	step->activation_kind = carrier ? LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_KEY_CARRIER : LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY;
-	step->wall_num = step->trigger_num = step->side = -1;
-	step->seg = step->path_terminal_segment = room;
-	step->path_segment_count = search->distance[room] + 1;
-	step->key_index = key;
-	step->key_carrier_objnum = object;
-	step->activation_pos_valid = view->object_position && view->object_position(view->user, object, step->activation_pos);
-	step->label_pos_valid = step->activation_pos_valid;
-	memcpy(step->label_pos, step->activation_pos, sizeof(step->label_pos));
-	snprintf(step->label, sizeof(step->label), "%s%s", carrier ? "destroy robot carrying " : "", names[key]);
-	return GUIDEBOT_ROUTE_CERTIFIER_VALID;
+	return describe_key(view, search, action, route);
 }
 
 static int advance_goal_search(
