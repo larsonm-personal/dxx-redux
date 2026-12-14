@@ -3731,7 +3731,12 @@ int escort_route_prepare_destination(void)
 	if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_INVALID) {
 		if (Escort_request_search.waiting_for_opening || (object_request && escort_request_waits_for_wall()))
 			return 0;
-		if (object_request && !extended && (Escort_objects.has_loose || Escort_objects.carrier_count)) {
+		/* A known carrier cannot drop this supply at the current amount.
+		 * Wider switch access cannot change that. Still consider loose
+		 * items and repair centers before waiting for inventory to fall. */
+		const int capped = object_request && Escort_objects.watch_amount && !escort_below_drop_limit();
+		if (object_request && !extended && (Escort_objects.has_loose ||
+		                                   (Escort_objects.carrier_count && (!capped || Escort_objects.has_repair)))) {
 			/* Reuse the index. Begin the single wider pass on a later
 			 * frame so it has its own work budget. */
 			guidebot_cancel_goal_search(&Escort_request_search);
@@ -3763,7 +3768,7 @@ int escort_route_prepare_destination(void)
 		/* A known carrier can become eligible without moving. Keep the
 		 * failed search dormant until its drop is reliable or the request
 		 * changes. Never direct the player to a possible drop as a pickup. */
-		if (object_request && Escort_objects.watch_amount && !escort_below_drop_limit()) {
+		if (capped) {
 			buddy_goal_message("Waiting for %s below 100.", Escort_objects.goal == ESCORT_GOAL_ENERGY ? "energy" : "shields");
 			return 0;
 		}
