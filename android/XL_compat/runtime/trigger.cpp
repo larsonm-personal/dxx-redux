@@ -83,7 +83,9 @@ void observe_operation(int index, int shot, bool pre_exit)
 constexpr int supported_flags = xl_compat::trigger_flags_mask;
 bool delayed(const trigger &action)
 {
-	if (action.type == 25 || action.type == 29 || action.type == 30 || action.type == 36) return false;
+	// Shake duration is in seconds, but XL IsDelayed also uses the
+	// same field in milliseconds before DoShakeMine runs.
+	if (action.type == 25 || action.type == 29 || action.type == 30) return false;
 	const auto magnitude = std::abs(std::int64_t(action.time));
 	return magnitude >= 100 && magnitude <= 900000;
 }
@@ -1130,7 +1132,7 @@ static int route_master_opening_child(int root, bool timed_contact, int *pending
 			continue;
 		// The first dispatch of an enabled one-shot wall opening still opens it.
 		const int allowed = TF_NO_MESSAGE | xl_permanent_trigger |
-		    ((live_transport && action.type == TT_OPEN_WALL) ? TF_ONE_SHOT : 0);
+		                    ((live_transport && action.type == TT_OPEN_WALL) ? TF_ONE_SHOT : 0);
 		if (delayed(action) || (action.flags & ~allowed) ||
 		    action.num_links < 0 || action.num_links > MAX_WALLS_PER_LINK)
 			return -1;
@@ -1697,7 +1699,9 @@ extern "C" int xl_wall_trigger_restore_mode(const xl_trigger_state *states, int 
 		if (state.cooldown_active < 0 || state.cooldown_active > 1 || state.cooldown_age_ms < 0 || state.cooldown_age_ms > 750 ||
 		    (!state.cooldown_active && state.cooldown_age_ms)) return 0;
 		if (state.operated && state.object < 0) return 0;
-		if (state.operated && delayed(action)) {
+		// Earlier saves applied long mine shakes immediately. The
+		// effect is already in the saved seismic state.
+		if (state.operated && delayed(action) && !(action.type == 36 && state.delay_ms == -1)) {
 			if (action.time > 0 && state.delay_ms != action.time) return 0;
 			if (action.time < 0) {
 				const int tenth = -action.time / 10;
@@ -1710,6 +1714,8 @@ extern "C" int xl_wall_trigger_restore_mode(const xl_trigger_state *states, int 
 	for (int i = 0; i < count; ++i) {
 		const auto &state = states[i];
 		scheduled[i] = { state.operated != 0, GameTime64 - state.elapsed, state.delay_ms, state.object, state.shot, state.attached != 0, state.signature };
+		if (Triggers[i].type == 36 && delayed(Triggers[i]) && state.delay_ms == -1)
+			scheduled[i] = {};
 		object_destinations[i] = state.destination;
 		activated[i] = state.cooldown_active != 0;
 		last_activation[i] = now - state.cooldown_age_ms;

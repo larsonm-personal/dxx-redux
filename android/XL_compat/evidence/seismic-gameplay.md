@@ -6,8 +6,14 @@ and companion rotation, tremor magnitude, rumble ownership and saved continuatio
 use the XL path; stock Redux keeps its existing alternate implementation.
 
 The compatibility viewer counts wall and attached actions in a dedicated row.
-Authored `time` is whole seconds, not scheduler milliseconds. Durations above
-32767 seconds reject before loading or mutation with a seismic-specific error.
+A wall action uses `time` twice. When its magnitude is 100 through 900000,
+`IsDelayed` and `Operate` schedule a delay in milliseconds. Positive values
+give the delay directly. A negative value picks one to ten times the truncated
+tenth of its magnitude. At dispatch, `DoShakeMine` reads the original field
+as whole seconds and uses ten seconds for negative values. For an attached
+action, `CTrigger::Read` replaces that field with -1, so the shake uses ten
+seconds without a delay. Admission still rejects positive wall or object
+values above 32767 before loading or mutation.
 The row remains partial because owner, resource, settings and original-campaign
 qualification are separate requirements. No mission-name exception is used.
 
@@ -58,9 +64,16 @@ overflow. Alternate timing/math/nostalgia settings and multiplayer remain open.
 The labeled `xseismic` fixture derives canonical 23/40 and 27/40 levels from the
 existing Neptune geometry. Eight wall and two attached actions exercise actual
 player wall contact, master dispatch, one-shot/disabled/autoplay behavior and
-powerup removal. A 1000-second action must execute immediately rather than
-entering the millisecond delay scheduler. The exact two original Pumo action
-parameter sets are represented without bypassing any mission admission gate.
+powerup removal. The 1000-second wall action waits 1000 milliseconds.
+The fixture captures the pending state one tick before the deadline and
+restores it for a single activation. A legacy save with an operated action
+and no delay keeps its saved effect without replaying it. Other controls
+cover the negative delay range and the attached ten-second default.
+
+Controlled contacts on the original Tulev1 level exercised both three-second
+mine shakes. The first started on the next simulation update and the second
+queued another three seconds while the first interval continued. These
+contacts test the loaded actions independently of player navigation.
 
 Controlled running frames compare applied player and real robot-companion
 rotation against the source-verified model with the same SIM draws. Coverage

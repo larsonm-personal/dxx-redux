@@ -390,7 +390,7 @@ std::vector<Issue> runtime_blockers(const Inventory &level, bool experimental_wa
 	for (std::size_t i = 0; i < level.object_trigger_records.size(); ++i) countdown_action(level.object_trigger_records[i].action, int(i), "object trigger countdown");
 	const auto seismic_action = [&](const Trigger &action, int index, const char *kind) {
 		if (action.type == 36 && action.time > 32767)
-			result.push_back({ kind, index, "mine-shake duration must fit 0..32767 whole seconds; negative time selects ten seconds, not a randomized delay" });
+			result.push_back({ kind, index, "positive mine-shake time exceeds the 32767-second admission limit" });
 	};
 	for (std::size_t i = 0; i < level.triggers.size(); ++i) seismic_action(level.triggers[i], int(i), "trigger seismic");
 	for (std::size_t i = 0; i < level.object_trigger_records.size(); ++i) seismic_action(level.object_trigger_records[i].action, int(i), "object trigger seismic");
