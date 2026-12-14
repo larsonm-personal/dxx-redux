@@ -5021,23 +5021,53 @@ static int optional_switch_work(void *remaining)
 	return --*(int *) remaining >= 0;
 }
 
-static int optional_switch_link(int source, int gate)
+static int optional_switch_link(int source, int gate, int type)
 {
 	if (!secret_area_wall_index_valid(source) || !secret_area_wall_is_shootable_trigger(NULL, source))
 		return 0;
 	const int t = wall_trigger_index(Walls[source].trigger);
 	const int count = secret_area_bounded_trigger_link_count(t);
-	if (!count || Triggers[t].type != TT_OPEN_DOOR)
+	if (!count || (type >= 0 && Triggers[t].type != type) || (Triggers[t].type != TT_OPEN_DOOR && Triggers[t].type != TT_OPEN_WALL))
 		return 0;
 	for (int i = 0; i < count; ++i) {
 		const int seg = Triggers[t].seg[i], side = Triggers[t].side[i];
 		if (seg < 0 || seg >= Num_segments || side < 0 || side >= 6)
 			continue;
 		const int w = secret_area_wall_num(NULL, seg, side);
-		if (secret_area_wall_index_valid(w) && (gate < 0 || w == gate) && Walls[w].type == WALL_DOOR && (Walls[w].flags & WALL_DOOR_LOCKED))
+		if (secret_area_wall_index_valid(w) && (gate < 0 || w == gate) &&
+		    (Triggers[t].type == TT_OPEN_DOOR ? Walls[w].type == WALL_DOOR && (Walls[w].flags & WALL_DOOR_LOCKED) : Walls[w].type == WALL_CLOSED))
 			return 1;
 	}
 	return 0;
+}
+
+static void prepare_optional_links(int first, int type, const unsigned char *seen, const int *rooms, int count, int *remaining)
+{
+	for (int w = first; w < secret_area_safe_wall_count() && *remaining > 0 && Optional_guidance.count < MAX_OPTIONAL_SWITCHES; ++w) {
+		const int seg = Walls[w].segnum;
+		if (seg < 0 || seg >= Num_segments || seen[seg] || !optional_switch_link(w, -1, type))
+			continue;
+		optional_switch *entry = &Optional_guidance.switches[Optional_guidance.count];
+		guided_missile_route *path = &entry->path;
+		if (!guided_missile_route_find_optional(w, rooms, count, secret_area_player_radius(), optional_switch_work, remaining, path))
+			continue;
+		level_metadata_route_step *step = &entry->step;
+		memset(step, 0, sizeof(*step));
+		step->kind = LEVEL_METADATA_ROUTE_TRIGGER;
+		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
+		step->seg = path->launch.segment;
+		step->side = step->key_index = step->key_carrier_objnum = -1;
+		step->wall_num = w;
+		step->trigger_num = wall_trigger_index(Walls[w].trigger);
+		step->trigger_type = Triggers[step->trigger_num].type;
+		step->requires_guided_missile = 1;
+		snprintf(step->label, sizeof(step->label), "Guided missile switch");
+		step->guided_missile_point_count = path->point_count;
+		step->activation_pos_valid = step->aim_pos_valid = 1;
+		memcpy(step->activation_pos, path->launch.position, sizeof(step->activation_pos));
+		memcpy(step->aim_pos, path->points[0].position, sizeof(step->aim_pos));
+		++Optional_guidance.count;
+	}
 }
 
 static void prepare_optional_switches(int start)
@@ -5047,7 +5077,7 @@ static void prepare_optional_switches(int start)
 	    start < 0 || start >= Num_segments || Num_segments > LEVEL_METADATA_MAX_SEGMENTS || GUIDEDMISS_ID >= N_weapon_types)
 		return;
 	int first = 0;
-	while (first < secret_area_safe_wall_count() && !optional_switch_link(first, -1))
+	while (first < secret_area_safe_wall_count() && !optional_switch_link(first, -1, -1))
 		++first;
 	if (first == secret_area_safe_wall_count())
 		return;
@@ -5101,31 +5131,10 @@ static void prepare_optional_switches(int start)
 		if (seen[i])
 			rooms[count++] = i;
 	int remaining = OPTIONAL_SWITCH_WORK;
-	for (int w = first; w < secret_area_safe_wall_count() && remaining > 0 && Optional_guidance.count < MAX_OPTIONAL_SWITCHES; ++w) {
-		const int seg = Walls[w].segnum;
-		if (seg < 0 || seg >= Num_segments || seen[seg] || !optional_switch_link(w, -1))
-			continue;
-		optional_switch *entry = &Optional_guidance.switches[Optional_guidance.count];
-		guided_missile_route *path = &entry->path;
-		if (!guided_missile_route_find_optional(w, rooms, count, secret_area_player_radius(), optional_switch_work, &remaining, path))
-			continue;
-		level_metadata_route_step *step = &entry->step;
-		memset(step, 0, sizeof(*step));
-		step->kind = LEVEL_METADATA_ROUTE_TRIGGER;
-		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
-		step->seg = path->launch.segment;
-		step->side = step->key_index = step->key_carrier_objnum = -1;
-		step->wall_num = w;
-		step->trigger_num = wall_trigger_index(Walls[w].trigger);
-		step->trigger_type = TT_OPEN_DOOR;
-		step->requires_guided_missile = 1;
-		snprintf(step->label, sizeof(step->label), "Guided missile switch");
-		step->guided_missile_point_count = path->point_count;
-		step->activation_pos_valid = step->aim_pos_valid = 1;
-		memcpy(step->activation_pos, path->launch.position, sizeof(step->activation_pos));
-		memcpy(step->aim_pos, path->points[0].position, sizeof(step->aim_pos));
-		++Optional_guidance.count;
-	}
+	/* Existing door solutions have priority over new wall candidates.
+	 * Both passes draw on the same scan budget and storage. */
+	prepare_optional_links(first, TT_OPEN_DOOR, seen, rooms, count, &remaining);
+	prepare_optional_links(first, TT_OPEN_WALL, seen, rooms, count, &remaining);
 }
 
 static optional_switch *optional_switch_for(int source)
@@ -5356,7 +5365,8 @@ const level_metadata_route_step *level_metadata_phoenix_approach(int index, int 
 static int secret_area_launch_hits(const level_metadata_route_step *shot, optional_switch *entry, const int pair[2], int closed, unsigned char *observed)
 {
 	const int count = shot->guided_missile_point_count;
-	if (count < 1 || count > LEVEL_METADATA_LAUNCH_POINTS)
+	/* Only the canonical route uses the compact saved launch array. */
+	if (count < 1 || count > (entry ? GUIDED_MISSILE_ROUTE_MAX_POINTS : LEVEL_METADATA_LAUNCH_POINTS))
 		return 0;
 	const int id = GUIDEDMISS_ID;
 	const fix speed = Weapon_info[id].speed[Difficulty_level];
@@ -5436,7 +5446,7 @@ const level_metadata_route_step *level_metadata_guided_approach(int source, int 
 	optional_switch *entry = optional_switch_for(source);
 	if (entry && observed && room && supply) {
 		const level_metadata_route_step *step = &entry->step;
-		if (!optional_switch_link(source, gate) || step->trigger_num != wall_trigger_index(Walls[source].trigger))
+		if (!optional_switch_link(source, gate, step->trigger_type) || step->trigger_num != wall_trigger_index(Walls[source].trigger))
 			return NULL;
 		*room = step->seg;
 		*supply = level_metadata_guided_supply(source);

@@ -904,7 +904,15 @@ static void visit_opener(const level_metadata_scan_view *view, guidebot_goal_sea
 			return;
 		}
 	}
+	const int before = search->remote.count;
 	try_opener(view, search, index, source, 0);
+	/* Give ordinary remote activation priority over fetching a powerup
+	 * for a solid barrier. Reuse the bounded rejected-source list. */
+	if (search->guided_approach && view->wall_type(view->user, wall) == view->wall_type_closed && view->live_switch_center_hit) {
+		if (search->remote.count > before && !search->remote.next_guided)
+			search->remote.next_guided = before + 1;
+		return;
+	}
 	try_guided_opener(view, search, index, source);
 }
 
@@ -2450,6 +2458,18 @@ static int advance_goal_search(
 						search->phase = SEARCH_ROOMS;
 					++search->remote.work;
 					++work;
+					continue;
+				}
+				if (search->remote.next_guided && search->remote.next_guided <= search->remote.count && !search->guided_supply) {
+					const guidebot_switch_candidate candidate = search->remote.candidates[search->remote.next_guided++ - 1];
+					const guidebot_trigger_gate *gate = &search->gates[candidate.gate];
+					const int wall = view->wall_num(view->user, gate->from, gate->side);
+					if (!gate->resolved && current_switch_link(view, candidate.source, wall) >= 0 &&
+					    view->wall_type(view->user, wall) == view->wall_type_closed)
+						try_guided_opener(view, search, candidate.gate, candidate.source);
+					++work;
+					if (search->head < search->tail || search->ready)
+						search->phase = SEARCH_ROOMS;
 					continue;
 				}
 				/* Rescue searches get the same last resort as stations, but

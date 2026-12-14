@@ -96,7 +96,7 @@ typedef struct guidebot_switch_search {
 	unsigned int laser_stances;
 	int laser_switch;
 	int flare_switch;
-	int next_pair;
+	int next_pair, next_guided;
 	int count, next, head, tail;
 	unsigned short room[GUIDEBOT_SWITCH_NEIGHBORS];
 	unsigned char depth[GUIDEBOT_SWITCH_NEIGHBORS];
