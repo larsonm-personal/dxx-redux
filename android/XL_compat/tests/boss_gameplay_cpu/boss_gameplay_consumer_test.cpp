@@ -1,6 +1,7 @@
 // Asset-free consumer check. All boss, trigger and generator decisions are linked
 // from production translation units; only external engine effects are recorded.
 #include "object_trigger.h"
+#include "equipment.h"
 #include "route_transport.h"
 #include "boss_spawn.h"
 #include "object_birth.h"
@@ -5740,6 +5741,10 @@ void kill_stuck_objects(int wall)
 {
 	require(master_forcefield_trace && wall >= 0 && wall <= 1, "forcefield stuck-cleanup exact wall");
 	master_forcefield_events.push_back({ 4, wall, Walls[0].type, Walls[1].type });
+}
+void xl_trigger_producers(const trigger *, int)
+{
+	require(false, "unexpected XL producer activation");
 }
 int xl_equipment_trigger(int)
 {
