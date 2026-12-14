@@ -625,6 +625,41 @@ static vms_vector guidebot_side_normal(int room, int face)
 #endif
 }
 
+/* A short sloped room can put both hulls across an ordinary door.
+ * Keep the approach fixed and check the same three legs under the
+ * path builder's door policy. Never treat a keyed or triggered wall
+ * as part of the opening. */
+static int guidebot_plain_door(int room, int side)
+{
+	const int w = Segments[room].sides[side].wall_num;
+	return w >= 0 && w < Num_walls && Walls[w].type == WALL_DOOR &&
+	       Walls[w].keys == KEY_NONE && !(Walls[w].flags & WALL_DOOR_LOCKED) &&
+	       wall_trigger_index(Walls[w].trigger) < 0 && level_metadata_guidebot_side_passable_current(room, side);
+}
+
+static int guidebot_door_turn_clear(const object *objp, point_seg turn[5], fix radius)
+{
+	for (int j = 2; j <= 4; ++j) {
+		if (get_seg_masks(&turn[j].point, turn[j].segnum, 0, __FILE__, __LINE__).centermask)
+			return 0;
+		fvi_query q = { 0 };
+		fvi_info hit = { 0 };
+		q.p0 = &turn[j-1].point;
+		q.p1 = &turn[j].point;
+		q.startseg = turn[j-1].segnum;
+		q.rad = radius;
+		q.thisobjnum = objp - Objects;
+		q.flags = FQ_PASSABLE_WALL_CALLBACK | FQ_GET_SEGLIST;
+		q.wall_is_passable = guidebot_route_wall_is_passable;
+		if (find_vector_intersection(&q, &hit) != HIT_NONE || hit.hit_seg != turn[j].segnum || hit.n_segs >= MAX_FVI_SEGS)
+			return 0;
+		for (int k = 0; k < hit.n_segs; ++k)
+			if (hit.seglist[k] != turn[j-1].segnum && hit.seglist[k] != turn[j].segnum)
+				return 0;
+	}
+	return 1;
+}
+
 /* With offset openings, the average of the eight vertices can put
  * the path against the slope. Try a line normal to the entrance
  * through the center of the far opening. Keep each waypoint at its
@@ -635,20 +670,29 @@ static int guidebot_try_taper(const object *objp, point_seg *p, int count, int i
 		return 0;
 	const int room = p[i+1].segnum, from = p[i].segnum;
 	if (room == from || room != p[i+2].segnum || room == p[i+3].segnum ||
-	    Segment2s[room].special != SEGMENT_IS_NOTHING || p[i-1].segnum == from ||
-	    guidebot_open_link(p[i-1].segnum, from) < 0)
+	    Segment2s[room].special != SEGMENT_IS_NOTHING)
 		return 0;
 	const int entry = guidebot_open_link(room, from);
-	if (entry < 0 || guidebot_open_link(room, p[i+3].segnum) != Side_opposite[entry])
+	if (entry < 0)
+		return 0;
+	const int far = p[i+3].segnum;
+	const int side = Side_opposite[entry];
+	const int door = guidebot_plain_door(room, side);
+	if (door) {
+		const int back = find_connect_side(&Segments[room], &Segments[far]);
+		if (Segments[room].children[side] != far || back < 0 || !guidebot_plain_door(far, back))
+			return 0;
+	} else if (p[i-1].segnum == from || guidebot_open_link(p[i-1].segnum, from) < 0 ||
+	           guidebot_open_link(room, far) != side)
 		return 0;
 	vms_vector normal = guidebot_side_normal(room, entry), mouth;
 	compute_center_point_on_side(&mouth, &Segments[room], Side_opposite[entry]);
 	point_seg trial[5] = { p[i-1], p[i], p[i+1], p[i+2], p[i+3] };
-	for (int j = 1; j <= 3; ++j) {
+	for (int j = door ? 2 : 1; j <= 3; ++j) {
 		const fix depth = vm_dist_to_plane(&trial[j].point, &normal, &mouth);
 		vm_vec_scale_add(&trial[j].point, &mouth, &normal, depth);
 	}
-	if (!guidebot_turn_clear(objp, trial, radius))
+	if (door ? !guidebot_door_turn_clear(objp, trial, radius) : !guidebot_turn_clear(objp, trial, radius))
 		return 0;
 	memcpy(p + i, trial + 1, 3 * sizeof(*p));
 	return 1;
