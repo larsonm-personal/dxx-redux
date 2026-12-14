@@ -6095,6 +6095,24 @@ static int live_candidate(void *user, int index)
 	return !fixture->object_dead && index == 1 ? 0 : -1;
 }
 
+static int supply_candidate(void *user, int index)
+{
+	(void) user;
+	++candidate_reads;
+	return index + 1;
+}
+
+static int supply_room(void *user, int object)
+{
+	(void) user;
+	return object == 1 ? 1 : 0;
+}
+
+static int supply_type(void *user, int object)
+{
+	return object ? 4 : object_type(user, object);
+}
+
 static int repair_room;
 static int requested_repair_room(int room)
 {
@@ -6233,6 +6251,30 @@ static void test_indexed_object_destination(void)
 	goals.fallback = NULL;
 	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
 	assert(search.fallback_room < 0);
+
+	/* The first owner needs the blue key. Finish checking direct owners
+	 * before issuing that detour, even with a one-unit update budget. */
+	fixture.required_countdown_objects = 3;
+	view.object_segment = supply_room;
+	view.object_type = supply_type;
+	view.obj_type_robot = 4;
+	goals.fallback = NULL;
+	goals.carrier_object = supply_candidate;
+	for (int missing = 0; missing < 2; ++missing) {
+		goals.carrier_count = missing ? 1 : 2;
+		candidate_reads = 0;
+		status = GUIDEBOT_ROUTE_CERTIFIER_PENDING;
+		for (int slice = 0; slice < 128 && status == GUIDEBOT_ROUTE_CERTIFIER_PENDING; ++slice) {
+			const int reads = candidate_reads;
+			status = guidebot_find_indexed_object(&view, &goals, &search, &route, &budget);
+			assert(candidate_reads <= reads + 1);
+		}
+		assert(status == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+		assert(route.destination_object == (missing ? 1 : 2));
+		assert(route.has_prerequisite == missing);
+		if (missing)
+			assert(route.prerequisite.kind == LEVEL_METADATA_ROUTE_KEY && route.prerequisite.key_index == 0);
+	}
 }
 
 static void test_energy_center_key_frontier(void)

@@ -34,7 +34,9 @@ enum search_phase {
 	SEARCH_KEYS,
 	SEARCH_DOORS,
 	SEARCH_REMOTE,
-	SEARCH_CARRIERS
+	SEARCH_CARRIERS,
+	SEARCH_DIRECT_CARRIERS,
+	SEARCH_DEFERRED_CARRIERS
 };
 
 void guidebot_cancel_goal_search(guidebot_goal_search *search)
@@ -2373,9 +2375,18 @@ static int advance_goal_search(
 			}
 			search->phase = SEARCH_OPENERS;
 		}
-		if (search->phase == SEARCH_CARRIERS) {
-			if (!objects || search->next_object >= objects->carrier_count)
+		if (search->phase == SEARCH_CARRIERS || search->phase == SEARCH_DIRECT_CARRIERS ||
+		    search->phase == SEARCH_DEFERRED_CARRIERS) {
+			if (!objects || search->next_object >= objects->carrier_count) {
+				if (objects && search->phase == SEARCH_DIRECT_CARRIERS) {
+					/* No direct carrier remains. Recheck moving owners under
+					 * the same budget before choosing a prerequisite. */
+					search->phase = SEARCH_DEFERRED_CARRIERS;
+					search->next_object = 0;
+					continue;
+				}
 				break;
+			}
 			const int object = objects->carrier_object(view->user, search->next_object++);
 			++work;
 			if (object < 0 || object >= LEVEL_METADATA_MAX_OBJECTS || object >= view->object_count(view->user))
@@ -2383,6 +2394,10 @@ static int advance_goal_search(
 			const int room = view->object_segment(view->user, object);
 			if (room < 0 || room >= view->num_segments || search->distance[room] < 0)
 				continue;
+			if (search->phase != SEARCH_DEFERRED_CARRIERS && search->first_action[room] >= 0) {
+				search->phase = SEARCH_DIRECT_CARRIERS;
+				continue;
+			}
 			search->phase = SEARCH_IDLE;
 			route->destination_object = object;
 			return describe_route(view, search, room, route);

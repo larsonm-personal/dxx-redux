@@ -130,7 +130,7 @@ static bool moves_after_arrival(object *bot, int reactor, bool require_live_play
 		GameProcessFrame();
 		if (frame % 3 == 0) ++d_tick_count;
 		truthful = truthful && Objects[reactor].type == OBJ_CNTRLCEN &&
-		    Escort_route_goal.active && Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_REACTOR;
+		           Escort_route_goal.active && Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_REACTOR;
 		player_alive = player_alive && !Player_is_dead && Players[Player_num].shields > 0;
 		if (patrol_frame < 0 && bot->ctype.ai_info.path_length >= 3 && Ai_local_info[bot - Objects].mode == AIM_GOTO_OBJECT)
 			patrol_frame = frame;
@@ -706,7 +706,7 @@ static void reactor_arrival(object *bot, bool public_demo)
 	if (public_demo) {
 		Results["reactor_approach_start_segment"] = +bot->segnum;
 		check("reactor_approach_has_pending_objective", Escort_route_goal.active &&
-		    Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_REACTOR);
+		                                                    Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_REACTOR);
 		bool truthful = true;
 		bool player_alive = true;
 		int frames = 0;
@@ -718,7 +718,7 @@ static void reactor_arrival(object *bot, bool public_demo)
 			if (frames % 3 == 0) ++d_tick_count;
 			player_alive = player_alive && !Player_is_dead && Players[Player_num].shields > 0;
 			truthful = truthful && Objects[reactor].type == OBJ_CNTRLCEN &&
-			    Escort_route_goal.active && Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_REACTOR;
+			           Escort_route_goal.active && Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_REACTOR;
 		}
 		Results["reactor_approach_frames"] = frames;
 		Results["reactor_approach_final_segment"] = +bot->segnum;
@@ -1375,6 +1375,39 @@ static void countdown_station(object *bot, bool timed, bool alcove)
 	path();
 	update();
 	check("carrier_reissued_at_cap", Escort_special_goal == ESCORT_GOAL_ENERGY && !Escort_route_goal.active);
+	// An authored carrier in the first room is still conditional.
+	set_escort_special_goal(KEY_0);
+	place(&owner, start);
+	set_escort_special_goal(KEY_1);
+	path();
+	update();
+	check("reachable_carrier_waits", Escort_special_goal == ESCORT_GOAL_ENERGY &&
+	                                     Escort_goal_index < 0 && !Escort_route_goal.active);
+	const auto before_drop = escort_route_energy_search_count();
+	update();
+	check("reachable_carrier_idle", escort_route_energy_search_count() == before_drop);
+	Players[Player_num].energy = i2f(99);
+	update();
+	path();
+	check("reachable_carrier_resumes", Escort_special_goal == ESCORT_GOAL_ENERGY &&
+	                                       Escort_goal_index == carrier && escort_route_energy_search_count() == before_drop + 1);
+
+	// A reachable loose pickup is preferable to a conditional drop.
+	set_escort_special_goal(KEY_0);
+	auto &loose = Objects[rescue];
+	loose.type = OBJ_POWERUP;
+	loose.id = POW_ENERGY;
+	place(&loose, middle);
+	set_escort_special_goal(KEY_1);
+	path();
+	check("loose_before_carrier", Escort_goal_index == rescue && !Escort_route_goal.active);
+	set_escort_special_goal(KEY_0);
+	loose.flags |= OF_SHOULD_BE_DEAD;
+	Players[Player_num].energy = i2f(100);
+	set_escort_special_goal(KEY_1);
+	path();
+	update();
+	check("retired_pickup_ignored", Escort_special_goal == ESCORT_GOAL_ENERGY && Escort_goal_index < 0);
 	obj_delete(carrier);
 	update();
 	check("carrier_removal_ends_wait", Escort_special_goal != ESCORT_GOAL_ENERGY && !Escort_route_goal.active);
@@ -1526,6 +1559,23 @@ static void station_approach(object *bot, bool bend)
 	check("direct_bend_energy", direct(KEY_1, ESCORT_GOAL_ENERGY, rescue, false));
 	Objects[rescue].id = POW_SHIELD_BOOST;
 	check("direct_bend_shield", direct(KEY_3, ESCORT_GOAL_SHIELD, rescue, false));
+	// A pickup can retain stale content fields. Collecting it
+	// does not release those contents.
+	int stale = -1;
+	for (int i = 0; i <= Highest_object_index; ++i)
+		if (i != rescue && Objects[i].type == OBJ_POWERUP && !(Objects[i].flags & OF_SHOULD_BE_DEAD)) {
+			stale = i;
+			break;
+		}
+	check("stale_contents_fixture", stale >= 0);
+	if (stale < 0) return;
+	auto &other = Objects[stale];
+	other.id = POW_ENERGY;
+	other.contains_type = OBJ_POWERUP;
+	other.contains_count = 1;
+	other.contains_id = POW_SHIELD_BOOST;
+	place(&other, entry);
+	check("ignore_stale_contents", direct(KEY_3, ESCORT_GOAL_SHIELD, rescue, false));
 	const int marker = drop_marker_object(&probe.pos, end, &ConsoleObject->orient, 0);
 	check("direct_bend_marker", marker >= 0 && direct(KEY_1, ESCORT_GOAL_MARKER1, marker, true));
 }
