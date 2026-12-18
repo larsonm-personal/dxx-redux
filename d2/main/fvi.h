@@ -56,6 +56,7 @@ typedef struct fvi_info {
 #define FQ_GET_SEGLIST	8		//build a list of segments
 #define FQ_IGNORE_POWERUPS	16		//ignore powerups
 #define FQ_PASSABLE_WALL_CALLBACK 32 //allow a caller-defined wall boundary
+#define FQ_REUSE_HULL_MASKS 64 //reuse endpoint masks on wall-only path queries
 
 //this data contains the parms to fvi()
 typedef struct fvi_query {

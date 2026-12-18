@@ -650,7 +650,7 @@ static int fvi_active_flags;
 static int (*fvi_active_wall_is_passable)(void *user, int seg, int side);
 static void *fvi_active_wall_is_passable_user;
 
-int fvi_sub(vms_vector *intp,int *ints,vms_vector *p0,int startseg,vms_vector *p1,fix rad,short thisobjnum,int *ignore_obj_list,int flags,int *seglist,int *n_segs,int entry_seg);
+int fvi_sub(vms_vector *intp,int *ints,vms_vector *p0,int startseg,vms_vector *p1,fix rad,short thisobjnum,int *ignore_obj_list,int flags,int *seglist,int *n_segs,int entry_seg,int startmask);
 
 //What the hell is fvi_hit_seg for???
 
@@ -705,7 +705,11 @@ int find_vector_intersection(fvi_query *fq,fvi_info *hit_data)
 	}
 
 	// Viewer is not in segment as claimed, so say there is no hit.
-	if(!(get_seg_masks(fq->p0, fq->startseg, 0, __FILE__, __LINE__).centermask == 0))
+	/* Radius affects contact with faces, never center ownership.
+	 * A path query can obtain both masks from the same plane distances. */
+	const int reuse = (fq->flags & FQ_REUSE_HULL_MASKS) && !(fq->flags & FQ_CHECK_OBJS);
+	const segmasks origin = get_seg_masks(fq->p0, fq->startseg, reuse ? fq->rad : 0, __FILE__, __LINE__);
+	if (origin.centermask)
 	{
 
 		hit_data->hit_type = HIT_BAD_P0;
@@ -725,9 +729,12 @@ int find_vector_intersection(fvi_query *fq,fvi_info *hit_data)
 
 	hit_seg2 = fvi_hit_seg2 = -1;
 
-	hit_type = fvi_sub(&hit_pnt,&hit_seg2,fq->p0,fq->startseg,fq->p1,fq->rad,fq->thisobjnum,fq->ignore_obj_list,fq->flags,hit_data->seglist,&hit_data->n_segs,-2);
+	hit_type = fvi_sub(&hit_pnt,&hit_seg2,fq->p0,fq->startseg,fq->p1,fq->rad,fq->thisobjnum,fq->ignore_obj_list,fq->flags,hit_data->seglist,&hit_data->n_segs,-2,reuse ? origin.facemask : -1);
 	//!!hit_seg = find_point_seg(&hit_pnt,fq->startseg);
-	if (hit_seg2 != -1 && !get_seg_masks(&hit_pnt, hit_seg2, 0, __FILE__, __LINE__).centermask)
+	/* HIT_NONE returns p1 and a room whose center mask was zero.
+	 * A hit, or missing ownership, still needs normal resolution. */
+	if (hit_seg2 != -1 && ((reuse && hit_type == HIT_NONE) ||
+	    !get_seg_masks(&hit_pnt, hit_seg2, 0, __FILE__, __LINE__).centermask))
 		hit_seg = hit_seg2;
 	else
 		hit_seg = find_point_seg(&hit_pnt,fq->startseg);
@@ -745,7 +752,7 @@ int find_vector_intersection(fvi_query *fq,fvi_info *hit_data)
 		//because of code that deal with object with non-zero radius has
 		//problems, try using zero radius and see if we hit a wall
 
-		new_hit_type = fvi_sub(&new_hit_pnt,&new_hit_seg2,fq->p0,fq->startseg,fq->p1,0,fq->thisobjnum,fq->ignore_obj_list,fq->flags,hit_data->seglist,&hit_data->n_segs,-2);
+		new_hit_type = fvi_sub(&new_hit_pnt,&new_hit_seg2,fq->p0,fq->startseg,fq->p1,0,fq->thisobjnum,fq->ignore_obj_list,fq->flags,hit_data->seglist,&hit_data->n_segs,-2,-1);
 		(void)new_hit_type; // FIXME! This should become hit_type, right?
 
 		if (new_hit_seg2 != -1) {
@@ -845,10 +852,10 @@ static int fvi_objects_collide(int a, int b)
 	return CollisionResult[a][b] != RESULT_NOTHING || CollisionResult[b][a] != RESULT_NOTHING;
 }
 
-int fvi_sub(vms_vector *intp,int *ints,vms_vector *p0,int startseg,vms_vector *p1,fix rad,short thisobjnum,int *ignore_obj_list,int flags,int *seglist,int *n_segs,int entry_seg)
+int fvi_sub(vms_vector *intp,int *ints,vms_vector *p0,int startseg,vms_vector *p1,fix rad,short thisobjnum,int *ignore_obj_list,int flags,int *seglist,int *n_segs,int entry_seg,int startmask)
 {
 	segment *seg;				//the segment we're looking at
-	int startmask,endmask;	//mask of faces
+	int endmask;	//mask of faces
 	//@@int sidemask;				//mask of sides - can be on back of face but not side
 	int centermask;			//where the center point is
 	int objnum;
@@ -947,11 +954,12 @@ int fvi_sub(vms_vector *intp,int *ints,vms_vector *p0,int startseg,vms_vector *p
 			Objects[thisobjnum].type == 16 ||
 #endif
 			CollisionResult[Objects[thisobjnum].type][OBJ_WALL] == RESULT_NOTHING ) )
-		rad = 0;		//HACK - ignore when edges hit walls
+		{ rad = 0; startmask = -1; }		//HACK - ignore when edges hit walls
 
 	//now, check segment walls
 
-	startmask = get_seg_masks(p0, startseg, rad, __FILE__, __LINE__).facemask;
+	if (startmask < 0 && !(flags & FQ_REUSE_HULL_MASKS))
+		startmask = get_seg_masks(p0, startseg, rad, __FILE__, __LINE__).facemask;
 
 	masks = get_seg_masks(p1, startseg, rad, __FILE__, __LINE__);    //on back of which faces?
 	endmask = masks.facemask;
@@ -979,6 +987,10 @@ int fvi_sub(vms_vector *intp,int *ints,vms_vector *p0,int startseg,vms_vector *p
 
 					//did we go through this wall/door?
 
+					/* A receiving room with only the return face in
+					 * its end mask never needs the start face mask. */
+					if (startmask < 0)
+						startmask = get_seg_masks(p0, startseg, rad, __FILE__, __LINE__).facemask;
 					if (startmask & bit)		//start was also though.  Do extra check
 						face_hit_type = special_check_line_to_face( &hit_point,
 										p0,p1,seg,side,
@@ -1047,7 +1059,7 @@ int fvi_sub(vms_vector *intp,int *ints,vms_vector *p0,int startseg,vms_vector *p
 								if (n_segs_visited >= MAX_SEGS_VISITED)
 									goto quit_looking;		//we've looked a long time, so give up
 
-								sub_hit_type = fvi_sub(&sub_hit_point,&sub_hit_seg,p0,newsegnum,p1,rad,thisobjnum,ignore_obj_list,flags,temp_seglist,&temp_n_segs,startseg);
+								sub_hit_type = fvi_sub(&sub_hit_point,&sub_hit_seg,p0,newsegnum,p1,rad,thisobjnum,ignore_obj_list,flags,temp_seglist,&temp_n_segs,startseg,-1);
 
 								if (sub_hit_type != HIT_NONE) {
 

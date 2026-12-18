@@ -42,6 +42,7 @@ extern "C" {
 #include "gamesave.h"
 #include "gr.h"
 #include "inferno.h"
+#include "laser.h"
 #include "makesig.h"
 #include "messagebox.h"
 #include "mission.h"
@@ -1408,6 +1409,37 @@ class RouteBitmaps
 };
 #endif
 
+// Keep previews and subsequent worker requests on their original profile.
+class LevelMetadataScopedPlayerProfile
+{
+	int difficulty_ = Difficulty_level;
+	bool difficulty_changed_ = false;
+	int laser_player_ = -1;
+	decltype(Players[0].laser_level) laser_level_ = 0;
+
+  public:
+	~LevelMetadataScopedPlayerProfile()
+	{
+		if (difficulty_changed_)
+			Difficulty_level = difficulty_;
+		if (laser_player_ >= 0)
+			Players[laser_player_].laser_level = laser_level_;
+	}
+
+	void set_difficulty(int difficulty)
+	{
+		difficulty_changed_ = true;
+		Difficulty_level = difficulty;
+	}
+
+	void record_laser_level(int level)
+	{
+		laser_player_ = Player_num;
+		laser_level_ = Players[laser_player_].laser_level;
+		Players[laser_player_].laser_level = static_cast<decltype(laser_level_)>(level);
+	}
+};
+
 static LevelScanStatus scan_level(const json &request, json &levels,
                                   int level_num, const char *level_file,
                                   int completed, int total,
@@ -1427,6 +1459,29 @@ static LevelScanStatus scan_level(const json &request, json &levels,
 		    level_num, level_file, "level file is missing", "missing"));
 		return LEVEL_SCAN_MISSING;
 	}
+	const auto profile = request.find("player_route_profile");
+	int requested_difficulty = Difficulty_level;
+	int requested_laser_level = -1;
+	if (profile != request.end()) {
+#ifdef DXX_BUILD_DESCENT_II
+		constexpr int max_laser_level = MAX_SUPER_LASER_LEVEL;
+#else
+		constexpr int max_laser_level = MAX_LASER_LEVEL;
+#endif
+		const auto difficulty = profile->is_object() ? profile->find("difficulty") : profile->end();
+		const auto laser = profile->is_object() ? profile->find("laser_level") : profile->end();
+		const auto difficulty_value = difficulty != profile->end() && difficulty->is_number_integer() ? difficulty->get<long long>() : -1;
+		const auto laser_value = laser != profile->end() && laser->is_number_integer() ? laser->get<long long>() : -1;
+		if (difficulty_value < 0 || difficulty_value >= NDL || laser_value < 0 || laser_value > max_laser_level) {
+			levels.push_back(failed_level_row(level_num, level_file, "invalid player route profile", "invalid_input"));
+			return LEVEL_SCAN_FAILED;
+		}
+		requested_difficulty = static_cast<int>(difficulty_value);
+		requested_laser_level = static_cast<int>(laser_value);
+	}
+	LevelMetadataScopedPlayerProfile previous_profile;
+	if (requested_laser_level >= 0)
+		previous_profile.set_difficulty(requested_difficulty);
 	// Classic readers share these limits with LEVEL_FILE_VERSION in gamesave.c.
 #ifdef DXX_BUILD_DESCENT_II
 	constexpr int maximum_level_version = 8;
@@ -1531,6 +1586,8 @@ static LevelScanStatus scan_level(const json &request, json &levels,
 	// starting energy for this independent route, including reused workers.
 	Players[Player_num].energy = INITIAL_ENERGY;
 #endif
+	if (requested_laser_level >= 0)
+		previous_profile.record_laser_level(requested_laser_level);
 	secret_area_rescan_current_level();
 	level_metadata_set_defer_guidebot_accessibility(0);
 	level_metadata_set_analysis_fvi_limit(0);

@@ -43,7 +43,16 @@ try {
             @{ Name = 'opening-alcove'; Mission = 'd2demo'; Level = 1 },
             @{ Name = 'shallow-key'; Mission = 'd2demo'; Level = 1 },
             @{ Name = 'shallow-station'; Mission = 'd2demo'; Level = 1 },
+            @{ Name = 'split-shaft'; Mission = 'd2demo'; Level = 2 },
+            @{ Name = 'small-shaft'; Mission = 'd2demo'; Level = 2 },
+            @{ Name = 'tapered-shaft'; Mission = 'd2demo'; Level = 2 },
+            @{ Name = 'shallow-frontier'; Mission = 'd2demo'; Level = 2 },
+            @{ Name = 'supply-recess'; Mission = 'd2demo'; Level = 2 },
+            @{ Name = 'door-bend'; Mission = 'd2demo'; Level = 2 },
+            @{ Name = 'offset-supply'; Mission = 'd2demo'; Level = 1 },
             @{ Name = 'station-bend'; Mission = 'd2demo'; Level = 2 },
+            @{ Name = 'station-panel-detour'; Mission = 'd2demo'; Level = 1 },
+            @{ Name = 'station-panel-control'; Mission = 'd2demo'; Level = 1 },
             @{ Name = 'station-transfer'; Mission = 'd2demo'; Level = 1 }
         )
     }

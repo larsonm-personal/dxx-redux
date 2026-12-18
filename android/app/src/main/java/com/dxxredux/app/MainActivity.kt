@@ -832,6 +832,8 @@ class MainActivity :
         requestGeneration: Int,
         missionAssetContext: String,
         contentGame: String,
+        difficulty: Int,
+        laserLevel: Int,
     ) {
         synchronized(routeMetadataDutyLock) {
             routeMetadataRequestGeneration = requestGeneration
@@ -854,6 +856,7 @@ class MainActivity :
                     secretLevelFiles.toList(),
                     secretEntryLevels.toList(),
                     missionAssetContext,
+                    RouteMetadataPlayerProfile(difficulty, laserLevel),
                     onCurrentReady = { success ->
                         synchronized(routeMetadataDutyLock) {
                             // Cancellation of the previous level must not complete the new request

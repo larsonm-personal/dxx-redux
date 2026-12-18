@@ -2,6 +2,7 @@
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 #include <stdio.h>
+#include <string.h>
 
 #include "inferno.h"
 #include "object.h"
@@ -10,6 +11,8 @@
 #include "gameseg.h"
 #include "fvi.h"
 #include "wall.h"
+#include "switch.h"
+#include "route_collision.h"
 #include "maths.h"
 #include "guidebot_route_internal.h"
 
@@ -47,6 +50,172 @@ int guidebot_route_recovery_edge_blocked(const object *objp, int goal, int from,
 }
 
 static int recovery_point_fits(const object *objp, int segnum, const vms_vector *point);
+
+enum {
+	RECESS_PATH_CAPACITY = 160,
+	RECESS_ROOM_CAPACITY = 54,
+	RECESS_POSES_PER_ROOM = 32,
+	RECESS_NODE_CAPACITY = 2 + RECESS_ROOM_CAPACITY * RECESS_POSES_PER_ROOM,
+	RECESS_WINDOW_POINTS = 16,
+	RECESS_WINDOW_HOPS = 8,
+	RECESS_EDGE_LIMIT = 6000
+};
+
+typedef struct {
+	point_seg pose;
+	short parent;
+	unsigned short depth;
+} recess_route_node;
+
+typedef struct {
+	int from, to;
+} recess_route_contact;
+
+enum recess_route_phase { RECESS_IDLE,
+	                      RECESS_PATH,
+	                      RECESS_ROOMS,
+	                      RECESS_POSES,
+	                      RECESS_NODES,
+	                      RECESS_DONE,
+	                      RECESS_FAILED };
+
+static struct {
+	enum recess_route_phase phase;
+	point_seg path[RECESS_PATH_CAPACITY];
+	int buddy_signature, start_room, count, index, start, target;
+	recess_route_contact contact;
+	int closing_wall, closed_link_count;
+	recess_route_contact closed_links[LEVEL_METADATA_MAX_ROUTE_LINKS];
+	short rooms[RECESS_ROOM_CAPACITY];
+	unsigned char room_depth[RECESS_ROOM_CAPACITY];
+	int room_count, next_room, pose_room, pose_side, pose_count, node_count;
+	int pose_limit;
+	point_seg poses[RECESS_POSES_PER_ROOM];
+	fix64 pose_costs[RECESS_POSES_PER_ROOM];
+	recess_route_node nodes[RECESS_NODE_CAPACITY];
+	short queued[RECESS_NODE_CAPACITY];
+	int queue_count, queue_head, edge, tested_edges;
+} Recess_route;
+
+void guidebot_recess_path_cancel(void)
+{
+	Recess_route.phase = RECESS_IDLE;
+}
+
+static int recess_contact_closes(int from, int to)
+{
+	for (int i = 0; i < Recess_route.closed_link_count; ++i) {
+		const recess_route_contact link = Recess_route.closed_links[i];
+		if ((link.from == from && link.to == to) || (link.from == to && link.to == from))
+			return 1;
+	}
+	return 0;
+}
+
+static int recess_face_open(int from, int to, recess_route_contact contact)
+{
+	if (from < 0 || from > Highest_segment_index || to < 0 || to > Highest_segment_index)
+		return 0;
+	if (from == to)
+		return 1;
+	if (recess_contact_closes(from, to))
+		return 0;
+	const int side = find_connect_side(&Segments[to], &Segments[from]);
+	const int back = find_connect_side(&Segments[from], &Segments[to]);
+	if (side < 0 || back < 0 || !(WALL_IS_DOORWAY(&Segments[from], side) & WID_FLY_FLAG) ||
+	    !(WALL_IS_DOORWAY(&Segments[to], back) & WID_FLY_FLAG))
+		return 0;
+	if (from == contact.from && to == contact.to)
+		return 1;
+	const int wall = Segments[from].sides[side].wall_num;
+	const int reverse = Segments[to].sides[back].wall_num;
+	return (wall < 0 || wall_trigger_index(Walls[wall].trigger) < 0) &&
+	       (reverse < 0 || wall_trigger_index(Walls[reverse].trigger) < 0);
+}
+
+static int recess_retained_contact(int from, int to)
+{
+	const int side = find_connect_side(&Segments[to], &Segments[from]);
+	const int back = find_connect_side(&Segments[from], &Segments[to]);
+	const recess_route_contact contact = { from, to };
+	if (side < 0 || back < 0 || !recess_face_open(from, to, contact))
+		return 0;
+	const int wall = Segments[from].sides[side].wall_num;
+	const int reverse = Segments[to].sides[back].wall_num;
+	if (wall < 0 || (reverse >= 0 && wall_trigger_index(Walls[reverse].trigger) >= 0))
+		return 0;
+	const int trigger = wall_trigger_index(Walls[wall].trigger);
+	return trigger >= 0 && trigger < Num_triggers &&
+	       (Triggers[trigger].type == TT_OPEN_WALL ||
+	        (wall == Recess_route.closing_wall && Triggers[trigger].type == TT_CLOSE_WALL));
+}
+
+static int recess_route_intermediate(int from, int to)
+{
+	if (recess_face_open(from, to, Recess_route.contact))
+		return -1;
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		const int child = Segments[from].children[side];
+		if (child >= 0 && recess_face_open(from, child, Recess_route.contact) &&
+		    recess_face_open(child, to, Recess_route.contact))
+			return child;
+	}
+	return -2;
+}
+
+static int recess_native_leg(const object *actor, point_seg from, point_seg to, int through, int restrict_rooms)
+{
+	const int divisor = max(1, actor->size / 2);
+	const int distance = vm_vec_dist(&from.point, &to.point);
+	if (!distance)
+		return from.segnum == to.segnum && through < 0;
+	const int parts = 1 + distance / divisor;
+	if (parts > 64)
+		return 0;
+	vms_vector previous = from.point;
+	fvi_query query = { 0 };
+	query.startseg = from.segnum;
+	query.thisobjnum = actor - Objects;
+	query.rad = actor->size;
+	query.flags = FQ_GET_SEGLIST;
+	int crossed = through < 0;
+	for (int step = 1; step <= parts; ++step) {
+		vms_vector point = {
+			from.point.x + (fix) (((fix64) to.point.x - from.point.x) * step / parts),
+			from.point.y + (fix) (((fix64) to.point.y - from.point.y) * step / parts),
+			from.point.z + (fix) (((fix64) to.point.z - from.point.z) * step / parts)
+		};
+		fvi_info hit = { 0 };
+		query.p0 = &previous;
+		query.p1 = &point;
+		if (find_vector_intersection(&query, &hit) != HIT_NONE || hit.hit_seg < 0 ||
+		    hit.n_segs >= MAX_FVI_SEGS)
+			return 0;
+		if (restrict_rooms && hit.hit_seg != from.segnum && hit.hit_seg != to.segnum && hit.hit_seg != through)
+			return 0;
+		crossed |= hit.hit_seg == through;
+		int traversed = query.startseg;
+		for (int i = 0; (restrict_rooms || Recess_route.closed_link_count) && i < hit.n_segs; ++i) {
+			const int room = hit.seglist[i];
+			if ((restrict_rooms && room != from.segnum && room != to.segnum && room != through) ||
+			    recess_contact_closes(traversed, room))
+				return 0;
+			crossed |= room == through;
+			traversed = room;
+		}
+		if (recess_contact_closes(traversed, hit.hit_seg))
+			return 0;
+		query.startseg = hit.hit_seg;
+		previous = point;
+	}
+	return crossed && query.startseg == to.segnum;
+}
+
+static int recess_path_leg(const object *buddy, point_seg from, point_seg to, int through, int restrict_rooms)
+{
+	return recess_native_leg(ConsoleObject, from, to, through, restrict_rooms) &&
+	       recess_native_leg(buddy, from, to, through, restrict_rooms);
+}
 
 /* Match short collision sweeps and the occupancy check used by movement.
  * A clear sweep alone can still leave the ship intersecting a portal rim */
@@ -106,6 +275,418 @@ static int recovery_point_fits(const object *objp, int segnum, const vms_vector 
 	if (ConsoleObject && ConsoleObject->size > probe.size)
 		probe.size = ConsoleObject->size;
 	return find_point_seg(point, segnum) == segnum && !object_intersects_wall(&probe);
+}
+
+static int recess_pose_fits(const object *buddy, point_seg pose)
+{
+	object probe = { 0 };
+	probe.pos = pose.point;
+	probe.segnum = pose.segnum;
+	probe.size = max(ConsoleObject->size, buddy->size);
+	/* Only this room owns the proposed anchor. A global point search
+	 * would discard any other room it found after checking every cell. */
+	return check_obj_seg(&probe) && !route_object_intersects_blocking_wall(&probe);
+}
+
+static int recess_record_closing_links(int wall)
+{
+	Recess_route.closing_wall = wall;
+	Recess_route.closed_link_count = 0;
+	if (wall < 0)
+		return 1;
+	if (wall >= Num_walls || Walls[wall].type != WALL_BLASTABLE || !(Walls[wall].flags & WALL_BLASTED))
+		return 0;
+	const int trigger = wall_trigger_index(Walls[wall].trigger);
+	if (trigger < 0 || trigger >= Num_triggers || Triggers[trigger].type != TT_CLOSE_WALL ||
+	    Triggers[trigger].num_links < 1 || Triggers[trigger].num_links > LEVEL_METADATA_MAX_ROUTE_LINKS)
+		return 0;
+	for (int i = 0; i < Triggers[trigger].num_links; ++i) {
+		const int room = Triggers[trigger].seg[i], side = Triggers[trigger].side[i];
+		if (room < 0 || room > Highest_segment_index || side < 0 || side >= MAX_SIDES_PER_SEGMENT)
+			return 0;
+		const int child = Segments[room].children[side];
+		if (child < 0 || child > Highest_segment_index || find_connect_side(&Segments[room], &Segments[child]) < 0)
+			return 0;
+		Recess_route.closed_links[Recess_route.closed_link_count++] = (recess_route_contact) { room, child };
+	}
+	return 1;
+}
+
+int guidebot_recess_path_begin(const object *buddy, const point_seg *path, int count, int closing_wall)
+{
+	guidebot_recess_path_cancel();
+	if (!buddy || !ConsoleObject || !path || count < 2 || count > RECESS_PATH_CAPACITY ||
+	    buddy->segnum != ConsoleObject->segnum || path[0].segnum != buddy->segnum ||
+	    !recess_record_closing_links(closing_wall))
+		return 0;
+	for (int i = 0; i < count; ++i)
+		if (path[i].segnum < 0 || path[i].segnum > Highest_segment_index)
+			return 0;
+	memcpy(Recess_route.path, path, count * sizeof(*path));
+	Recess_route.start_room = buddy->segnum;
+	Recess_route.buddy_signature = buddy->signature;
+	Recess_route.count = count;
+	Recess_route.index = 0;
+	Recess_route.pose_limit = closing_wall < 0 ? 16 : RECESS_POSES_PER_ROOM;
+	Recess_route.tested_edges = 0;
+	Recess_route.phase = RECESS_PATH;
+	return 1;
+}
+
+static void recess_route_find_target(const object *buddy)
+{
+	const point_seg *path = Recess_route.path;
+	while (Recess_route.target > Recess_route.index) {
+		const int i = Recess_route.target;
+		if ((i + 1 == Recess_route.count || path[i].segnum != path[i - 1].segnum) &&
+		    recess_pose_fits(buddy, path[i])) {
+			Recess_route.rooms[0] = path[Recess_route.start].segnum;
+			Recess_route.room_depth[0] = 0;
+			Recess_route.room_count = 1;
+			Recess_route.next_room = 0;
+			Recess_route.phase = RECESS_ROOMS;
+			return;
+		}
+		--Recess_route.target;
+	}
+	Recess_route.phase = RECESS_FAILED;
+}
+
+/* Try to rejoin after consecutive unusable centers without crossing a
+ * different contact trigger. Preserve an authored opening in its original
+ * direction when it is already flyable. */
+static void recess_route_begin_window(const object *buddy)
+{
+	const point_seg *path = Recess_route.path;
+	const int index = Recess_route.index;
+	int start = index;
+	while (start && index - start < 12 && !recess_pose_fits(buddy, path[start]))
+		--start;
+	Recess_route.start = start;
+	Recess_route.contact = (recess_route_contact) { -1, -1 };
+	int limit = start;
+	const int lookahead = Recess_route.closing_wall < 0 ? RECESS_WINDOW_POINTS : 7;
+	while (limit + 1 < Recess_route.count && limit < index + lookahead) {
+		const int from = path[limit].segnum, to = path[limit + 1].segnum;
+		if (!recess_face_open(from, to, Recess_route.contact)) {
+			if (Recess_route.contact.from >= 0 || !recess_retained_contact(from, to))
+				break;
+			Recess_route.contact = (recess_route_contact) { from, to };
+		}
+		++limit;
+	}
+	Recess_route.target = limit;
+	recess_route_find_target(buddy);
+}
+
+static void recess_route_visit_room(void)
+{
+	const int index = Recess_route.next_room++;
+	const int room = Recess_route.rooms[index];
+	const int depth = Recess_route.room_depth[index];
+	if (depth < RECESS_WINDOW_HOPS)
+		for (int side = 0; side < MAX_SIDES_PER_SEGMENT && Recess_route.room_count < RECESS_ROOM_CAPACITY; ++side) {
+			const int child = Segments[room].children[side];
+			if (child < 0 || !recess_face_open(room, child, Recess_route.contact))
+				continue;
+			int n = 0;
+			while (n < Recess_route.room_count && Recess_route.rooms[n] != child)
+				++n;
+			if (n == Recess_route.room_count) {
+				Recess_route.rooms[n] = child;
+				Recess_route.room_depth[n] = depth + 1;
+				++Recess_route.room_count;
+			}
+		}
+	if (Recess_route.next_room == Recess_route.room_count) {
+		Recess_route.nodes[0] = (recess_route_node) { Recess_route.path[Recess_route.start], 0, 0 };
+		Recess_route.nodes[1] = (recess_route_node) { Recess_route.path[Recess_route.target], -1, 0 };
+		Recess_route.node_count = 2;
+		Recess_route.pose_room = Recess_route.pose_side = Recess_route.pose_count = 0;
+		Recess_route.phase = RECESS_POSES;
+	}
+}
+
+static void recess_rank_pose(const object *buddy, point_seg pose, point_seg best[], fix64 costs[], int *count)
+{
+	const int limit = Recess_route.pose_limit;
+	const fix64 cost = (fix64) vm_vec_dist_quick(&Recess_route.nodes[0].pose.point, &pose.point) +
+	                   vm_vec_dist_quick(&pose.point, &Recess_route.nodes[1].pose.point);
+	if (*count == limit && cost >= costs[*count - 1])
+		return;
+	for (int i = 0; i < *count; ++i)
+		if (costs[i] == cost && best[i].point.x == pose.point.x &&
+		    best[i].point.y == pose.point.y && best[i].point.z == pose.point.z)
+			return;
+	if (!recess_pose_fits(buddy, pose))
+		return;
+	int index = min(*count, limit - 1);
+	while (index > 0 && cost < costs[index - 1]) {
+		best[index] = best[index - 1];
+		costs[index] = costs[index - 1];
+		--index;
+	}
+	best[index] = pose;
+	costs[index] = cost;
+	if (*count < limit)
+		++*count;
+}
+
+static void recess_sample_shallow_face(const object *buddy, int room, int side, const vms_vector *center)
+{
+	const segment *cell = &Segments[room];
+	const vms_vector *corner[4];
+	for (int i = 0; i < 4; ++i)
+		corner[i] = &Vertices[cell->verts[Side_to_verts[side][i]]];
+	vms_vector near, far;
+	vm_vec_sub(&near, corner[1], corner[0]);
+	vm_vec_sub(&far, corner[2], corner[3]);
+	const fix offsets[] = { F1_0 / 8, F1_0 / 4, F1_0 / 2, F1_0 * 3 / 4, F1_0 * 7 / 8 };
+	const fix depths[] = { F1_0 / 16, F1_0 * 3 / 16, F1_0 * 3 / 8, F1_0 * 5 / 8 };
+	for (int x = 0; x < 5; ++x) {
+		vms_vector left, right, horizontal;
+		vm_vec_scale_add(&left, corner[0], &near, offsets[x]);
+		vm_vec_scale_add(&right, corner[3], &far, offsets[x]);
+		vm_vec_sub(&horizontal, &right, &left);
+		for (int y = 0; y < 5; ++y) {
+			vms_vector surface, depth;
+			vm_vec_scale_add(&surface, &left, &horizontal, offsets[y]);
+			vm_vec_sub(&depth, center, &surface);
+			for (int j = 0; j < 4; ++j) {
+				point_seg pose = { room };
+				vm_vec_scale_add(&pose.point, &surface, &depth, depths[j]);
+				recess_rank_pose(buddy, pose, Recess_route.poses, Recess_route.pose_costs, &Recess_route.pose_count);
+			}
+		}
+	}
+}
+
+static void recess_route_sample_face(const object *buddy)
+{
+	const int room = Recess_route.rooms[Recess_route.pose_room];
+	point_seg *best = Recess_route.poses;
+	fix64 *costs = Recess_route.pose_costs;
+	int *count = &Recess_route.pose_count;
+	vms_vector center;
+	compute_segment_center(&center, &Segments[room]);
+	if (Recess_route.pose_side == 0) {
+		recess_rank_pose(buddy, (point_seg) { room, center }, best, costs, count);
+		if (Recess_route.closing_wall >= 0) {
+			for (int i = Recess_route.start; i <= Recess_route.target; ++i)
+				if (Recess_route.path[i].segnum == room)
+					recess_rank_pose(buddy, Recess_route.path[i], best, costs, count);
+		}
+	}
+	while (Recess_route.pose_side < MAX_SIDES_PER_SEGMENT) {
+		const int side = Recess_route.pose_side++;
+		const int child = Segments[room].children[side];
+		if (child < 0 || (!recess_face_open(room, child, Recess_route.contact) &&
+		                  !recess_face_open(child, room, Recess_route.contact)))
+			continue;
+		vms_vector face, surface[9];
+		compute_center_point_on_side(&face, &Segments[room], side);
+		surface[0] = face;
+		for (int i = 0; i < 4; ++i) {
+			const vms_vector *corner = &Vertices[Segments[room].verts[Side_to_verts[side][i]]];
+			const vms_vector *next = &Vertices[Segments[room].verts[Side_to_verts[side][(i + 1) % 4]]];
+			vms_vector edge;
+			vm_vec_avg(&edge, corner, next);
+			vm_vec_avg(&surface[1 + 2 * i], &face, corner);
+			vm_vec_avg(&surface[2 + 2 * i], &face, &edge);
+		}
+		const fix depths[] = { F1_0 / 8, F1_0 / 4, F1_0 / 2, F1_0 * 3 / 4 };
+		for (int i = 0; i < 9; ++i) {
+			vms_vector offset;
+			vm_vec_sub(&offset, &center, &surface[i]);
+			for (int j = 0; j < 4; ++j) {
+				point_seg pose = { room };
+				vm_vec_scale_add(&pose.point, &surface[i], &offset, depths[j]);
+				recess_rank_pose(buddy, pose, best, costs, count);
+			}
+		}
+		if (Recess_route.closing_wall >= 0 &&
+		    (room == Recess_route.contact.from || room == Recess_route.contact.to ||
+		     child == Recess_route.contact.from || child == Recess_route.contact.to))
+			recess_sample_shallow_face(buddy, room, side, &center);
+		return;
+	}
+	for (int i = 0; i < *count; ++i)
+		Recess_route.nodes[Recess_route.node_count++] = (recess_route_node) { best[i], -1, 0 };
+	Recess_route.pose_side = Recess_route.pose_count = 0;
+	++Recess_route.pose_room;
+	if (Recess_route.pose_room == Recess_route.room_count) {
+		Recess_route.queued[0] = 0;
+		Recess_route.queue_count = 1;
+		Recess_route.queue_head = 0;
+		Recess_route.edge = 0;
+		Recess_route.phase = RECESS_NODES;
+	}
+}
+
+static int recess_route_join(void)
+{
+	point_seg replacement[RECESS_PATH_CAPACITY];
+	int count = 0;
+	const recess_route_contact contact = Recess_route.contact;
+	int includes_contact = contact.from < 0;
+	for (int n = 1; n && count < RECESS_PATH_CAPACITY; n = Recess_route.nodes[n].parent) {
+		const point_seg from = Recess_route.nodes[Recess_route.nodes[n].parent].pose;
+		const point_seg to = Recess_route.nodes[n].pose;
+		const int mid = recess_route_intermediate(from.segnum, to.segnum);
+		includes_contact |= (from.segnum == contact.from && (to.segnum == contact.to || mid == contact.to)) ||
+		                    (mid == contact.from && to.segnum == contact.to);
+		replacement[count++] = to;
+	}
+	const int start = Recess_route.start, target = Recess_route.target;
+	const int length = Recess_route.count + count - (target - start);
+	if (!includes_contact || count == RECESS_PATH_CAPACITY || length > RECESS_PATH_CAPACITY)
+		return 0;
+	point_seg *path = Recess_route.path;
+	memmove(path + start + count + 1, path + target + 1, (Recess_route.count - target - 1) * sizeof(*path));
+	for (int i = 0; i < count; ++i)
+		path[start + 1 + i] = replacement[count - i - 1];
+	Recess_route.count = length;
+	Recess_route.index = start + count;
+	Recess_route.phase = RECESS_PATH;
+	return 1;
+}
+
+static fix64 recess_route_priority(int index)
+{
+	const recess_route_node *node = &Recess_route.nodes[index];
+	return (fix64) vm_vec_dist_quick(&node->pose.point, &Recess_route.nodes[1].pose.point) +
+	       node->depth * i2f(2);
+}
+
+static void recess_route_visit_edge(const object *buddy)
+{
+	const int head = Recess_route.queue_head;
+	if (head >= Recess_route.queue_count) {
+		--Recess_route.target;
+		recess_route_find_target(buddy);
+		return;
+	}
+	if (Recess_route.edge == 0) {
+		int best = head;
+		for (int i = head + 1; i < Recess_route.queue_count; ++i)
+			if (recess_route_priority(Recess_route.queued[i]) < recess_route_priority(Recess_route.queued[best]))
+				best = i;
+		const short index = Recess_route.queued[head];
+		Recess_route.queued[head] = Recess_route.queued[best];
+		Recess_route.queued[best] = index;
+		Recess_route.edge = 1;
+	}
+	const int index = Recess_route.queued[head];
+	const recess_route_node *from = &Recess_route.nodes[index];
+	while (Recess_route.edge < Recess_route.node_count) {
+		const int next = Recess_route.edge++;
+		recess_route_node *to = &Recess_route.nodes[next];
+		if (to->parent >= 0 || vm_vec_dist_quick(&from->pose.point, &to->pose.point) > i2f(100))
+			continue;
+		const int through = recess_route_intermediate(from->pose.segnum, to->pose.segnum);
+		if (through < -1)
+			continue;
+		if (Recess_route.tested_edges++ >= RECESS_EDGE_LIMIT) {
+			Recess_route.phase = RECESS_FAILED;
+			return;
+		}
+		if (!recess_path_leg(buddy, from->pose, to->pose, through, 1))
+			return;
+		to->parent = index;
+		to->depth = from->depth + 1;
+		if (next == 1) {
+			if (!recess_route_join()) {
+				--Recess_route.target;
+				recess_route_find_target(buddy);
+			}
+		} else
+			Recess_route.queued[Recess_route.queue_count++] = next;
+		return;
+	}
+	Recess_route.edge = 0;
+	++Recess_route.queue_head;
+}
+
+int guidebot_recess_path_step(const object *buddy, unsigned int work)
+{
+	if (!buddy || !ConsoleObject || Recess_route.buddy_signature != buddy->signature ||
+	    Recess_route.start_room != buddy->segnum || Recess_route.start_room != ConsoleObject->segnum)
+		return -1;
+	while (work--) {
+		switch (Recess_route.phase) {
+			case RECESS_PATH:
+				if (Recess_route.index + 1 == Recess_route.count) {
+					Recess_route.phase = RECESS_DONE;
+					break;
+				}
+				if (recess_path_leg(buddy, Recess_route.path[Recess_route.index],
+				                    Recess_route.path[Recess_route.index + 1], -1, 0))
+					++Recess_route.index;
+				else
+					recess_route_begin_window(buddy);
+				break;
+			case RECESS_ROOMS:
+				recess_route_visit_room();
+				break;
+			case RECESS_POSES:
+				recess_route_sample_face(buddy);
+				break;
+			case RECESS_NODES:
+				recess_route_visit_edge(buddy);
+				break;
+			case RECESS_DONE:
+				if (!recess_native_leg(ConsoleObject, (point_seg) { ConsoleObject->segnum, ConsoleObject->pos },
+				                       Recess_route.path[0], -1, 1) ||
+				    !recess_native_leg(buddy, (point_seg) { buddy->segnum, buddy->pos }, Recess_route.path[0], -1, 1)) {
+					Recess_route.phase = RECESS_FAILED;
+					return -1;
+				}
+				return Recess_route.count;
+			default:
+				return -1;
+		}
+	}
+	return 0;
+}
+
+int guidebot_recess_path_copy(point_seg *path, int capacity)
+{
+	if (!path || Recess_route.phase != RECESS_DONE || capacity < Recess_route.count)
+		return 0;
+	memcpy(path, Recess_route.path, Recess_route.count * sizeof(*path));
+	return Recess_route.count;
+}
+
+int guidebot_recess_path_copy_current(const object *buddy, point_seg *path, int capacity)
+{
+	if (!buddy || !ConsoleObject || !path || Recess_route.phase != RECESS_DONE ||
+	    buddy->signature != Recess_route.buddy_signature)
+		return 0;
+	const point_seg pilot = { ConsoleObject->segnum, ConsoleObject->pos };
+	const point_seg companion = { buddy->segnum, buddy->pos };
+	const recess_route_contact no_contact = { -1, -1 };
+	int at_room = 0;
+	for (int i = 0; i < Recess_route.count; ++i) {
+		const point_seg join = Recess_route.path[i];
+		const int count = Recess_route.count - i;
+		/* Resume in the player's actual room. A shortcut can skip an
+		 * authored contact that has not happened yet. */
+		if (join.segnum != pilot.segnum) {
+			if (at_room)
+				break;
+			continue;
+		}
+		at_room = 1;
+		if (count > capacity ||
+		    !recess_face_open(companion.segnum, join.segnum, no_contact))
+			continue;
+		if (recess_native_leg(ConsoleObject, pilot, join, -1, 1) &&
+		    recess_native_leg(buddy, companion, join, -1, 1)) {
+			memcpy(path, Recess_route.path + i, count * sizeof(*path));
+			return count;
+		}
+	}
+	return 0;
 }
 
 static int find_recovery_waypoint(const object *objp, int segnum,
