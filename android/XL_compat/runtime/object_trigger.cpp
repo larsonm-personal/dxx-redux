@@ -28,6 +28,7 @@ extern "C" {
 #include "powerup.h"
 #include "weapon.h"
 #include "game.h"
+#include "hudmsg.h"
 #include "gameseq.h"
 #include "gameseg.h"
 #include "segment.h"
@@ -119,8 +120,11 @@ void operate(ObjectAction &entry)
 	else if (action.type == 28) xl_spawn_action(&action);
 	else if (action.type == 15) xl_speed_boost_action(&action, -1, entry.owner, 0);
 	else if (action.type == 14) xl_object_teleport_action(&action, entry.owner, &entry.destination);
-	else if (action.type == 26) xl_boss_spawn_action(entry.owner, action.num_links ? action.seg[0] : -1);
-	else if (action.type == 31) xl_object_master_action(&action, entry.owner);
+	else if (action.type == 26) {
+		xl_boss_spawn_action(entry.owner, action.num_links ? action.seg[0] : -1);
+		// XL announces the attempt even when the boss is still on cooldown.
+		if (!(action.flags & TF_NO_MESSAGE)) HUD_init_message_literal(HM_DEFAULT, "Robot is summoning help!");
+	} else if (action.type == 31) xl_object_master_action(&action, entry.owner);
 	else if (action.type == 32 || action.type == 33) {
 		for (int link = 0; link < action.num_links; ++link) {
 			if (action.side[link] < 0) {
@@ -135,6 +139,7 @@ void operate(ObjectAction &entry)
 			xl_set_linked_trigger_enabled(index, action.type == 32);
 			if (action.type == 32 && (action.flags & (8 | TF_DISABLED)) == 8) entry.operated = false;
 		}
+		xl_announce_trigger_toggle(action);
 	} else xl_object_classic_action(&action);
 	if (action.flags & TF_ONE_SHOT) action.flags |= TF_DISABLED;
 	if (action.flags & 16) action.type = opposite(action.type);

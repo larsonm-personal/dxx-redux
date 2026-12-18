@@ -96,7 +96,7 @@ typedef struct guidebot_switch_search {
 	unsigned int laser_stances;
 	int laser_switch;
 	int flare_switch;
-	int next_pair;
+	int next_pair, next_guided;
 	int count, next, head, tail;
 	unsigned short room[GUIDEBOT_SWITCH_NEIGHBORS];
 	unsigned char depth[GUIDEBOT_SWITCH_NEIGHBORS];
@@ -139,7 +139,7 @@ typedef struct guidebot_goal_search {
 	int (*alcove_shot)(int room, int source, int door, int check, const int *entry, unsigned char *observed);
 	/* One selected guided opening per search, including its supply dependency. */
 	const level_metadata_route_step *(*guided_approach)(int source, int gate, unsigned char *observed, int *room, int *supply);
-	int guided_gate, guided_supply, guided_source, guided_selected;
+	int guided_gate, guided_key, guided_supply, guided_source, guided_selected;
 	const level_metadata_route_step *(*phoenix_approach)(int index, int source, int gate, unsigned char *observed, int *supply);
 	int phoenix_index, phoenix_supply, phoenix_goal;
 	int (*switch_door)(int room, int source, const int *pose, unsigned char *observed);
@@ -221,15 +221,16 @@ int guidebot_find_facility(
 int guidebot_find_live_station(const level_metadata_scan_view *view,
                                guidebot_goal_search *search, guidebot_requested_route *route,
                                guidebot_route_certifier_clock clock_us, void *clock_user);
-/* The stable room table stores one-based loose object numbers. Only
- * when no loose goal is reachable, consult eligible moving carriers in
- * their current rooms using the completed graph. */
+/* The stable room table stores one-based loose object numbers. A direct
+ * loose goal always wins. Callers may check live carriers in the direct
+ * component before committing to a prerequisite for a loose goal. */
 typedef struct guidebot_object_index {
 	const unsigned short *by_room;
 	int carrier_count;
 	int (*carrier_object)(void *user, int index);
 	/* Keep the first facility without superseding a pickup or carrier */
 	int (*fallback)(int room);
+	int prefer_direct_carrier;
 } guidebot_object_index;
 
 int guidebot_find_indexed_object(

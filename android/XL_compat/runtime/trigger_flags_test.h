@@ -463,6 +463,18 @@ static int trigger_flags_test(int argc, char **argv)
 			Triggers[0] = action;
 			require(fire(0) == 0 && Walls[0].type == wanted && Walls[1].type == wanted,
 			        "absent XL wall target lost a later valid link");
+			if (type != TT_ILLUSORY_WALL) continue;
+			// XL reports the shot even if the illusion already exists.
+			for (int shot : { 0, 1 }) {
+				for (int flags : { 0, TF_NO_MESSAGE }) {
+					Triggers[0].flags = flags;
+					xl_wall_trigger_reset();
+					HUD_clear_messages();
+					require(check_trigger_sub(0, Player_num, shot) == 0, "XL illusion creation failed");
+					const bool shown = !HUD_init_message_literal(HM_DEFAULT, "Creating Illusion!");
+					require(shown == (shot && !flags), "XL illusion creation message differs");
+				}
+			}
 		}
 		front.sides[side].wall_num = front_wall;
 		camera_wall_trigger_controls(root);

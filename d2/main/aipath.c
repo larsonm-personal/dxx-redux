@@ -625,32 +625,121 @@ static vms_vector guidebot_side_normal(int room, int face)
 #endif
 }
 
+/* A short sloped room can put both hulls across an ordinary door.
+ * Keep the approach fixed and check the same three legs under the
+ * path builder's door policy. Never treat a keyed or triggered wall
+ * as part of the opening. */
+static int guidebot_plain_door(int room, int side)
+{
+	const int w = Segments[room].sides[side].wall_num;
+	return w >= 0 && w < Num_walls && Walls[w].type == WALL_DOOR &&
+	       Walls[w].keys == KEY_NONE && !(Walls[w].flags & WALL_DOOR_LOCKED) &&
+	       wall_trigger_index(Walls[w].trigger) < 0 && level_metadata_guidebot_side_passable_current(room, side);
+}
+
+static int guidebot_crossing_clear(const object *objp, point_seg *turn, int count, fix radius)
+{
+	for (int j = 1; j < count; ++j) {
+		if (get_seg_masks(&turn[j].point, turn[j].segnum, 0, __FILE__, __LINE__).centermask)
+			return 0;
+		fvi_query q = { 0 };
+		fvi_info hit = { 0 };
+		q.p0 = &turn[j-1].point;
+		q.p1 = &turn[j].point;
+		q.startseg = turn[j-1].segnum;
+		q.rad = radius;
+		q.thisobjnum = objp - Objects;
+		q.flags = FQ_PASSABLE_WALL_CALLBACK | FQ_GET_SEGLIST;
+		q.wall_is_passable = guidebot_route_wall_is_passable;
+		if (find_vector_intersection(&q, &hit) != HIT_NONE || hit.hit_seg != turn[j].segnum || hit.n_segs >= MAX_FVI_SEGS)
+			return 0;
+		for (int k = 0; k < hit.n_segs; ++k)
+			if (hit.seglist[k] != turn[j-1].segnum && hit.seglist[k] != turn[j].segnum)
+				return 0;
+	}
+	return 1;
+}
+
 /* With offset openings, the average of the eight vertices can put
  * the path against the slope. Try a line normal to the entrance
  * through the center of the far opening. Keep each waypoint at its
  * original depth in its room and check the approach and departure. */
 static int guidebot_try_taper(const object *objp, point_seg *p, int count, int i, fix radius)
 {
+	/* The first rejected leg may join the two waypoints inside
+	 * the taper. In that case the incoming leg already passed. */
+	const int interior = p[i].segnum == p[i+1].segnum;
+	if (interior)
+		--i;
 	if (i < 1 || i + 3 >= count)
 		return 0;
 	const int room = p[i+1].segnum, from = p[i].segnum;
 	if (room == from || room != p[i+2].segnum || room == p[i+3].segnum ||
-	    Segment2s[room].special != SEGMENT_IS_NOTHING || p[i-1].segnum == from ||
-	    guidebot_open_link(p[i-1].segnum, from) < 0)
+	    Segment2s[room].special != SEGMENT_IS_NOTHING)
 		return 0;
 	const int entry = guidebot_open_link(room, from);
-	if (entry < 0 || guidebot_open_link(room, p[i+3].segnum) != Side_opposite[entry])
+	if (entry < 0)
+		return 0;
+	const int far = p[i+3].segnum;
+	const int side = Side_opposite[entry];
+	const int door = guidebot_plain_door(room, side);
+	/* A double point in the preceding room already describes its
+	 * entrance. Leave both points there untouched. */
+	const int keep_approach = door || interior || p[i-1].segnum == from;
+	if (door) {
+		const int back = find_connect_side(&Segments[room], &Segments[far]);
+		if (Segments[room].children[side] != far || back < 0 || !guidebot_plain_door(far, back))
+			return 0;
+	} else if ((!keep_approach && guidebot_open_link(p[i-1].segnum, from) < 0) ||
+	           guidebot_open_link(room, far) != side)
 		return 0;
 	vms_vector normal = guidebot_side_normal(room, entry), mouth;
 	compute_center_point_on_side(&mouth, &Segments[room], Side_opposite[entry]);
 	point_seg trial[5] = { p[i-1], p[i], p[i+1], p[i+2], p[i+3] };
-	for (int j = 1; j <= 3; ++j) {
+	for (int j = keep_approach ? 2 : 1; j <= 3; ++j) {
 		const fix depth = vm_dist_to_plane(&trial[j].point, &normal, &mouth);
 		vm_vec_scale_add(&trial[j].point, &mouth, &normal, depth);
 	}
-	if (!guidebot_turn_clear(objp, trial, radius))
+	if (keep_approach ? !guidebot_crossing_clear(objp, trial + 1, 4, radius) : !guidebot_turn_clear(objp, trial, radius))
 		return 0;
 	memcpy(p + i, trial + 1, 3 * sizeof(*p));
+	return 1;
+}
+
+/* An oblique room can put both the inset and center against the
+ * same rim. Try a single point near the entrance, biased
+ * toward the opposite side. Require the original two open links. */
+static int guidebot_skew_crossing(const object *objp, point_seg *p, int *count, int i, const fvi_info *hit, fix radius)
+{
+	if (i + 3 >= *count || p[i+1].segnum != p[i+2].segnum || hit->hit_side_seg != p[i+1].segnum)
+		return 0;
+	const int room = p[i+1].segnum;
+	const int entry = guidebot_open_link(room, p[i].segnum);
+	if (entry < 0 || Segment2s[room].special != SEGMENT_IS_NOTHING ||
+	    guidebot_open_link(room, p[i+3].segnum) != Side_opposite[entry])
+		return 0;
+	const int side = Side_opposite[hit->hit_side];
+	if (side == entry || side == Side_opposite[entry])
+		return 0;
+	vms_vector mouth, exit_center, across, delta;
+	compute_center_point_on_side(&mouth, &Segments[room], entry);
+	compute_center_point_on_side(&exit_center, &Segments[room], Side_opposite[entry]);
+	compute_center_point_on_side(&across, &Segments[room], side);
+	vm_vec_sub(&delta, &exit_center, &mouth);
+	vm_vec_scale_add2(&mouth, &delta, F1_0 / 4);
+	vm_vec_sub(&delta, &across, &mouth);
+	point_seg turn[3] = { p[i], p[i+1], p[i+3] };
+	vm_vec_scale_add(&turn[1].point, &mouth, &delta, F1_0 / 4);
+	object probe = { 0 };
+	probe.segnum = room;
+	probe.size = radius;
+	probe.pos = turn[1].point;
+	if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe) ||
+	    !guidebot_crossing_clear(objp, turn, 3, radius))
+		return 0;
+	p[i+1] = turn[1];
+	memmove(p + i + 2, p + i + 3, (*count - i - 3) * sizeof(*p));
+	--*count;
 	return 1;
 }
 
@@ -775,6 +864,38 @@ static int guidebot_restore_turn(const object *objp, point_seg *path, int *count
 	return 1;
 }
 
+/* At a sloping opening the two consecutive points can both graze
+ * the same rock face. Move them together across an open link. Keep
+ * the neighboring legs and both endpoint rooms fixed. */
+static int guidebot_shift_pair(const object *objp, point_seg *path, int count, int i, const fvi_info *hit, fix radius)
+{
+	/* A hit inside the room needs only a small nudge at the next
+	 * opening. A hit across rooms needs more space at the lip. */
+	const int interior = path[i].segnum == path[i+1].segnum;
+	if (interior)
+		++i;
+	if (!i || i + 2 >= count || guidebot_open_link(path[i].segnum, path[i+1].segnum) < 0)
+		return 0;
+	point_seg turn[4] = { path[i-1], path[i], path[i+1], path[i+2] };
+	const vms_vector normal = guidebot_side_normal(hit->hit_side_seg, hit->hit_side);
+	for (int j = 1; j <= 2; ++j) {
+		const int room = turn[j].segnum;
+		const int other = turn[j == 1 ? 0 : 3].segnum;
+		if (room == Escort_route_goal.target_seg || Segment2s[room].special != SEGMENT_IS_NOTHING ||
+		    (room != other && guidebot_open_link(room, other) < 0))
+			return 0;
+		vm_vec_scale_add2(&turn[j].point, &normal, interior ? radius / 4 : 3 * radius / 4);
+	}
+	/* Different radii can visit different faces at a shared edge. */
+	const fix smaller = ConsoleObject && ConsoleObject->size < objp->size ? ConsoleObject->size : objp->size;
+	if (!guidebot_crossing_clear(objp, turn, 4, radius) ||
+	    (radius != smaller && !guidebot_crossing_clear(objp, turn, 4, smaller)))
+		return 0;
+	path[i].point = turn[1].point;
+	path[i+1].point = turn[2].point;
+	return 1;
+}
+
 /* If a leg brushes a slope, move one interior point away from rock.
  * At a crossing, slide along the opening to preserve the point's depth.
  * Both adjacent legs must clear the larger hull in their original rooms. */
@@ -853,9 +974,11 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 		    Segments[hit_data.hit_side_seg].children[hit_data.hit_side] == -1) {
 			++repairs;
 			if ((repairs == 1 && (guidebot_try_taper(objp, psegs, *count, i, radius) ||
-			                      guidebot_try_station_bend(objp, psegs, count, i, radius))) ||
+			                      guidebot_try_station_bend(objp, psegs, count, i, radius) ||
+			                      guidebot_skew_crossing(objp, psegs, count, i, &hit_data, radius))) ||
 			    guidebot_restore_turn(objp, psegs, count, capacity, i, radius) ||
-			    guidebot_shift_clearance(objp, psegs, *count, i, &hit_data, radius, !avoid_segment)) {
+			    guidebot_shift_clearance(objp, psegs, *count, i, &hit_data, radius, !avoid_segment) ||
+			    (repairs == 1 && guidebot_shift_pair(objp, psegs, *count, i, &hit_data, radius))) {
 				num_points = *count;
 				--i;
 				continue;
@@ -1062,7 +1185,7 @@ if (!guidebot_route && (objp->type == OBJ_ROBOT) && (objp->ctype.ai_info.behavio
 				    ai_door_is_openable(objp, segp, snum);
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
-			if (direct_request && side_passable && escort_route_direct_door_blocked(cur_seg, snum))
+			if (direct_request && side_passable && escort_route_direct_side_blocked(cur_seg, snum))
 				side_passable = 0;
 			if (guidebot_route && guidebot_route_recovery_edge_blocked(objp, end_seg, cur_seg, segp->children[snum]))
 				side_passable = 0;

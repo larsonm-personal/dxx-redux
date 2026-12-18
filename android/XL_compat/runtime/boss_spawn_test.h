@@ -4,6 +4,7 @@
 extern "C" {
 #include "boss_health_shared.h"
 #include "morph.h"
+#include "hudmsg.h"
 int boss_spew_robot(object *object, vms_vector *position);
 void do_boss_stuff(object *object, int visible);
 void teleport_boss(object *object);
@@ -393,7 +394,7 @@ static void write_boss_fixture(const std::filesystem::path &root)
 			for (int i = 0; i < 2; ++i) {
 				const auto action = payload + i * 53;
 				patch(action, 26, 1);
-				patch(action + 1, 8, 2);
+				patch(action + 1, 8 | (i ? TF_NO_MESSAGE : 0), 2);
 				patch(action + 3, 1, 1);
 				patch(action + 5, 5 * F1_0);
 				patch(action + 9, -1);
@@ -616,7 +617,10 @@ static int boss_spawn_test(int argc, char **argv)
 			const auto calls = d_rand_get_call_count();
 			require(boss_spew_robot(&Objects[owner], &Objects[owner].pos) == -1 && calls == d_rand_get_call_count(), "ordinary boss spew was not suppressed before selection");
 			Objects[owner].shields = Robot_info[Objects[owner].id].strength / 4;
+			HUD_clear_messages();
 			require(!apply_damage_to_robot(&Objects[owner], 1, ConsoleObject - Objects), "nonlethal boss damage killed owner");
+			const bool announced = !HUD_init_message_literal(HM_DEFAULT, "Robot is summoning help!");
+			require(announced == (owner == owners[0]), "boss summon cue did not respect the source message flag");
 		}
 		if (spawned().size() != 2 || state(0).elapsed != 0 || state(1).elapsed != 0 || stock_time != Last_gate_time)
 			throw std::runtime_error("owner-specific spawn timers or stock isolation failed: robots=" + std::to_string(spawned().size()) + " elapsed=" + std::to_string(state(0).elapsed) + "/" + std::to_string(state(1).elapsed) + " stock=" + std::to_string(Last_gate_time - stock_time));
