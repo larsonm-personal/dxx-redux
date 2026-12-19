@@ -196,7 +196,7 @@ static struct {
 
 static int escort_transfer_command(void)
 {
-	return Escort_special_goal == ESCORT_GOAL_ENERGYCEN || escort_route_is_marker_request(Escort_special_goal);
+	return Escort_special_goal == ESCORT_GOAL_ENERGYCEN || escort_route_is_object_request(Escort_special_goal);
 }
 
 static int escort_transfer_destination(void)
@@ -205,7 +205,22 @@ static int escort_transfer_destination(void)
 		return 0;
 	if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN)
 		return Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_ENERGY_CENTER;
-	return escort_route_is_marker_request(Escort_special_goal) && Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_MARKER;
+	if (escort_route_is_marker_request(Escort_special_goal))
+		return Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_MARKER;
+	/* Only follow a witnessed crossing for an indexed object. A fresh
+	 * pickup request or an intermediate switch has no such entrance. */
+	if (Escort_transfer.wall < 0 || Escort_objects.goal != Escort_special_goal)
+		return 0;
+	switch (Escort_route_goal.objective_kind) {
+		case ESCORT_ROUTE_OBJECTIVE_HOSTAGE:
+		case ESCORT_ROUTE_OBJECTIVE_ENERGY_PICKUP:
+		case ESCORT_ROUTE_OBJECTIVE_SHIELD:
+		case ESCORT_ROUTE_OBJECTIVE_RESOURCE_CARRIER:
+		case ESCORT_ROUTE_OBJECTIVE_REPAIR_CENTER:
+			return 1;
+		default:
+			return 0;
+	}
 }
 
 int escort_route_rejoining(void)
@@ -4701,7 +4716,7 @@ int escort_route_prepare_destination(void)
 	/* A distant actor can switch to the ordinary return path before a
 	 * fresh command (or restored partial path) gets its first projection.
 	 * Give that projection one turn. Its existing flood decides the hint. */
-	if (Escort_transfer.wall == -1 && escort_transfer_command() && !route.has_prerequisite &&
+	if (Escort_transfer.wall == -1 && (!object_request || escort_route_is_marker_request(Escort_special_goal)) && !route.has_prerequisite &&
 	    !(Game_mode & GM_MULTI) && escort_is_companion_object(Buddy_objnum) &&
 	    !escort_request_room_reachable(Objects[Buddy_objnum].segnum)) {
 		Escort_transfer.wall = ESCORT_PROJECT_PENDING;
