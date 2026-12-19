@@ -1852,7 +1852,10 @@ static int guidebot_bypass_thin_turn(const object *objp, point_seg *path, int *c
                                       int capacity, int i, fix radius, int *budget)
 {
 	enum { MAX_HOPS = 8, MAX_ROOMS = 48 };
-	const int start = i > 1 ? i - 1 : i;
+	/* Anchor a station detour at the last accepted point so the
+	 * queue does not spend its room budget retracing the approach. */
+	const int station = Escort_special_goal == ESCORT_GOAL_ENERGYCEN;
+	const int start = !station && i > 1 ? i - 1 : i;
 	const int blocked = path[i+1].segnum;
 	if (i + 2 >= *count || path[start].segnum == blocked)
 		return 0;
@@ -1907,7 +1910,15 @@ static int guidebot_bypass_thin_turn(const object *objp, point_seg *path, int *c
 				if (path[j].segnum != alt || change > 2 || *count + change > capacity)
 					continue;
 				leg[1] = path[j];
-				if (!guidebot_route_legs_clear(objp, leg, 2))
+				if (station) {
+					point_seg trial[MAX_HOPS + 1];
+					trial[0] = queue[0];
+					for (int k = head; k; k = parent[k])
+						trial[depth[k]] = queue[k];
+					trial[hops] = path[j];
+					if (!guidebot_route_legs_clear(objp, trial, hops + 1))
+						return 0;
+				} else if (!guidebot_route_legs_clear(objp, leg, 2))
 					continue;
 				memmove(path + start + hops, path + j, (*count - j) * sizeof(*path));
 				for (int k = head; k; k = parent[k])
@@ -1924,7 +1935,15 @@ static int guidebot_bypass_thin_turn(const object *objp, point_seg *path, int *c
 			if (k < tail)
 				continue;
 			leg[1].segnum = alt;
-			if (!guidebot_fit_center(objp, leg, radius, budget))
+			/* Station detours use only room centers. Sweep the complete
+			 * connection once instead of testing every dead end. */
+			if (station) {
+				compute_segment_center(&leg[1].point, &Segments[alt]);
+				probe.segnum = alt;
+				probe.pos = leg[1].point;
+				if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe))
+					continue;
+			} else if (!guidebot_fit_center(objp, leg, radius, budget))
 				continue;
 			queue[tail] = leg[1];
 			depth[tail] = hops;
@@ -2134,6 +2153,32 @@ static int guidebot_trim_recess_turn(const object *objp, point_seg *path, int *c
 }
 
 
+/* A crossing just inside the next room can still clip the rim behind it.
+ * Slide along the opening without moving the destination center. */
+static int guidebot_station_rim(const object *objp, point_seg *p, fix radius, const fvi_info *hit)
+{
+	const int from = p->segnum, room = p[1].segnum;
+	if (from != hit->hit_side_seg || room == from || room != p[2].segnum)
+		return 0;
+	const int entry = guidebot_open_link(room, from);
+	if (entry < 0)
+		return 0;
+	const vms_vector inward = guidebot_side_normal(room, entry);
+	vms_vector delta = guidebot_side_normal(from, hit->hit_side);
+	vm_vec_scale_add2(&delta, &inward, -vm_vec_dot(&inward, &delta));
+	point_seg turn[3] = { p[0], p[1], p[2] };
+	object probe = { 0 };
+	probe.size = radius;
+	probe.segnum = room;
+	vm_vec_scale_add(&probe.pos, &p[1].point, &delta, radius / 4);
+	turn[1].point = probe.pos;
+	if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe) ||
+	    !guidebot_route_legs_clear(objp, turn, 3))
+		return 0;
+	p[1].point = probe.pos;
+	return 1;
+}
+
 /* An ordinary unlocked door can supply a short return to the same
  * station approach when a neighboring closed panel clips the ship. */
 static int guidebot_station_detour_link(int from, int to)
@@ -2332,6 +2377,8 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 			      (i + 2 < num_points && hit_data.hit_side_seg == psegs[i].segnum &&
 			       psegs[i+1].segnum == Escort_route_goal.target_seg &&
 			       guidebot_keep_crossing_room(objp, psegs + i, radius, 1)))) ||
+			    (Escort_special_goal == ESCORT_GOAL_ENERGYCEN && i + 2 < num_points &&
+			     guidebot_station_rim(objp, psegs + i, radius, &hit_data)) ||
 			    guidebot_shift_pickup_path(objp, psegs, *count, i, &hit_data, radius) ||
 			    (guidebot_object_order() && i + 2 < num_points &&
 			     (guidebot_inset_bend(objp, psegs + i, &hit_data, radius, i + 3 < num_points) ||
@@ -2384,10 +2431,14 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 				}
 			}
 		}
-		/* A detour is the last alternative for this hit. Count the
-		 * hit only once, whether it succeeds or is rejected. */
+		/* Only bypass a station bend on the selected retry. Doing so
+		 * earlier can change the randomized search for the station. */
+		const int station_turn = repairing && Escort_special_goal == ESCORT_GOAL_ENERGYCEN &&
+		                         hit_type == HIT_WALL && hit_data.hit_side_seg == psegs[i+1].segnum &&
+		                         hit_data.hit_side >= 0 && hit_data.hit_side < MAX_SIDES_PER_SEGMENT &&
+		                         Segments[hit_data.hit_side_seg].children[hit_data.hit_side] == -1;
 		if (capacity && prior_repairs < repair_limit && !tried_bypass &&
-		    hit_type == HIT_WALL && guidebot_object_order()) {
+		    hit_type == HIT_WALL && (guidebot_object_order() || station_turn)) {
 			repairs = prior_repairs + 1;
 			tried_bypass = 1;
 			if (guidebot_bypass_thin_turn(objp, psegs, count, capacity, i, radius, NULL)) {
@@ -2442,8 +2493,15 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 			/* The topology cache excludes isolated skewed centers from its
 			 * narrow components. Those can still have usable physical paths */
 			clearance = level_metadata_segment_clearance_current(probe.segnum);
-			if (clearance <= 0 || clearance >= objp->size)
+			if (clearance <= 0 || clearance >= objp->size) {
+				/* The station search will not retry this occupied center.
+				 * Try one adjacent room and rejoin the original corridor. */
+				if (capacity && prior_repairs < repair_limit && Escort_special_goal == ESCORT_GOAL_ENERGYCEN &&
+				    hit_data.hit_side_seg == psegs[i + 1].segnum && Segments[probe.segnum].children[hit_data.hit_side] == -1 &&
+				    guidebot_station_panel_detour(objp, psegs, count, i))
+					num_points = *count;
 				continue;
+			}
 		}
 		/* A collision against an unrelated side of the segment being left can
 		 * be a harmless consequence of move_towards_outside.  The failure this
@@ -2650,6 +2708,12 @@ if (!guidebot_route && (objp->type == OBJ_ROBOT) && (objp->ctype.ai_info.behavio
 			if (random_flag)
 				snum = random_xlate[sidenum];
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+			/* The first side updates recovery state even in a dead end.
+			 * Later solid sides and visited rooms cannot extend the queue. */
+			if (guidebot_route && Escort_special_goal == ESCORT_GOAL_ENERGYCEN && sidenum &&
+			    (!IS_CHILD(segp->children[snum]) || segp->children[snum] > Highest_segment_index ||
+			     visited[segp->children[snum]]))
+				continue;
 			if (guidebot_route == GUIDEBOT_ROUTE_CHECK_SELECTED_PATH)
 				side_passable = level_metadata_guidebot_side_open_current(cur_seg, snum);
 			else if (guidebot_route)

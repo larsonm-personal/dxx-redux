@@ -2647,8 +2647,48 @@ static void station_transfer(object *bot)
 }
 #endif
 
+// Exercise the supplied original level at its authored spawn, without advancing physics
+static void station_clearance(object *bot)
+{
+	const auto searches = escort_route_energy_search_count();
+	set_escort_special_goal(KEY_2);
+	Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+	escort_create_path_to_goal(bot);
+	for (int i = 0; i < 256 && !Escort_route_goal.active && Escort_special_goal == ESCORT_GOAL_ENERGYCEN; ++i) {
+		GameTime64 += F1_0 / 60;
+		escort_route_monitor_completion();
+		if (Escort_route_goal.active) {
+			Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+			escort_create_path_to_goal(bot);
+		}
+	}
+	const auto &ai = bot->ctype.ai_info;
+	const bool ready = Escort_special_goal == ESCORT_GOAL_ENERGYCEN && Escort_route_goal.active &&
+	                   ai.hide_index >= 0 && ai.path_length > 1 && ai.hide_index + ai.path_length <= MAX_POINT_SEGS;
+	check("station_path", ready);
+	check("station_single_search", escort_route_energy_search_count() == searches + 1);
+	if (!ready) return;
+	auto *path = Point_segs + ai.hide_index;
+	const int goal = path[ai.path_length - 1].segnum;
+	check("station_destination", goal == Escort_route_goal.target_seg && Segment2s[goal].special == SEGMENT_IS_FUELCEN);
+	for (int i = 1; i < ai.path_length; ++i) {
+		if (!guidebot_route_legs_clear(bot, path + i - 1, 2)) {
+			Results["blocked_leg"] = { i, path[i - 1].segnum, path[i].segnum };
+			break;
+		}
+	}
+	check("station_both_hulls", !Results.contains("blocked_leg"));
+}
+
 int test_guidebot_live_navigation(const char *output, const char *return_target)
 {
+	if (return_target && !std::strcmp(return_target, "station-clearance")) {
+		Results["scope"] = return_target;
+		escort_spawn_at_player();
+		if (!escort_is_companion_object(Buddy_objnum)) return 1;
+		station_clearance(&Objects[Buddy_objnum]);
+		return write_navigation_results(output);
+	}
 	const bool public_demo = !std::strcmp(Current_mission_filename, "d2demo");
 	if (public_demo && Current_level_num == 1) check_prepared_transits();
 	if (Current_level_num == 1) stock_door_firing_pose();
