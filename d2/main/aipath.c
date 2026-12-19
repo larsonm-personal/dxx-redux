@@ -3372,11 +3372,15 @@ static int create_path_points_avoiding(object *objp, int start_seg, int end_seg,
 	int		raw_num_points = 0;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 	const int requested_end_seg = end_seg;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 	/* A missing pickup used to consume no path RNG. Keep the substitute
 	 * route stable across reissues and leave later commands' draws alone.
 	 * Visit the front face first, then the remaining sides in index order. */
 	const int refill = guidebot_route && Escort_special_goal == ESCORT_GOAL_ENERGYCEN &&
 	                   escort_get_last_buddy_key() == KEY_1;
+#else
+	const int refill = 0;
+#endif
 	if (refill)
 		random_flag = 0;
 	guidebot_shaft_list passages = { 0 };
