@@ -162,13 +162,10 @@ extern "C" const level_metadata_state *xl_route_timed_transport_after_key(const 
 	return index == saved->route_step_count ? timed_transport.get() : nullptr;
 }
 
-route_search_result xl_route_search_authored_gates(const route_snapshot &snapshot,
-                                                   const route_query &query, bool assume_reactor_destroyed)
+static route_snapshot project_authored_gates(const route_snapshot &snapshot)
 {
 	// This copy identifies prerequisites. Executable approaches use the live search.
 	auto topology_only = snapshot;
-	if (assume_reactor_destroyed)
-		topology_only.state.control_center_destroyed = true;
 	for (int wall = 0; wall < static_cast<int>(snapshot.topology.walls.size()); ++wall) {
 		const auto &location = snapshot.topology.walls[wall];
 		if (location.segment < 0 || location.side < 0 || xl_route_flight_gates(location.segment, location.side).empty())
@@ -181,6 +178,15 @@ route_search_result xl_route_search_authored_gates(const route_snapshot &snapsho
 		side.flyable = true;
 		side.hard_blocked = false;
 	}
+	return topology_only;
+}
+
+route_search_result xl_route_search_authored_gates(const route_snapshot &snapshot,
+                                                   const route_query &query, bool assume_reactor_destroyed)
+{
+	auto topology_only = project_authored_gates(snapshot);
+	if (assume_reactor_destroyed)
+		topology_only.state.control_center_destroyed = true;
 	return search_routes(topology_only, query, false);
 }
 
@@ -396,15 +402,19 @@ xl_route_transport_frontier xl_route_find_transport(
 	if (exit_segment < 0 || exit_segment >= segment_count || !xl_route_transport_available())
 		return result;
 
+	// The gate projection is common to every possible landing. Keep the
+	// real walls for direct routes and change only the search origin.
+	const auto projected = project_authored_gates(snapshot);
 	auto potential = query;
 	potential.navigator.radius = 0;
 	if (countdown_segment >= segment_count ||
-	    (countdown_segment >= 0 && xl_route_search_authored_gates(snapshot, potential).nodes[countdown_segment].reachable))
+	    (countdown_segment >= 0 && search_routes(projected, potential, false).nodes[countdown_segment].reachable))
 		countdown_segment = -1;
-	auto landing_snapshot = snapshot;
 	auto landing_query = query;
 	landing_query.start = {};
 	potential.start = {};
+	auto direct = initial_route_progress_state(snapshot, landing_query);
+	auto future = initial_route_progress_state(projected, potential);
 	auto best_goal = continuation_goal::none;
 	double best_distance = 0;
 	std::vector<landing_continuation> landings(segment_count);
@@ -430,14 +440,15 @@ xl_route_transport_frontier xl_route_find_transport(
 				result.landing_reachable |= search.nodes[landing.segment].reachable;
 				auto &continuation = landings[landing.segment];
 				if (!continuation.measured) {
-					landing_snapshot.state.start_segment = landing.segment;
-					landing_snapshot.state.start_position = snapshot.topology.segments[landing.segment].center;
-					const auto direct = search_routes(landing_snapshot, landing_query, false);
-					continuation.exit = direct.nodes[exit_segment].reachable;
+					direct.current_segment = future.current_segment = landing.segment;
+					direct.current_position = future.current_position = snapshot.topology.segments[landing.segment].center;
+					continuation.exit = search_routes(snapshot, landing_query, direct, false).nodes[exit_segment].reachable;
+					future.control_center_destroyed = true;
 					continuation.future_exit = continuation.exit ||
-					                           xl_route_search_authored_gates(landing_snapshot, potential, true).nodes[exit_segment].reachable;
+					                           search_routes(projected, potential, future, false).nodes[exit_segment].reachable;
+					future.control_center_destroyed = projected.state.control_center_destroyed;
 					continuation.countdown = countdown_segment >= 0 &&
-					                         xl_route_search_authored_gates(landing_snapshot, potential).nodes[countdown_segment].reachable;
+					                         search_routes(projected, potential, future, false).nodes[countdown_segment].reachable;
 					continuation.measured = true;
 				}
 				reaches_exit &= continuation.exit;
