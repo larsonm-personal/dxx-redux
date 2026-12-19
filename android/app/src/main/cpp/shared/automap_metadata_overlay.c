@@ -24,6 +24,10 @@
 #include "game.h"
 #include "input_demo_recorder.h"
 #include "input_demo_replay.h"
+#if defined(DXX_BUILD_DESCENT_II) && (defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER))
+#include "guidebot_extensions.h"
+#include "guided_missile_route.h"
+#endif
 
 #define K_SECRET_LABEL_UNFOUND_COLOR      BM_XRGB(31, 0, 0)
 #define K_SECRET_LABEL_FOUND_COLOR        BM_XRGB(0, 31, 0)
@@ -712,6 +716,34 @@ static int draw_objective_connector(
 	return g3_draw_line(&from_point, &to_point);
 }
 
+#if defined(DXX_BUILD_DESCENT_II) && (defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER))
+static void draw_guided_return(int labels)
+{
+	const guided_missile_route *path = escort_get_guided_return_path();
+	if (!path)
+		return;
+	g3s_point previous;
+	gr_setcolor(K_OBJECTIVE_LABEL_COLOR);
+	for (int i = -1; i < path->point_count; ++i) {
+		const guided_missile_route_point *point = i < 0 ? &path->launch : &path->points[i];
+		vms_vector world = { point->position[0], point->position[1], point->position[2] };
+		g3s_point current;
+		g3_rotate_point(&current, &world);
+		if (labels) {
+			char label[8];
+			if (i < 0)
+				draw_text_label("Launch", K_OBJECTIVE_LABEL_COLOR, &current);
+			else {
+				snprintf(label, sizeof(label), "G%d", i + 1);
+				draw_text_label(label, K_OBJECTIVE_LABEL_COLOR, &current);
+			}
+		} else if (i >= 0)
+			g3_draw_line(&previous, &current);
+		previous = current;
+	}
+}
+#endif
+
 void automap_metadata_draw_connectors(
     int *objective_candidate_count,
     int *objective_drawn_count)
@@ -724,6 +756,9 @@ void automap_metadata_draw_connectors(
 
 	*objective_candidate_count = 0;
 	*objective_drawn_count = 0;
+#if defined(DXX_BUILD_DESCENT_II) && (defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER))
+	draw_guided_return(0);
+#endif
 	if (!metadata)
 		return;
 	for (i = 0; i < metadata->route_step_count; ++i) {
@@ -755,6 +790,9 @@ void automap_metadata_draw_labels(
 {
 	*secret_candidate_count = 0;
 	*secret_projected_count = 0;
+#if defined(DXX_BUILD_DESCENT_II) && (defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER))
+	draw_guided_return(1);
+#endif
 	draw_secret_labels(secret_candidate_count, secret_projected_count);
 
 	*objective_visible_step_count = 0;

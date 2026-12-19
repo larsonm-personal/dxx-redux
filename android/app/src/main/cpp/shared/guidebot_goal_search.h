@@ -7,6 +7,13 @@
 extern "C" {
 #endif
 
+enum { GUIDEBOT_GUIDED_DOORS = 4 };
+
+/* Positive results identify the required laser level plus one. */
+enum { GUIDEBOT_LINK_FLARE = -1,
+	   GUIDEBOT_LINK_CONTACT = -2,
+	   GUIDEBOT_LINK_OPENING = -3 };
+
 #ifdef _MSC_VER
 #pragma pack(push, 8)
 #endif
@@ -17,6 +24,7 @@ typedef struct guidebot_requested_route {
 	int destination;
 	int destination_object;
 	int has_prerequisite;
+	int requires_smart_missile;
 	level_metadata_route_step prerequisite;
 } guidebot_requested_route;
 
@@ -57,7 +65,10 @@ enum {
 	GUIDEBOT_SWITCH_LINKS = 64,
 	GUIDEBOT_SWITCH_SOURCES = 8,
 	GUIDEBOT_SWITCH_TRIALS = 32,
-	GUIDEBOT_SWITCH_DEPTH = 5
+	GUIDEBOT_SWITCH_DEPTH = 5,
+	/* Continue after the two gun port trials. */
+	GUIDEBOT_SWITCH_EDGE_FIRST = 7,
+	GUIDEBOT_SWITCH_EDGE_LAST = GUIDEBOT_SWITCH_EDGE_FIRST + 3
 };
 
 typedef struct guidebot_switch_candidate {
@@ -76,6 +87,14 @@ typedef struct guidebot_switch_stance {
 	int source, position[3], aim[3];
 } guidebot_switch_stance;
 
+/* Only the first action of the chain is issued. Never project an
+ * opening into the path used by either actor. */
+enum guidebot_shutter_stage {
+	GUIDEBOT_SHUTTER_BLOCKED,
+	GUIDEBOT_SHUTTER_CLOSED,
+	GUIDEBOT_SHUTTER_OPEN
+};
+
 /* Validate a switch inside an already approved hidden door. */
 enum guidebot_alcove_check {
 	GUIDEBOT_ALCOVE_BLOCKER,
@@ -91,17 +110,18 @@ typedef struct guidebot_switch_search {
 	int next_alcove, alcove_trials, alcove_check, alcove_pose[3];
 	unsigned int outside_entry, outside_trials, outside_check, flare_stances;
 	unsigned int grille_entry, grille_side, grille_check, grille_trials;
-	int grille_laser, grille_candidate;
+	int grille_laser, grille_candidate, return_blocker;
 	int grille_wall, grille_gate, grille_first, grille_source;
 	unsigned int laser_stances;
 	int laser_switch;
 	int flare_switch;
 	int next_pair, next_guided;
+	unsigned char guided_tried[(GUIDEBOT_SWITCH_LINKS + 7) / 8];
 	int count, next, head, tail;
 	unsigned short room[GUIDEBOT_SWITCH_NEIGHBORS];
 	unsigned char depth[GUIDEBOT_SWITCH_NEIGHBORS];
 	/* Sparse, one-based lists of skipped positions, grouped by room. */
-	unsigned short waiting[GUIDEBOT_SWITCH_LINKS], ready, saved;
+	unsigned short waiting[GUIDEBOT_SWITCH_LINKS], ready, saved, deferred, deferred_tail;
 	guidebot_waiting_approach approaches[GUIDEBOT_SWITCH_SOURCES * GUIDEBOT_SWITCH_NEIGHBORS];
 	/* One deferred entrance per missed center. Only accepted offsets need coordinates. */
 	guidebot_switch_entry entries[GUIDEBOT_SWITCH_TRIALS];
@@ -109,6 +129,7 @@ typedef struct guidebot_switch_search {
 	unsigned int entry_count, next_entry, stance_count;
 	int next_prepared, prepared_room, opening;
 	int prepared_trigger, panel_trial;
+	unsigned char offset_side, offset_ready;
 	unsigned int aimed_stances;
 	int local_trials, local_aim_valid, local_aim[3];
 	unsigned int prepared_count;
@@ -130,18 +151,52 @@ typedef struct guidebot_transit_cache {
 enum { GUIDEBOT_MISSED_REMOTE_DOOR = -2,
 	   GUIDEBOT_RESTORE_CONTACT_BASE = -3 };
 
+enum { GUIDEBOT_STOCK_DOOR_GRATES = 4 };
+
+typedef struct guidebot_stock_door_probe {
+	int source, grate_count, grate_index, sample, aim, depth;
+	int work, shots, launch_room;
+	short grates[GUIDEBOT_STOCK_DOOR_GRATES];
+	int position[3], aim_position[3];
+} guidebot_stock_door_probe;
+
 typedef struct guidebot_goal_search {
 	/* Optional live proof of an ordinary shot on the back of a locked door */
 	const level_metadata_route_step *(*door_approach)(int wall, unsigned char *observed, int *missed, int *laser);
+	int (*shutter)(int room, int door, int source, int unlock, unsigned char *observed, int position[3]);
 	const level_metadata_route_step *(*unlock_door)(int back, int source, unsigned char *observed);
+	int (*linked_shot)(int source, int *first, int rooms[2], int position[3], int aim[3], unsigned char *observed);
+	int (*return_shot)(int contact, int source, int opening, int *room, int *laser, int *blocker, unsigned char *observed);
 	int (*grille_shot)(int room, int side, int source, int opening, int position[3], int *laser, unsigned char *observed);
 	int (*outside_shot)(int room, int side, int source, int position[3], int emitter, unsigned char *observed);
 	int (*alcove_shot)(int room, int source, int door, int check, const int *entry, unsigned char *observed);
-	/* One selected guided opening per search, including its supply dependency. */
+	/* Only one launch is ever published. A second linked door
+	 * can depend on the same supply and launch room. */
+	int (*guided_pair)(int first, int second);
+	short guided_next, guided_next_gate;
+	unsigned int guided_door_count;
+	struct {
+		short source, gate, phoenix_stock;
+		int supply, stock_missile;
+	} guided_doors[GUIDEBOT_GUIDED_DOORS];
+	int (*stock_door_probe)(guidebot_stock_door_probe *probe, int source, int action,
+	                        const int *distance, const int *first_action, unsigned char *observed);
+	int (*stock_missile_supply)(int prior, level_metadata_route_step *step);
+	guidebot_stock_door_probe stock_probe;
+	int next_stock_gate, stock_door_supply;
+	/* Zero means unavailable. One means equipped. Larger values identify
+	 * a live authored source by object number plus two. */
+	int (*phoenix_stock)(int prior, level_metadata_route_step *step);
+	int (*phoenix_reverse_door)(int source, int room, level_metadata_route_step *step, unsigned char *observed);
+	unsigned int phoenix_door_trials;
+	int next_phoenix_gate, phoenix_door_priority;
+	int next_guided_return_gate, allow_guided_return;
+
 	const level_metadata_route_step *(*guided_approach)(int source, int gate, unsigned char *observed, int *room, int *supply);
-	int guided_gate, guided_key, guided_supply, guided_source, guided_selected;
+	int guided_gate, guided_first, guided_supply, guided_source, guided_selected;
 	const level_metadata_route_step *(*phoenix_approach)(int index, int source, int gate, unsigned char *observed, int *supply);
 	int phoenix_index, phoenix_supply, phoenix_goal;
+	int (*grille_flare)(int gate, int source, int *door, int *room, int position[3], int aim[3], unsigned char *observed, int *blocker);
 	int (*switch_door)(int room, int source, const int *pose, unsigned char *observed);
 	int (*recess_shot)(int wall, int cover, unsigned char *observed, int position[3], int aim[3]);
 	unsigned int recess_trials;
@@ -154,6 +209,8 @@ typedef struct guidebot_goal_search {
 	/* Trial -1 checks a prepared aim. Trials 0..4 check the center
 	 * and its offsets. Trials 5..6 compensate for the two gun ports. */
 	int (*panel_hit)(int room, const int position[3], int source, int trial, int aim[3], unsigned char *observed);
+	/* Try the four edge midpoints only after a prepared center miss. */
+	int (*edge_hit)(int room, const int position[3], int source, int trial, int aim[3], unsigned char *observed);
 	int (*after_open)(int room, const int position[3], int source, int wall, unsigned char *observed);
 	guidebot_transit_cache *transits;
 	int phase;
@@ -176,6 +233,7 @@ typedef struct guidebot_goal_search {
 	unsigned char observed_exploration[LEVEL_METADATA_MAX_SEGMENTS];
 	int observed_reactor, observed_keys;
 	int station_reactor, next_reactor_gate;
+	const level_metadata_route_step *reactor_step;
 	int (*reactor_hit)(const level_metadata_route_step *step, unsigned char *observed);
 	int waiting_for_opening;
 	/* Either face of a passage can own the only wall. */
@@ -224,6 +282,11 @@ int guidebot_find_live_station(const level_metadata_scan_view *view,
 /* The stable room table stores one-based loose object numbers. A direct
  * loose goal always wins. Callers may check live carriers in the direct
  * component before committing to a prerequisite for a loose goal. */
+enum {
+	GUIDEBOT_REACTOR_SUPPLY_LOOSE = 1,
+	GUIDEBOT_REACTOR_SUPPLY_CARRIER = 2
+};
+
 typedef struct guidebot_object_index {
 	const unsigned short *by_room;
 	int carrier_count;
@@ -231,6 +294,10 @@ typedef struct guidebot_object_index {
 	/* Keep the first facility without superseding a pickup or carrier */
 	int (*fallback)(int room);
 	int prefer_direct_carrier;
+	/* Authored reactor links allowed after ordinary supply approaches. */
+	int allow_supply_reactor;
+	/* Previous loose pickup plus one, or zero for a fresh order. */
+	int preferred;
 } guidebot_object_index;
 
 int guidebot_find_indexed_object(
@@ -242,6 +309,7 @@ void guidebot_cancel_goal_search(guidebot_goal_search *search);
 int guidebot_goal_missed_face(const guidebot_goal_search *search, int wall);
 /* Alternate switch position, valid until cancellation or the next search. */
 const int *guidebot_goal_switch_position(const guidebot_goal_search *search, int source, int room);
+int guidebot_goal_has_recess_closure(const guidebot_goal_search *search, int wall);
 
 #ifdef __cplusplus
 }

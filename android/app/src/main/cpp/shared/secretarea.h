@@ -55,9 +55,14 @@ int level_metadata_try_load_pending_cache(void);
 void level_metadata_note_background_result(int success);
 const level_metadata_route_step *level_metadata_unlock_door(int back, int source, unsigned char *observed);
 int level_metadata_grille_laser(void);
+int level_metadata_linked_door_active(void);
+int level_metadata_linked_shot(int source, int *first, int rooms[2], int position[3], int aim[3], unsigned char *observed);
+int level_metadata_return_shot(int contact, int source, int opening, int *room, int *laser, int *blocker, unsigned char *observed);
 int level_metadata_grille_shot(int room, int side, int source, int opening, int position[3], int *laser, unsigned char *observed);
 int level_metadata_outside_shot(int room, int side, int source, int position[3], int emitter, unsigned char *observed);
+int level_metadata_shutter_pose(int room, int door, int source, int unlock, unsigned char *observed, int position[3]);
 int level_metadata_check_alcove_shot(int room, int source, int door, int check, const int *entry, unsigned char *observed);
+int level_metadata_grille_flare(int gate, int source, int *door, int *room, int position[3], int aim[3], unsigned char *observed, int *blocker);
 int level_metadata_current_switch_door(int room, int source, const int *pose, unsigned char *observed);
 int level_metadata_current_recess_shot(int wall, int cover, unsigned char *observed, int position[3], int aim[3]);
 const level_metadata_route_step *level_metadata_current_remote_door(int wall, unsigned char *observed, int *missed, int *laser);
@@ -67,13 +72,28 @@ int level_metadata_live_panel_hit(int room, const int position[3], int source, i
 #endif
 int level_metadata_switch_after_open(int room, const int position[3], int source, int wall, unsigned char *observed);
 int level_metadata_phoenix_supply(int index);
+int level_metadata_phoenix_reverse_available(void);
+int level_metadata_phoenix_reverse_door(int source, int room, level_metadata_route_step *step, unsigned char *observed);
+int level_metadata_stock_door_emitter_hit(int room, const int position[3], const int aim[3],
+                                          int weapon, int gun, int wall_num, unsigned char *observed);
+struct guidebot_stock_door_probe;
+int level_metadata_stock_door_probe_step(struct guidebot_stock_door_probe *probe, int source,
+                                         int action, const int *distance, const int *first_action,
+                                         unsigned char *observed);
 const level_metadata_route_step *level_metadata_phoenix_approach(int index, int source, int gate, unsigned char *observed, int *supply);
-int level_metadata_station_reactor_laser(void);
+const level_metadata_route_step *level_metadata_station_reactor_step(int staged);
+const level_metadata_route_step *level_metadata_hostage_boss_step(void);
+int level_metadata_station_reactor_laser(const level_metadata_route_step *step);
 int level_metadata_station_reactor_hit(const level_metadata_route_step *step, unsigned char *observed);
 int level_metadata_guided_supply(int source);
+int level_metadata_guided_pair(int first, int second);
 int level_metadata_guided_crossing(int source, int room);
+int level_metadata_guided_buddy_blocked(int source);
 int level_metadata_door_laser(void);
 const level_metadata_route_step *level_metadata_guided_approach(int source, int gate, unsigned char *observed, int *room, int *supply);
+int level_metadata_guided_return_available(void);
+struct guided_missile_route;
+const struct guided_missile_route *level_metadata_guided_return_path(int source);
 int level_metadata_get_route_readiness(void);
 const char *level_metadata_route_readiness_name(int readiness);
 void level_metadata_rescan_current_level(void);
@@ -138,11 +158,13 @@ int level_metadata_guidebot_segment_excludes_hull(int segment);
 int level_metadata_guidebot_side_excludes_hull(int segment, int side);
 int level_metadata_guidebot_side_open_current(int segment, int side);
 int level_metadata_guidebot_side_passable_current(int segment, int side);
+int level_metadata_guidebot_turn_current(int segment, int previous, int side);
 int level_metadata_guidebot_segment_has_player_openable_door_current(
     int segment);
 int level_metadata_guidebot_frontier_has_player_openable_door_current(int frontier, int destination);
 /* Latest frontier only. 0 keeps the ordinary route, 1 reaches the contact, -1 needs help. */
 int level_metadata_guidebot_transfer_current(int start, int landing, int source, int child);
+int level_metadata_guaranteed_definition_powerup(int objnum);
 int level_metadata_guaranteed_definition_key(int objnum);
 int level_metadata_player_can_approach_current(int destination);
 int level_metadata_guidebot_route_frontier_current(
