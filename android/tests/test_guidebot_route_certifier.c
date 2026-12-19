@@ -1,4 +1,5 @@
 #include "guidebot_route_certifier.h"
+#include "guidebot_route_decision.h"
 #include "guidebot_goal_search.h"
 
 #include <assert.h>
@@ -565,6 +566,41 @@ static int select_compiled(
 	return guidebot_route_select_compiled_current_state(
 	    view, &Prepared, compiled_plan, &Live, live_plan, certificate,
 	    summary);
+}
+
+static void test_exhausted_plan_preserves_decision_status(void)
+{
+	certifier_fixture fixture;
+	level_metadata_scan_view view;
+	route_planner_plan_summary compiled_plan, live_plan;
+	guidebot_route_validity_certificate certificate;
+	guidebot_route_certifier_summary summary;
+	guidebot_route_decision decision;
+	static const struct {
+		int route, decision;
+	} cases[] = {
+		{ LEVEL_METADATA_ROUTE_FAILED, GUIDEBOT_ROUTE_DECISION_FAILED },
+		{ LEVEL_METADATA_ROUTE_PARTIAL, GUIDEBOT_ROUTE_DECISION_PARTIAL },
+		{ LEVEL_METADATA_ROUTE_OK, GUIDEBOT_ROUTE_DECISION_COMPLETE },
+	};
+
+	/* A failed search may publish only the start. Both selection paths must
+	 * preserve the reason that no further action is available. */
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+		initialize_fixture(&fixture);
+		initialize_plan(&compiled_plan);
+		view = make_view(&fixture);
+		Prepared.route_step_count = 1;
+		Prepared.route_status = cases[i].route;
+		assert(select_compiled(&view, &compiled_plan, &live_plan, &certificate, &summary));
+		assert(live_plan.first_pending_step == -1);
+		assert(guidebot_route_decision_project(&Live, &live_plan, NULL, 1, -1, &decision));
+		assert(decision.status == cases[i].decision);
+		assert(certify(&view, &compiled_plan, &live_plan, &certificate, &summary));
+		assert(live_plan.first_pending_step == -1);
+		assert(guidebot_route_decision_project(&Live, &live_plan, NULL, 1, -1, &decision));
+		assert(decision.status == cases[i].decision);
+	}
 }
 
 static void test_compiled_selector_never_restores_collected_key(void)
@@ -7840,6 +7876,7 @@ int main(int argc, char **argv)
 	test_live_station_slice();
 	test_requested_transit_cache();
 	test_energy_center_narrow_portal();
+	test_exhausted_plan_preserves_decision_status();
 	test_compiled_selector_never_restores_collected_key();
 	test_compiled_selector_blocks_removed_switch_surface();
 	test_compiled_selector_waits_for_restoring_switch();

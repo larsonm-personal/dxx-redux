@@ -1211,8 +1211,14 @@ static void countdown_station(object *bot, bool timed, bool alcove)
 	set_escort_special_goal(KEY_1);
 	check("replacement_preserves_return_path", approach.path_length == return_length);
 	Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+	const int persistent = escort_goal_message_persistent();
+	escort_set_goal_message_persistent(1);
+	check("replacement_has_goal_message", escort_goal_message() != nullptr);
 	set_escort_special_goal(KEY_0);
 	check("cancel_releases_station_path", !approach.path_length && !approach.cur_path_index);
+	escort_goal_message_frame();
+	check("cancel_releases_goal_message", escort_goal_message() == nullptr);
+	escort_set_goal_message_persistent(persistent);
 	set_escort_special_goal(KEY_2);
 	update();
 	path();

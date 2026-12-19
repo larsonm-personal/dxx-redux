@@ -2179,6 +2179,36 @@ static int guidebot_station_panel_detour(const object *objp, point_seg *path, in
 	return 0;
 }
 
+/* A narrow trigger approach can put both room centers and their crossing
+ * against the same wall. Keep the endpoint in the trigger room and shift
+ * the three points together only if both ships can follow the new legs. */
+static void guidebot_align_trigger_approach(const object *objp, point_seg *p, fix radius)
+{
+	if (p[2].segnum != p[3].segnum || p[3].segnum != Escort_route_goal.objective_seg ||
+	    guidebot_open_link(p[0].segnum, p[1].segnum) < 0 ||
+	    guidebot_open_link(p[1].segnum, p[2].segnum) < 0)
+		return;
+	object probe = { 0 };
+	probe.size = radius;
+	probe.pos = p[1].point;
+	probe.segnum = p[1].segnum;
+	int room, side;
+	if (!route_object_blocking_face(&probe, &room, &side) || room != probe.segnum ||
+	    side < 0 || side >= MAX_SIDES_PER_SEGMENT || Segments[room].children[side] != -1)
+		return;
+	const vms_vector normal = guidebot_side_normal(room, side);
+	point_seg turn[4] = { p[0], p[1], p[2], p[3] };
+	for (int i = 1; i < 4; ++i) {
+		vm_vec_scale_add2(&turn[i].point, &normal, radius / 2);
+		probe.pos = turn[i].point;
+		probe.segnum = turn[i].segnum;
+		if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe))
+			return;
+	}
+	if (guidebot_route_legs_clear(objp, turn, 4))
+		memcpy(p + 1, turn + 1, 3 * sizeof(*p));
+}
+
 struct guidebot_detour_hits {
 	int first, last;
 };
@@ -2205,7 +2235,7 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 	radius = objp->size;
 	if (ConsoleObject && ConsoleObject->size > radius)
 		radius = ConsoleObject->size;
-	if (capacity && guidebot_object_order())
+	if (capacity && (guidebot_object_order() || Escort_special_goal == ESCORT_GOAL_ENERGYCEN))
 		repairs += guidebot_shift_start(objp, psegs, radius);
 	/* The first pass already swept the unchanged prefix and suffix.
 	 * Count the suffix from the end as repairs can insert points. */
@@ -2266,9 +2296,9 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 				}
 			}
 			if (capacity && hit_data.hit_seg != psegs[i+1].segnum && i + 2 < num_points &&
-			    repairs < repair_limit && guidebot_object_order()) {
+			    repairs < repair_limit && (guidebot_object_order() || Escort_special_goal == ESCORT_GOAL_ENERGYCEN)) {
 				++repairs;
-				if (!guidebot_keep_crossing_room(objp, psegs + i, radius, 0) &&
+				if (!guidebot_keep_crossing_room(objp, psegs + i, radius, 0) && guidebot_object_order() &&
 				    guidebot_try_open_bend(objp, psegs, count, i, radius, 1)) {
 					num_points = *count;
 					i = i < 7 ? -1 : i - 7;
@@ -2882,6 +2912,9 @@ cpp_done1: ;
 		if (station_detour && hits.first >= 0)
 			guidebot_route_find_blocked_segment(objp, original_psegs, &l_num_points, start_seg, end_seg,
 			                                    NULL, 2 * raw_num_points - 1, &hits);
+		if (station_detour && hits.first >= 0 && l_num_points >= 4 && Escort_route_goal.active &&
+		    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)
+			guidebot_align_trigger_approach(objp, original_psegs + l_num_points - 4, clearance_radius);
 	}
 	if (guidebot_route && safety_flag && avoid_seg < 0 && avoid_seg2 < 0 && avoid_edge_from < 0 && avoid_edge_from2 < 0 &&
 	    Escort_special_goal == ESCORT_GOAL_HOSTAGE && Escort_route_goal.active &&

@@ -8458,6 +8458,13 @@ static unsigned long long level_metadata_analysis_profile_hash(
 	    analysis_profile_hash, view->normal_player_speed);
 	analysis_profile_hash = level_metadata_visibility_hash_int(
 	    analysis_profile_hash, view->phoenix_door_aim ? 1 + view->phoenix_equipped + 2 * view->phoenix_needs_energy : 0);
+#ifdef DXX_XL_RUNTIME
+	const unsigned long long resources = xl_route_resource_identity();
+	if (resources) {
+		analysis_profile_hash = level_metadata_visibility_hash_int(analysis_profile_hash, (int) (unsigned) resources);
+		analysis_profile_hash = level_metadata_visibility_hash_int(analysis_profile_hash, (int) (resources >> 32));
+	}
+#endif
 	return analysis_profile_hash ? analysis_profile_hash : 1;
 }
 

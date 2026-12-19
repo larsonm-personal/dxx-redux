@@ -18,6 +18,7 @@ void xl_apply_mission_music(struct bim_song_info **songs, int *count, const char
 int xl_mission_music_path(const char *track, char *path, size_t capacity);
 int xl_secret_music_slot(int ordinal, int fallback);
 /* New D2 texture capability, not a general package-ownership or gameplay flag */
+unsigned long long xl_route_resource_identity(void);
 int xl_resource_texture_scope_enabled(void);
 int xl_resource_owns_installation(const char *source);
 const char *xl_resource_base_rejection(void);

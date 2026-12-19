@@ -1277,6 +1277,9 @@ void set_escort_special_goal(int special_key)
 			case KEY_0:
 				Escort_special_goal = -1;
 				if (guidebot_routing_is_enhanced()) {
+					/* Cancel the old status even when the default route is
+					 * still pending. Keep the owner's message sequence. */
+					escort_goal_message_store("");
 					Escort_goal_index = -1;
 					Escort_last_path_created = 0;
 				}
