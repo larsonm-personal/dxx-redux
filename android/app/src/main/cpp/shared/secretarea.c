@@ -78,6 +78,10 @@ static int Secret_area_bitmap_flags[MAX_BITMAP_FILES];
 static int Secret_area_texture_flags[MAX_TEXTURES];
 static unsigned char Secret_area_trigger_side[SECRET_AREA_MAX_SEGMENTS][SECRET_AREA_MAX_SIDES];
 static level_metadata_state Level_metadata_canonical_state;
+#ifdef DXX_BUILD_DESCENT_II
+static int Level_metadata_canonical_reactor;
+static int Level_metadata_canonical_boss;
+#endif
 static route_planner_plan_summary Level_metadata_canonical_plan_summary;
 static int Level_metadata_canonical_plan_summary_valid;
 static level_metadata_state Level_metadata_live_route_state;
@@ -420,8 +424,22 @@ static void level_metadata_apply_planned_route(
 	destination->launch = route->launch;
 	destination->route_step_count = route->route_step_count;
 	memset(destination->route_steps, 0, sizeof(destination->route_steps));
+
 	memcpy(destination->route_steps, route->route_steps,
 	       sizeof(destination->route_steps[0]) * route->route_step_count);
+#ifdef DXX_BUILD_DESCENT_II
+	if (destination == &Level_metadata_canonical_state) {
+		Level_metadata_canonical_reactor = 0;
+		Level_metadata_canonical_boss = 0;
+		for (int i = 1; i < route->route_step_count && i < LEVEL_METADATA_MAX_ROUTE_STEPS; ++i) {
+			if (!Level_metadata_canonical_reactor && route->route_steps[i].kind == LEVEL_METADATA_ROUTE_REACTOR)
+				Level_metadata_canonical_reactor = i;
+			if (route->route_steps[i].kind == LEVEL_METADATA_ROUTE_BOSS &&
+			    route->route_steps[i].activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BOSS)
+				Level_metadata_canonical_boss = Level_metadata_canonical_boss ? -1 : i;
+		}
+	}
+#endif
 #ifdef DXX_XL_RUNTIME
 	if (destination == &Level_metadata_canonical_state)
 		xl_route_remember_timed_transport(route);
@@ -1226,13 +1244,15 @@ typedef struct secret_area_portal {
 	int vertices[4];
 } secret_area_portal;
 
-static int secret_area_read_open_portal(int from, int side, secret_area_portal *portal)
+static int secret_area_read_portal(int from, int side, int bare, secret_area_portal *portal)
 {
 	const int to = Segments[from].children[side];
-	if (to < 0 || to >= Num_segments || to >= LEVEL_METADATA_MAX_SEGMENTS || Segments[from].sides[side].wall_num >= 0)
+	if (to < 0 || to >= Num_segments || to >= LEVEL_METADATA_MAX_SEGMENTS)
 		return 0;
 	const int back = find_connect_side(&Segments[from], &Segments[to]);
-	if (back < 0 || Segments[to].sides[back].wall_num >= 0)
+	if (back < 0)
+		return 0;
+	if (bare ? Segments[from].sides[side].wall_num >= 0 || Segments[to].sides[back].wall_num >= 0 : !secret_area_side_is_flyable(NULL, from, side) || !secret_area_side_is_flyable(NULL, to, back))
 		return 0;
 #ifdef DXX_BUILD_DESCENT_II
 	if (get_side_verts(portal->vertices, from, side) != 4)
@@ -1243,6 +1263,11 @@ static int secret_area_read_open_portal(int from, int side, secret_area_portal *
 	portal->from = from;
 	portal->to = to;
 	return 1;
+}
+
+static int secret_area_read_open_portal(int from, int side, secret_area_portal *portal)
+{
+	return secret_area_read_portal(from, side, 1, portal);
 }
 
 static int secret_area_sample_crossing(const secret_area_portal *portal, int u, int v, int radius,
@@ -1477,6 +1502,196 @@ static int secret_area_open_shaft_landing(int seg, int narrow_side, int open_sid
  * a snapshot, without doing extra sweeps for unused sides. */
 static unsigned char Level_metadata_broad_transits[LEVEL_METADATA_MAX_SEGMENTS][MAX_SIDES_PER_SEGMENT];
 
+static int secret_area_coarse_transit(int room, int entry, int exit)
+{
+	enum { SAMPLE_LIMIT = 16,
+		   SWEEP_LIMIT = 192 };
+	const int radius = Level_metadata_clearance_radius;
+	const int source = Segments[room].children[entry];
+	if (radius < 10 || source < 0 || source >= Num_segments)
+		return 0;
+	const int side = find_connect_side(&Segments[room], &Segments[source]);
+	secret_area_portal incoming, outgoing;
+	if (side < 0 || !secret_area_read_portal(source, side, 0, &incoming) ||
+	    !secret_area_read_portal(room, exit, 0, &outgoing)) return 0;
+	const unsigned int work = Level_metadata_analysis_fvi_count;
+	secret_area_anchor arrivals[SAMPLE_LIMIT];
+	int count = 0;
+	for (int u = 2; u < SECRET_AREA_PORTAL_SUBDIVISIONS && count < SAMPLE_LIMIT; u += 2) {
+		for (int v = 2; v < SECRET_AREA_PORTAL_SUBDIVISIONS && count < SAMPLE_LIMIT; v += 2) {
+			secret_area_anchor before, inside;
+			if (secret_area_sample_crossing(&incoming, u, v, radius, &before, &inside)) arrivals[count++] = inside;
+		}
+	}
+	if (!count) return 0;
+	for (int u = 2; u < SECRET_AREA_PORTAL_SUBDIVISIONS; u += 2) {
+		for (int v = 2; v < SECRET_AREA_PORTAL_SUBDIVISIONS; v += 2) {
+			secret_area_anchor inside, beyond;
+			if (!secret_area_sample_crossing(&outgoing, u, v, radius, &inside, &beyond)) continue;
+			for (int i = 0; i < count; ++i) {
+				if (Level_metadata_analysis_fvi_count - work >= SWEEP_LIMIT ||
+				    Level_metadata_analysis_budget_exhausted || Level_metadata_analysis_cancelled) return 0;
+				if (secret_area_confined_leg(arrivals[i], inside, radius)) return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+/* Some sloping openings reject a single chord while the native frame
+ * sweeps own both sides. Check shorter pieces with the same hull and no
+ * substitute wall policy before accepting an off-center transit. */
+static int secret_area_subdivided_crossing(secret_area_anchor start, secret_area_anchor end, int through,
+                                           int radius, unsigned int remaining)
+{
+	const unsigned int work = Level_metadata_analysis_fvi_count;
+	const int parts = 1 + vm_vec_dist(&start.pos, &end.pos) / (radius / 2);
+	if ((unsigned int) parts > remaining)
+		return 0;
+	vms_vector from = start.pos;
+	int room = start.seg;
+	for (int i = 1; i <= parts; ++i) {
+		vms_vector point = secret_area_interpolate(start.pos, end.pos, (fix) ((int64_t) i * F1_0 / parts));
+		fvi_query sweep = { 0 };
+		fvi_info hit = { 0 };
+		sweep.p0 = &from;
+		sweep.p1 = &point;
+		sweep.startseg = room;
+		sweep.rad = radius;
+		sweep.thisobjnum = -1;
+		sweep.flags = FQ_GET_SEGLIST;
+		if (Level_metadata_analysis_fvi_count - work >= remaining || !level_metadata_analysis_consume_fvi() ||
+		    find_vector_intersection(&sweep, &hit) != HIT_NONE ||
+		    (hit.hit_seg != start.seg && hit.hit_seg != end.seg && (through < 0 || hit.hit_seg != through)) || hit.n_segs >= MAX_FVI_SEGS)
+			return 0;
+		for (int j = 0; j < hit.n_segs; ++j)
+			if (hit.seglist[j] != start.seg && hit.seglist[j] != end.seg && hit.seglist[j] != through)
+				return 0;
+		room = hit.hit_seg;
+		from = point;
+	}
+	return room == end.seg;
+}
+
+enum { SECRET_AREA_TRANSIT_POSES = 40 };
+
+static int secret_area_transit_poses(const secret_area_portal *portal, int room, int radius, secret_area_anchor *poses)
+{
+	static const unsigned char offsets[] = { 8, 6, 10, 4, 12, 2, 14 };
+	static const fix depths[] = { F1_0 / 8, F1_0 / 4, F1_0 / 2, 3 * F1_0 / 4 };
+	const int *vertices = portal->vertices;
+	int count = 0;
+	for (unsigned int u = 0; u < sizeof(offsets) && count < SECRET_AREA_TRANSIT_POSES; ++u) {
+		const fix x = offsets[u] * F1_0 / SECRET_AREA_PORTAL_SUBDIVISIONS;
+		const vms_vector a = secret_area_interpolate(Vertices[vertices[0]], Vertices[vertices[1]], x);
+		const vms_vector b = secret_area_interpolate(Vertices[vertices[3]], Vertices[vertices[2]], x);
+		for (unsigned int v = 0; v < sizeof(offsets) && count < SECRET_AREA_TRANSIT_POSES; ++v) {
+			const vms_vector face = secret_area_interpolate(a, b, offsets[v] * F1_0 / SECRET_AREA_PORTAL_SUBDIVISIONS);
+			for (unsigned int i = 0; i < sizeof(depths) / sizeof(*depths) && count < SECRET_AREA_TRANSIT_POSES; ++i) {
+				const secret_area_anchor pose = { room, secret_area_interpolate(face, Level_metadata_segment_centers[room], depths[i]) };
+				if (secret_area_anchor_fits(pose, radius)) poses[count++] = pose;
+			}
+		}
+	}
+	return count;
+}
+
+static int secret_area_sample_transit(int room, int entry, int exit)
+{
+	enum { SWEEP_LIMIT = 512 };
+	const int radius = Level_metadata_clearance_radius;
+	const int source = Segments[room].children[entry], target = Segments[room].children[exit];
+	if (radius < 10 || source < 0 || source >= Num_segments || target < 0 || target >= Num_segments)
+		return 0;
+	const int front = find_connect_side(&Segments[room], &Segments[source]);
+	const int back = find_connect_side(&Segments[room], &Segments[target]);
+	secret_area_portal incoming, outgoing;
+	if (front < 0 || back < 0 || !secret_area_read_portal(source, front, 0, &incoming) ||
+	    !secret_area_read_portal(room, exit, 0, &outgoing)) return 0;
+	/* At an authored open portal, the room center may be on the blocked
+	 * side of a lip while a checked approach still joins both faces. */
+	if (Segments[source].sides[front].wall_num < 0 && Segments[room].sides[entry].wall_num < 0 &&
+	    Segments[room].sides[exit].wall_num < 0 && Segments[target].sides[back].wall_num < 0)
+		return 0;
+	secret_area_anchor approaches[SECRET_AREA_TRANSIT_POSES], inside[2 * SECRET_AREA_TRANSIT_POSES];
+	secret_area_anchor departures[SECRET_AREA_TRANSIT_POSES];
+	const int approaches_count = secret_area_transit_poses(&incoming, source, radius, approaches);
+	const int departures_count = secret_area_transit_poses(&outgoing, target, radius, departures);
+	if (!approaches_count || !departures_count) return 0;
+	int inside_count = secret_area_transit_poses(&incoming, room, radius, inside);
+	inside_count += secret_area_transit_poses(&outgoing, room, radius, inside + inside_count);
+	const unsigned int start = Level_metadata_analysis_fvi_count;
+	for (int i = 0; i < inside_count; ++i) {
+		int entered = 0;
+		for (int j = 0; !entered && j < approaches_count; ++j) {
+			const unsigned int used = Level_metadata_analysis_fvi_count - start;
+			if (used >= SWEEP_LIMIT || Level_metadata_analysis_budget_exhausted || Level_metadata_analysis_cancelled) return 0;
+			entered = secret_area_subdivided_crossing(approaches[j], inside[i], -1, radius, SWEEP_LIMIT - used);
+		}
+		if (!entered) continue;
+		for (int j = 0; j < departures_count; ++j) {
+			const unsigned int used = Level_metadata_analysis_fvi_count - start;
+			if (used >= SWEEP_LIMIT || Level_metadata_analysis_budget_exhausted || Level_metadata_analysis_cancelled) return 0;
+			if (secret_area_subdivided_crossing(inside[i], departures[j], -1, radius, SWEEP_LIMIT - used)) return 1;
+		}
+	}
+	return 0;
+}
+
+static int secret_area_illusion_face(int room, int side)
+{
+	const int wall = Segments[room].sides[side].wall_num;
+	return wall >= 0 && wall < Num_walls && Walls[wall].type == WALL_ILLUSION &&
+	       wall_trigger_index(Walls[wall].trigger) < 0;
+}
+
+/* A side room can widen a bend that will not admit the full hull directly.
+ * Keep both endpoints in the original neighboring rooms and verify each
+ * chord through the same narrow room with the live wall permissions. */
+static int secret_area_bay_transit(int room, int entry, int exit)
+{
+	enum { SWEEP_LIMIT = 768 };
+	const int radius = Level_metadata_clearance_radius;
+	const int source = Segments[room].children[entry], target = Segments[room].children[exit];
+	if (radius < 10 || source < 0 || source >= Num_segments || target < 0 || target >= Num_segments)
+		return 0;
+	const int front = find_connect_side(&Segments[room], &Segments[source]);
+	secret_area_portal entering, leaving;
+	if (front < 0 || !secret_area_read_portal(source, front, 0, &entering) ||
+	    !secret_area_read_portal(room, exit, 0, &leaving)) return 0;
+	const unsigned int work = Level_metadata_analysis_fvi_count;
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		if (side == entry || side == exit || !secret_area_illusion_face(room, side)) continue;
+		secret_area_portal pocket;
+		if (!secret_area_read_portal(room, side, 0, &pocket) || Level_metadata_segment_clearance[pocket.to] < radius)
+			continue;
+		const int reverse = find_connect_side(&Segments[room], &Segments[pocket.to]);
+		if (reverse < 0 || !secret_area_illusion_face(pocket.to, reverse)) continue;
+		secret_area_anchor approach[SECRET_AREA_TRANSIT_POSES], end[SECRET_AREA_TRANSIT_POSES];
+		secret_area_anchor turn[SECRET_AREA_TRANSIT_POSES + 1];
+		const int starts = secret_area_transit_poses(&entering, source, radius, approach);
+		const int ends = secret_area_transit_poses(&leaving, target, radius, end);
+		turn[0] = (secret_area_anchor) { pocket.to, Level_metadata_segment_centers[pocket.to] };
+		const int turns = 1 + secret_area_transit_poses(&pocket, pocket.to, radius, turn + 1);
+		for (int i = 0; i < turns; ++i) {
+			if (!secret_area_anchor_fits(turn[i], radius)) continue;
+			int entered = 0;
+			for (int j = 0; !entered && j < starts; ++j) {
+				const unsigned int used = Level_metadata_analysis_fvi_count - work;
+				if (used >= SWEEP_LIMIT || Level_metadata_analysis_budget_exhausted || Level_metadata_analysis_cancelled) return 0;
+				entered = secret_area_subdivided_crossing(approach[j], turn[i], room, radius, SWEEP_LIMIT - used);
+			}
+			if (!entered) continue;
+			for (int j = 0; j < ends; ++j) {
+				const unsigned int used = Level_metadata_analysis_fvi_count - work;
+				if (used >= SWEEP_LIMIT || Level_metadata_analysis_budget_exhausted || Level_metadata_analysis_cancelled) return 0;
+				if (secret_area_subdivided_crossing(turn[i], end[j], room, radius, SWEEP_LIMIT - used)) return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 static unsigned int secret_area_broad_transits(int seg, int entry)
 {
 	enum { ROW_READY = 1u << MAX_SIDES_PER_SEGMENT };
@@ -1488,9 +1703,15 @@ static unsigned int secret_area_broad_transits(int seg, int entry)
 				    Level_metadata_narrow_portal[seg][exit] || (rows[exit] & ROW_READY))
 					continue;
 				if (secret_area_segment_transit_passable(NULL, seg, entry, exit) ||
-				    secret_area_segment_transit_passable(NULL, seg, exit, entry)) {
+				    secret_area_segment_transit_passable(NULL, seg, exit, entry) ||
+				    secret_area_coarse_transit(seg, entry, exit)) {
 					rows[entry] |= 1u << exit;
 					rows[exit] |= 1u << entry;
+				} else {
+					if (secret_area_sample_transit(seg, entry, exit) || secret_area_bay_transit(seg, entry, exit))
+						rows[entry] |= 1u << exit;
+					if (secret_area_sample_transit(seg, exit, entry) || secret_area_bay_transit(seg, exit, entry))
+						rows[exit] |= 1u << entry;
 				}
 			}
 		}
@@ -1589,16 +1810,16 @@ static int secret_area_inside_solid_face_radius(int seg, int radius)
 		    room->sides[side].type != SIDE_IS_QUAD)
 			continue;
 		const vms_vector direction = secret_area_inward_face_normal(seg, side, 0);
-		const double norm2 = (double)direction.x * direction.x + (double)direction.y * direction.y +
-		    (double)direction.z * direction.z;
+		const double norm2 = (double) direction.x * direction.x + (double) direction.y * direction.y +
+		                     (double) direction.z * direction.z;
 		if (norm2 <= 0)
 			continue;
 		double lo = 0, hi = 0;
 		const vms_vector *origin = &Vertices[room->verts[0]];
 		for (int k = 1; k < 8; ++k) {
 			const vms_vector *p = &Vertices[room->verts[k]];
-			const double distance = ((double)p->x - origin->x) * direction.x +
-			    ((double)p->y - origin->y) * direction.y + ((double)p->z - origin->z) * direction.z;
+			const double distance = ((double) p->x - origin->x) * direction.x +
+			                        ((double) p->y - origin->y) * direction.y + ((double) p->z - origin->z) * direction.z;
 			lo = min(lo, distance);
 			hi = max(hi, distance);
 		}
@@ -1618,8 +1839,9 @@ static int secret_area_inside_solid_face_radius(int seg, int radius)
 			for (int face = 0; covered && face < (type == SIDE_IS_QUAD ? 1 : 2); ++face) {
 				const vms_vector normal = secret_area_inward_face_normal(seg, other, face);
 				if ((!normal.x && !normal.y && !normal.z) ||
-				    (double)normal.x * direction.x + (double)normal.y * direction.y +
-				    (double)normal.z * direction.z > 0)
+				    (double) normal.x * direction.x + (double) normal.y * direction.y +
+				            (double) normal.z * direction.z >
+				        0)
 					covered = 0;
 			}
 		}
@@ -2474,19 +2696,24 @@ static int secret_area_object_flags(void *user, int objnum)
 /* Placed contents take precedence in the native death handler. Without
  * placed contents a probability of 16 out of 16 guarantees at least one
  * configured item, irrespective of the count roll. */
-int level_metadata_guaranteed_definition_key(int objnum)
+int level_metadata_guaranteed_definition_powerup(int objnum)
 {
 	if (objnum < 0 || objnum > Highest_object_index || (Game_mode & GM_MULTI))
 		return -1;
 	const object *robot = &Objects[objnum];
-	if (robot->type != OBJ_ROBOT || robot->contains_count > 0 || robot->id >= N_robot_types ||
+	if (robot->type != OBJ_ROBOT || robot->contains_count > 0 || robot->id >= N_robot_types || robot->id >= MAX_ROBOT_TYPES ||
 	    (robot->flags & (OF_SHOULD_BE_DEAD | OF_EXPLODING)))
 		return -1;
 	const robot_info *definition = &Robot_info[robot->id];
 	if (definition->contains_type != OBJ_POWERUP || definition->contains_count <= 0 ||
 	    definition->contains_prob != 16)
 		return -1;
-	const int powerup = definition->contains_id;
+	return definition->contains_id;
+}
+
+int level_metadata_guaranteed_definition_key(int objnum)
+{
+	const int powerup = level_metadata_guaranteed_definition_powerup(objnum);
 	return (powerup == POW_KEY_BLUE || powerup == POW_KEY_GOLD || powerup == POW_KEY_RED) ? powerup : -1;
 }
 
@@ -2971,16 +3198,39 @@ static int secret_area_reactor_laser(int reactor, int start_loadout)
 }
 
 #ifdef DXX_BUILD_DESCENT_II
-int level_metadata_station_reactor_laser(void)
+const level_metadata_route_step *level_metadata_station_reactor_step(int staged)
 {
 	const level_metadata_state *state = &Level_metadata_canonical_state;
+	const int index = staged ? Level_metadata_canonical_reactor : 1;
 	if (state->route_status != LEVEL_METADATA_ROUTE_OK || state->route_step_count < 3 ||
-	    state->route_step_count > LEVEL_METADATA_MAX_ROUTE_STEPS || Difficulty_level < 0 || Difficulty_level >= NDL)
+	    state->route_step_count > LEVEL_METADATA_MAX_ROUTE_STEPS || index <= 0 || index >= state->route_step_count ||
+	    state->route_steps[index].kind != LEVEL_METADATA_ROUTE_REACTOR)
+		return NULL;
+	return &state->route_steps[index];
+}
+
+const level_metadata_route_step *level_metadata_hostage_boss_step(void)
+{
+	const level_metadata_state *state = &Level_metadata_canonical_state;
+	const int index = Level_metadata_canonical_boss;
+#ifdef DXX_XL_RUNTIME
+	if (xl_level_extensions_active())
+		return NULL;
+#endif
+	if (state->route_status != LEVEL_METADATA_ROUTE_OK || state->route_step_count < 3 ||
+	    state->route_step_count > LEVEL_METADATA_MAX_ROUTE_STEPS || index <= 0 || index >= state->route_step_count)
+		return NULL;
+	return &state->route_steps[index];
+}
+
+/* The engine destroys a reactor after a hit takes its shields below zero. */
+int level_metadata_station_reactor_laser(const level_metadata_route_step *step)
+{
+	if (!step || Difficulty_level < 0 || Difficulty_level >= NDL)
 		return 0;
-	const level_metadata_route_step *step = &state->route_steps[1];
 	const int owner = step->key_carrier_objnum;
 	if (step->kind != LEVEL_METADATA_ROUTE_REACTOR || owner < 0 || owner > Highest_object_index ||
-	    Objects[owner].type != OBJ_CNTRLCEN || Objects[owner].shields <= 0 || (Objects[owner].flags & OF_SHOULD_BE_DEAD))
+	    Objects[owner].type != OBJ_CNTRLCEN || Objects[owner].shields < 0 || (Objects[owner].flags & OF_SHOULD_BE_DEAD))
 		return 0;
 	return secret_area_reactor_laser(owner, 0);
 }
@@ -2988,9 +3238,10 @@ int level_metadata_station_reactor_laser(void)
 /* Recheck just the prepared emitter pose, never a new room-wide search. */
 int level_metadata_station_reactor_hit(const level_metadata_route_step *step, unsigned char *observed)
 {
-	const int weapon = level_metadata_station_reactor_laser() - 1;
-	if (weapon < 0 || !ConsoleObject || !Player_ship || !step || !step->activation_pos_valid || !step->aim_pos_valid ||
-	    step->key_carrier_objnum != Level_metadata_canonical_state.route_steps[1].key_carrier_objnum)
+
+	const int weapon = level_metadata_station_reactor_laser(step) - 1;
+	if (weapon < 0 || !ConsoleObject || !Player_ship || !step->activation_pos_valid || !step->aim_pos_valid ||
+	    (step != level_metadata_station_reactor_step(0) && step != level_metadata_station_reactor_step(1)))
 		return 0;
 	level_metadata_route_step pose = *step;
 	pose.seg = step->path_terminal_segment;
@@ -3011,7 +3262,7 @@ static int secret_area_reactor_shot_in_room(void *user, int room, int reactor, i
 {
 	if (!ConsoleObject || !Player_ship || (Game_mode & GM_MULTI) || room < 0 || room >= Num_segments || reactor < 0 ||
 	    reactor > Highest_object_index || Objects[reactor].type != OBJ_CNTRLCEN || Objects[reactor].size <= 0 ||
-	    Objects[reactor].shields <= 0 || (Objects[reactor].flags & OF_SHOULD_BE_DEAD) ||
+	    Objects[reactor].shields < 0 || (Objects[reactor].flags & OF_SHOULD_BE_DEAD) ||
 	    Difficulty_level < 0 || Difficulty_level >= NDL || !stance || !aim) return 0;
 	const level_metadata_game_context *context = (const level_metadata_game_context *) user;
 	const int weapon = secret_area_reactor_laser(reactor, context && context->start_objnum < 0) - 1;
@@ -3407,7 +3658,7 @@ static int secret_area_reflected_reactor_firing_position(void *user, int segment
 	(void) user;
 	if (!ConsoleObject || !Player_ship || reactor < 0 || reactor > Highest_object_index ||
 	    Objects[reactor].type != OBJ_CNTRLCEN || (Objects[reactor].flags & OF_SHOULD_BE_DEAD) ||
-	    Objects[reactor].shields <= 0 || segment < 0 || segment >= Num_segments ||
+	    Objects[reactor].shields < 0 || segment < 0 || segment >= Num_segments ||
 	    Difficulty_level < 0 || Difficulty_level >= NDL)
 		return 0;
 	const object *core = &Objects[reactor];
@@ -3743,9 +3994,270 @@ static void secret_area_watch_shot_path(int fate, const fvi_info *hit, unsigned 
 		secret_area_watch_shot_room(hit->seglist[i], observed);
 }
 
+#ifdef DXX_BUILD_DESCENT_II
+int check_trans_wall(vms_vector *point, segment *seg, int side, int face);
+
+int level_metadata_stock_door_emitter_hit(int room, const int position[3], const int aim[3],
+                                          int weapon, int gun, int wall_num, unsigned char *observed)
+{
+	if (!ConsoleObject || !Player_ship || room < 0 || room >= Num_segments ||
+	    weapon < 0 || weapon >= N_weapon_types || gun < 0 || gun >= N_PLAYER_GUNS ||
+	    wall_num < 0 || wall_num >= Num_walls || Difficulty_level < 0 || Difficulty_level >= NDL)
+		return 0;
+	const weapon_info *definition = &Weapon_info[weapon];
+	const fix speed = definition->speed[Difficulty_level];
+	const fix radius = level_metadata_get_weapon_projectile_radius(weapon);
+	if (speed <= 0 || radius <= 0 || definition->speedvar != 128 || definition->drag || definition->thrust)
+		return 0;
+
+	vms_vector from = { position[0], position[1], position[2] };
+	vms_vector target = { aim[0], aim[1], aim[2] }, direction;
+	const fix distance = vm_vec_normalized_dir(&direction, &target, &from);
+	if (distance <= 0 || distance > i2f(120))
+		return 0;
+	vms_matrix orientation, inverse;
+	vm_vector_2_matrix(&orientation, &direction, NULL, NULL);
+	vm_copy_transpose_matrix(&inverse, &orientation);
+	vms_vector offset, muzzle;
+	vm_vec_rotate(&offset, &Player_ship->gun_points[gun], &inverse);
+	if (vm_vec_mag_quick(&offset) > i2f(5))
+		return 0;
+	vm_vec_add(&muzzle, &from, &offset);
+
+	fvi_query query = { 0 };
+	fvi_info hit = { 0 };
+	query.p0 = &from;
+	query.p1 = &muzzle;
+	query.startseg = room;
+	query.thisobjnum = ConsoleObject - Objects;
+	query.flags = FQ_CHECK_OBJS | FQ_IGNORE_POWERUPS | (observed ? FQ_GET_SEGLIST : 0);
+	query.rad = 0x10;
+	if (!level_metadata_analysis_consume_fvi())
+		return 0;
+	const int launch = find_vector_intersection(&query, &hit);
+	secret_area_watch_shot_path(launch, &hit, observed);
+	if (launch != HIT_NONE || hit.hit_seg < 0 || (observed && hit.n_segs >= MAX_FVI_SEGS))
+		return 0;
+
+	const int muzzle_room = hit.hit_seg;
+	vms_vector front = muzzle, velocity;
+	if (definition->render_type == WEAPON_RENDER_POLYMODEL) {
+		if (definition->model_num < 0 || definition->model_num >= N_polygon_models)
+			return 0;
+		vm_vec_scale_add(&front, &muzzle, &orientation.fvec, Polygon_models[definition->model_num].rad);
+		if (get_seg_masks(&front, muzzle_room, 0, __FILE__, __LINE__).centermask)
+			return 0;
+	}
+	vm_vec_copy_scale(&velocity, &orientation.fvec, speed);
+	query.rad = radius;
+	query.flags |= FQ_TRANSPOINT;
+	const int rates[] = { 60, 30, 120 };
+	/* The continuous ray can miss a shallow face that the projectile clips.
+	 * Verify that the same first wall is reached at the supported step sizes. */
+	for (int index = 0; index < sizeof(rates) / sizeof(rates[0]); ++index) {
+		const int rate = rates[index];
+		const fix step = F1_0 / rate;
+		const int frames = (int) min((fix64) rate * 2, ((fix64) distance + i2f(8)) * rate / speed + 1);
+		query.startseg = muzzle_room;
+		vms_vector here = front;
+		int reached = 0;
+		for (int frame = 0; frame < frames; ++frame) {
+			vms_vector end;
+			vm_vec_scale_add(&end, &here, &velocity, step);
+			query.p0 = &here;
+			query.p1 = &end;
+			if (!level_metadata_analysis_consume_fvi())
+				return 0;
+			const int fate = find_vector_intersection(&query, &hit);
+			secret_area_watch_shot_path(fate, &hit, observed);
+			if (observed && hit.n_segs >= MAX_FVI_SEGS)
+				return 0;
+			if (fate != HIT_NONE || hit.hit_seg < 0) {
+				reached = fate == HIT_WALL && hit.hit_side_seg == Walls[wall_num].segnum &&
+				          hit.hit_side == Walls[wall_num].sidenum;
+				break;
+			}
+			query.startseg = hit.hit_seg;
+			here = end;
+		}
+		if (!reached)
+			return 0;
+	}
+	return 1;
+}
+
+enum {
+	STOCK_DOOR_GRATE_GRID = 63,
+	STOCK_DOOR_RIM_GRID = 16,
+	STOCK_DOOR_RIM_POINTS = STOCK_DOOR_RIM_GRID * STOCK_DOOR_RIM_GRID,
+	STOCK_DOOR_WORK_LIMIT = 240000,
+	STOCK_DOOR_SHOT_LIMIT = 96
+};
+
+static vms_vector stock_door_face_point(const int corners[4], int x, int y, int parts)
+{
+	vms_vector row_start, row_end, lateral, point;
+	vm_vec_sub(&lateral, &Vertices[corners[1]], &Vertices[corners[0]]);
+	vm_vec_scale_add(&row_start, &Vertices[corners[0]], &lateral, x * F1_0 / parts);
+	vm_vec_sub(&lateral, &Vertices[corners[2]], &Vertices[corners[3]]);
+	vm_vec_scale_add(&row_end, &Vertices[corners[3]], &lateral, x * F1_0 / parts);
+	vm_vec_sub(&lateral, &row_end, &row_start);
+	vm_vec_scale_add(&point, &row_start, &lateral, y * F1_0 / parts);
+	return point;
+}
+
+static void stock_door_candidate_grates(guidebot_stock_door_probe *probe, int room, int action,
+                                        const int *distance, const int *first_action)
+{
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT && probe->grate_count < GUIDEBOT_STOCK_DOOR_GRATES; ++side) {
+		const int launch = Segments[room].children[side];
+		if (launch < 0 || launch >= Num_segments || distance[launch] < 0 ||
+		    (first_action[launch] >= 0 && first_action[launch] != action))
+			continue;
+		const int back = find_connect_side(&Segments[room], &Segments[launch]);
+		const int grate = back >= 0 ? Segments[launch].sides[back].wall_num : -1;
+		if (!secret_area_wall_index_valid(grate) || Walls[grate].type != WALL_CLOSED ||
+		    !(WALL_IS_DOORWAY(&Segments[launch], back) & WID_RENDPAST_FLAG))
+			continue;
+		int repeated = 0;
+		for (int i = 0; i < probe->grate_count; ++i)
+			repeated |= probe->grates[i] == grate;
+		if (!repeated)
+			probe->grates[probe->grate_count++] = grate;
+	}
+}
+
+static void stock_door_begin_probe(guidebot_stock_door_probe *probe, int source, int action,
+                                   const int *distance, const int *first_action)
+{
+	memset(probe, 0, sizeof(*probe));
+	probe->source = source;
+	probe->launch_room = -1;
+	const int room = Walls[source].segnum;
+	stock_door_candidate_grates(probe, room, action, distance, first_action);
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		const int neighbor = Segments[room].children[side];
+		if (neighbor < 0 || neighbor >= Num_segments || !(WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG))
+			continue;
+		const int back = find_connect_side(&Segments[room], &Segments[neighbor]);
+		if (back >= 0 && (WALL_IS_DOORWAY(&Segments[neighbor], back) & WID_FLY_FLAG))
+			stock_door_candidate_grates(probe, neighbor, action, distance, first_action);
+	}
+}
+
+static int stock_door_rim(const wall *door, int side, int corners[4])
+{
+	const int room = door->segnum;
+	int contact[4];
+	if (side == door->sidenum || Segments[room].children[side] >= 0 ||
+	    get_side_verts(corners, room, side) != 4 || get_side_verts(contact, room, door->sidenum) != 4)
+		return 0;
+	int shared = 0;
+	for (int i = 0; i < 4; ++i)
+		for (int j = 0; j < 4; ++j)
+			shared += corners[i] == contact[j];
+	return shared == 2;
+}
+
+static int stock_door_try_pose(guidebot_stock_door_probe *probe, int room, const vms_vector *gate,
+                               const vms_vector *target, int depth, unsigned char *observed)
+{
+	const int weapon = Secondary_weapon_to_weapon_info[SMART_INDEX];
+	const int gun = Secondary_weapon_to_gun_num[SMART_INDEX];
+	vms_vector heading;
+	if (!vm_vec_normalized_dir(&heading, target, gate))
+		return 0;
+	vms_matrix orientation, inverse;
+	vm_vector_2_matrix(&orientation, &heading, NULL, NULL);
+	vm_copy_transpose_matrix(&inverse, &orientation);
+	vms_vector muzzle, offset, pose;
+	vm_vec_rotate(&offset, &Player_ship->gun_points[gun], &inverse);
+	vm_vec_scale_add(&muzzle, gate, &heading, -i2f(depth));
+	vm_vec_sub(&pose, &muzzle, &offset);
+	if (get_seg_masks(&pose, room, 0, __FILE__, __LINE__).centermask)
+		return 0;
+
+	const int position[3] = { pose.x, pose.y, pose.z };
+	const int radius = Buddy_objnum >= 0 && Buddy_objnum <= Highest_object_index ? max(secret_area_player_radius(), Objects[Buddy_objnum].size) : secret_area_player_radius();
+	vms_vector center, look;
+	compute_segment_center(&center, &Segments[room]);
+	if (!secret_area_passage_join(room, position, &center, radius, 1))
+		return 0;
+	vm_vec_scale_add(&look, &pose, &heading, vm_vec_dist(&pose, target));
+	const int aim[3] = { look.x, look.y, look.z };
+	++probe->shots;
+	/* Keep walls encountered by failed shots out of the live request's
+	 * watch list. A confirmed shot can publish its own collision trace. */
+	unsigned char shot_walls[LEVEL_METADATA_MAX_WALLS] = { 0 };
+	if (!level_metadata_stock_door_emitter_hit(room, position, aim, weapon, gun, probe->source, observed ? shot_walls : NULL))
+		return 0;
+	if (observed)
+		for (int wall = 0; wall < Num_walls && wall < LEVEL_METADATA_MAX_WALLS; ++wall)
+			observed[wall] |= shot_walls[wall];
+	probe->launch_room = room;
+	memcpy(probe->position, position, sizeof(probe->position));
+	memcpy(probe->aim_position, aim, sizeof(probe->aim_position));
+	return 1;
+}
+
+int level_metadata_stock_door_probe_step(guidebot_stock_door_probe *probe, int source, int action,
+                                         const int *distance, const int *first_action, unsigned char *observed)
+{
+	if (!probe || !Player_ship || !EMULATING_D1 || (Game_mode & GM_MULTI) ||
+	    !secret_area_wall_index_valid(source) || Walls[source].type != WALL_DOOR ||
+	    Walls[source].keys != KEY_NONE || (Walls[source].flags & WALL_DOOR_LOCKED))
+		return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+	if (probe->source != source)
+		stock_door_begin_probe(probe, source, action, distance, first_action);
+	const int depth[] = { 36, 27, 20, 15, 11, 8, 6, 4 };
+	const int first_shot = probe->shots;
+	/* A regular search slice advances a fixed number of poses and can trace
+	 * at most one candidate with the native projectile hull. */
+	for (int step = 0; step < 1024 && probe->shots == first_shot; ++step) {
+		if (probe->grate_index >= probe->grate_count || probe->work++ >= STOCK_DOOR_WORK_LIMIT ||
+		    probe->shots >= STOCK_DOOR_SHOT_LIMIT)
+			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+		const wall *grate = &Walls[probe->grates[probe->grate_index]];
+		const int room = grate->segnum, side = grate->sidenum;
+		int portal[4], rim[4];
+		if (probe->sample == STOCK_DOOR_GRATE_GRID * STOCK_DOOR_GRATE_GRID || get_side_verts(portal, room, side) != 4) {
+			++probe->grate_index;
+			probe->sample = probe->aim = probe->depth = 0;
+			continue;
+		}
+		vms_vector gate = stock_door_face_point(portal, 1 + probe->sample % STOCK_DOOR_GRATE_GRID,
+		                                        1 + probe->sample / STOCK_DOOR_GRATE_GRID, STOCK_DOOR_GRATE_GRID + 1);
+		if (probe->aim == MAX_SIDES_PER_SEGMENT * STOCK_DOOR_RIM_POINTS ||
+		    (!probe->aim && !probe->depth && !check_trans_wall(&gate, &Segments[room], side, 0))) {
+			++probe->sample;
+			probe->aim = probe->depth = 0;
+			continue;
+		}
+		const int face = probe->aim / STOCK_DOOR_RIM_POINTS;
+		const int point = probe->aim % STOCK_DOOR_RIM_POINTS;
+		if (!stock_door_rim(&Walls[source], face, rim)) {
+			probe->aim = (face + 1) * STOCK_DOOR_RIM_POINTS;
+			continue;
+		}
+		vms_vector target = stock_door_face_point(rim, 1 + point % STOCK_DOOR_RIM_GRID,
+		                                          1 + point / STOCK_DOOR_RIM_GRID, STOCK_DOOR_RIM_GRID + 1);
+		const int tested_depth = depth[probe->depth++];
+		if (probe->depth == sizeof(depth) / sizeof(depth[0])) {
+			probe->depth = 0;
+			++probe->aim;
+		}
+		if (stock_door_try_pose(probe, room, &gate, &target, tested_depth, observed))
+			return GUIDEBOT_ROUTE_CERTIFIER_VALID;
+	}
+	return GUIDEBOT_ROUTE_CERTIFIER_PENDING;
+}
+#endif
+
 /* A clear center ray through a grille need not clear it from the ship's
  * emitter. Check the short formation and the first actual contact. */
-static int secret_area_emitter_through(int room, const int position[3], int wall_num, const int aim[3], unsigned char *observed, int id, int gun, secret_area_open_door_pair *pair, secret_area_open_walls *opening, int align, int check_objects)
+enum { SECRET_AREA_REFINE_AIM = 1,
+	   SECRET_AREA_KEEP_AIM = 2 };
+static int secret_area_trace_emitter(int room, const int position[3], int wall_num, const int aim[3], unsigned char *observed, int id, int gun, secret_area_open_door_pair *pair, secret_area_open_walls *opening, int align, int check_objects, int *blocker)
 {
 	vms_vector from = { position[0], position[1], position[2] };
 	vms_vector target = { aim[0], aim[1], aim[2] }, direction, offset, muzzle, end;
@@ -3759,7 +4271,7 @@ static int secret_area_emitter_through(int room, const int position[3], int wall
 	/* A narrow sightline can be clear from the cockpit but not from
 	 * an offset emitter. Refine the direction toward the same marked
 	 * point, then trace the resulting straight shot without steering. */
-	for (int i = 0; i <= (align ? 4 : 0); ++i) {
+	for (int i = 0; i <= (align == SECRET_AREA_REFINE_AIM ? 4 : 0); ++i) {
 		if (i && !vm_vec_normalized_dir(&direction, &target, &muzzle))
 			return 0;
 		vm_vector_2_matrix(&orient, &direction, NULL, NULL);
@@ -3794,6 +4306,9 @@ static int secret_area_emitter_through(int room, const int position[3], int wall
 		return 0;
 	const int launch = find_vector_intersection(&query, &hit);
 	secret_area_watch_shot_path(launch, &hit, observed);
+	if (blocker && launch == HIT_OBJECT && hit.hit_object >= 0 && hit.hit_object <= Highest_object_index &&
+	    Objects[hit.hit_object].type == OBJ_ROBOT)
+		*blocker = hit.hit_object + 1;
 	if (launch != HIT_NONE || hit.hit_seg < 0 || (align && hit.n_segs >= MAX_FVI_SEGS))
 		return 0;
 	vm_vec_scale_add(&end, &muzzle, &direction, distance + i2f(8));
@@ -3815,6 +4330,9 @@ static int secret_area_emitter_through(int room, const int position[3], int wall
 		return 0;
 	const int fate = find_vector_intersection(&query, &hit);
 	secret_area_watch_shot_path(fate, &hit, observed);
+	if (blocker && fate == HIT_OBJECT && hit.hit_object >= 0 && hit.hit_object <= Highest_object_index &&
+	    Objects[hit.hit_object].type == OBJ_ROBOT)
+		*blocker = hit.hit_object + 1;
 	if (fate != HIT_WALL || hit.hit_side_seg != Walls[wall_num].segnum || hit.hit_side != Walls[wall_num].sidenum ||
 	    (align && hit.n_segs >= MAX_FVI_SEGS))
 		return 0;
@@ -3827,6 +4345,11 @@ static int secret_area_emitter_through(int room, const int position[3], int wall
 	}
 #endif
 	return 1;
+}
+
+static int secret_area_emitter_through(int room, const int position[3], int wall_num, const int aim[3], unsigned char *observed, int id, int gun, secret_area_open_door_pair *pair, secret_area_open_walls *opening, int align, int check_objects)
+{
+	return secret_area_trace_emitter(room, position, wall_num, aim, observed, id, gun, pair, opening, align, check_objects, NULL);
 }
 
 #ifdef DXX_BUILD_DESCENT_II
@@ -4217,9 +4740,9 @@ static int secret_area_find_phoenix_shot(int wall, int room, int from[3], int ai
 	}
 	int corners[4];
 	get_side_verts(corners, room, gate);
-	static const int offsets[] = {0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5};
-	for (size_t x = 0; x < sizeof(offsets)/sizeof(offsets[0]); ++x)
-		for (size_t y = 0; y < sizeof(offsets)/sizeof(offsets[0]); ++y) {
+	static const int offsets[] = { 0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5 };
+	for (size_t x = 0; x < sizeof(offsets) / sizeof(offsets[0]); ++x)
+		for (size_t y = 0; y < sizeof(offsets) / sizeof(offsets[0]); ++y) {
 			if (Level_metadata_analysis_budget_exhausted || Level_metadata_analysis_cancelled)
 				return 0;
 			vms_vector low = Vertices[corners[0]], high = Vertices[corners[3]], delta, point, direction;
@@ -4999,13 +5522,17 @@ enum { GUIDED_PENDING = -3,
 	   GUIDED_OUT = -1,
 	   GUIDED_WAIT = -2,
 	   GUIDED_PICKUP = 1,
-	   GUIDED_HELD = 2 };
+	   GUIDED_HELD = 2,
+	   GUIDED_HELD_OTHER_BARREL = 3 };
 
 /* Geometry for optional destinations belongs to the loaded mine, independently
  * of which (if any) switches were selected for the normal exit. */
-enum { MAX_OPTIONAL_SWITCHES = 4,
+enum { MAX_OPTIONAL_SWITCHES = GUIDEBOT_GUIDED_DOORS,
 	   OPTIONAL_SWITCH_WORK = 100000 };
 typedef struct {
+	int contact_step;
+	int buddy_blocked;
+	int return_muzzle_segment;
 	level_metadata_route_step step;
 	guided_missile_route path;
 	unsigned char crossed[(LEVEL_METADATA_MAX_SEGMENTS + 7) / 8];
@@ -5013,6 +5540,8 @@ typedef struct {
 static struct {
 	level_metadata_route_step pickup;
 	int signature, count;
+	int cover_back;
+	level_metadata_route_step cover;
 	optional_switch switches[MAX_OPTIONAL_SWITCHES];
 } Optional_guidance;
 
@@ -5027,7 +5556,7 @@ static int optional_switch_link(int source, int gate, int type)
 		return 0;
 	const int t = wall_trigger_index(Walls[source].trigger);
 	const int count = secret_area_bounded_trigger_link_count(t);
-	if (!count || (type >= 0 && Triggers[t].type != type) || (Triggers[t].type != TT_OPEN_DOOR && Triggers[t].type != TT_OPEN_WALL))
+	if (!count || (type >= 0 && Triggers[t].type != type) || (Triggers[t].type != TT_OPEN_DOOR && Triggers[t].type != TT_UNLOCK_DOOR && Triggers[t].type != TT_OPEN_WALL))
 		return 0;
 	for (int i = 0; i < count; ++i) {
 		const int seg = Triggers[t].seg[i], side = Triggers[t].side[i];
@@ -5035,10 +5564,39 @@ static int optional_switch_link(int source, int gate, int type)
 			continue;
 		const int w = secret_area_wall_num(NULL, seg, side);
 		if (secret_area_wall_index_valid(w) && (gate < 0 || w == gate) &&
-		    (Triggers[t].type == TT_OPEN_DOOR ? Walls[w].type == WALL_DOOR && (Walls[w].flags & WALL_DOOR_LOCKED) : Walls[w].type == WALL_CLOSED))
+		    (Triggers[t].type != TT_OPEN_WALL ? Walls[w].type == WALL_DOOR && (Walls[w].flags & WALL_DOOR_LOCKED) : Walls[w].type == WALL_CLOSED))
 			return 1;
 	}
 	return 0;
+}
+
+static void store_optional_link(optional_switch *entry, int w)
+{
+	guided_missile_route *path = &entry->path;
+	entry->contact_step = 0;
+	entry->return_muzzle_segment = -1;
+	level_metadata_route_step *step = &entry->step;
+	memset(step, 0, sizeof(*step));
+	step->seg = path->launch.segment;
+	step->side = step->key_index = step->key_carrier_objnum = -1;
+	step->wall_num = w;
+	step->requires_guided_missile = 1;
+	step->trigger_num = wall_trigger_index(Walls[w].trigger);
+	if (step->trigger_num < 0) {
+		step->kind = LEVEL_METADATA_ROUTE_HIDDEN_DOOR;
+		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR;
+		snprintf(step->label, sizeof(step->label), "Guided missile door");
+	} else {
+		step->kind = LEVEL_METADATA_ROUTE_TRIGGER;
+		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
+		step->trigger_type = Triggers[step->trigger_num].type;
+		snprintf(step->label, sizeof(step->label), "Guided missile switch");
+	}
+	step->guided_missile_point_count = path->point_count;
+	step->activation_pos_valid = step->aim_pos_valid = 1;
+	memcpy(step->activation_pos, path->launch.position, sizeof(step->activation_pos));
+	memcpy(step->aim_pos, path->points[0].position, sizeof(step->aim_pos));
+	++Optional_guidance.count;
 }
 
 static void prepare_optional_links(int first, int type, const unsigned short *seen, const int *rooms, int count, int *remaining)
@@ -5051,36 +5609,427 @@ static void prepare_optional_links(int first, int type, const unsigned short *se
 		guided_missile_route *path = &entry->path;
 		if (!guided_missile_route_find_optional(w, rooms, count, secret_area_player_radius(), optional_switch_work, remaining, path))
 			continue;
-		level_metadata_route_step *step = &entry->step;
-		memset(step, 0, sizeof(*step));
-		step->kind = LEVEL_METADATA_ROUTE_TRIGGER;
-		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
-		step->seg = path->launch.segment;
-		step->side = step->key_index = step->key_carrier_objnum = -1;
-		step->wall_num = w;
-		step->trigger_num = wall_trigger_index(Walls[w].trigger);
-		step->trigger_type = Triggers[step->trigger_num].type;
-		step->requires_guided_missile = 1;
-		snprintf(step->label, sizeof(step->label), "Guided missile switch");
-		step->guided_missile_point_count = path->point_count;
-		step->activation_pos_valid = step->aim_pos_valid = 1;
-		memcpy(step->activation_pos, path->launch.position, sizeof(step->activation_pos));
-		memcpy(step->aim_pos, path->points[0].position, sizeof(step->aim_pos));
-		++Optional_guidance.count;
+		store_optional_link(entry, w);
+	}
+}
+
+/* Candidate poses only. An unlock can affect just its named face.
+ * Leave disabled sources and all keyed doors out of this pass. */
+static int optional_unlock_faces(unsigned char *faces)
+{
+	int found = 0;
+	memset(faces, 0, (LEVEL_METADATA_MAX_WALLS + 7) / 8);
+	for (int t = 0; t < Num_triggers && t < MAX_TRIGGERS; ++t) {
+		if (Triggers[t].type != TT_UNLOCK_DOOR || (trigger_navigation_flags(t) & TF_DISABLED))
+			continue;
+		const int count = secret_area_bounded_trigger_link_count(t);
+		for (int i = 0; i < count; ++i) {
+			const int w = secret_area_wall_num(NULL, Triggers[t].seg[i], Triggers[t].side[i]);
+			if (w >= 0 && w < LEVEL_METADATA_MAX_WALLS && Walls[w].type == WALL_DOOR &&
+			    Walls[w].keys == KEY_NONE && (Walls[w].flags & WALL_DOOR_LOCKED)) {
+				faces[w / 8] |= 1u << (w % 8);
+				found = 1;
+			}
+		}
+	}
+	return found;
+}
+
+/* A fly-through contact may remove a partition on the projectile
+ * path. Identify both actual faces, never an unrelated closed wall. */
+static int guided_partition(const level_metadata_route_step *contact, int pair[2])
+{
+	const int w = contact->wall_num;
+	if (contact->kind != LEVEL_METADATA_ROUTE_TRIGGER ||
+	    contact->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER ||
+	    contact->trigger_type != TT_OPEN_WALL || contact->opened_link_count != 1 ||
+	    !secret_area_wall_index_valid(w) || Walls[w].type != WALL_OPEN ||
+	    secret_area_wall_num(NULL, contact->seg, contact->side) != w ||
+	    !secret_area_side_is_flyable(NULL, contact->seg, contact->side))
+		return 0;
+	const int t = wall_trigger_index(Walls[w].trigger);
+	if (t < 0 || t >= Num_triggers || t >= MAX_TRIGGERS || t != contact->trigger_num ||
+	    Triggers[t].type != TT_OPEN_WALL || secret_area_bounded_trigger_link_count(t) != 1)
+		return 0;
+	const int from = Triggers[t].seg[0], side = Triggers[t].side[0];
+	const int wall = secret_area_wall_num(NULL, from, side);
+	if (wall < 0 || wall != contact->opened_link_wall[0] || wall >= LEVEL_METADATA_MAX_WALLS ||
+	    from != contact->opened_link_seg[0] || side != contact->opened_link_side[0])
+		return 0;
+	const int to = Segments[from].children[side];
+	if (to < 0 || to >= Num_segments)
+		return 0;
+	const int reverse = find_connect_side(&Segments[from], &Segments[to]);
+	const int back = secret_area_wall_num(NULL, to, reverse);
+	if (back < 0 || back >= LEVEL_METADATA_MAX_WALLS || back == wall)
+		return 0;
+	pair[0] = wall;
+	pair[1] = back;
+	return 1;
+}
+
+/* Only when no supply was found in the component, try one authored
+ * contact, pickup and launch. The scan is bounded by the same budget
+ * and does not modify the exit plan or its serialized representation. */
+static void prepare_contact_launch(void)
+{
+	const level_metadata_state *state = &Level_metadata_canonical_state;
+	if (!Level_metadata_canonical_plan_summary_valid || state->route_status != LEVEL_METADATA_ROUTE_OK ||
+	    state->route_step_count > LEVEL_METADATA_MAX_ROUTE_STEPS)
+		return;
+	for (int i = 3; i < state->route_step_count; ++i) {
+		const level_metadata_route_step *shot = &state->route_steps[i];
+		int pair[2];
+		if (!shot->requires_guided_missile || shot->requires_vulcan || shot->requires_phoenix || shot->kind != LEVEL_METADATA_ROUTE_TRIGGER ||
+		    shot->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH ||
+		    shot->seg < 0 || shot->seg >= Num_segments || !shot->activation_pos_valid ||
+		    shot[-1].kind != LEVEL_METADATA_ROUTE_POWERUP || !optional_switch_link(shot->wall_num, -1, TT_OPEN_WALL) ||
+		    !guided_partition(shot - 2, pair) || Walls[pair[0]].type != WALL_CLOSED || Walls[pair[1]].type != WALL_CLOSED)
+			continue;
+		const int item = shot[-1].key_carrier_objnum;
+		if (item < 0 || item > Highest_object_index || item >= MAX_OBJECTS || Objects[item].type != OBJ_POWERUP ||
+		    (Objects[item].id != POW_GUIDED_MISSILE_1 && Objects[item].id != POW_GUIDED_MISSILE_4))
+			continue;
+		optional_switch *entry = Optional_guidance.switches;
+		int remaining = OPTIONAL_SWITCH_WORK;
+		const int room = shot->seg;
+		if (!guided_missile_route_after_open_wall(shot->wall_num, &room, 1, secret_area_player_radius(),
+		                                          pair[0], optional_switch_work, &remaining, &entry->path))
+			return;
+		Optional_guidance.pickup = shot[-1];
+		Optional_guidance.signature = Objects[item].signature;
+		entry->step = *shot;
+		entry->contact_step = i - 2;
+		entry->step.guided_missile_point_count = entry->path.point_count;
+		memcpy(entry->step.activation_pos, entry->path.launch.position, sizeof(entry->step.activation_pos));
+		memcpy(entry->step.aim_pos, entry->path.points[0].position, sizeof(entry->step.aim_pos));
+		entry->step.aim_pos_valid = 1;
+		Optional_guidance.count = 1;
+		return;
+	}
+}
+
+static void set_optional_pickup(int best)
+{
+	level_metadata_route_step *pickup = &Optional_guidance.pickup;
+	const object *o = &Objects[best];
+	snprintf(pickup->label, sizeof(pickup->label), "Guided missiles");
+	pickup->kind = LEVEL_METADATA_ROUTE_POWERUP;
+	pickup->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP;
+	pickup->key_carrier_objnum = best;
+	pickup->seg = o->segnum;
+	pickup->wall_num = pickup->trigger_num = pickup->key_index = pickup->side = -1;
+	pickup->activation_pos_valid = 1;
+	memcpy(pickup->activation_pos, &o->pos, sizeof(pickup->activation_pos));
+	Optional_guidance.signature = o->signature;
+}
+
+/* Try a single pack beside a narrow chute for two linked doors. Launch
+ * geometry is only a candidate. Live searches still have to reach
+ * this room and revalidate each switch before issuing any action. */
+static int prepare_paired_launch(int first, const unsigned short *seen, int *remaining)
+{
+	for (int i = 0; i <= Highest_object_index && i < MAX_OBJECTS; i++) {
+		const object *o = &Objects[i];
+		if (o->type != OBJ_POWERUP || o->id != POW_GUIDED_MISSILE_4 || o->segnum < 0 || o->segnum >= Num_segments)
+			continue;
+		const int room = o->segnum;
+		for (int side = 0; side < 6; ++side) {
+			if (!secret_area_side_is_narrow_portal(NULL, room, side) || !secret_area_side_is_flyable(NULL, room, side))
+				continue;
+			prepare_optional_links(first, TT_OPEN_DOOR, seen, &room, 1, remaining);
+			if (Optional_guidance.count >= 2) {
+				set_optional_pickup(i);
+				return 1;
+			}
+			Optional_guidance.count = 0;
+			return 0;
+		}
+	}
+	return 0;
+}
+
+/* Test both offset bolts at the marked aim. The target is the
+ * destructible face, so keep the intervening grate intact. */
+static int cover_hit(const level_metadata_route_step *step, unsigned char *observed)
+{
+	int laser = level_metadata_grille_laser() - 1;
+	return laser >= 0 && secret_area_emitter_through(step->seg, step->activation_pos, step->wall_num, step->aim_pos, observed, laser, 0, NULL, NULL, 0, 1) &&
+	       secret_area_emitter_through(step->seg, step->activation_pos, step->wall_num, step->aim_pos, observed, laser, 1, NULL, NULL, 0, 1);
+}
+
+/* The ship can fit off center while a straight shot from the center
+ * clips the frame. Store only one pose, and retrace it at command time. */
+static int cover_pose(int room, int face, int side, int *remaining)
+{
+	int center[3], aim[3];
+	if (!secret_area_segment_center(NULL, room, center) || !secret_area_side_center(NULL, face, side, aim)) return 0;
+	level_metadata_route_step *step = &Optional_guidance.cover;
+	memset(step, 0, sizeof(*step));
+	step->seg = room;
+	step->wall_num = secret_area_wall_num(NULL, face, side);
+	step->kind = LEVEL_METADATA_ROUTE_BLASTABLE_WALL;
+	step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL;
+	step->trigger_num = step->key_index = step->key_carrier_objnum = step->side = -1;
+	step->activation_pos_valid = step->aim_pos_valid = step->label_pos_valid = 1;
+	snprintf(step->label, sizeof(step->label), "Blastable wall");
+	for (int j = 0; j < 6; ++j) {
+		int pos[3];
+		if (!secret_area_side_center(NULL, room, j, pos)) continue;
+		for (int i = 0; i < 3; ++i) step->activation_pos[i] = ((long long) center[i] + pos[i]) / 2;
+		const vms_vector at = { step->activation_pos[0], step->activation_pos[1], step->activation_pos[2] };
+		if (!secret_area_position_occupiable(room, &at, secret_area_player_radius())) continue;
+		for (int z = 0; z < 12; ++z) {
+			if ((*remaining -= 4) < 0) return 0;
+			vms_vector v = Vertices[Segments[face].verts[Side_to_verts[side][z % 4]]];
+			const int p[3] = { v.x, v.y, v.z };
+			for (int i = 0; i < 3; ++i) step->aim_pos[i] = aim[i] + ((long long) p[i] - aim[i]) * (4 + z / 4) / 8;
+			if (cover_hit(step, NULL)) {
+				memcpy(step->label_pos, step->aim_pos, sizeof(step->label_pos));
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+/* Look down a short straight passage from the supply room. Only
+ * predict removal of the first solid wall beyond a linked grate.
+ * The ship still needs an independent route to the launch room. */
+static int prepare_covered_launch(int room, int side, int first, int *remaining)
+{
+	const int gate = secret_area_wall_num(NULL, room, side);
+	if (!secret_area_wall_index_valid(gate) || Walls[gate].type != WALL_CLOSED)
+		return 0;
+	int face = room;
+	for (int depth = 0; depth < 4 && optional_switch_work(remaining); ++depth) {
+		const int next = Segments[face].children[side];
+		const int back = secret_area_reverse_side(NULL, face, next);
+		if (back < 0)
+			return 0;
+		face = next;
+		side = Side_opposite[back];
+		if (!secret_area_side_is_flyable(NULL, face, side))
+			break;
+	}
+	const int barrier = secret_area_wall_num(NULL, face, side);
+	if (!secret_area_wall_can_be_damaged(NULL, barrier) || barrier >= LEVEL_METADATA_MAX_WALLS)
+		return 0;
+	const int child = Segments[face].children[side];
+	const int back = secret_area_reverse_side(NULL, face, child);
+	if (back < 0)
+		return 0;
+	const int other = secret_area_wall_num(NULL, child, back);
+	if (!secret_area_wall_can_be_damaged(NULL, other) || other >= LEVEL_METADATA_MAX_WALLS)
+		return 0;
+	for (int w = first; w < secret_area_safe_wall_count() && optional_switch_work(remaining); ++w) {
+		if (!optional_switch_link(w, gate, TT_OPEN_WALL))
+			continue;
+		optional_switch *entry = Optional_guidance.switches;
+		if (!guided_missile_route_after_open_wall(w, &room, 1, secret_area_player_radius(), barrier, optional_switch_work, remaining, &entry->path) ||
+		    !cover_pose(room, face, side, remaining))
+			continue;
+		store_optional_link(entry, w);
+		Optional_guidance.cover_back = other;
+		return 1;
+	}
+	return 0;
+}
+
+/* A pickup can be close to the start but the switch far beyond the
+ * first keyed doors. For a two-sided open-door effect, also consider
+ * a launch immediately in front of the locked face. Never drive the
+ * missile from the pickup to a distant sector. */
+static void prepare_distant_launch(int first, const unsigned short *seen, int *remaining)
+{
+	if (Optional_guidance.pickup.key_carrier_objnum < 0)
+		return;
+	for (int w = first; w < secret_area_safe_wall_count() && *remaining > 0 && Optional_guidance.count < MAX_OPTIONAL_SWITCHES; ++w) {
+		if (!optional_switch_link(w, -1, TT_OPEN_DOOR))
+			continue;
+		int i = 0;
+		while (i < Optional_guidance.count && Optional_guidance.switches[i].step.wall_num != w)
+			++i;
+		if (i < Optional_guidance.count)
+			continue;
+		const int t = secret_area_wall_trigger(NULL, w);
+		if (secret_area_bounded_trigger_link_count(t) != 2 || (trigger_navigation_flags(t) & TF_DISABLED))
+			continue;
+		for (int link = 0; link < 2; ++link) {
+			const int room = Triggers[t].seg[link], side = Triggers[t].side[link];
+			const int door = secret_area_wall_num(NULL, room, side);
+			if (door < 0 || seen[room] || Walls[door].type != WALL_DOOR || Walls[door].keys != KEY_NONE ||
+			    !(Walls[door].flags & WALL_DOOR_LOCKED) || !(Walls[door].flags & WALL_DOOR_AUTO))
+				continue;
+			const int next = Segments[room].children[side];
+			const int reverse = secret_area_reverse_side(NULL, room, next);
+			if (reverse < 0 || Triggers[t].seg[1 - link] != next || Triggers[t].side[1 - link] != reverse)
+				continue;
+			const int other = secret_area_wall_num(NULL, next, reverse);
+			if (other < 0 || Walls[other].type != WALL_DOOR || Walls[other].flags & WALL_DOOR_LOCKED)
+				continue;
+			optional_switch *entry = &Optional_guidance.switches[Optional_guidance.count];
+			if (guided_missile_route_find_optional(w, &room, 1, secret_area_player_radius(), optional_switch_work, remaining, &entry->path)) {
+				store_optional_link(entry, w);
+				break;
+			}
+		}
+	}
+}
+
+/* A switch can open a partition onto a locked door. Try both
+ * switches from the near side, using one pack. Bound the search to
+ * the first partition with paired faces and one intervening passage. */
+static int prepare_partition_launch(int first, const unsigned short *seen, int *remaining)
+{
+	const int item = Optional_guidance.pickup.key_carrier_objnum;
+	if ((item < 0 || Objects[item].id != POW_GUIDED_MISSILE_4) && Players[Player_num].secondary_ammo[GUIDED_INDEX] < 2)
+		return 0;
+	for (int w = first; w < secret_area_safe_wall_count(); ++w) {
+		if (!optional_switch_link(w, -1, TT_OPEN_WALL)) continue;
+		int t = secret_area_wall_trigger(NULL, w);
+		if (secret_area_bounded_trigger_link_count(t) != 2 || (trigger_navigation_flags(t) & TF_DISABLED)) continue;
+		for (int i = 0; i < 2; ++i) {
+			const int room = Triggers[t].seg[i], side = Triggers[t].side[i];
+			const int wall = secret_area_wall_num(NULL, room, side);
+			if (wall < 0 || !seen[room] || Walls[wall].type != WALL_CLOSED) continue;
+			const int child = Segments[room].children[side], back = secret_area_reverse_side(NULL, room, child);
+			const int rear = secret_area_wall_num(NULL, child, back);
+			if (rear < 0 || seen[child] || Walls[rear].type != WALL_CLOSED ||
+			    Triggers[t].seg[1 - i] != child || Triggers[t].side[1 - i] != back) continue;
+			for (int u = first; u < secret_area_safe_wall_count(); ++u) {
+				if (!optional_switch_link(u, -1, TT_UNLOCK_DOOR)) continue;
+				const int trigger = secret_area_wall_trigger(NULL, u);
+				if (secret_area_bounded_trigger_link_count(trigger) != 2 || (trigger_navigation_flags(trigger) & TF_DISABLED)) continue;
+				for (int j = 0; j < 2; ++j) {
+					const int approach = Triggers[trigger].seg[j], edge = Triggers[trigger].side[j];
+					const int door = secret_area_wall_num(NULL, approach, edge);
+					if (door < 0 || seen[approach] || !optional_switch_link(u, door, TT_UNLOCK_DOOR)) continue;
+					const int passage = secret_area_reverse_side(NULL, approach, child);
+					if (passage < 0 || !secret_area_side_is_flyable(NULL, child, passage) ||
+					    secret_area_side_is_narrow_portal(NULL, child, passage)) continue;
+					const int next = Segments[approach].children[edge], reverse = secret_area_reverse_side(NULL, approach, next);
+					if (reverse < 0 || Triggers[trigger].seg[1 - j] != next || Triggers[trigger].side[1 - j] != reverse) continue;
+					optional_switch *pair = Optional_guidance.switches;
+					if (!guided_missile_route_find_optional(w, &room, 1, secret_area_player_radius(), optional_switch_work, remaining, &pair[0].path) ||
+					    !guided_missile_route_find_optional(u, &room, 1, secret_area_player_radius(), optional_switch_work, remaining, &pair[1].path))
+						return 0;
+					store_optional_link(pair, w);
+					store_optional_link(pair + 1, u);
+					return 1;
+				}
+			}
+			return 0;
+		}
+	}
+	return 0;
+}
+
+static int panel_back(int w);
+
+static int guided_door_front(int source)
+{
+	if (!secret_area_wall_index_valid(source) || Walls[source].type != WALL_DOOR ||
+	    Walls[source].keys != KEY_NONE || (Walls[source].flags & WALL_DOOR_LOCKED) ||
+	    secret_area_wall_trigger(NULL, source) >= 0)
+		return -1;
+	const int gate = panel_back(source);
+	if (gate < 0 || panel_back(gate) != source || Walls[gate].type != WALL_DOOR ||
+	    Walls[gate].keys != KEY_NONE || !(Walls[gate].flags & WALL_DOOR_LOCKED) ||
+	    secret_area_wall_trigger(NULL, gate) >= 0)
+		return -1;
+	return gate;
+}
+
+static int return_has_objective(int start, const unsigned short *reachable)
+{
+	unsigned char seen[LEVEL_METADATA_MAX_SEGMENTS] = { 0 };
+	int rooms[128] = { start };
+	int count = 1;
+	seen[start] = 1;
+	for (int cursor = 0; cursor < count; ++cursor) {
+		const int room = rooms[cursor];
+		for (int side = 0; side < MAX_SIDES_PER_SEGMENT && count < (int) (sizeof(rooms) / sizeof(*rooms)); ++side) {
+			const int child = Segments[room].children[side];
+			if (child < 0 || child >= Num_segments || reachable[child] || seen[child]) continue;
+			const int wall = secret_area_wall_num(NULL, room, side);
+			if (!secret_area_side_is_flyable(NULL, room, side) &&
+			    !(secret_area_wall_index_valid(wall) && Walls[wall].type == WALL_DOOR &&
+			      Walls[wall].keys == KEY_NONE && !(Walls[wall].flags & WALL_DOOR_LOCKED))) continue;
+			seen[child] = 1;
+			rooms[count++] = child;
+		}
+	}
+	for (int item = 0; item <= Highest_object_index; ++item) {
+		const object *stock = &Objects[item];
+		if ((stock->type == OBJ_HOSTAGE || (stock->type == OBJ_POWERUP && (stock->id == POW_ENERGY || stock->id == POW_SHIELD_BOOST))) &&
+		    !(stock->flags & OF_SHOULD_BE_DEAD) && stock->segnum >= 0 && stock->segnum < Num_segments && seen[stock->segnum]) return 1;
+	}
+	return 0;
+}
+
+static void prepare_guided_return(const unsigned short *seen)
+{
+#ifdef DXX_XL_RUNTIME
+	if (xl_level_extensions_active()) return;
+#endif
+	/* Ordinary switch candidates keep their existing shared budget. The
+	 * separate return search spends work only behind an authored stock gate. */
+	int remaining = OPTIONAL_SWITCH_WORK / 2;
+	for (int wall = 0; wall < secret_area_safe_wall_count() && remaining > 0 && Optional_guidance.count < MAX_OPTIONAL_SWITCHES; ++wall) {
+		const int front = guided_door_front(wall);
+		if (front < 0 || !seen[Walls[front].segnum] || seen[Walls[wall].segnum] || !return_has_objective(Walls[wall].segnum, seen))
+			continue;
+		optional_switch *entry = &Optional_guidance.switches[Optional_guidance.count];
+		int projectile_room = -1;
+		if (guided_missile_route_find_return(wall, Walls[front].segnum, seen, secret_area_player_radius(), secret_area_navigator_radius(Buddy_objnum),
+		                                     optional_switch_work, &remaining, &entry->path, &projectile_room)) {
+			store_optional_link(entry, wall);
+			entry->return_muzzle_segment = projectile_room;
+			return;
+		}
+	}
+}
+
+/* The prepared poses are candidates. The live rescue search must
+ * reach the launch and ammo before using the exact reverse face. */
+static void prepare_guided_doors(const unsigned short *seen, const int *rooms, int count, int *remaining)
+{
+	if (Current_level_num >= 0) {
+		prepare_guided_return(seen);
+		return;
+	}
+	for (int w = 0; w < secret_area_safe_wall_count() && *remaining > 0 && Optional_guidance.count < MAX_OPTIONAL_SWITCHES; ++w) {
+		const int front = guided_door_front(w);
+		if (front < 0 || !seen[Walls[front].segnum] || seen[Walls[w].segnum])
+			continue;
+		optional_switch *entry = &Optional_guidance.switches[Optional_guidance.count];
+		if (guided_missile_route_find_reverse_door(w, rooms, count, secret_area_player_radius(), optional_switch_work, remaining, &entry->path) &&
+		    entry->path.point_count == 2)
+			store_optional_link(entry, w);
 	}
 }
 
 static void prepare_optional_switches(int start)
 {
+	Optional_guidance.cover_back = -1;
 	Optional_guidance.count = 0;
+	for (int i = 0; i < MAX_OPTIONAL_SWITCHES; ++i)
+		Optional_guidance.switches[i].return_muzzle_segment = -1;
 	if (!Current_mission || EMULATING_D1 || (Game_mode & GM_MULTI) || !Player_ship ||
 	    start < 0 || start >= Num_segments || Num_segments > LEVEL_METADATA_MAX_SEGMENTS || GUIDEDMISS_ID >= N_weapon_types)
 		return;
 	int first = 0;
 	while (first < secret_area_safe_wall_count() && !optional_switch_link(first, -1, -1))
 		++first;
-	if (first == secret_area_safe_wall_count())
-		return;
+	if (first == secret_area_safe_wall_count()) {
+#ifdef DXX_XL_RUNTIME
+		if (Current_level_num >= 0 && xl_level_extensions_active()) return;
+#endif
+		int w = 0;
+		while (w < first && guided_door_front(w) < 0) ++w;
+		if (w == first) return;
+	}
 	/* This component only supplies candidate poses. The command search
 	 * must independently reach both poses before using the linked edge. */
 	static unsigned short seen[LEVEL_METADATA_MAX_SEGMENTS];
@@ -5092,21 +6041,28 @@ static void prepare_optional_switches(int start)
 	level_metadata_route_step *pickup = &Optional_guidance.pickup;
 	memset(pickup, 0, sizeof(*pickup));
 	pickup->key_carrier_objnum = -1;
-	/* Keep the original component and item order when it has a supply.
-	 * Otherwise extend the same queue through unlocked key doors and
-	 * prefer the earliest newly reached pickup. The live search must
-	 * still prove a common key for the gate, launch and pickup. */
-	for (int keyed = 0; keyed <= 1; ++keyed) {
+	/* Keep original component order. If empty, try unkeyed unlocks
+	 * before keyed doors. The live search independently requires a
+	 * common first action for the gate, launch and supply. */
+	static unsigned char unlock[(LEVEL_METADATA_MAX_WALLS + 7) / 8];
+	int linked = 0;
+	for (int pass = 0; pass <= 2; ++pass) {
+		if (pass == 1) {
+			linked = optional_unlock_faces(unlock);
+			if (!linked)
+				continue;
+		}
 		for (int i = 0; i < count; ++i) {
 			const int seg = rooms[i];
 			for (int side = 0; side < 6; ++side) {
 				const int child = Segments[seg].children[side];
-				if (child < 0 || child >= Num_segments || seen[child])
+				if (child < 0 || child >= Num_segments || seen[child] || secret_area_side_is_narrow_portal(NULL, seg, side))
 					continue;
 				const int w = secret_area_wall_num(NULL, seg, side);
 				if (!secret_area_side_is_flyable(NULL, seg, side) &&
 				    !(secret_area_wall_index_valid(w) && Walls[w].type == WALL_DOOR &&
-				      (keyed || Walls[w].keys == KEY_NONE) && !(Walls[w].flags & WALL_DOOR_LOCKED)))
+				      (pass == 2 || Walls[w].keys == KEY_NONE) &&
+				      (!(Walls[w].flags & WALL_DOOR_LOCKED) || (linked && w < LEVEL_METADATA_MAX_WALLS && (unlock[w / 8] & (1u << (w % 8)))))))
 					continue;
 				seen[child] = count + 1;
 				rooms[count++] = child;
@@ -5123,7 +6079,7 @@ static void prepare_optional_switches(int start)
 			if (!seen[o->segnum] || (best >= 0 && seen[o->segnum] >= seen[Objects[best].segnum]))
 				continue;
 			best = item;
-			if (!keyed)
+			if (!pass)
 				break;
 		}
 		if (best < 0) {
@@ -5131,30 +6087,55 @@ static void prepare_optional_switches(int start)
 				return;
 			continue;
 		}
-		const object *o = &Objects[best];
-		snprintf(pickup->label, sizeof(pickup->label), "Guided missiles");
-		pickup->kind = LEVEL_METADATA_ROUTE_POWERUP;
-		pickup->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP;
-		pickup->key_carrier_objnum = best;
-		pickup->seg = o->segnum;
-		pickup->wall_num = pickup->trigger_num = pickup->key_index = pickup->side = -1;
-		pickup->activation_pos_valid = 1;
-		memcpy(pickup->activation_pos, &o->pos, sizeof(pickup->activation_pos));
-		Optional_guidance.signature = o->signature;
+		set_optional_pickup(best);
 		break;
 	}
-	if (pickup->key_carrier_objnum < 0 && !Players[Player_num].secondary_ammo[GUIDED_INDEX])
+	if (pickup->key_carrier_objnum < 0 && !Players[Player_num].secondary_ammo[GUIDED_INDEX]) {
+		prepare_contact_launch();
 		return;
+	}
 	/* Stable room order breaks ties between equal-length routes. */
 	count = 0;
 	for (int i = 0; i < Num_segments; ++i)
 		if (seen[i])
 			rooms[count++] = i;
 	int remaining = OPTIONAL_SWITCH_WORK;
+	if (prepare_paired_launch(first, seen, &remaining) || prepare_partition_launch(first, seen, &remaining)) return;
 	/* Existing door solutions have priority over new wall candidates.
-	 * Both passes draw on the same scan budget and storage. */
+	 * All candidates share the scan budget and storage. */
 	prepare_optional_links(first, TT_OPEN_DOOR, seen, rooms, count, &remaining);
+
+	/* A narrow opening can admit the missile without admitting
+	 * the player. Only try a launch from the pickup beside it.
+	 * Keep earlier routes and the shared work limit intact. */
+	if (pickup->key_carrier_objnum >= 0 && remaining > 0) {
+		for (int side = 0; side < 6; ++side) {
+			if (!secret_area_side_is_narrow_portal(NULL, pickup->seg, side) ||
+			    !secret_area_side_is_flyable(NULL, pickup->seg, side))
+				continue;
+			prepare_optional_links(first, TT_UNLOCK_DOOR, seen, &pickup->seg, 1, &remaining);
+			break;
+		}
+	}
 	prepare_optional_links(first, TT_OPEN_WALL, seen, rooms, count, &remaining);
+	prepare_distant_launch(first, seen, &remaining);
+	if (Optional_guidance.count) {
+		prepare_guided_doors(seen, rooms, count, &remaining);
+		return;
+	}
+	for (int item = 0; item <= Highest_object_index && item < MAX_OBJECTS && remaining > 0; ++item) {
+		const object *o = &Objects[item];
+		if (o->type != OBJ_POWERUP || (o->id != POW_GUIDED_MISSILE_1 && o->id != POW_GUIDED_MISSILE_4) ||
+		    o->segnum < 0 || o->segnum >= Num_segments)
+			continue;
+		for (int side = 0; side < 6; ++side) {
+			if (prepare_covered_launch(o->segnum, side, first, &remaining)) {
+				set_optional_pickup(item);
+				return;
+			}
+		}
+	}
+	prepare_guided_doors(seen, rooms, count, &remaining);
 }
 
 static optional_switch *optional_switch_for(int source)
@@ -5163,6 +6144,29 @@ static optional_switch *optional_switch_for(int source)
 		if (Optional_guidance.switches[i].step.wall_num == source)
 			return &Optional_guidance.switches[i];
 	return NULL;
+}
+
+int level_metadata_guided_return_available(void)
+{
+	for (int i = 0; i < Optional_guidance.count; ++i)
+		if (Optional_guidance.switches[i].step.kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR &&
+		    Optional_guidance.switches[i].return_muzzle_segment >= 0 && Optional_guidance.switches[i].path.point_count > 2) return 1;
+	return 0;
+}
+
+const guided_missile_route *level_metadata_guided_return_path(int source)
+{
+	const optional_switch *entry = optional_switch_for(source);
+	return entry && entry->step.kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR && entry->return_muzzle_segment >= 0 &&
+	               entry->path.point_count > 2
+	           ? &entry->path
+	           : NULL;
+}
+
+int level_metadata_guided_buddy_blocked(int source)
+{
+	const optional_switch *entry = optional_switch_for(source);
+	return entry && entry->buddy_blocked;
 }
 
 int level_metadata_guided_crossing(int source, int room)
@@ -5193,7 +6197,7 @@ static int secret_area_launch_laser(void)
 	return id;
 }
 
-int level_metadata_grille_laser(void)
+static int available_grille_laser(int shots)
 {
 	if (!Current_mission || EMULATING_D1 || !ConsoleObject || Difficulty_level < 0 || Difficulty_level >= NDL ||
 	    !(Players[Player_num].primary_weapon_flags & HAS_FLAG(LASER_INDEX)))
@@ -5206,7 +6210,529 @@ int level_metadata_grille_laser(void)
 	fix cost = Weapon_info[base].energy_usage;
 	if (Difficulty_level < 2)
 		cost = fixmul(cost, i2f(Difficulty_level + 2) / 4);
-	return Players[Player_num].energy < cost ? -1 : laser + 1;
+	return Players[Player_num].energy < (long long) shots * cost ? -1 : laser + 1;
+}
+int level_metadata_grille_laser(void)
+{
+	return available_grille_laser(1);
+}
+
+/* Two panels can protect each other. One opens the shutter in
+ * front of the second. The other opens the grate in front of the
+ * first. A laser may fit through a grate the ship cannot enter. */
+typedef struct {
+	int source, room, position[3], aim[3];
+} linked_panel;
+static struct {
+	linked_panel shots[2];
+	int shutter, back;
+} Linked_panels = { 0 };
+
+static int linked_panel_hit(const linked_panel *shot, int cover, int reverse, int laser, unsigned char *observed)
+{
+	const int room = shot->room, source = shot->source;
+	if (!secret_area_wall_index_valid(source) || !secret_area_wall_is_shootable_trigger(NULL, source) ||
+	    !secret_area_live_switch_ray(room, shot->position, source, shot->aim, observed, 0, cover))
+		return 0;
+	level_metadata_route_step pose = { 0 };
+	pose.seg = room;
+	pose.activation_pos_valid = 1;
+	memcpy(pose.activation_pos, shot->position, sizeof(pose.activation_pos));
+	if (!level_metadata_prepared_pose_reachable(&pose, observed)) return 0;
+	int walls[] = { cover, reverse };
+	secret_area_open_walls opening = { walls, 2 };
+	for (int gun = 0; gun < 2; ++gun)
+		if (!secret_area_trace_emitter(room, shot->position, source, shot->aim, observed, laser - 1, gun, NULL,
+		                               cover >= 0 ? &opening : NULL, SECRET_AREA_KEEP_AIM, 1, NULL))
+			return 0;
+	return 1;
+}
+
+/* Search once while preparing level geometry. Check at most eight
+ * corners at the first grate and four marks on the second panel
+ * from each of six offsets per adjacent room. */
+static int prepare_linked_pose(linked_panel *shot, int from, int shutter, int back, int laser, unsigned char *observed)
+{
+	const wall *panel = &Walls[shot->source];
+	const int projected = shutter >= 0;
+	int corners[4];
+	if (get_side_verts(corners, panel->segnum, panel->sidenum) != 4) return 0;
+	vms_vector mark;
+	compute_center_point_on_side(&mark, &Segments[panel->segnum], panel->sidenum);
+	for (int side = 0; side < (projected ? 6 : 1); ++side) {
+		if (Level_metadata_analysis_cancelled || Level_metadata_analysis_budget_exhausted) return 0;
+		const int r = projected ? Segments[from].children[side] : from;
+		if (r < 0 || r >= Num_segments || (projected && !secret_area_side_is_flyable(NULL, from, side))) continue;
+		shot->room = r;
+		vms_vector center;
+		compute_segment_center(&center, &Segments[r]);
+		for (int j = 0; j < (projected ? 6 : 8); ++j) {
+			vms_vector edge, delta, point;
+			if (projected) compute_center_point_on_side(&edge, &Segments[r], j);
+			else edge = Vertices[Segments[r].verts[j]];
+			vm_vec_sub(&delta, &edge, &center);
+			vm_vec_scale_add(&point, &center, &delta, projected ? 3 * F1_0 / 4 : F1_0 / 2);
+			memcpy(shot->position, &point, sizeof(point));
+			for (int e = 0; e < (projected ? 4 : 1); ++e) {
+				vms_vector aim = mark;
+				if (projected) {
+					vm_vec_avg(&edge, &Vertices[corners[e]], &Vertices[corners[(e + 1) % 4]]);
+					vm_vec_avg(&aim, &mark, &edge);
+				}
+				memcpy(shot->aim, &aim, sizeof(aim));
+				if (linked_panel_hit(shot, shutter, back, laser, observed)) return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+static void prepare_linked_panels(void)
+{
+	Linked_panels.shutter = -1;
+	const int laser = level_metadata_grille_laser();
+	if (laser <= 0 || (Game_mode & GM_MULTI)) return;
+	for (int a = 0; a < secret_area_safe_wall_count(); ++a) {
+		if (!optional_switch_link(a, -1, TT_OPEN_WALL)) continue;
+		const int t = secret_area_wall_trigger(NULL, a);
+		if (secret_area_bounded_trigger_link_count(t) != 1) continue;
+		const int recess = Triggers[t].seg[0], side = Triggers[t].side[0];
+		const int face = secret_area_wall_num(NULL, recess, side);
+		if (face < 0 || Walls[face].type != WALL_CLOSED) continue;
+		const int target = Segments[recess].children[side], reverse = secret_area_reverse_side(NULL, recess, target);
+		const int back = secret_area_wall_num(NULL, target, reverse);
+		if (back < 0 || Walls[back].type != WALL_CLOSED) continue;
+		const int b = secret_area_wall_num(NULL, target, Side_opposite[reverse]);
+		if (Walls[a].segnum < 0 || Walls[a].segnum >= Num_segments || Walls[a].sidenum < 0 || Walls[a].sidenum >= 6) continue;
+		const int from = Walls[a].segnum, exit = Side_opposite[Walls[a].sidenum];
+		const int first = Segments[from].children[exit], entry = secret_area_reverse_side(NULL, from, first);
+		const int grille = secret_area_wall_num(NULL, first, entry);
+		if (grille < 0 || Walls[grille].type != WALL_CLOSED || b < 0 || a == b || !optional_switch_link(b, grille, TT_OPEN_WALL)) continue;
+		const int outer = Side_opposite[side], second = Segments[recess].children[outer];
+		const int outside = secret_area_wall_num(NULL, second, secret_area_reverse_side(NULL, recess, second));
+		if (outside < 0 || Walls[outside].type != WALL_CLOSED) continue;
+		unsigned char observed[LEVEL_METADATA_MAX_WALLS] = { 0 };
+		linked_panel *shots = Linked_panels.shots;
+		shots[0].source = a;
+		shots[1].source = b;
+		if (prepare_linked_pose(shots, first, -1, -1, laser, observed) &&
+		    prepare_linked_pose(shots + 1, second, face, back, laser, observed)) {
+			Linked_panels.back = back;
+			Linked_panels.shutter = face;
+		}
+		return;
+	}
+}
+
+/* A grate, a shutter and a door that stays open can share a firing
+ * line. Opening the door from the shooting room's far side and
+ * returning across the same contact would shut it again. Look for
+ * a second entrance contact and a separate shutter control. */
+static struct {
+	linked_panel shots[2];
+	int faces[4], contact;
+} Shutter_route = { .contact = -1 };
+
+static int panel_back(int w)
+{
+	if (!secret_area_wall_index_valid(w)) return -1;
+	int r = Walls[w].segnum, s = Walls[w].sidenum;
+	if (secret_area_wall_num(NULL, r, s) != w) return -1;
+	int next = Segments[r].children[s];
+	return secret_area_wall_num(NULL, next, secret_area_reverse_side(NULL, r, next));
+}
+
+static int opposite_panel(int w)
+{
+	if (!secret_area_wall_index_valid(w)) return -1;
+	int r = Walls[w].segnum, s = Walls[w].sidenum;
+	if (secret_area_wall_num(NULL, r, s) != w) return -1;
+	return secret_area_wall_num(NULL, r, Side_opposite[s]);
+}
+
+static int entry_control(int w, int door, int type)
+{
+	const int t = secret_area_wall_trigger(NULL, w);
+	return secret_area_bounded_trigger_link_count(t) == 1 && Triggers[t].type == type &&
+	       secret_area_wall_num(NULL, Triggers[t].seg[0], Triggers[t].side[0]) == door &&
+	       !secret_area_wall_is_shootable_trigger(NULL, w);
+}
+
+static int check_flare_panel(const linked_panel *shot, secret_area_open_walls *through, unsigned char *observed, int *blocker)
+{
+	int r = shot->room, src = shot->source;
+	if (r < 0 || r >= Num_segments || !secret_area_wall_index_valid(src) || !secret_area_wall_is_shootable_trigger(NULL, src)) return 0;
+	level_metadata_route_step hint = { 0 };
+	hint.seg = r;
+	hint.activation_pos_valid = 1;
+	memcpy(hint.activation_pos, shot->position, sizeof(hint.activation_pos));
+	if (!level_metadata_prepared_pose_reachable(&hint, observed)) return 0;
+	vms_vector pose, aim;
+	memcpy(&pose, shot->position, sizeof(pose));
+	memcpy(&aim, shot->aim, sizeof(aim));
+	fvi_query query = { 0 };
+	query.p0 = &pose;
+	query.startseg = r;
+	query.thisobjnum = -1;
+	query.rad = level_metadata_switch_projectile_radius();
+	query.flags = FQ_TRANSPOINT | FQ_GET_SEGLIST;
+	if (through) {
+		query.flags |= FQ_PASSABLE_WALL_CALLBACK;
+		query.wall_is_passable = secret_area_listed_wall_passable;
+		query.wall_is_passable_user = through;
+	}
+	if (secret_area_opaque_switch_hit(query, Walls[src].segnum, Walls[src].sidenum, &aim, observed, 0) != 1) return 0;
+	return secret_area_trace_emitter(r, shot->position, src, shot->aim, observed, FLARE_ID, 6, NULL, through, SECRET_AREA_KEEP_AIM, 1, blocker);
+}
+
+static int flare_panel_hit(const linked_panel *shot, secret_area_open_walls *through, unsigned char *observed)
+{
+	return check_flare_panel(shot, through, observed, NULL);
+}
+
+static struct {
+	linked_panel shot;
+	int gate, door;
+} Grate_shot = { .gate = -1 };
+
+static int grille_flare_hit(const linked_panel *shot, int door, int closed, unsigned char *observed, int *blocker)
+{
+	int sides[] = { door, panel_back(door) };
+	secret_area_open_walls through = { sides, 2 };
+	if (!check_flare_panel(shot, closed ? &through : NULL, observed, blocker)) return 0;
+	if (!closed) return 1;
+	vms_vector center;
+	int aim[3];
+	compute_center_point_on_side(&center, &Segments[Walls[door].segnum], Walls[door].sidenum);
+	memcpy(aim, &center, sizeof(aim));
+	return secret_area_trace_emitter(shot->room, shot->position, door, aim, observed, FLARE_ID, 6, NULL, NULL, 0, 1, blocker);
+}
+
+/* A locked grille can protect its own control. Find a common pose
+ * for opening the intervening door and hitting the control through
+ * that door. Keep the pilot outside the grille at full radius. */
+static void prepare_grille_flare(void)
+{
+	Grate_shot.gate = -1;
+	if (!Current_mission || EMULATING_D1 || !ConsoleObject || (Game_mode & GM_MULTI)) return;
+	for (int w = 0; w < secret_area_safe_wall_count(); ++w) {
+		if (!optional_switch_link(w, -1, TT_UNLOCK_DOOR)) continue;
+		int trigger = secret_area_wall_trigger(NULL, w);
+		if (secret_area_bounded_trigger_link_count(trigger) != 1) continue;
+		int r = Triggers[trigger].seg[0], s = Triggers[trigger].side[0];
+		int gate = secret_area_wall_num(NULL, r, s);
+		int door = panel_back(opposite_panel(w));
+		if (gate < 0 || door < 0 || gate == door || Walls[gate].keys != KEY_NONE || panel_back(gate) < 0 ||
+		    !(WALL_IS_DOORWAY(&Segments[r], s) & WID_RENDPAST_FLAG) ||
+		    Walls[door].type != WALL_DOOR || Walls[door].keys != KEY_NONE || (Walls[door].flags & WALL_DOOR_LOCKED) ||
+		    Walls[door].segnum != Segments[r].children[s]) continue;
+		int room = Segments[r].children[Side_opposite[s]];
+		if (room < 0 || room >= Num_segments) continue;
+		linked_panel *shot = &Grate_shot.shot;
+		shot->source = w;
+		shot->room = room;
+		int corners[4], target[4];
+		vms_vector center, base, normal, mark;
+		get_side_verts(corners, r, s);
+		get_side_verts(target, Walls[w].segnum, Walls[w].sidenum);
+		compute_center_point_on_side(&center, &Segments[r], s);
+		compute_segment_center(&base, &Segments[r]);
+		if (!vm_vec_normalized_dir(&normal, &base, &center)) continue;
+		compute_center_point_on_side(&mark, &Segments[Walls[w].segnum], Walls[w].sidenum);
+		unsigned char observed[LEVEL_METADATA_MAX_WALLS] = { 0 };
+		/* Prepare at most two distances, four offsets parallel
+		 * to the grille and four marks on the switch. Keep the
+		 * live cost independent of the number of candidates. */
+		for (int j = 1; j <= 2; ++j) {
+			for (int i = 0; i < 4; ++i) {
+				vms_vector edge, p;
+				vm_vec_avg(&edge, &Vertices[corners[i]], &Vertices[corners[(i + 1) % 4]]);
+				vm_vec_avg(&edge, &edge, &center);
+				vm_vec_avg(&edge, &edge, &center);
+				vm_vec_scale_add(&p, &edge, &normal, secret_area_player_radius() + j * F1_0);
+				memcpy(shot->position, &p, sizeof(p));
+				for (int l = 0; l < 4; ++l) {
+					if (Level_metadata_analysis_cancelled || Level_metadata_analysis_budget_exhausted) return;
+					vms_vector aim;
+					vm_vec_avg(&edge, &Vertices[target[l]], &Vertices[target[(l + 1) % 4]]);
+					vm_vec_avg(&aim, &edge, &mark);
+					memcpy(shot->aim, &aim, sizeof(aim));
+					if (grille_flare_hit(shot, door, 1, observed, NULL)) {
+						Grate_shot.gate = gate;
+						Grate_shot.door = door;
+						return;
+					}
+				}
+			}
+		}
+		return;
+	}
+}
+
+int level_metadata_grille_flare(int gate, int source, int *door, int *room, int position[3], int aim[3], unsigned char *observed, int *blocker)
+{
+	const linked_panel *shot = &Grate_shot.shot;
+	if (!secret_area_wall_index_valid(gate) || gate != Grate_shot.gate || source != shot->source || !door || !room || !position || !aim || !observed ||
+	    !optional_switch_link(source, gate, TT_UNLOCK_DOOR) || (Game_mode & GM_MULTI)) return 0;
+	int w = Grate_shot.door, back = panel_back(w);
+	if (back < 0 || Walls[back].type != WALL_DOOR || Walls[w].type != WALL_DOOR || Walls[w].keys != KEY_NONE || (Walls[w].flags & WALL_DOOR_LOCKED)) return 0;
+	*door = w;
+	*room = shot->room;
+	observed[gate] = observed[w] = observed[back] = 1;
+	int closed = !secret_area_side_is_flyable(NULL, Walls[w].segnum, Walls[w].sidenum);
+	if ((closed && secret_area_wall_is_opening(NULL, w)) || Walls[w].state == WALL_DOOR_CLOSING) return GUIDEBOT_LINK_OPENING;
+	if (!grille_flare_hit(shot, w, closed, observed, blocker)) return 0;
+	memcpy(position, shot->position, sizeof(shot->position));
+	memcpy(aim, shot->aim, sizeof(shot->aim));
+	return closed ? GUIDEBOT_SHUTTER_CLOSED : GUIDEBOT_SHUTTER_OPEN;
+}
+static int prepare_flare_panel(linked_panel *shot, int r, secret_area_open_walls *through)
+{
+	const wall *w = &Walls[shot->source];
+	if (r < 0 || r >= Num_segments || secret_area_wall_num(NULL, w->segnum, w->sidenum) != shot->source) return 0;
+	unsigned char observed[LEVEL_METADATA_MAX_WALLS] = { 0 };
+	vms_vector center, aim;
+	compute_segment_center(&center, &Segments[r]);
+	compute_center_point_on_side(&aim, &Segments[w->segnum], w->sidenum);
+	shot->room = r;
+	memcpy(shot->aim, &aim, sizeof(aim));
+	for (int i = 0; i < (through ? 8 : 6); ++i) {
+		if (Level_metadata_analysis_cancelled || Level_metadata_analysis_budget_exhausted) return 0;
+		vms_vector edge, delta, p;
+		if (through) edge = Vertices[Segments[r].verts[i]];
+		else compute_center_point_on_side(&edge, &Segments[r], i);
+		vm_vec_sub(&delta, &edge, &center);
+		vm_vec_scale_add(&p, &center, &delta, through ? F1_0 / 2 : F1_0 / 4);
+		memcpy(shot->position, &p, sizeof(p));
+		if (flare_panel_hit(shot, through, observed)) return 1;
+	}
+	return 0;
+}
+
+/* Follow the straight passage behind a panel to the first grate. */
+static int exterior_grate_room(int source)
+{
+	int r = Walls[source].segnum, s = Walls[source].sidenum;
+	if (secret_area_wall_num(NULL, r, s) != source) return -1;
+	for (int i = 0; i < 8; ++i) {
+		s = Side_opposite[s];
+		int w = secret_area_wall_num(NULL, r, s), next = Segments[r].children[s];
+		if (next < 0 || next >= Num_segments) return -1;
+		if (w >= 0) return Walls[w].type == WALL_CLOSED ? next : -1;
+		s = secret_area_reverse_side(NULL, r, next);
+		if (s < 0 || s >= 6) return -1;
+		r = next;
+	}
+	return -1;
+}
+
+static void prepare_shutter_route(void)
+{
+	Shutter_route.contact = -1;
+	if (!Current_mission || EMULATING_D1 || !ConsoleObject || (Game_mode & GM_MULTI)) return;
+	/* At most one pair of contacts. Try six offsets at the
+	 * exterior grate and eight corners per interior entry. */
+	int n = secret_area_safe_wall_count();
+	for (int b = 0; b < n; ++b) {
+		if (!optional_switch_link(b, -1, TT_OPEN_WALL)) continue;
+		int inside = opposite_panel(b), door = panel_back(inside);
+		if (door < 0 || Walls[inside].type != WALL_DOOR || Walls[door].type != WALL_DOOR || Walls[door].keys != KEY_NONE ||
+		    (Walls[door].flags & (WALL_DOOR_LOCKED | WALL_DOOR_AUTO)) != WALL_DOOR_LOCKED) continue;
+		int grille = opposite_panel(door), far_side = panel_back(grille);
+		if (far_side < 0 || Walls[grille].type != WALL_CLOSED || Walls[far_side].type != WALL_CLOSED) continue;
+		int back = opposite_panel(far_side), cover = panel_back(back);
+		if (cover < 0 || (Walls[cover].type != WALL_CLOSED && Walls[cover].type != WALL_OPEN)) continue;
+		int a = -1, contacts[2], count = 0;
+		for (int w = 0; w < n; ++w) {
+			if (entry_control(w, door, TT_OPEN_DOOR) && entry_control(panel_back(w), door, TT_CLOSE_DOOR)) {
+				if (count == 2) return;
+				contacts[count++] = w;
+			}
+			int t = secret_area_wall_trigger(NULL, w);
+			if (w == b || !secret_area_wall_is_shootable_trigger(NULL, w) || !secret_area_bounded_trigger_link_count(t) || Triggers[t].type != TT_OPEN_WALL) continue;
+			for (int l = 0; l < secret_area_bounded_trigger_link_count(t); ++l)
+				if (secret_area_wall_num(NULL, Triggers[t].seg[l], Triggers[t].side[l]) == cover) a = w;
+		}
+		if (a < 0 || count != 2) return;
+		linked_panel *shots = Shutter_route.shots;
+		shots[0].source = a;
+		shots[1].source = b;
+		int *f = Shutter_route.faces;
+		f[0] = cover;
+		f[1] = back;
+		f[2] = door;
+		f[3] = inside;
+		secret_area_open_walls through = { f, 4 };
+		if (!prepare_flare_panel(shots, exterior_grate_room(a), NULL)) return;
+		for (int i = 0; i < 2; ++i) {
+			int room = Walls[panel_back(contacts[i])].segnum;
+			if (prepare_flare_panel(shots + 1, room, &through)) {
+				Shutter_route.contact = contacts[1 - i];
+				return;
+			}
+		}
+		return;
+	}
+}
+
+/* The newly opened door can expose a switch while its opening
+ * animation still holds the ordinary search. Check that line on
+ * the first pass after the contact. */
+int level_metadata_linked_door_active(void)
+{
+	if (Shutter_route.contact < 0 || !secret_area_wall_index_valid(Shutter_route.faces[2]) || !secret_area_wall_index_valid(Shutter_route.faces[0])) return 0;
+	const wall *door = &Walls[Shutter_route.faces[2]];
+	return Walls[Shutter_route.faces[0]].type == WALL_OPEN && door->type == WALL_DOOR &&
+	       (door->state == WALL_DOOR_OPENING || door->state == WALL_DOOR_OPEN);
+}
+
+static int shutter_route_step(int *first, int rooms[2], int position[3], int aim[3], unsigned char *observed)
+{
+	int *f = Shutter_route.faces;
+	for (int i = 0; i < 4; ++i) {
+		if (!secret_area_wall_index_valid(f[i])) return 0;
+		observed[f[i]] = 1;
+	}
+	if (secret_area_wall_is_opening(NULL, f[0])) return GUIDEBOT_LINK_OPENING;
+	const int closed = Walls[f[0]].type == WALL_CLOSED;
+	if (Walls[f[1]].type != Walls[f[0]].type || (!closed && Walls[f[0]].type != WALL_OPEN) ||
+	    Walls[f[2]].type != WALL_DOOR || Walls[f[3]].type != WALL_DOOR) return 0;
+	const int need = !secret_area_side_is_flyable(NULL, Walls[f[2]].segnum, Walls[f[2]].sidenum);
+	if (need && secret_area_wall_is_opening(NULL, f[2])) return GUIDEBOT_LINK_OPENING;
+	if (Walls[f[2]].state == WALL_DOOR_CLOSING || (Walls[f[2]].flags & WALL_DOOR_AUTO)) return 0;
+	if (need) {
+		const int contact = Shutter_route.contact;
+		if (!entry_control(contact, f[2], TT_OPEN_DOOR) || !entry_control(panel_back(contact), f[2], TT_CLOSE_DOOR)) return 0;
+		const int trigger = secret_area_wall_trigger(NULL, contact);
+		observed[contact] = 1;
+		if (trigger_navigation_flags(trigger) & TF_DISABLED) return 0;
+#ifdef DXX_XL_RUNTIME
+		if (secret_area_trigger_is_pending(NULL, trigger)) return 0;
+#endif
+	}
+	const linked_panel *shots = Shutter_route.shots;
+	if (closed && (!optional_switch_link(shots->source, f[0], TT_OPEN_WALL) || !flare_panel_hit(shots, NULL, observed))) return 0;
+	secret_area_open_walls through = { f + (closed ? 0 : 2), (closed ? 2 : 0) + (need ? 2 : 0) };
+	if (!flare_panel_hit(shots + 1, (closed || need) ? &through : NULL, observed)) return 0;
+	const linked_panel *selected = shots + !closed;
+	rooms[0] = selected->room;
+	rooms[1] = shots[1].room;
+	if (!closed && need) {
+		*first = Shutter_route.contact;
+		return GUIDEBOT_LINK_CONTACT;
+	}
+	*first = selected->source;
+	memcpy(position, selected->position, sizeof(selected->position));
+	memcpy(aim, selected->aim, sizeof(selected->aim));
+	return GUIDEBOT_LINK_FLARE;
+}
+
+int level_metadata_linked_shot(int source, int *first, int rooms[2], int position[3], int aim[3], unsigned char *observed)
+{
+	if (Shutter_route.contact >= 0 && source == Shutter_route.shots[1].source && first && rooms && position && aim && observed && !(Game_mode & GM_MULTI))
+		return shutter_route_step(first, rooms, position, aim, observed);
+	const int cover = Linked_panels.shutter, back = Linked_panels.back;
+	const linked_panel *shots = Linked_panels.shots;
+	if (!observed || !first || !rooms || !position || !aim || !secret_area_wall_index_valid(cover) ||
+	    !secret_area_wall_index_valid(back) || cover == back || source != shots[1].source || (Game_mode & GM_MULTI)) return 0;
+	const int closed = Walls[cover].type == WALL_CLOSED;
+	const int laser = available_grille_laser(closed ? 2 : 1);
+	observed[cover] = observed[back] = 1;
+	if (laser <= 0 || Walls[back].type != Walls[cover].type || (!closed && Walls[cover].type != WALL_OPEN)) return 0;
+	if (closed && (!optional_switch_link(shots[0].source, cover, TT_OPEN_WALL) ||
+	               !linked_panel_hit(shots, -1, -1, laser, observed))) return 0;
+	if (!linked_panel_hit(shots + 1, closed ? cover : -1, back, laser, observed)) return 0;
+	const linked_panel *selected = shots + !closed;
+	*first = selected->source;
+	rooms[0] = selected->room;
+	rooms[1] = shots[1].room;
+	memcpy(position, selected->position, sizeof(selected->position));
+	memcpy(aim, selected->aim, sizeof(selected->aim));
+	return laser;
+}
+
+/* If recrossing a contact seals the panel, a second crossing inside
+ * the passage can unlock a door on the firing line. Keep the player on
+ * that side. Only the approached door face needs to be unlocked. */
+int level_metadata_return_shot(int contact, int source, int opening, int *room, int *laser, int *blocker, unsigned char *observed)
+{
+	if (!room || !laser || !blocker || !observed || !ConsoleObject || !Current_mission ||
+	    EMULATING_D1 || (Game_mode & GM_MULTI) || !secret_area_wall_index_valid(contact) ||
+	    !secret_area_wall_index_valid(source) || !secret_area_wall_is_shootable_trigger(NULL, source))
+		return 0;
+	const int from = Walls[contact].segnum, side = Walls[contact].sidenum;
+	const int t = secret_area_wall_trigger(NULL, contact);
+	if (secret_area_wall_num(NULL, from, side) != contact || secret_area_bounded_trigger_link_count(t) != 2 ||
+	    Triggers[t].type != TT_OPEN_WALL || secret_area_wall_is_shootable_trigger(NULL, contact))
+		return 0;
+	const int entry = Segments[from].children[side], back = secret_area_reverse_side(NULL, from, entry);
+	const int closer = secret_area_wall_num(NULL, entry, back);
+	const int close = secret_area_wall_trigger(NULL, closer);
+	if (secret_area_bounded_trigger_link_count(close) != 2 || Triggers[close].type != TT_CLOSE_WALL ||
+	    (trigger_navigation_flags(close) & TF_DISABLED) || secret_area_wall_is_shootable_trigger(NULL, closer))
+		return 0;
+	int walls[4];
+	for (int i = 0; i < 2; ++i) {
+		walls[2 + i] = secret_area_wall_num(NULL, Triggers[t].seg[i], Triggers[t].side[i]);
+		if (walls[2 + i] < 0 || (walls[2 + i] != secret_area_wall_num(NULL, Triggers[close].seg[0], Triggers[close].side[0]) &&
+		                         walls[2 + i] != secret_area_wall_num(NULL, Triggers[close].seg[1], Triggers[close].side[1])))
+			return 0;
+	}
+	const int target = Walls[source].segnum;
+	const int front = Walls[walls[2]].segnum == target ? walls[3] : walls[2];
+	const int rear = front == walls[2] ? walls[3] : walls[2];
+	if (front == rear || Walls[rear].segnum != target || secret_area_reverse_side(NULL, Walls[front].segnum, target) != Walls[rear].sidenum ||
+	    secret_area_reverse_side(NULL, target, Walls[front].segnum) != Walls[front].sidenum)
+		return 0;
+	const int exit = Side_opposite[back], pose = Segments[entry].children[exit];
+	const int unlock = secret_area_wall_num(NULL, entry, exit);
+	const int u = secret_area_wall_trigger(NULL, unlock);
+	if (pose < 0 || pose >= Num_segments || (opening >= 0 ? opening != front : (ConsoleObject->segnum != entry && ConsoleObject->segnum != pose)) ||
+	    secret_area_bounded_trigger_link_count(u) != 1 || Triggers[u].type != TT_UNLOCK_DOOR ||
+	    secret_area_wall_is_shootable_trigger(NULL, unlock))
+		return 0;
+	observed[contact] = observed[closer] = observed[unlock] = observed[front] = observed[rear] = 1;
+	const int type = opening >= 0 ? WALL_CLOSED : WALL_OPEN;
+	if (Walls[front].type != type || Walls[rear].type != type || !secret_area_side_is_flyable(NULL, entry, exit) ||
+	    secret_area_side_is_narrow_portal(NULL, entry, exit))
+		return -1;
+	const int seg = Triggers[u].seg[0], edge = Triggers[u].side[0];
+	const int door = secret_area_wall_num(NULL, seg, edge);
+	if (door < 0 || Walls[door].segnum != seg || Walls[door].sidenum != edge)
+		return -1;
+	const int next = Segments[seg].children[edge], reverse = secret_area_reverse_side(NULL, seg, next);
+	const int other = secret_area_wall_num(NULL, next, reverse);
+	if (other < 0 || other == door || Walls[other].segnum != next || Walls[other].sidenum != reverse)
+		return -1;
+	walls[0] = door;
+	walls[1] = other;
+	const int open = secret_area_side_is_flyable(NULL, seg, edge);
+	const int locked = Walls[door].flags & WALL_DOOR_LOCKED;
+	if (locked && ((trigger_navigation_flags(u) & TF_DISABLED) || open))
+		return -1;
+	for (int i = 0; i < 2; ++i) {
+		const int w = walls[i];
+		observed[w] = 1;
+		if (Walls[w].type != WALL_DOOR || Walls[w].keys != KEY_NONE || secret_area_wall_trigger(NULL, w) >= 0 ||
+		    (!open && Walls[w].state != WALL_DOOR_CLOSED))
+			return -1;
+	}
+	*room = pose;
+	*laser = level_metadata_grille_laser();
+	int p[3], aim[3];
+	if (*laser <= 0 || !secret_area_segment_center(NULL, pose, p) ||
+	    !secret_area_side_center(NULL, target, Walls[source].sidenum, aim))
+		return -1;
+	secret_area_open_walls through = { walls + (open ? 2 : 0), (open ? 0 : 2) + (opening >= 0 ? 2 : 0) };
+	/* Fire straight at the same mark. First both bolts must strike the
+	 * door. Then both must hit opaque pixels on the actual panel. */
+	for (int gun = 0; gun < 2; ++gun) {
+		if (!open && !secret_area_trace_emitter(pose, p, door, aim, observed, *laser - 1, gun, NULL, NULL, 0, 1, blocker))
+			return -1;
+		if (!secret_area_trace_emitter(pose, p, source, aim, observed, *laser - 1, gun, NULL, &through, SECRET_AREA_KEEP_AIM, 1, blocker))
+			return -1;
+	}
+	return (locked ? unlock : source) + 1;
 }
 
 int level_metadata_grille_shot(int room, int side, int source, int opening, int position[3], int *laser, unsigned char *observed)
@@ -5266,10 +6792,44 @@ static int guided_inventory(const level_metadata_route_step *supply, const int *
 	return GUIDED_PICKUP;
 }
 
+int level_metadata_guided_pair(int first, int second)
+{
+	const optional_switch *a = optional_switch_for(first), *b = optional_switch_for(second);
+	if (!a || !b || a == b || a->step.kind != LEVEL_METADATA_ROUTE_TRIGGER ||
+	    b->step.kind != LEVEL_METADATA_ROUTE_TRIGGER || a->step.trigger_num == b->step.trigger_num ||
+	    a->step.seg != b->step.seg)
+		return 0;
+	if (!(a->step.trigger_type == TT_OPEN_WALL && b->step.trigger_type == TT_UNLOCK_DOOR) &&
+	    (a->step.trigger_type != TT_OPEN_DOOR || b->step.trigger_type != TT_OPEN_DOOR || a->step.seg != Optional_guidance.pickup.seg))
+		return 0;
+	const int supply = level_metadata_guided_supply(first);
+	if (Players[Player_num].energy < 2LL * Weapon_info[GUIDEDMISS_ID].energy_usage)
+		return 0;
+	if (supply == GUIDED_PICKUP)
+		return Weapon_info[GUIDEDMISS_ID].ammo_usage <= 2 && Objects[Optional_guidance.pickup.key_carrier_objnum].id == POW_GUIDED_MISSILE_4;
+	return supply == GUIDED_HELD && Players[Player_num].secondary_ammo[GUIDED_INDEX] >= 2 &&
+	       Players[Player_num].secondary_ammo[GUIDED_INDEX] >= 2 * Weapon_info[GUIDEDMISS_ID].ammo_usage;
+}
+
+extern int Missile_gun;
+
 int level_metadata_guided_supply(int source)
 {
-	if (optional_switch_for(source))
-		return guided_inventory(&Optional_guidance.pickup, &Optional_guidance.signature);
+	const optional_switch *entry = optional_switch_for(source);
+	if (entry) {
+		const int supply = guided_inventory(&Optional_guidance.pickup, &Optional_guidance.signature);
+		if (entry->step.kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR) {
+			const object *missile = Guided_missile[Player_num];
+			const int in_flight = missile && missile->signature == Guided_missile_sig[Player_num] &&
+			                      missile->type == OBJ_WEAPON && missile->id == GUIDEDMISS_ID &&
+			                      !(missile->flags & OF_SHOULD_BE_DEAD) && missile->lifeleft > 0;
+			/* Native fire advances the barrel and spends the round immediately.
+			 * Keep the published shot valid until impact, release, or expiry. */
+			if (in_flight || supply == GUIDED_HELD)
+				return ((Missile_gun & 1) ^ in_flight) ? GUIDED_HELD_OTHER_BARREL : GUIDED_HELD;
+		}
+		return supply;
+	}
 	const int index = secret_area_guided_step();
 	if (!index) {
 		const int readiness = level_metadata_get_route_readiness();
@@ -5379,6 +6939,63 @@ const level_metadata_route_step *level_metadata_phoenix_approach(int index, int 
 	return *supply == 1 ? shot : shot - 1;
 }
 
+int level_metadata_phoenix_reverse_available(void)
+{
+	const int weapon = Primary_weapon_to_weapon_info[PHOENIX_INDEX];
+	if (EMULATING_D1 || (Game_mode & GM_MULTI) || weapon < 0 || weapon >= N_weapon_types ||
+	    Difficulty_level < 0 || Difficulty_level >= NDL)
+		return 0;
+#ifdef DXX_XL_RUNTIME
+	if (xl_level_extensions_active())
+		return 0;
+#endif
+	fix cost = Weapon_info[weapon].energy_usage;
+	if (Difficulty_level < 2)
+		cost = fixmul(cost, i2f(Difficulty_level + 2) / 4);
+	return Players[Player_num].energy >= cost;
+}
+
+int level_metadata_phoenix_reverse_door(int source, int room, level_metadata_route_step *step, unsigned char *observed)
+{
+	if (!step || !observed || !level_metadata_phoenix_reverse_available() ||
+	    !secret_area_wall_index_valid(source) || Walls[source].type != WALL_DOOR)
+		return 0;
+	memset(step, 0, sizeof(*step));
+	step->kind = LEVEL_METADATA_ROUTE_HIDDEN_DOOR;
+	step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR;
+	step->seg = room;
+	step->wall_num = source;
+	step->side = step->trigger_num = step->key_index = step->key_carrier_objnum = -1;
+	step->requires_phoenix = 1;
+	if (!secret_area_find_phoenix_shot(source, room, step->activation_pos, step->aim_pos, NULL, NULL))
+		return 0;
+	step->activation_pos_valid = step->aim_pos_valid = 1;
+	if (!level_metadata_prepared_pose_reachable(step, observed))
+		return 0;
+	/* Watch the actual reflected route so that a changed blocker
+	 * withdraws the instruction before a new shot is issued. */
+	const int weapon = Primary_weapon_to_weapon_info[PHOENIX_INDEX];
+	const vms_vector from = { step->activation_pos[0], step->activation_pos[1], step->activation_pos[2] };
+	const vms_vector aim = { step->aim_pos[0], step->aim_pos[1], step->aim_pos[2] };
+	vms_vector direction;
+	vms_matrix orient, inverse;
+	if (!vm_vec_normalized_dir(&direction, &aim, &from))
+		return 0;
+	vm_vector_2_matrix(&orient, &direction, NULL, NULL);
+	vm_copy_transpose_matrix(&inverse, &orient);
+	const fix radius = level_metadata_get_weapon_projectile_radius(weapon);
+	for (int gun = 0; gun < 2; ++gun) {
+		if (!secret_area_phoenix_hits_door(room, &from, &direction, &inverse, gun, source,
+		                                   &Weapon_info[weapon], radius, NULL, NULL, observed))
+			continue;
+		step->label_pos_valid = 1;
+		memcpy(step->label_pos, step->aim_pos, sizeof(step->label_pos));
+		snprintf(step->label, sizeof(step->label), "Fire the Phoenix through the grate");
+		return 1;
+	}
+	return 0;
+}
+
 /* The prepared path supplies candidates only. Trace every complete leg
  * against current geometry. Only a proved opening can be assumed on the
  * first leg, never on subsequent legs or on the pilot's route. */
@@ -5394,6 +7011,12 @@ static int secret_area_launch_hits(const level_metadata_route_step *shot, option
 	int room = shot->seg;
 	vms_vector from = { shot->activation_pos[0], shot->activation_pos[1], shot->activation_pos[2] };
 	const wall *target = &Walls[shot->wall_num];
+	if (entry && shot->kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR) {
+		const guided_missile_route_point *origin = &entry->path.launch;
+		from = (vms_vector) { origin->position[0], origin->position[1], origin->position[2] };
+		if (entry->return_muzzle_segment >= 0 && count > 2)
+			room = entry->return_muzzle_segment;
+	}
 	secret_area_open_walls opening = { pair, 2 };
 	long long length = 0;
 	fvi_query query = { 0 };
@@ -5408,7 +7031,7 @@ static int secret_area_launch_hits(const level_metadata_route_step *shot, option
 		vms_vector to = { p->position[0], p->position[1], p->position[2] };
 		const fix distance = vm_vec_dist(&from, &to);
 		length += distance;
-		if (distance <= 0 || length >= range || (!i && pair && (Walls[pair[0]].flags & WALL_DOOR_AUTO) && distance >= fixmul(DOOR_WAIT_TIME / 2, speed)))
+		if (distance <= 0 || length >= range || (!i && pair && !entry && (Walls[pair[0]].flags & WALL_DOOR_AUTO) && distance >= fixmul(DOOR_WAIT_TIME / 2, speed)))
 			return 0;
 		fvi_info hit = { 0 };
 		query.flags = FQ_GET_SEGLIST | FQ_TRANSPOINT | FQ_CHECK_OBJS | FQ_IGNORE_POWERUPS;
@@ -5428,11 +7051,17 @@ static int secret_area_launch_hits(const level_metadata_route_step *shot, option
 		}
 		if (!level_metadata_analysis_consume_fvi())
 			return 0;
+		if (entry && pair) {
+			query.flags |= FQ_PASSABLE_WALL_CALLBACK;
+			query.wall_is_passable = secret_area_listed_wall_passable;
+			query.wall_is_passable_user = &opening;
+		}
 		const int fate = find_vector_intersection(&query, &hit);
 		secret_area_watch_shot_path(fate, &hit, observed);
 		if (entry) {
 			/* A large blocker may project into the ray from an adjacent room. */
 			if (fate == HIT_OBJECT && hit.hit_object >= 0 && hit.hit_object <= Highest_object_index) {
+				entry->buddy_blocked = hit.hit_object == Buddy_objnum;
 				const int room = Objects[hit.hit_object].segnum;
 				if (room >= 0 && room < LEVEL_METADATA_MAX_SEGMENTS)
 					entry->crossed[room / 8] |= 1u << (room % 8);
@@ -5448,6 +7077,8 @@ static int secret_area_launch_hits(const level_metadata_route_step *shot, option
 		if (i + 1 == count) {
 			if (fate != HIT_WALL || p->segment != target->segnum || hit.hit_side_seg != target->segnum || hit.hit_side != target->sidenum)
 				return 0;
+			if (shot->kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR)
+				return 1;
 			fix u, v;
 			segment *seg = &Segments[target->segnum];
 			find_hitpoint_uv(&u, &v, NULL, &hit.hit_pnt, seg, target->sidenum, 0);
@@ -5461,22 +7092,109 @@ static int secret_area_launch_hits(const level_metadata_route_step *shot, option
 	return 0;
 }
 
+/* The route stores the projectile's first point. Turn its launch origin
+ * into a ship stance for the barrel the stock weapon will fire next. */
+static int guided_door_stance(optional_switch *entry, int supply, unsigned char *observed)
+{
+	const guided_missile_route *path = &entry->path;
+	level_metadata_route_step *step = &entry->step;
+	const int extended = entry->return_muzzle_segment >= 0 && path->point_count > 2;
+	if (!ConsoleObject || !Player_ship || (!extended && path->point_count != 2) || path->launch.segment != step->seg)
+		return 0;
+	vms_vector origin = { path->launch.position[0], path->launch.position[1], path->launch.position[2] };
+	const vms_vector aim = { path->points[0].position[0], path->points[0].position[1], path->points[0].position[2] };
+	object ship = *ConsoleObject;
+	ship.segnum = step->seg;
+	vms_vector direction;
+	if (!vm_vec_normalized_dir(&direction, &aim, &origin))
+		return 0;
+	vm_vector_2_matrix(&ship.orient, &direction, NULL, NULL);
+	vms_matrix inverse;
+	vm_copy_transpose_matrix(&inverse, &ship.orient);
+	const int gun = 4 + (supply == GUIDED_PICKUP ? (Missile_gun & 1) : supply == GUIDED_HELD_OTHER_BARREL);
+	vms_vector point = Player_ship->gun_points[gun], offset;
+#ifdef DXX_XL_RUNTIME
+	xl_model_gun_point(&ship, gun, &point);
+#endif
+	vm_vec_rotate(&offset, &point, &inverse);
+	vm_vec_sub(&ship.pos, &origin, &offset);
+	step->activation_pos[0] = ship.pos.x;
+	step->activation_pos[1] = ship.pos.y;
+	step->activation_pos[2] = ship.pos.z;
+	if (!level_metadata_prepared_pose_reachable(step, observed))
+		return 0;
+	/* Match the native firing function's initial muzzle query. */
+	fvi_query query = { 0 };
+	fvi_info hit = { 0 };
+	query.p0 = &ship.pos;
+	query.p1 = &origin;
+	query.startseg = ship.segnum;
+	query.thisobjnum = Players[Player_num].objnum;
+	query.rad = 0x10;
+	query.flags = FQ_GET_SEGLIST | FQ_CHECK_OBJS | FQ_IGNORE_POWERUPS;
+	if (!level_metadata_analysis_consume_fvi())
+		return 0;
+	const int fate = find_vector_intersection(&query, &hit);
+	secret_area_watch_shot_path(fate, &hit, observed);
+	if (extended)
+		return fate == HIT_NONE && hit.hit_seg == entry->return_muzzle_segment && hit.n_segs < MAX_FVI_SEGS;
+	return fate == HIT_NONE && hit.hit_seg == ship.segnum && hit.n_segs == 1;
+}
+
 const level_metadata_route_step *level_metadata_guided_approach(int source, int gate, unsigned char *observed, int *room, int *supply)
 {
 	optional_switch *entry = optional_switch_for(source);
 	if (entry && observed && room && supply) {
 		const level_metadata_route_step *step = &entry->step;
-		if (!optional_switch_link(source, gate, step->trigger_type) || step->trigger_num != wall_trigger_index(Walls[source].trigger))
+		if (step->kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR) {
+			if (gate < 0 || guided_door_front(source) != gate ||
+			    gate >= LEVEL_METADATA_MAX_WALLS || source < 0 || source >= LEVEL_METADATA_MAX_WALLS)
+				return NULL;
+			observed[source] = observed[gate] = 1;
+		} else if (!optional_switch_link(source, gate, step->trigger_type) || step->trigger_num != wall_trigger_index(Walls[source].trigger))
 			return NULL;
 		*room = step->seg;
 		*supply = level_metadata_guided_supply(source);
 		memset(entry->crossed, 0, sizeof(entry->crossed));
-		if (*supply <= 0 || !level_metadata_prepared_pose_reachable(step, observed) ||
-		    !secret_area_launch_hits(step, entry, NULL, 0, observed))
+		entry->buddy_blocked = 0;
+		int pair[2];
+		const level_metadata_route_step *contact = NULL;
+		if (entry->contact_step) {
+			const level_metadata_state *state = &Level_metadata_canonical_state;
+			const int i = entry->contact_step;
+			if (i < 1 || i + 2 >= state->route_step_count || i + 2 >= LEVEL_METADATA_MAX_ROUTE_STEPS ||
+			    state->route_steps[i + 2].wall_num != source || !guided_partition(&state->route_steps[i], pair))
+				return NULL;
+			observed[pair[0]] = observed[pair[1]] = 1;
+			if (Walls[pair[0]].type == WALL_CLOSED && Walls[pair[1]].type == WALL_CLOSED)
+				contact = &state->route_steps[i];
+			else if (Walls[pair[0]].type != WALL_OPEN || Walls[pair[1]].type != WALL_OPEN)
+				return NULL;
+		}
+		if (Optional_guidance.cover_back >= 0) {
+			const level_metadata_route_step *cover = &Optional_guidance.cover;
+			pair[0] = cover->wall_num;
+			pair[1] = Optional_guidance.cover_back;
+			if (!secret_area_wall_index_valid(pair[0]) || !secret_area_wall_index_valid(pair[1]) ||
+			    Walls[pair[0]].type != WALL_BLASTABLE || Walls[pair[1]].type != WALL_BLASTABLE)
+				return NULL;
+			observed[pair[0]] = observed[pair[1]] = 1;
+			if (!((Walls[pair[0]].flags & WALL_BLASTED) && (Walls[pair[1]].flags & WALL_BLASTED))) {
+				if (!secret_area_wall_can_be_damaged(NULL, pair[0]) || !secret_area_wall_can_be_damaged(NULL, pair[1]) ||
+				    !level_metadata_prepared_pose_reachable(cover, observed) || !cover_hit(cover, observed))
+					return NULL;
+				contact = cover;
+			}
+		}
+		if (*supply <= 0 ||
+		    !(step->kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR ? guided_door_stance(entry, *supply, observed) : level_metadata_prepared_pose_reachable(step, observed)) ||
+		    !secret_area_launch_hits(step, entry, contact ? pair : NULL, 0, observed))
 			return NULL;
-		if (*supply == GUIDED_PICKUP)
-			return level_metadata_prepared_pose_reachable(&Optional_guidance.pickup, observed) ? &Optional_guidance.pickup : NULL;
-		return step;
+		if (*supply == GUIDED_PICKUP && !level_metadata_prepared_pose_reachable(&Optional_guidance.pickup, observed))
+			return NULL;
+		if (contact)
+			return contact;
+		return *supply == GUIDED_PICKUP ? &Optional_guidance.pickup : step;
 	}
 	const int index = secret_area_guided_step();
 	if (!index && supply)
@@ -5628,27 +7346,117 @@ int level_metadata_current_switch_door(int room, int source, const int *pose, un
 	return secret_area_switch_obstruction(room, source, pose, -1, observed, -1);
 }
 
-/* The entrance has already been proved reachable. Permit just the
- * reciprocal door faces when checking the follow-up switch hit. */
-int level_metadata_check_alcove_shot(int room, int source, int door, int check, const int *entry, unsigned char *observed)
+static int secret_area_alcove_back(int room, int source, int door)
 {
-	if (!observed || !Current_mission || (Game_mode & GM_MULTI) || room < 0 || room >= Num_segments ||
+	if (!Current_mission || (Game_mode & GM_MULTI) || room < 0 || room >= Num_segments ||
 	    !secret_area_wall_index_valid(door) || !secret_area_wall_index_valid(source) ||
 	    !secret_area_wall_is_shootable_trigger(NULL, source))
-		return 0;
+		return -1;
 	const int front = Walls[door].segnum, face = Walls[door].sidenum;
 	const int target = Walls[source].segnum, side = Walls[source].sidenum;
 	if (front < 0 || front >= Num_segments || face < 0 || face >= MAX_SIDES_PER_SEGMENT ||
 	    target < 0 || target >= Num_segments || side < 0 || side >= MAX_SIDES_PER_SEGMENT ||
 	    Segments[front].sides[face].wall_num != door || Segments[target].sides[side].wall_num != source ||
 	    Segments[front].children[face] != target)
-		return 0;
+		return -1;
 	const int reverse = find_connect_side(&Segments[front], &Segments[target]);
 	if (reverse < 0)
-		return 0;
+		return -1;
 	const int back = Segments[target].sides[reverse].wall_num;
 	if (!secret_area_wall_index_valid(back) || Walls[back].segnum != target || Walls[back].sidenum != reverse)
+		return -1;
+	return back;
+}
+
+int level_metadata_shutter_pose(int room, int door, int source, int unlock, unsigned char *observed, int position[3])
+{
+	const int back = secret_area_alcove_back(room, source, door);
+	if (back < 0 || !observed || !position)
 		return 0;
+	const int front = Walls[door].segnum, face = Walls[door].sidenum;
+	const int target = Walls[source].segnum, side = Walls[source].sidenum;
+	const int reverse = Walls[back].sidenum;
+	const int live = secret_area_side_is_flyable(NULL, front, face) &&
+	                 secret_area_side_is_flyable(NULL, target, reverse);
+	for (int i = 0; i < 2; ++i) {
+		const int w = i ? back : door;
+		if (Walls[w].type != WALL_DOOR || Walls[w].keys != KEY_NONE ||
+		    (!live && Walls[w].state != WALL_DOOR_CLOSED) || (Walls[w].flags & WALL_DOOR_AUTO) ||
+		    secret_area_wall_trigger(NULL, w) >= 0)
+			return GUIDEBOT_SHUTTER_BLOCKED;
+		observed[w] = 1;
+	}
+	int center[3], aim[3], panel[3];
+	if (!secret_area_segment_center(NULL, room, center) || !secret_area_side_center(NULL, front, face, aim) ||
+	    !secret_area_side_center(NULL, target, side, panel))
+		return GUIDEBOT_SHUTTER_BLOCKED;
+	if (unlock >= 0) {
+		int from[3], address[3];
+		secret_area_open_door_pair actual = { 0 };
+		if (!secret_area_wall_index_valid(unlock) ||
+		    !secret_area_segment_center(NULL, Walls[unlock].segnum, from) ||
+		    !secret_area_side_center(NULL, Walls[unlock].segnum, Walls[unlock].sidenum, address) ||
+		    !secret_area_emitter_reaches_face(Walls[unlock].segnum, from, unlock, address, observed, FLARE_ID, 6, &actual))
+			return GUIDEBOT_SHUTTER_BLOCKED;
+	}
+	/* Test one pair of lateral offsets. Use exactly the same position
+	 * for the door and the switch, and no virtual faces after opening. */
+	const int entry = find_connect_side(&Segments[front], &Segments[room]);
+	if (entry < 0)
+		return GUIDEBOT_SHUTTER_BLOCKED;
+	const int lateral = entry == 4 || entry == 5 ? 3 : 5;
+	for (int j = 0; j < 2; ++j) {
+		int point[3];
+		if (!secret_area_side_center(NULL, room, j ? Side_opposite[lateral] : lateral, point))
+			continue;
+		for (int k = 0; k < 3; ++k)
+			position[k] = (int) (((long long) center[k] * 3 + point[k]) / 4);
+		level_metadata_route_step stance = { 0 };
+		stance.seg = room;
+		stance.activation_pos_valid = 1;
+		memcpy(stance.activation_pos, position, sizeof(stance.activation_pos));
+		if (!level_metadata_prepared_pose_reachable(&stance, observed))
+			continue;
+		secret_area_open_door_pair pair = { { front, target }, { 0, 0 } };
+		if (live) {
+			if (secret_area_live_switch_center_hit(NULL, room, position, source, observed) &&
+			    secret_area_emitter_reaches_face(room, position, source, panel, observed, FLARE_ID, 6, &pair))
+				return GUIDEBOT_SHUTTER_OPEN;
+			continue;
+		}
+		if (!secret_area_wall_shootable_from_live_pose(NULL, room, position, door) ||
+		    !secret_area_emitter_reaches_door(room, position, door, aim, observed, FLARE_ID, 6))
+			continue;
+		pair.faces[0] = 1u << face;
+		pair.faces[1] = 1u << reverse;
+		vms_vector from = { position[0], position[1], position[2] };
+		vms_vector dest = { panel[0], panel[1], panel[2] };
+		fvi_query ray = { 0 };
+		ray.startseg = room;
+		ray.p0 = &from;
+		ray.p1 = &dest;
+		ray.flags = FQ_GET_SEGLIST | FQ_TRANSPOINT | FQ_PASSABLE_WALL_CALLBACK;
+		ray.wall_is_passable = secret_area_projects_door_face;
+		ray.wall_is_passable_user = &pair;
+		ray.thisobjnum = -1;
+		ray.rad = level_metadata_switch_projectile_radius();
+		if (secret_area_opaque_switch_hit(ray, target, side, &dest, observed, 0) == 1 &&
+		    secret_area_emitter_reaches_face(room, position, source, panel, observed, FLARE_ID, 6, &pair))
+			return GUIDEBOT_SHUTTER_CLOSED;
+	}
+	return GUIDEBOT_SHUTTER_BLOCKED;
+}
+
+/* The entrance has already been proved reachable. Permit just the
+ * reciprocal door faces when checking the follow-up switch hit. */
+int level_metadata_check_alcove_shot(int room, int source, int door, int check, const int *entry, unsigned char *observed)
+{
+	const int back = secret_area_alcove_back(room, source, door);
+	if (back < 0 || !observed)
+		return 0;
+	const int front = Walls[door].segnum, face = Walls[door].sidenum;
+	const int target = Walls[source].segnum, side = Walls[source].sidenum;
+	const int reverse = Walls[back].sidenum;
 	for (int i = 0; i < 2; ++i) {
 		const int w = i ? back : door;
 		if (Walls[w].type != WALL_DOOR || Walls[w].state != WALL_DOOR_CLOSED || Walls[w].keys != KEY_NONE ||
@@ -5698,6 +7506,51 @@ int level_metadata_check_alcove_shot(int room, int source, int door, int check, 
 	return check == GUIDEBOT_ALCOVE_CENTER && secret_area_opaque_switch_hit(ray, target, side, &point, observed, 0) == 1;
 }
 
+/* The search has already established an action that removes the
+ * paired entrance. Check only the dependency here. A new request
+ * after removal must verify the actual wall again before guiding to it. */
+static int secret_area_recess_after_open(int entry, const int position[3], int cover, int wall,
+                                         const int center[3], unsigned char *observed)
+{
+	const int room = Walls[wall].segnum;
+	const int front = find_connect_side(&Segments[room], &Segments[entry]);
+	const int rear = find_connect_side(&Segments[entry], &Segments[room]);
+	if (front < 0 || rear < 0 || Segments[entry].sides[front].wall_num != cover ||
+	    !secret_area_wall_index_valid(cover) || Walls[cover].type != WALL_CLOSED ||
+	    Walls[cover].segnum != entry || Walls[cover].sidenum != front)
+		return 0;
+	const int other = Segments[room].sides[rear].wall_num;
+	if (!secret_area_wall_index_valid(other) || Walls[other].type != WALL_CLOSED ||
+	    Walls[other].segnum != room || Walls[other].sidenum != rear)
+		return 0;
+	observed[cover] = observed[other] = 1;
+	vms_vector origin = { position[0], position[1], position[2] };
+	vms_vector dest = { center[0], center[1], center[2] };
+	vms_vector dir;
+	if (!secret_area_position_occupiable_cached(entry, &origin, secret_area_player_radius()) ||
+	    !vm_vec_normalized_dir(&dir, &dest, &origin))
+		return 0;
+	vm_vec_scale_add2(&dest, &dir, F1_0);
+	const int faces[] = { cover, other };
+	secret_area_open_walls open = { faces, 2 };
+	fvi_query query = { 0 };
+	query.p0 = &origin;
+	query.p1 = &dest;
+	query.startseg = entry;
+	query.thisobjnum = -1;
+	query.flags = FQ_GET_SEGLIST | FQ_PASSABLE_WALL_CALLBACK;
+	query.rad = level_metadata_switch_projectile_radius();
+	query.wall_is_passable = secret_area_listed_wall_passable;
+	query.wall_is_passable_user = &open;
+	fvi_info hit = { 0 };
+	if (!level_metadata_analysis_consume_fvi())
+		return 0;
+	const int fate = find_vector_intersection(&query, &hit);
+	secret_area_watch_shot_path(fate, &hit, observed);
+	return fate == HIT_WALL && hit.hit_side_seg == room && hit.hit_side == Walls[wall].sidenum &&
+	       secret_area_emitter_through(entry, position, wall, center, observed, FLARE_ID, 6, NULL, &open, 0, 0);
+}
+
 /* A closed door or side wall can overlap the room center. Try the
  * opposite entrance, or the only open entrance of a bent recess.
  * A supplied cover identifies a previously resolved entrance. Keep
@@ -5740,6 +7593,11 @@ int level_metadata_current_recess_shot(int wall, int cover, unsigned char *obser
 	int center[3];
 	if (entry < 0 || !secret_area_segment_center(NULL, entry, position) || !secret_area_side_center(NULL, room, side, center))
 		return -1;
+	if (cover >= 0 && Walls[wall].type == WALL_BLASTABLE &&
+	    secret_area_recess_after_open(entry, position, cover, wall, center, observed)) {
+		memcpy(aim, center, sizeof(center));
+		return entry;
+	}
 	if (!secret_area_wall_shootable_from_live_pose(NULL, entry, position, wall)) {
 		/* The entrance can also have a pinched center. Try one point
 		 * halfway to the shared face, staying inside the entrance room.
@@ -5842,6 +7700,18 @@ static const level_metadata_route_step *secret_area_reverse_door(int wall, int s
 							return step;
 				}
 			}
+		}
+		/* A narrow window can expose the prepared aiming point but
+		 * hide the center. Require the same live aim, clear stance
+		 * and exact first contact, including intervening objects. */
+		if (flare && source < 0) {
+			int aim[3];
+			if (level_metadata_prepared_pose_reachable(step, observed) &&
+			    level_metadata_door_shot_aim_from_position(step->seg, step->activation_pos, wall, aim) &&
+			    !memcmp(aim, step->aim_pos, sizeof(aim)) &&
+			    secret_area_emitter_through(step->seg, step->activation_pos, wall, aim, observed,
+			                                FLARE_ID, 6, NULL, NULL, 0, 1))
+				return step;
 		}
 		*missed = 1;
 		return NULL;
@@ -7406,6 +9276,10 @@ static void level_metadata_rescan_current_level_internal(
 		memset(&Level_metadata_wall_shot_diagnostics, 0,
 		       sizeof(Level_metadata_wall_shot_diagnostics));
 		level_metadata_report_progress("level_summary", 0, 1);
+#ifdef DXX_BUILD_DESCENT_II
+		Level_metadata_canonical_reactor = 0;
+		Level_metadata_canonical_boss = 0;
+#endif
 		level_metadata_scan_level_summary(view, &Level_metadata_canonical_state);
 #ifdef __ANDROID__
 		summary_finished_us = android_profile_monotonic_us();
@@ -8483,6 +10357,9 @@ static void secret_area_scan_current_level(int allow_expensive_planning)
 	level_metadata_rescan_current_level();
 #ifdef DXX_BUILD_DESCENT_II
 	prepare_optional_switches(view.start_segment);
+	prepare_linked_panels();
+	prepare_shutter_route();
+	prepare_grille_flare();
 #endif
 #ifdef LEVEL_METADATA_REQUEST_TRANSITS
 	Level_metadata_transits_prepared = Level_metadata_request_transits.num_segments != 0;
@@ -8845,7 +10722,8 @@ static int level_metadata_panel_shot_from_pose(level_metadata_route_step *step, 
 	vm_copy_transpose_matrix(&inverse, &ship.orient);
 	for (int gun = 0; gun < 2; ++gun) {
 		vms_vector point = Player_ship->gun_points[gun], offset, muzzle, end;
-		xl_model_gun_point(&ship, gun, &point);
+		if (xl_level_extensions_active())
+			xl_model_gun_point(&ship, gun, &point);
 		vm_vec_rotate(&offset, &point, &inverse);
 		vm_vec_add(&muzzle, &ship.pos, &offset);
 		q.p0 = &ship.pos;
@@ -8880,7 +10758,7 @@ static int level_metadata_panel_shot_from_pose(level_metadata_route_step *step, 
 		const unsigned overlay = (unsigned short) Segments[panel->segnum].sides[panel->sidenum].tmap_num2;
 		fix u, v;
 		find_hitpoint_uv(&u, &v, NULL, &hit.hit_pnt, &Segments[panel->segnum], panel->sidenum, 0);
-		if (xl_texture_pixel_transparency(overlay & 0x3fff, overlay >> 14, u, v))
+		if (xl_level_extensions_active() ? xl_texture_pixel_transparency(overlay & 0x3fff, overlay >> 14, u, v) : !collide_effect_pixel_opaque(overlay, u, v))
 			continue;
 		if (!step)
 			return 1;
@@ -8915,11 +10793,12 @@ static vms_vector secret_area_panel_offset(const int corners[4], int edge, const
  * watch both the sight line and the actual emitter paths. */
 int level_metadata_live_panel_hit(int room, const int position[3], int source, int trial, int aim[3], unsigned char *observed)
 {
-	if (!xl_level_extensions_active())
+	const int edge = trial >= GUIDEBOT_SWITCH_EDGE_FIRST;
+	if (!edge && !xl_level_extensions_active())
 		return -1;
 	if (!observed || !position || !aim || !Player_ship || !ConsoleObject || (Game_mode & GM_MULTI) ||
 	    room < 0 || room >= Num_segments || !secret_area_wall_index_valid(source) ||
-	    trial < -1 || trial > 6 || Difficulty_level < 0 || Difficulty_level >= NDL)
+	    trial < -1 || trial > GUIDEBOT_SWITCH_EDGE_LAST || Difficulty_level < 0 || Difficulty_level >= NDL)
 		return 0;
 	const int level = Players[Player_num].laser_level;
 	const int id = level <= MAX_LASER_LEVEL ? LASER_ID_L1 + level : SUPER_LASER_ID + level - MAX_LASER_LEVEL - 1;
@@ -8929,12 +10808,19 @@ int level_metadata_live_panel_hit(int room, const int position[3], int source, i
 	if (trial >= 0) {
 		if (!secret_area_side_center(NULL, panel->segnum, panel->sidenum, aim))
 			return 0;
-		if (trial > 0 && trial <= 4) {
+		if (edge || (trial > 0 && trial <= 4)) {
 			int corners[4];
 			if (get_side_verts(corners, panel->segnum, panel->sidenum) != 4)
 				return 0;
 			const vms_vector center = { aim[0], aim[1], aim[2] };
-			const vms_vector point = secret_area_panel_offset(corners, trial - 1, &center);
+			vms_vector point;
+			if (edge) {
+				const int index = trial - GUIDEBOT_SWITCH_EDGE_FIRST;
+				vms_vector midpoint;
+				vm_vec_avg(&midpoint, &Vertices[corners[index]], &Vertices[corners[(index + 1) % 4]]);
+				vm_vec_avg(&point, &center, &midpoint);
+			} else
+				point = secret_area_panel_offset(corners, trial - 1, &center);
 			aim[0] = point.x;
 			aim[1] = point.y;
 			aim[2] = point.z;
@@ -8944,7 +10830,7 @@ int level_metadata_live_panel_hit(int room, const int position[3], int source, i
 	vms_vector target = { aim[0], aim[1], aim[2] };
 	if (!secret_area_live_switch_hit(room, position, source, aim, observed))
 		return 0;
-	if (trial > 4) {
+	if (!edge && trial > 4) {
 		/* Keep sight of the opaque center. Offset the reticle laterally
 		 * for one port, then require an actual hit from the new heading. */
 		if (panel->segnum != room)
@@ -9259,7 +11145,7 @@ static fix level_metadata_wall_blast(const object *ship, const object *core, int
 		vm_vec_add(&muzzle, &ship->pos, &offset);
 		fvi_query ray = { 0 };
 		fvi_info hit = { 0 };
-		ray.p0 = (vms_vector *)&ship->pos;
+		ray.p0 = (vms_vector *) &ship->pos;
 		ray.p1 = &muzzle;
 		ray.startseg = ship->segnum;
 		ray.thisobjnum = Players[Player_num].objnum;
@@ -9281,7 +11167,7 @@ static fix level_metadata_wall_blast(const object *ship, const object *core, int
 		if (dist >= radius || vm_vec_dist_quick(&center, &ship->pos) <= radius)
 			return 0;
 		ray.p0 = &center;
-		ray.p1 = (vms_vector *)&core->pos;
+		ray.p1 = (vms_vector *) &core->pos;
 		ray.startseg = find_point_seg(&center, hit.hit_seg);
 		ray.rad = 0x10;
 		ray.flags = FQ_TRANSWALL;
@@ -9339,14 +11225,14 @@ static fix level_metadata_reactor_drop(int room, const object *core, vms_vector 
 			ray.thisobjnum = Players[Player_num].objnum;
 			ray.rad = 0x10;
 			if ((budgeted && !level_metadata_analysis_consume_fvi()) ||
-		    find_vector_intersection(&ray, &hit) != HIT_NONE || hit.hit_seg < 0)
+			    find_vector_intersection(&ray, &hit) != HIT_NONE || hit.hit_seg < 0)
 				continue;
 			ray.p0 = &drop;
-			ray.p1 = (vms_vector *)&core->pos;
+			ray.p1 = (vms_vector *) &core->pos;
 			ray.startseg = hit.hit_seg;
 			ray.flags = FQ_TRANSWALL;
 			if ((budgeted && !level_metadata_analysis_consume_fvi()) ||
-		    find_vector_intersection(&ray, &hit) != HIT_NONE)
+			    find_vector_intersection(&ray, &hit) != HIT_NONE)
 				continue;
 			const fix damage = strength - fixmuldiv(distance, strength, radius);
 			if (!stance)
@@ -9405,7 +11291,7 @@ static fix level_metadata_reactor_missile_damage(int room, const object *core, i
 
 static int level_metadata_native_reactor_pack(void *user, int index, level_metadata_reactor_pack *pack)
 {
-	(void)user;
+	(void) user;
 	if (!pack || !Current_mission || EMULATING_D1 || !ConsoleObject || !Player_ship ||
 	    (Game_mode & GM_MULTI) || index < 0 || index > Highest_object_index)
 		return 0;
@@ -9438,9 +11324,9 @@ static int level_metadata_native_reactor_pack(void *user, int index, level_metad
 
 static int level_metadata_native_reactor_shot(void *user, int owner, int room, int slot, level_metadata_reactor_shot *shot)
 {
-	(void)user;
+	(void) user;
 	if (!shot || !ConsoleObject || !Player_ship || owner < 0 || owner > Highest_object_index ||
-	    Objects[owner].type != OBJ_CNTRLCEN || Objects[owner].shields <= 0 ||
+	    Objects[owner].type != OBJ_CNTRLCEN || Objects[owner].shields < 0 ||
 	    room < 0 || room >= Num_segments || slot < 0 || slot >= MAX_SECONDARY_WEAPONS)
 		return 0;
 	const object *core = &Objects[owner];
@@ -9462,8 +11348,12 @@ static int level_metadata_native_reactor_shot(void *user, int owner, int room, i
 		return 0;
 	shot->damage = damage;
 	shot->core_shields = core->shields;
-	shot->stance[0] = stance.x; shot->stance[1] = stance.y; shot->stance[2] = stance.z;
-	shot->aim[0] = aim.x; shot->aim[1] = aim.y; shot->aim[2] = aim.z;
+	shot->stance[0] = stance.x;
+	shot->stance[1] = stance.y;
+	shot->stance[2] = stance.z;
+	shot->aim[0] = aim.x;
+	shot->aim[1] = aim.y;
+	shot->aim[2] = aim.z;
 	return 1;
 }
 
@@ -9471,7 +11361,7 @@ static int level_metadata_reactor_supply(const level_metadata_scan_view *view, l
 {
 	static double physical[SECRET_AREA_MAX_SEGMENTS], manual[SECRET_AREA_MAX_SEGMENTS];
 	const int owner = route_planner_reactor_supply_access(view, physical, manual, SECRET_AREA_MAX_SEGMENTS, -1);
-	if (owner < 0 || owner > Highest_object_index || Objects[owner].type != OBJ_CNTRLCEN || Objects[owner].shields <= 0)
+	if (owner < 0 || owner > Highest_object_index || Objects[owner].type != OBJ_CNTRLCEN || Objects[owner].shields < 0)
 		return 0;
 	const object *core = &Objects[owner];
 	const int slots[] = { CONCUSSION_INDEX, SMISSILE1_INDEX, GUIDED_INDEX, SMISSILE4_INDEX, PROXIMITY_INDEX };
@@ -9650,8 +11540,7 @@ static int level_metadata_reactor_supply_current(int start_objnum, level_metadat
 	    difficulty != Difficulty_level || memcmp(ammo, pilot->secondary_ammo, sizeof(ammo)) ||
 	    world.navigation_hash != now->navigation_hash || world.trigger_hash != now->trigger_hash ||
 	    world.progression_hash != now->progression_hash || world.object_hash != now->object_hash ||
-	    (found && pickup.kind == LEVEL_METADATA_ROUTE_POWERUP && (Objects[pickup.key_carrier_objnum].type != OBJ_POWERUP ||
-	               Objects[pickup.key_carrier_objnum].flags & OF_SHOULD_BE_DEAD))) {
+	    (found && pickup.kind == LEVEL_METADATA_ROUTE_POWERUP && (Objects[pickup.key_carrier_objnum].type != OBJ_POWERUP || Objects[pickup.key_carrier_objnum].flags & OF_SHOULD_BE_DEAD))) {
 		const level_metadata_scan_view *view = level_metadata_refresh_scan_view(pilot->objnum);
 		found = view && level_metadata_reactor_supply(view, &pickup);
 		if (start_objnum != pilot->objnum)
@@ -9908,7 +11797,7 @@ int level_metadata_get_exit_route_step_current_with_detour(
 			const int pilot = Players[Player_num].objnum;
 			const level_metadata_scan_view *view = level_metadata_refresh_scan_view(pilot);
 			const int advance = guidebot_route_progress_beyond_remote_door(view, &Level_metadata_live_route_state,
-			    index, &Level_metadata_route_frontier_workspace, step);
+			                                                               index, &Level_metadata_route_frontier_workspace, step);
 			if (start_objnum != pilot)
 				level_metadata_refresh_scan_view(start_objnum);
 			if (advance) {
@@ -9965,10 +11854,7 @@ int level_metadata_get_exit_route_step_current_with_detour(
 #endif
 	if (!level_metadata_get_xl_continuation_current(step)
 #ifdef DXX_BUILD_DESCENT_II
-	    && !level_metadata_countdown_exit_current(start_objnum, step)
-	    && !level_metadata_reactor_supply_current(start_objnum, step)
-	    && !level_metadata_phoenix_key_continuation(start_objnum, step)
-	    && !level_metadata_paid_reactor_continuation(start_objnum, step, -1, -1)
+	    && !level_metadata_countdown_exit_current(start_objnum, step) && !level_metadata_reactor_supply_current(start_objnum, step) && !level_metadata_phoenix_key_continuation(start_objnum, step) && !level_metadata_paid_reactor_continuation(start_objnum, step, -1, -1)
 #endif
 	)
 		return 0;
@@ -9998,7 +11884,7 @@ int level_metadata_guidebot_side_excludes_hull(int segment, int side)
 int level_metadata_guidebot_side_open_current(int segment, int side)
 {
 	return Level_metadata_scan_view_initialized && guidebot_route_side_passable_current(
-	    &Level_metadata_scan_view, segment, side);
+	                                                   &Level_metadata_scan_view, segment, side);
 }
 
 int level_metadata_guidebot_side_passable_current(int segment, int side)
@@ -10006,6 +11892,24 @@ int level_metadata_guidebot_side_passable_current(int segment, int side)
 	return level_metadata_guidebot_side_open_current(segment, side) &&
 	       !level_metadata_guidebot_segment_excludes_hull(Segments[segment].children[side]);
 }
+
+#ifdef LEVEL_METADATA_REQUEST_TRANSITS
+/* A remote approach has already scanned narrow entrances. Reuse that
+ * entrance's directional exits when selecting the companion's room path. */
+int level_metadata_guidebot_turn_current(int segment, int previous, int side)
+{
+	const guidebot_transit_cache *cache = &Level_metadata_request_transits;
+	if (previous < 0 || cache->num_segments != Num_segments || cache->radius <= 0)
+		return 1;
+	const int forward = find_connect_side(&Segments[segment], &Segments[previous]);
+	const int entry = find_connect_side(&Segments[previous], &Segments[segment]);
+	if (forward < 0 || entry < 0)
+		return 0;
+	const int clearance = Level_metadata_side_clearance[previous][forward];
+	const unsigned int exits = cache->exits[segment][entry];
+	return clearance <= 0 || clearance >= cache->radius || !exits || ((exits - 1) & (1u << side));
+}
+#endif
 
 int level_metadata_guidebot_segment_has_player_openable_door_current(
     int segment)

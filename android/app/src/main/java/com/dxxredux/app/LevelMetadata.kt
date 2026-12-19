@@ -42,6 +42,11 @@ private const val LEVEL_METADATA_WORKER_OWNER_D2_FILE = "worker-owner-d2.json"
 private const val LEVEL_METADATA_WORKER_IDENTITY_MAX_BYTES = 4_096L
 private const val LEVEL_METADATA_GLOBAL_LOCK_FILE = "worker-global.lock"
 
+internal data class RouteMetadataPlayerProfile(
+    val difficulty: Int,
+    val laserLevel: Int,
+)
+
 internal data class LevelMetadataTarget(
     val displayName: String,
     val game: String,
@@ -70,6 +75,7 @@ internal data class LevelMetadataTarget(
     val contentGame: String = game,
     // Snapshot from the verified extraction catalog; never used for runtime admission
     val packageCompatibility: XlCompatibilityReport? = null,
+    val playerProfile: RouteMetadataPlayerProfile? = null,
 )
 
 internal data class LevelMetadataCheckpointUpdate(
@@ -1861,6 +1867,14 @@ internal object LevelMetadataAnalyzer {
             .put("normal_level_files", JSONArray(prepared.normalLevelFiles))
             .put("secret_level_files", JSONArray(prepared.secretLevelFiles))
             .put("provenance_file_dates", provenanceDatesJson(prepared.provenanceDates))
+            .apply {
+                target.playerProfile?.let { profile ->
+                    put(
+                        "player_route_profile",
+                        JSONObject().put("difficulty", profile.difficulty).put("laser_level", profile.laserLevel),
+                    )
+                }
+            }
     }
 
     private data class PreparedTarget(

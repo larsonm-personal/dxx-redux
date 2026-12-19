@@ -64,6 +64,8 @@ extern int escort_get_route_goal_guidance_side(void);
 extern int escort_get_route_goal_frontier_player_openable_door(void);
 extern int escort_get_route_goal_path_endpoint_seg(void);
 extern const char *escort_get_route_goal_instruction(void);
+struct guided_missile_route;
+extern const struct guided_missile_route *escort_get_guided_return_path(void);
 extern int escort_get_route_target_mode(void);
 extern const char *escort_get_route_target_mode_name(void);
 extern const char *escort_get_route_last_replan_reason(void);

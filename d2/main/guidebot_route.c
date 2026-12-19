@@ -109,20 +109,31 @@ static fix64 Escort_hostage_next_plan;
 
 static guidebot_goal_search Escort_request_search;
 static int Escort_request_status = -1;
+static int Escort_request_restore_pending;
 static fix64 Escort_request_slice_time;
 static int Escort_request_dirty;
 static int Escort_station_closing = -1;
 static unsigned int Escort_request_search_count;
+static struct {
+	escort_route_goal goal;
+	int state, buddy_signature, optional;
+} Escort_recess;
+enum { ESCORT_RECESS_PENDING = 1, ESCORT_RECESS_READY };
 
 /* Only an indirect object request needs this index. One candidate per
  * segment suffices because every candidate there has the same access. */
 static struct {
 	int goal, next, count;
-	int selected, signature;
+	int selected, signature, preferred;
 	unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
 	unsigned short carriers[LEVEL_METADATA_MAX_OBJECTS];
+	unsigned short phoenix_sources[GUIDEBOT_GUIDED_DOORS];
+	unsigned int phoenix_source_count;
+	unsigned short smart_sources[GUIDEBOT_GUIDED_DOORS];
+	unsigned int smart_source_count;
+	int phoenix_owner, phoenix_signature;
 	int carrier_count, last_carrier, watch_amount, watch_direct, has_loose, has_carrier;
-	int has_repair, extended, guided_source, reactor_selected;
+	int has_repair, definition_carriers, extended, guided_source, guided_next, reactor_selected;
 	int from_player;
 	vms_vector rescue_position;
 } Escort_objects;
@@ -1029,6 +1040,9 @@ static void escort_route_consume_cache_improvement(void)
 
 void escort_route_clear_goal(void)
 {
+	Escort_request_restore_pending = 0;
+	Escort_recess.state = 0;
+	guidebot_recess_path_cancel();
 	Escort_transfer.wall = -1;
 	level_metadata_set_companion_transport_step(-1, NULL, -1);
 	Escort_hostage_object = -1;
@@ -1041,13 +1055,34 @@ void escort_route_clear_goal(void)
 	Escort_objects.extended = 0;
 	Escort_objects.goal = 0;
 	Escort_objects.from_player = 0;
-	Escort_objects.guided_source = -1;
+	Escort_objects.guided_source = Escort_objects.guided_next = -1;
 	Escort_objects.reactor_selected = 0;
 	Escort_objects.has_repair = 0;
+	Escort_objects.definition_carriers = 0;
+	Escort_objects.preferred = 0;
 	Escort_objects.next = Escort_objects.selected = -1;
+	Escort_objects.phoenix_owner = -1;
 	escort_route_consume_cache_improvement();
 	Escort_route_goal_request_pending = 0;
 	escort_route_goal_initialize(&Escort_route_goal);
+}
+
+void escort_route_restore_object_request(void)
+{
+	if (!guidebot_routing_is_enhanced() || !Escort_route_goal.active ||
+	    !escort_route_is_object_request(Escort_special_goal) || !escort_route_has_local_authority())
+		return;
+	const int activation = Escort_route_goal.activation_kind;
+	const int remote_door = activation == LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR &&
+	                        Escort_route_goal.objective_wall >= 0 &&
+	                        Escort_route_goal.target_seg != Escort_route_goal.objective_seg;
+	if (!Escort_route_goal.requires_guided_missile && !remote_door &&
+	    activation != LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP)
+		return;
+	/* The save carries the command and its waypoint path. The live object
+	 * index and firing poses for these weapon prerequisites must be rebuilt. */
+	escort_route_clear_goal();
+	Escort_request_restore_pending = 1;
 }
 
 const char *escort_route_goal_label(void)
@@ -1083,6 +1118,12 @@ int escort_fixed_destination(void)
 	       (escort_route_is_marker_request(Escort_special_goal) && Escort_objects.goal == Escort_special_goal);
 }
 
+const struct guided_missile_route *escort_get_guided_return_path(void)
+{
+	return Escort_route_goal.active && Escort_route_goal.requires_guided_missile ?
+	       level_metadata_guided_return_path(Escort_route_goal.objective_wall) : NULL;
+}
+
 const char *escort_get_route_goal_instruction(void)
 {
 	if (escort_route_rejoining() && Escort_transfer.wall != ESCORT_PROJECT_PENDING)
@@ -1112,6 +1153,10 @@ const char *escort_get_route_goal_instruction(void)
 		return "wait for the door to close, then fire the Phoenix through the marked grate";
 	if (Escort_route_goal.requires_phoenix)
 		return "fire the Phoenix through the marked grate";
+	if (Escort_route_goal.requires_smart_missile)
+		return "follow me, then fire a Smart missile through the marked grate";
+	if (escort_get_guided_return_path())
+		return "follow the automap route with a guided missile";
 	if (Escort_route_goal.requires_guided_missile)
 		return "shoot using guided missile";
 	if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID &&
@@ -1157,7 +1202,10 @@ const char *escort_get_route_goal_instruction(void)
 		case LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT:
 			return "follow me, then fly through the marked teleporter";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR:
-			if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID && Escort_request_search.door_laser > 0 &&
+            if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID && Escort_route_goal.door_requires_shot &&
+                Escort_request_search.remote.flare_switch && Escort_request_search.remote.flare_switch == Escort_route_goal.objective_wall + 1)
+                return "follow me, then fire a flare at the marked door";
+            if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID && Escort_request_search.door_laser > 0 &&
 			    Escort_route_goal.door_requires_shot)
 				return "follow me, then shoot the marked door with lasers";
 			if (Escort_route_goal.guidance_mode == ESCORT_ROUTE_GUIDANCE_REACH_SWITCH_AREA)
@@ -1174,6 +1222,9 @@ const char *escort_get_route_goal_instruction(void)
 		case LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_EXIT:
 			return "enter the exit";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL:
+			if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID && Escort_request_search.guided_selected &&
+			    Escort_request_search.remote.grille_laser > 0)
+				return "follow me, then shoot the blastable wall with lasers";
 			return Escort_route_goal.requires_vulcan ? "shoot the blastable wall with Vulcan" : "shoot the blastable wall";
 		default:
 			return escort_route_goal_label();
@@ -1847,15 +1898,19 @@ int escort_route_is_marker_request(int goal)
  * A pickup or hostage needs contact. Even with the key, the player
  * must open the door first. Markers retain their player-assisted path
  * and its directional lock watch. */
-int escort_route_direct_side_blocked(int room, int side)
+int escort_route_direct_side_blocked(guidebot_shaft_list *passages, int room, int side)
 {
-	/* Match the indexed supply search on narrow passages. A marker
-	 * can be approached from outside and a hostage may overlap an
-	 * adjacent room, so keep their own contact checks. */
-	if ((Escort_special_goal == ESCORT_GOAL_ENERGY || Escort_special_goal == ESCORT_GOAL_SHIELD) &&
-	    level_metadata_guidebot_side_excludes_hull(room, side))
-		return 1;
+	/* The indexed search handles adjacent hostage contact without
+	 * traversing a narrow portal. Keep markers on their own policy. */
 	const int w = Segments[room].sides[side].wall_num;
+	if (Escort_special_goal == ESCORT_GOAL_ENERGY || Escort_special_goal == ESCORT_GOAL_SHIELD ||
+	    Escort_special_goal == ESCORT_GOAL_HOSTAGE) {
+		/* Match the direct lookup even when an intact wall would
+		 * provide a shorter route to the selected object. */
+		if ((level_metadata_guidebot_side_excludes_hull(room, side) && !guidebot_route_shaft_side(passages, room, side)) ||
+		    (w >= 0 && w < Num_walls && Walls[w].type == WALL_BLASTABLE && !(Walls[w].flags & WALL_BLASTED)))
+			return 1;
+	}
 	if (w < 0 || w >= Num_walls || Walls[w].type != WALL_DOOR)
 		return 0;
 	if (Walls[w].keys != KEY_NONE && escort_route_is_marker_request(Escort_special_goal))
@@ -1944,11 +1999,20 @@ static int escort_switch_covered_after_closing(int wall_num)
 		return 0;
 	const int key = Walls[wall_num].keys;
 	const int clip = Walls[wall_num].clip_num;
-	/* Object searches have no prepared door shots. A missed hidden face
-	 * can still admit a switch ray, including from the door's own room. */
+	/* A missed hidden face can still admit a switch ray,
+	 * including from the door's own room. */
 	const int missed = escort_requested_object() && guidebot_goal_missed_face(&Escort_request_search, wall_num);
 	const int hidden = (Escort_request_search.alcove_shot || missed) && key == KEY_NONE && clip >= 0 && clip < Num_wall_anims &&
 	                   (WallAnims[clip].flags & WCF_HIDDEN);
+	/* A remote center ray may pass through an intermediate
+	 * door until its last transparent frame. Only recheck an
+	 * observed closure for the current center instruction. */
+	if (escort_requested_object() && Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID &&
+	    Escort_route_goal.active && Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH &&
+	    escort_valid_wall(source) && escort_valid_segment(room) &&
+	    Escort_request_search.remote_approach[source] == room + 1 &&
+	    !guidebot_goal_switch_position(&Escort_request_search, source, room))
+		return escort_switch_ray_clear(source, room) == 0;
 	if (!hidden && (!Escort_request_search.switch_door || (key != KEY_BLUE && key != KEY_RED && key != KEY_GOLD)))
 		return 0;
 	if (Escort_request_status != GUIDEBOT_ROUTE_CERTIFIER_VALID)
@@ -2293,15 +2357,127 @@ static int escort_object_matches_request(const object *objp)
 
 /* Only authored, unambiguous single-player contents qualify. Never
  * consult randomized robot-definition loot or roll the simulation RNG. */
+/* Explicit robot contents suppress a definition roll. A guaranteed
+ * definition drop follows the same native cap and boss-gate rules. */
+static int escort_definition_carrier(const object *robot, int powerup)
+{
+	if ((powerup != POW_ENERGY && powerup != POW_SHIELD_BOOST) ||
+	    (robot->flags & OF_DESTROYED) ||
+	    level_metadata_guaranteed_definition_powerup((int) (robot - Objects)) != powerup)
+		return 0;
+	const robot_info *definition = &Robot_info[robot->id];
+	return !definition->companion && !definition->boss_flag &&
+	       (powerup != POW_ENERGY || robot->matcen_creator != BOSS_GATE_MATCEN_NUM);
+}
+
+static int escort_phoenix_source(const object *stock)
+{
+	if (stock->flags & (OF_SHOULD_BE_DEAD | OF_EXPLODING | OF_DESTROYED))
+		return 0;
+	if (stock->type == OBJ_POWERUP)
+		return stock->id == POW_PHOENIX_WEAPON;
+	return stock->type == OBJ_ROBOT && stock->id < N_robot_types && stock->id < MAX_ROBOT_TYPES &&
+	       !Robot_info[stock->id].companion && !Robot_info[stock->id].boss_flag &&
+	       stock->contains_type == OBJ_POWERUP && stock->contains_count == 1 && stock->contains_id == POW_PHOENIX_WEAPON;
+}
+
+static int escort_phoenix_stock(int prior, level_metadata_route_step *step)
+{
+	if (!level_metadata_phoenix_reverse_available())
+		return 0;
+	if (Players[Player_num].primary_weapon_flags & HAS_FLAG(PHOENIX_INDEX))
+		return 1;
+	int best = -1;
+	for (unsigned int i = 0; i < Escort_objects.phoenix_source_count; ++i) {
+		const int object_num = Escort_objects.phoenix_sources[i];
+		if (object_num > Highest_object_index || !escort_phoenix_source(&Objects[object_num]))
+			continue;
+		const int room = Objects[object_num].segnum;
+		if (!escort_request_room_known(room))
+			continue;
+		const int first = Escort_request_search.first_action[room];
+		if (first < 0) {
+			best = object_num;
+			break;
+		}
+		if (first == prior && best < 0)
+			best = object_num;
+	}
+	if (best < 0)
+		return 0;
+	if (step) {
+		const object *stock = &Objects[best];
+		const int carrier = stock->type == OBJ_ROBOT;
+		memset(step, 0, sizeof(*step));
+		step->kind = LEVEL_METADATA_ROUTE_POWERUP;
+		step->activation_kind = carrier ? LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_POWERUP_CARRIER : LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP;
+		step->wall_num = step->trigger_num = step->side = step->key_index = -1;
+		step->seg = step->path_terminal_segment = stock->segnum;
+		step->key_carrier_objnum = best;
+		step->activation_pos[0] = step->label_pos[0] = stock->pos.x;
+		step->activation_pos[1] = step->label_pos[1] = stock->pos.y;
+		step->activation_pos[2] = step->label_pos[2] = stock->pos.z;
+		step->activation_pos_valid = step->label_pos_valid = 1;
+		snprintf(step->label, sizeof(step->label), "%s", carrier ? "destroy the robot carrying the Phoenix" : "pick up the Phoenix");
+	}
+	return best + 2;
+}
+
+static int escort_smart_source(const object *stock)
+{
+	return stock->type == OBJ_POWERUP && stock->id == POW_SMARTBOMB_WEAPON &&
+	       !(stock->flags & (OF_SHOULD_BE_DEAD | OF_EXPLODING | OF_DESTROYED));
+}
+
+static int escort_stock_missile_supply(int prior, level_metadata_route_step *step)
+{
+	if (Players[Player_num].secondary_ammo[SMART_INDEX] > 0)
+		return 1;
+	int best = -1;
+	for (unsigned int i = 0; i < Escort_objects.smart_source_count; ++i) {
+		const int object_num = Escort_objects.smart_sources[i];
+		if (object_num > Highest_object_index || !escort_smart_source(&Objects[object_num]))
+			continue;
+		const int room = Objects[object_num].segnum;
+		if (!escort_request_room_known(room))
+			continue;
+		const int first = Escort_request_search.first_action[room];
+		if (first < 0) {
+			best = object_num;
+			break;
+		}
+		if (first == prior && best < 0)
+			best = object_num;
+	}
+	if (best < 0)
+		return 0;
+	if (step) {
+		const object *stock = &Objects[best];
+		memset(step, 0, sizeof(*step));
+		step->kind = LEVEL_METADATA_ROUTE_POWERUP;
+		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP;
+		step->wall_num = step->trigger_num = step->side = step->key_index = -1;
+		step->seg = step->path_terminal_segment = stock->segnum;
+		step->key_carrier_objnum = best;
+		step->activation_pos[0] = step->label_pos[0] = stock->pos.x;
+		step->activation_pos[1] = step->label_pos[1] = stock->pos.y;
+		step->activation_pos[2] = step->label_pos[2] = stock->pos.z;
+		step->activation_pos_valid = step->label_pos_valid = 1;
+		snprintf(step->label, sizeof(step->label), "Pick up a Smart missile");
+	}
+	return best + 2;
+}
+
 static int escort_resource_carrier(const object *objp)
 {
 	if (objp->type != OBJ_ROBOT || objp->id >= N_robot_types || objp->id >= MAX_ROBOT_TYPES ||
 	    (Escort_objects.goal != ESCORT_GOAL_ENERGY && Escort_objects.goal != ESCORT_GOAL_SHIELD) || (Game_mode & GM_MULTI) ||
-	    objp->contains_type != OBJ_POWERUP || objp->contains_count <= 0 ||
-	    objp->contains_id != escort_requested_powerup_id(Escort_objects.goal) ||
 	    Robot_info[objp->id].companion || Robot_info[objp->id].boss_flag)
 		return 0;
-	return objp->contains_id != POW_ENERGY || objp->matcen_creator != BOSS_GATE_MATCEN_NUM;
+	const int powerup = escort_requested_powerup_id(Escort_objects.goal);
+	if (objp->contains_type == OBJ_POWERUP && objp->contains_count > 0 && objp->contains_id == powerup)
+		return powerup != POW_ENERGY || objp->matcen_creator != BOSS_GATE_MATCEN_NUM;
+	return Escort_objects.definition_carriers && escort_definition_carrier(objp, powerup);
 }
 
 static int escort_repair_room(int room)
@@ -2428,7 +2604,35 @@ void escort_route_note_object_source(int objnum, int previous_seg)
 		}
 		return;
 	}
-	if (objp->type == OBJ_ROBOT && objnum != Buddy_objnum && previous_seg != objp->segnum &&
+	if (Escort_objects.goal == ESCORT_GOAL_HOSTAGE && Escort_request_search.phoenix_door_trials &&
+	    previous_seg != objp->segnum) {
+		for (unsigned int i = 0; i < Escort_objects.phoenix_source_count; ++i) {
+			if (Escort_objects.phoenix_sources[i] == objnum) {
+				Escort_request_dirty = 1;
+				break;
+			}
+		}
+		if (previous_seg < 0 && escort_phoenix_source(objp)) {
+			Escort_objects.next = -1;
+			Escort_request_dirty = 1;
+			if (objp->type == OBJ_POWERUP)
+				Escort_objects.phoenix_owner = -1;
+		}
+	}
+	if (Escort_objects.goal == ESCORT_GOAL_HOSTAGE && Escort_request_search.stock_probe.source >= 0 &&
+	    previous_seg != objp->segnum &&
+	    ((Escort_request_search.stock_door_supply > 1 && objnum == Escort_request_search.stock_door_supply - 2) ||
+	     (previous_seg < 0 && escort_smart_source(objp)))) {
+		Escort_objects.next = -1;
+		Escort_request_dirty = 1;
+	}
+	if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_INVALID &&
+	    Escort_request_search.remote.return_blocker == objnum + 1 && previous_seg != objp->segnum)
+		Escort_request_dirty = 1;
+	if (objp->type == OBJ_ROBOT && previous_seg != objp->segnum &&
+	    (objnum != Buddy_objnum || (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_INVALID &&
+	                                Escort_objects.guided_source >= 0 && Escort_request_search.guided_source == Escort_objects.guided_source &&
+	                                Escort_request_search.guided_supply && level_metadata_guided_buddy_blocked(Escort_objects.guided_source))) &&
 	    (Escort_request_search.guided_selected || Escort_objects.guided_source >= 0) &&
 	    (level_metadata_guided_crossing(Escort_request_search.guided_source, previous_seg) ||
 	     level_metadata_guided_crossing(Escort_request_search.guided_source, objp->segnum)))
@@ -3057,8 +3261,15 @@ static void escort_route_align_carrier_approach(const object *objp, point_seg *l
 		int room, side;
 		if (!route_object_blocking_face(&probe, &room, &side))
 			break;
-		if (count == MAX_ADJUSTED_POINTS || room != pt->segnum || side < 0 ||
-		    Segments[room].children[side] != -1 || Segments[room].sides[side].wall_num >= 0)
+		if (count == MAX_ADJUSTED_POINTS || room != pt->segnum || side < 0)
+			return;
+		/* The carrier may be backed up against a keyed door.
+		 * Keep the approach in its room and move away from the
+		 * closed face, never through it. */
+		const int w = Segments[room].sides[side].wall_num;
+		if ((w >= 0 || Segments[room].children[side] != -1) &&
+		    (count || w < 0 || w >= Num_walls || Walls[w].type != WALL_DOOR ||
+		     level_metadata_guidebot_side_passable_current(room, side)))
 			return;
 		const int opposite = Side_opposite[side];
 		if (!(WALL_IS_DOORWAY(&Segments[room], opposite) & WID_FLY_FLAG))
@@ -3299,12 +3510,17 @@ void escort_route_align_object_contact(object *objp, int index, int allocated)
 	    (Escort_special_goal == ESCORT_GOAL_SHIELD || Escort_special_goal == ESCORT_GOAL_ENERGY) &&
 	    target->id == escort_requested_powerup_id(Escort_special_goal)) {
 		escort_route_align_shallow_pickup(objp, last, target);
+		guidebot_route_adjust_pickup(objp, target);
 		return;
 	}
-	if (target->type != OBJ_HOSTAGE || Escort_special_goal != ESCORT_GOAL_HOSTAGE ||
-	    vm_vec_dist(&last->point, &target->pos) - ConsoleObject->size < target->size)
+	if (target->type != OBJ_HOSTAGE || Escort_special_goal != ESCORT_GOAL_HOSTAGE)
 		return;
-	escort_route_align_pickup_approach(objp, last, target);
+	if (vm_vec_dist(&last->point, &target->pos) - ConsoleObject->size >= target->size)
+		escort_route_align_pickup_approach(objp, last, target);
+	if (vm_vec_dist(&last->point, &target->pos) - ConsoleObject->size < target->size) {
+		guidebot_route_adjust_pickup(objp, target);
+		return;
+	}
 	/* A hostage can be set flush against rock. Try the near edge
 	 * of the pickup sphere without crossing the segment boundary. */
 	vms_vector direction;
@@ -3319,15 +3535,179 @@ void escort_route_align_object_contact(object *objp, int index, int allocated)
 	}
 }
 
+typedef struct escort_contact {
+	vms_vector point, turn;
+	int needs_turn;
+} escort_contact;
+
+static int escort_supply_approach(int index, escort_contact *contact);
+
+/* Recompute against the live pickup. Check the actual polished
+ * approach and reserve the whole edit before changing the path. */
+static void escort_finish_supply(object *objp, point_seg *last, int allocated, int index)
+{
+	escort_contact contact = { 0 };
+	if (escort_supply_approach(index, &contact) != last->segnum)
+		return;
+	ai_static *ai = &objp->ctype.ai_info;
+	const int length = ai->path_length;
+	point_seg leg[3] = { *last, *last, *last };
+	leg[1].point = contact.needs_turn ? contact.turn : contact.point;
+	leg[2].point = contact.point;
+	for (int replace = length > 1; replace >= 0; --replace) {
+		const int extra = 1 + contact.needs_turn - replace;
+		if (length + extra > Max_escort_length ||
+		    ai->hide_index + length + extra > MAX_POINT_SEGS ||
+		    (length + extra > allocated && last + (allocated - length) + 1 != Point_segs_free_ptr))
+			continue;
+		leg[0] = last[-replace];
+		if (!guidebot_route_legs_clear(objp, leg, 2 + contact.needs_turn))
+			continue;
+		memcpy(last + (1 - replace), leg + 1, (1 + contact.needs_turn) * sizeof(*leg));
+		ai->path_length += extra;
+		if (ai->path_length > allocated)
+			Point_segs_free_ptr += ai->path_length - allocated;
+		return;
+	}
+}
+
+/* Only the player can open this door. The unassisted sweep must
+ * contact it first and the continuing leg must end on this side. */
+static int escort_frontier_door(void *user, int room, int side)
+{
+	const int wall = *(const int *) user;
+	return Segments[room].sides[side].wall_num == wall;
+}
+
+static int escort_frontier_contact(const object *objp, point_seg *last, vms_vector *point, int side)
+{
+	const int room = last->segnum;
+	int w = Segments[room].sides[side].wall_num;
+	fvi_query q = { 0 };
+	fvi_info hit = { 0 };
+	q.p0 = &last[-1].point;
+	q.p1 = point;
+	q.startseg = last[-1].segnum;
+	q.rad = objp->size;
+	q.thisobjnum = objp - Objects;
+	if (find_vector_intersection(&q, &hit) != HIT_NONE || hit.hit_seg != room)
+		return 0;
+	q.rad = ConsoleObject->size;
+	q.thisobjnum = ConsoleObject - Objects;
+	if (find_vector_intersection(&q, &hit) != HIT_WALL ||
+	    hit.hit_side_seg != room || hit.hit_side != side)
+		return 0;
+	q.flags = FQ_PASSABLE_WALL_CALLBACK | FQ_GET_SEGLIST;
+	q.wall_is_passable = escort_frontier_door;
+	q.wall_is_passable_user = &w;
+	if (find_vector_intersection(&q, &hit) != HIT_NONE || hit.hit_seg != room || hit.n_segs >= MAX_FVI_SEGS)
+		return 0;
+	for (int i = 0; i < hit.n_segs; ++i)
+		if (hit.seglist[i] != q.startseg && hit.seglist[i] != room)
+			return 0;
+	return 1;
+}
+
+/* A shallow frontier can place its center inside a keyed door.
+ * Stop in the same room, just clear of that door. Verify that the
+ * player's next contact is still the intended door. */
+static void escort_align_door_frontier(object *objp, point_seg *last)
+{
+	const int room = last->segnum;
+	object probe = { 0 };
+	probe.segnum = room;
+	probe.size = objp->size > ConsoleObject->size ? objp->size : ConsoleObject->size;
+	probe.pos = last->point;
+	int blocked, side;
+	if (!route_object_blocking_face(&probe, &blocked, &side) || blocked != room ||
+	    side < 0 || side >= MAX_SIDES_PER_SEGMENT)
+		return;
+	const int w = Segments[room].sides[side].wall_num;
+	if (w < 0 || w >= Num_walls || Walls[w].type != WALL_DOOR ||
+	    (Walls[w].flags & (WALL_DOOR_LOCKED | WALL_DOOR_OPENED)))
+		return;
+	const level_metadata_scan_view *view = level_metadata_route_view_current(Buddy_objnum);
+	if (!view || !guidebot_route_gate_player_accessible(view, room, side))
+		return;
+	for (int f = 0; f < MAX_SIDES_PER_SEGMENT; ++f) {
+		const int other = Segments[room].sides[f].wall_num;
+		if (f != side && other >= 0 && other < Num_walls && Walls[other].type == WALL_DOOR)
+			return;
+	}
+	vms_vector door, inward;
+	compute_center_point_on_side(&door, &Segments[room], side);
+	/* A shallow connector can leave both final points in the
+	 * closed face. Keep the same destination room and require
+	 * player contact with this door from the preceding cell. */
+	if (objp->ctype.ai_info.path_length >= 3 && last[-1].segnum == room && last[-2].segnum != room &&
+	    objp->size < ConsoleObject->size) {
+		const int entry = find_connect_side(&Segments[last[-2].segnum], &Segments[room]);
+		if (entry >= 0 && entry != side && Segments[room].sides[entry].wall_num < 0) {
+			vms_vector base, line;
+			compute_center_point_on_side(&base, &Segments[room], entry);
+			vm_vec_sub(&line, &door, &base);
+			const fix depth = vm_vec_mag(&line);
+			if (depth > objp->size && depth < probe.size) {
+				vm_vec_scale_add(&probe.pos, &base, &line, F1_0 / 8);
+				if (check_obj_seg(&probe) && escort_frontier_contact(objp, last - 1, &probe.pos, side)) {
+					last[-1].point = probe.pos;
+					--objp->ctype.ai_info.path_length;
+					return;
+				}
+			}
+		}
+	}
+	if (!vm_vec_normalized_dir(&inward, &last->point, &door))
+		return;
+	vm_vec_scale_add(&probe.pos, &door, &inward, probe.size + probe.size / 16);
+	if (!check_obj_seg(&probe))
+		vm_vec_scale_add(&probe.pos, &door, &inward, probe.size + probe.size / 32);
+	if (!check_obj_seg(&probe)) {
+		/* The entire room can be shallower than the player's
+		 * radius. Let the player contact the door on approach,
+		 * while keeping the companion clear of the closed face. */
+		if (objp->size >= ConsoleObject->size || wall_trigger_index(Walls[w].trigger) >= 0)
+			return;
+		probe.size = objp->size;
+		vm_vec_scale_add(&probe.pos, &door, &inward, probe.size + probe.size / 16);
+		if (check_obj_seg(&probe) && !route_object_intersects_blocking_wall(&probe) &&
+		    escort_frontier_contact(objp, last, &probe.pos, side))
+			last->point = probe.pos;
+		return;
+	}
+	if (route_object_intersects_blocking_wall(&probe))
+		return;
+	point_seg trial[2] = { last[-1], *last };
+	trial[1].point = probe.pos;
+	if (!guidebot_route_legs_clear(objp, trial, 2))
+		return;
+	fvi_query query = { 0 };
+	fvi_info hit = { 0 };
+	query.p0 = &probe.pos;
+	query.p1 = &door;
+	query.startseg = room;
+	query.rad = ConsoleObject->size;
+	query.thisobjnum = ConsoleObject - Objects;
+	if (find_vector_intersection(&query, &hit) == HIT_WALL &&
+	    hit.hit_side_seg == room && hit.hit_side == side)
+		last->point = probe.pos;
+}
+
 void escort_route_align_request_endpoint(object *objp, int allocated)
 {
 	if ((Escort_special_goal != ESCORT_GOAL_ENERGYCEN && !escort_requested_object()) || !Escort_route_goal.active ||
 	    Escort_request_dirty || Escort_request_status != GUIDEBOT_ROUTE_CERTIFIER_VALID || !ConsoleObject)
 		return;
-	const ai_static *ai = &objp->ctype.ai_info;
+	ai_static *ai = &objp->ctype.ai_info;
 	if (ai->hide_index < 0 || ai->path_length <= 0 || ai->hide_index + ai->path_length > MAX_POINT_SEGS)
 		return;
 	point_seg *last = &Point_segs[ai->hide_index + ai->path_length - 1];
+	if (Escort_route_goal.frontier_player_openable_door &&
+	    last->segnum == Escort_route_goal.guidance_seg && ai->path_length > 1 &&
+	    (Escort_special_goal == ESCORT_GOAL_ENERGY || Escort_special_goal == ESCORT_GOAL_SHIELD || Escort_special_goal == ESCORT_GOAL_HOSTAGE)) {
+		escort_align_door_frontier(objp, last);
+		return;
+	}
 	if (last->segnum != Escort_route_goal.target_seg)
 		return;
 	if (escort_seeking_station() && (Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_ENERGY_CENTER ||
@@ -3339,6 +3719,33 @@ void escort_route_align_request_endpoint(object *objp, int allocated)
 	    Escort_route_goal.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL &&
 	    !Escort_route_goal.door_requires_shot) {
 		const int n = Escort_route_goal.objective_object;
+		if ((Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_ENERGY_PICKUP ||
+		     Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_SHIELD) &&
+		    escort_object_available(n)) {
+			if (Escort_route_goal.objective_seg != last->segnum)
+				escort_finish_supply(objp, last, allocated, n);
+			else if (Objects[n].segnum == last->segnum && ai->path_length == 1) {
+				/* A carrier can drop supplies far from the only waypoint.
+				 * Keep it unless both actors can reach the item directly. */
+				const object *target = &Objects[n];
+				if (target->type != OBJ_POWERUP || objp->segnum != last->segnum ||
+					ConsoleObject->segnum != last->segnum ||
+					vm_vec_dist(&last->point, &target->pos) - ConsoleObject->size < target->size)
+					return;
+				object probe = { 0 };
+				probe.size = objp->size > ConsoleObject->size ? objp->size : ConsoleObject->size;
+				probe.segnum = last->segnum;
+				probe.pos = target->pos;
+				if (check_obj_seg(&probe) && !route_object_intersects_blocking_wall(&probe) &&
+					guidebot_route_waypoint_leg_clear(objp, &objp->pos, probe.segnum, &probe.pos) &&
+					guidebot_route_waypoint_leg_clear(ConsoleObject, &ConsoleObject->pos, probe.segnum, &probe.pos))
+					last->point = probe.pos;
+			} else if (Objects[n].segnum == last->segnum) {
+				escort_route_align_shallow_pickup(objp, last, &Objects[n]);
+				guidebot_route_adjust_pickup(objp, &Objects[n]);
+			}
+			return;
+		}
 		if (Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_HOSTAGE &&
 		    Escort_route_goal.objective_seg != last->segnum && Escort_request_search.rescue_from == last->segnum &&
 		    Escort_request_search.rescue_room == Escort_route_goal.objective_seg && escort_object_available(n)) {
@@ -3349,8 +3756,14 @@ void escort_route_align_request_endpoint(object *objp, int allocated)
 			return;
 		const object *target = &Objects[n];
 		if ((Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_KEY ||
+		     Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_POWERUP_CARRIER ||
 		     Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_RESOURCE_CARRIER) && target->type == OBJ_ROBOT)
 			escort_route_align_carrier_approach(objp, last, ai->path_length);
+		else if (Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_POWERUP && ai->path_length > 1 &&
+		         Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP &&
+		         target->type == OBJ_POWERUP && !(target->flags & (OF_SHOULD_BE_DEAD | OF_EXPLODING | OF_DESTROYED)) &&
+		         vm_vec_dist(&last->point, &target->pos) - ConsoleObject->size >= target->size)
+			escort_route_align_pickup_approach(objp, last, target);
 		else if (Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_KEY && ai->path_length > 1 &&
 		         Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY &&
 		         target->type == OBJ_POWERUP && !(target->flags & OF_SHOULD_BE_DEAD) &&
@@ -3375,9 +3788,38 @@ void escort_route_align_request_endpoint(object *objp, int allocated)
 	const vms_vector *from = ai->path_length > 1 ? &last[-1].point : &objp->pos;
 	if (route_object_intersects_blocking_wall(&probe))
 		return;
+	/* The guided return stance can be the safe landing through an
+	 * open mouth. The room center in between may hit the adjacent grate. */
+	if (ai->path_length >= 3 && start == last->segnum && last[-2].segnum != start && escort_get_guided_return_path()) {
+		point_seg arrival[2] = { last[-2], *last };
+		arrival[1].point = probe.pos;
+		const int side = find_connect_side(&Segments[start], &Segments[arrival[0].segnum]);
+		if (side >= 0 && (WALL_IS_DOORWAY(&Segments[arrival[0].segnum], side) & WID_FLY_FLAG) &&
+		    guidebot_route_legs_clear(objp, arrival, 2)) {
+			last[-1] = arrival[1];
+			--ai->path_length;
+			return;
+		}
+	}
 	if (guidebot_route_waypoint_leg_clear(objp, from, start, &probe.pos)) {
 		last->point = probe.pos;
 		return;
+	}
+	/* Keep the certified turn if replacing it cuts through the wall.
+	 * Append only into our reservation or at the end of the pool. */
+	if (escort_requested_object() &&
+	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH &&
+	    ai->path_length < Max_escort_length && ai->hide_index + ai->path_length < MAX_POINT_SEGS &&
+	    (ai->path_length < allocated || Point_segs + ai->hide_index + allocated == Point_segs_free_ptr)) {
+		point_seg bend[2] = { *last, *last };
+		bend[1].point = probe.pos;
+		if (guidebot_route_waypoint_leg_clear(objp, from, start, &last->point) && guidebot_route_legs_clear(objp, bend, 2)) {
+			last[1] = bend[1];
+			++ai->path_length;
+			if (ai->path_length > allocated)
+				Point_segs_free_ptr += ai->path_length - allocated;
+			return;
+		}
 	}
 	/* The inset crossing of a narrow turn can block the final
 	 * approach. Slide it toward the recess only when the two
@@ -3417,17 +3859,26 @@ unsigned int escort_route_energy_search_count(void)
 static int escort_index_requested_objects(guidebot_route_certifier_budget *budget)
 {
 	if (Escort_objects.next < 0) {
+		Escort_objects.preferred = 0;
 		memset(Escort_objects.by_room, 0, sizeof(Escort_objects.by_room));
 		Escort_objects.count = Highest_object_index + 1;
 		Escort_objects.next = 0;
 		Escort_objects.carrier_count = 0;
 		Escort_objects.has_loose = 0;
+		Escort_objects.phoenix_source_count = 0;
+		Escort_objects.smart_source_count = 0;
 	}
 	while (Escort_objects.next < Escort_objects.count) {
 		if (!budget->work_limit || (budget->clock_us && budget->clock_us(budget->clock_user) >= budget->deadline_us))
 			return 0;
 		--budget->work_limit;
 		const int n = Escort_objects.next++;
+		if (n <= Highest_object_index && Escort_objects.goal == ESCORT_GOAL_HOSTAGE &&
+		    Escort_objects.phoenix_source_count < GUIDEBOT_GUIDED_DOORS && escort_phoenix_source(&Objects[n]))
+			Escort_objects.phoenix_sources[Escort_objects.phoenix_source_count++] = (unsigned short) n;
+		if (n <= Highest_object_index && Escort_objects.goal == ESCORT_GOAL_HOSTAGE && EMULATING_D1 &&
+		    Escort_objects.smart_source_count < GUIDEBOT_GUIDED_DOORS && escort_smart_source(&Objects[n]))
+			Escort_objects.smart_sources[Escort_objects.smart_source_count++] = (unsigned short) n;
 		if (n <= Highest_object_index && escort_resource_carrier(&Objects[n]))
 			Escort_objects.carriers[Escort_objects.carrier_count++] = (unsigned short) n;
 		else if (escort_object_available(n)) {
@@ -3530,6 +3981,99 @@ static int escort_decline_requested_object(void)
 	return 0;
 }
 
+/* The native path builder needs the pending goal's permissions, but
+ * should not expose its unverified center points to either actor. */
+static int escort_closing_blast_in_room(int room)
+{
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		const int wall = Segments[room].sides[side].wall_num;
+		if (!escort_valid_wall(wall) || Walls[wall].segnum != room || Walls[wall].sidenum != side ||
+		    Walls[wall].type != WALL_BLASTABLE || !(Walls[wall].flags & WALL_BLASTED))
+			continue;
+		const int trigger = wall_trigger_index(Walls[wall].trigger);
+		if (trigger >= 0 && trigger < Num_triggers && Triggers[trigger].type == TT_CLOSE_WALL &&
+		    (WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG))
+			return wall;
+	}
+	return -1;
+}
+
+static int escort_nearby_closing_blast(int room)
+{
+	const int local = escort_closing_blast_in_room(room);
+	if (local >= 0)
+		return local;
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		const int child = Segments[room].children[side];
+		if (!escort_valid_segment(child) || !(WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG))
+			continue;
+		const int wall = escort_closing_blast_in_room(child);
+		if (wall >= 0)
+			return wall;
+	}
+	return -1;
+}
+
+static int escort_begin_recess_path(const escort_route_goal *goal, const level_metadata_route_step *step, int closing_wall)
+{
+	enum { MAX_RECESS_DEPTH = 72 };
+	if (!escort_is_companion_object(Buddy_objnum) || !ConsoleObject ||
+	    (step && (!step->activation_pos_valid || goal->target_seg == goal->objective_seg)))
+		return 0;
+	const object *pilot = ConsoleObject;
+	object *buddy = &Objects[Buddy_objnum];
+	const int depth = min(Max_escort_length, MAX_RECESS_DEPTH);
+	if (buddy->segnum != pilot->segnum || depth < 1 ||
+	    Point_segs_free_ptr - Point_segs + 2 * depth + 3 >= MAX_POINT_SEGS)
+		return 0;
+	const escort_route_goal previous = Escort_route_goal;
+	Escort_route_goal = *goal;
+	point_seg *path = Point_segs_free_ptr;
+	short count = 0;
+	const int result = create_guidebot_route_path_points(
+	    buddy, buddy->segnum, goal->target_seg, path, &count, depth, 1, 1);
+	Escort_route_goal = previous;
+	if (result < 0 || count < 2 || path[count - 1].segnum != goal->target_seg)
+		return 0;
+	if (closing_wall >= 0) {
+		const int room = Walls[closing_wall].segnum;
+		const int side = Walls[closing_wall].sidenum;
+		const int next = Segments[room].children[side];
+		int crosses = 0;
+		for (int i = 0; i + 1 < count; ++i)
+			if (path[i].segnum == room && path[i + 1].segnum == next)
+				crosses = 1;
+		if (!crosses)
+			return 0;
+	}
+	path[0].point = pilot->pos;
+	if (step)
+		path[count - 1].point = (vms_vector) { step->activation_pos[0], step->activation_pos[1], step->activation_pos[2] };
+	if (!guidebot_recess_path_begin(buddy, path, count, closing_wall))
+		return 0;
+	Escort_recess.goal = *goal;
+	Escort_recess.buddy_signature = buddy->signature;
+	Escort_recess.optional = closing_wall >= 0;
+	Escort_recess.state = ESCORT_RECESS_PENDING;
+	return 1;
+}
+
+int escort_uses_recess_path(const object *buddy, int goal)
+{
+	return buddy && Escort_recess.state == ESCORT_RECESS_READY && Escort_route_goal.active &&
+	       buddy->signature == Escort_recess.buddy_signature &&
+	       Escort_route_goal.objective_wall == Escort_recess.goal.objective_wall &&
+	       goal == Escort_recess.goal.target_seg;
+}
+
+int escort_copy_recess_path(const object *buddy, int goal, point_seg *path, int capacity)
+{
+	if (!escort_uses_recess_path(buddy, goal))
+		return 0;
+	const int count = guidebot_recess_path_copy_current(buddy, path, capacity);
+	return count ? count : -1;
+}
+
 /* A direct lookup runs before the indexed request owns the command. */
 static int escort_live_hostage(int index)
 {
@@ -3538,11 +4082,37 @@ static int escort_live_hostage(int index)
 	       escort_valid_segment(Objects[index].segnum) && Objects[index].segnum < LEVEL_METADATA_MAX_SEGMENTS;
 }
 
-/* Validate a pickup point from the entrance room. Neither a clear
- * line of sight nor a radius-zero trace proves the ship can reach it. */
-static int escort_reach_hostage(int from, int side, int index)
+/* A ship can touch an item before crossing the opening. Require
+ * a full-size sweep in the approach room and the player's actual
+ * first collision with the selected object. */
+static int escort_check_contact(object *probe, vms_vector *start, int index)
 {
-	if (!ConsoleObject || !escort_is_companion_object(Buddy_objnum) || !escort_live_hostage(index))
+	const object *target = &Objects[index];
+	if (!check_obj_seg(probe) || route_object_intersects_blocking_wall(probe) ||
+	    vm_vec_dist(&probe->pos, &target->pos) - ConsoleObject->size >= target->size)
+		return 0;
+	fvi_query q = { 0 };
+	fvi_info hit = { 0 };
+	q.p0 = start;
+	q.p1 = &probe->pos;
+	q.startseg = probe->segnum;
+	q.rad = probe->size;
+	q.thisobjnum = -1;
+	q.flags = FQ_GET_SEGLIST;
+	if (find_vector_intersection(&q, &hit) != HIT_NONE || hit.hit_seg != probe->segnum ||
+	    hit.n_segs != 1 || hit.seglist[0] != probe->segnum)
+		return 0;
+	q.flags = FQ_CHECK_OBJS;
+	q.thisobjnum = ConsoleObject - Objects;
+	q.rad = ConsoleObject->size;
+	if (find_vector_intersection(&q, &hit) != HIT_OBJECT || hit.hit_object != index || hit.hit_seg != probe->segnum)
+		return 0;
+	return 1;
+}
+
+static int escort_reach_contact(int from, int side, int index, vms_vector *position, int supply)
+{
+	if (!ConsoleObject || !escort_is_companion_object(Buddy_objnum))
 		return 0;
 	const object *target = &Objects[index];
 	if (target->segnum != Segments[from].children[side] || target->size <= 0)
@@ -3555,32 +4125,115 @@ static int escort_reach_hostage(int from, int side, int index)
 	if (!vm_vec_normalized_dir(&dir, &start, &target->pos))
 		return 0;
 	for (int i = 1; i <= 2; ++i) {
-		vm_vec_scale_add(&probe.pos, &target->pos, &dir, target->size / i);
-		if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe) ||
-		    vm_vec_dist(&probe.pos, &target->pos) - ConsoleObject->size >= target->size)
-			continue;
-		fvi_query q = { 0 };
-		fvi_info hit = { 0 };
-		q.p0 = &start;
-		q.p1 = &probe.pos;
-		q.startseg = from;
-		q.rad = probe.size;
-		q.thisobjnum = -1;
-		q.flags = FQ_GET_SEGLIST;
-		if (find_vector_intersection(&q, &hit) != HIT_NONE || hit.hit_seg != from ||
-		    hit.n_segs != 1 || hit.seglist[0] != from)
-			continue;
-		/* The hull can contact the hostage before its center crosses the
-		 * portal. Require the player's actual first collision to agree. */
-		q.flags = FQ_CHECK_OBJS;
-		q.thisobjnum = ConsoleObject - Objects;
-		q.rad = ConsoleObject->size;
-		if (find_vector_intersection(&q, &hit) != HIT_OBJECT || hit.hit_object != index || hit.hit_seg != from)
-			continue;
-		Escort_objects.rescue_position = probe.pos;
-		return 1;
+		const fix offset = supply ? target->size + ConsoleObject->size / (i + 1) : target->size / i;
+		vm_vec_scale_add(&probe.pos, &target->pos, &dir, offset);
+		if (escort_check_contact(&probe, &start, index)) {
+			*position = probe.pos;
+			return 1;
+		}
 	}
 	return 0;
+}
+
+static int escort_reach_hostage(int from, int side, int index)
+{
+	return escort_live_hostage(index) && escort_reach_contact(from, side, index, &Escort_objects.rescue_position, 0);
+}
+
+/* A supply can sit just inside a recess whose back wall is closer
+ * than the ship radius. Guide to actual collision on the open side,
+ * without treating the closed wall as passable. */
+static int escort_supply_approach(int index, escort_contact *contact)
+{
+	if (!ConsoleObject || (Game_mode & GM_MULTI) ||
+	    (Escort_special_goal != ESCORT_GOAL_ENERGY && Escort_special_goal != ESCORT_GOAL_SHIELD) ||
+	    index < 0 || index > Highest_object_index)
+		return -1;
+	const object *target = &Objects[index];
+	const int room = target->segnum;
+	if (target->type != OBJ_POWERUP || target->id != escort_requested_powerup_id(Escort_special_goal) ||
+	    target->flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED) || !escort_valid_segment(room))
+		return -1;
+	object probe = { 0 };
+	probe.segnum = room;
+	probe.size = ConsoleObject->size;
+	compute_segment_center(&probe.pos, &Segments[room]);
+	int blocked, side;
+	if (!route_object_blocking_face(&probe, &blocked, &side) || blocked != room || side < 0)
+		return -1;
+	/* Constrain the fallback to a center squeezed between opposing
+	 * faces. A single clipped slope has an in-room adjustment. */
+	if (!(get_seg_masks(&probe.pos, room, probe.size, __FILE__, __LINE__).sidemask & (1 << Side_opposite[side])))
+		return -1;
+	probe.pos = target->pos;
+	if (!route_object_intersects_blocking_wall(&probe))
+		return -1;
+	const int w = Segments[room].sides[side].wall_num;
+	int entry = Side_opposite[side];
+	if (w < 0) {
+		if (Segments[room].children[entry] != -1)
+			return -1;
+		/* A shallow dead end can be too low for either center
+		 * but still allow contact through its only opening. */
+		entry = -1;
+		for (int j = 0; j < MAX_SIDES_PER_SEGMENT; ++j) {
+			if (Segments[room].children[j] < 0)
+				continue;
+			if (entry >= 0)
+				return -1;
+			entry = j;
+		}
+		if (entry < 0)
+			return -1;
+	} else if (w >= Num_walls || Walls[w].type != WALL_CLOSED)
+		return -1;
+	const int from = Segments[room].children[entry];
+	if (!escort_valid_segment(from) || Segments[room].sides[entry].wall_num >= 0)
+		return -1;
+	const int reverse = find_connect_side(&Segments[room], &Segments[from]);
+	if (reverse < 0 || Segments[from].sides[reverse].wall_num >= 0)
+		return -1;
+	escort_contact scratch;
+	if (!contact)
+		contact = &scratch;
+	contact->needs_turn = 0;
+	if (escort_reach_contact(from, reverse, index, &contact->point, 1))
+		return from;
+	if (!escort_is_companion_object(Buddy_objnum))
+		return -1;
+	/* Line up with an off-center pickup in the approach room
+	 * first. Confirm the turn and the first actual collision. */
+	vms_vector center, dir, offset;
+	compute_segment_center(&center, &Segments[from]);
+#ifdef COMPACT_SEGS
+	get_side_normal(&Segments[from], reverse, 0, &dir);
+#else
+	dir = Segments[from].sides[reverse].normals[0];
+#endif
+	probe.segnum = from;
+	probe.size = ConsoleObject->size > Objects[Buddy_objnum].size ? ConsoleObject->size : Objects[Buddy_objnum].size;
+	vm_vec_sub(&offset, &center, &target->pos);
+	vm_vec_scale_add(&probe.pos, &target->pos, &dir, vm_vec_dot(&offset, &dir));
+	if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe))
+		return -1;
+	vms_vector turn = probe.pos;
+	fvi_query q = { 0 };
+	fvi_info hit = { 0 };
+	q.p0 = &center;
+	q.p1 = &turn;
+	q.rad = probe.size;
+	q.startseg = from;
+	q.thisobjnum = ConsoleObject - Objects;
+	q.flags = FQ_CHECK_OBJS | FQ_GET_SEGLIST;
+	if (find_vector_intersection(&q, &hit) != HIT_NONE || hit.hit_seg != from || hit.n_segs != 1)
+		return -1;
+	vm_vec_scale_add(&probe.pos, &target->pos, &dir, target->size + 31 * ConsoleObject->size / 32);
+	if (!escort_check_contact(&probe, &turn, index))
+		return -1;
+	contact->point = probe.pos;
+	contact->turn = turn;
+	contact->needs_turn = 1;
+	return from;
 }
 
 /* Keep the command across intermediate actions. A completed or blocked
@@ -3592,9 +4245,51 @@ int escort_route_prepare_destination(void)
 		return 0;
 	const int player_room = ConsoleObject->segnum;
 	const int object_request = escort_requested_object();
+
 	const int selected = Escort_objects.selected;
-	const int station_reactor = (!object_request || Escort_objects.goal == ESCORT_GOAL_HOSTAGE) && Current_level_num < 0 && Control_center_present &&
-	                            !Control_center_destroyed && !(Game_mode & GM_MULTI) ? level_metadata_station_reactor_laser() : 0;
+	const int phoenix_owner = Escort_objects.phoenix_owner;
+	if (object_request && phoenix_owner >= 0 && phoenix_owner <= Highest_object_index) {
+		const object *owner = &Objects[phoenix_owner];
+		if (owner->type == OBJ_ROBOT && owner->signature == Escort_objects.phoenix_signature &&
+		    !(owner->flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) &&
+		    ((owner->flags & OF_EXPLODING) || (owner->control_type == CT_AI && owner->ctype.ai_info.dying_start_time))) {
+			if (Escort_route_goal.active) {
+				escort_route_goal_initialize(&Escort_route_goal);
+				Escort_goal_index = -1;
+				invalidate_escort_goal();
+			}
+			return 0;
+		}
+	}
+	/* The native death animation can precede the item creation event by
+	 * several frames. Keep this request while its exact owner is dying. */
+	if (object_request && Escort_objects.definition_carriers && selected >= 0 && selected <= Highest_object_index) {
+		const object *owner = &Objects[selected];
+		if (owner->type == OBJ_ROBOT && owner->signature == Escort_objects.signature && owner->contains_count <= 0 &&
+		    !(owner->flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) &&
+		    ((owner->flags & OF_EXPLODING) || (owner->control_type == CT_AI && owner->ctype.ai_info.dying_start_time))) {
+			if (Escort_route_goal.active) {
+				escort_route_goal_initialize(&Escort_route_goal);
+				Escort_goal_index = -1;
+				invalidate_escort_goal();
+			}
+			return 0;
+		}
+	}
+	const int supply = Escort_objects.goal == ESCORT_GOAL_ENERGY || Escort_objects.goal == ESCORT_GOAL_SHIELD;
+	/* Keep the capability stable across both search passes. The extended
+	 * search uses it only after the ordinary loose-pickup approaches fail. */
+	const int staged_reactor = Current_level_num > 0 && object_request && supply;
+	const int allow_reactor = (Current_level_num < 0 && (!object_request || Escort_objects.goal == ESCORT_GOAL_HOSTAGE || supply)) ||
+	                          staged_reactor;
+	const level_metadata_route_step *reactor = allow_reactor && Control_center_present && !Control_center_destroyed && !(Game_mode & GM_MULTI)
+	                                           ? level_metadata_station_reactor_step(staged_reactor)
+	                                           : NULL;
+	const level_metadata_route_step *boss = object_request && Escort_objects.goal == ESCORT_GOAL_HOSTAGE &&
+	                                         !Control_center_present && !Control_center_destroyed &&
+	                                         !EMULATING_D1 && !(Game_mode & GM_MULTI)
+	                                         ? level_metadata_hostage_boss_step() : NULL;
+	const int station_reactor = boss ? 1 : level_metadata_station_reactor_laser(reactor);
 	if (Escort_request_status >= 0 && Escort_request_search.observed_reactor &&
 	    (Escort_request_status != GUIDEBOT_ROUTE_CERTIFIER_VALID || Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_REACTOR) &&
 	    Escort_request_search.station_reactor != station_reactor)
@@ -3613,11 +4308,24 @@ int escort_route_prepare_destination(void)
 	if (Escort_request_status >= 0 && Escort_request_search.phoenix_index &&
 	    Escort_request_search.phoenix_supply != level_metadata_phoenix_supply(Escort_request_search.phoenix_index))
 		Escort_request_dirty = 1;
+	if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID && Escort_request_search.phoenix_door_trials &&
+	    Escort_route_goal.requires_phoenix && escort_phoenix_stock(-1, NULL) != 1)
+		Escort_request_dirty = 1;
+	if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID && Escort_request_search.stock_door_supply &&
+	    (Escort_request_search.stock_door_supply == 1) != (Players[Player_num].secondary_ammo[SMART_INDEX] > 0))
+		Escort_request_dirty = 1;
+	if (object_request && Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID && Escort_objects.guided_next >= 0 &&
+	    !level_metadata_guided_pair(Escort_objects.guided_source, Escort_objects.guided_next))
+		Escort_request_dirty = 1;
 	if (Escort_request_status >= 0 && Escort_request_search.guided_supply &&
 	    Escort_request_search.guided_supply != level_metadata_guided_supply(Escort_request_search.guided_source))
 		Escort_request_dirty = 1;
-	if (object_request && Escort_request_status >= 0 && Escort_objects.watch_amount &&
-	    (selected < 0 || Escort_objects.watch_direct) && escort_below_drop_limit())
+    /* A newly eligible carrier may have been the only normal
+     * approach before the wider search found a loose pickup.
+     * Recheck once on crossing the drop limit, as for a direct carrier. */
+    if (object_request && Escort_request_status >= 0 && Escort_objects.watch_amount &&
+	    (selected < 0 || Escort_objects.watch_direct ||
+         (Escort_objects.extended && Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID)) && escort_below_drop_limit())
 		Escort_request_dirty = 1;
 	if (object_request && selected >= 0 && selected <= Highest_object_index &&
 	    (!Escort_request_dirty || Escort_objects.next >= 0) &&
@@ -3651,6 +4359,8 @@ int escort_route_prepare_destination(void)
 		if (Escort_request_slice_time == GameTime64)
 			return 0;
 		guidebot_cancel_goal_search(&Escort_request_search);
+		guidebot_recess_path_cancel();
+		Escort_recess.state = 0;
 		Escort_request_status = -1;
 		Escort_request_dirty = 0;
 		Escort_objects.selected = -1;
@@ -3666,6 +4376,20 @@ int escort_route_prepare_destination(void)
 		    escort_station_door_closing(Escort_station_closing))
 			return 0;
 		Escort_station_closing = -1;
+	}
+	if (Escort_recess.state == ESCORT_RECESS_PENDING) {
+		if (Escort_request_slice_time == GameTime64)
+			return 0;
+		Escort_request_slice_time = GameTime64;
+		const int status = guidebot_recess_path_step(&Objects[Buddy_objnum], 16);
+		if (!status)
+			return 0;
+		if (status < 0 && !Escort_recess.optional)
+			return escort_decline_requested_object();
+		Escort_recess.state = status > 0 ? ESCORT_RECESS_READY : 0;
+		escort_route_publish_goal(&Escort_recess.goal);
+		invalidate_escort_goal();
+		return 1;
 	}
 	if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID)
 		return Escort_route_goal.active;
@@ -3707,19 +4431,38 @@ int escort_route_prepare_destination(void)
 	const int extended = facility || escort_route_is_marker_request(Escort_objects.goal) || Escort_objects.extended;
 	Escort_request_search.prepared = extended ? level_metadata_get_canonical_state() : NULL;
 	Escort_request_search.station_reactor = station_reactor;
+	Escort_request_search.reactor_step = boss ? boss : (staged_reactor ? reactor : NULL);
 	Escort_request_search.reactor_hit = level_metadata_station_reactor_hit;
 	Escort_request_search.after_open = level_metadata_switch_after_open;
 	Escort_request_search.prepared_reachable = level_metadata_prepared_pose_reachable;
 	Escort_request_search.phoenix_approach = extended ? level_metadata_phoenix_approach : NULL;
+	const int hostage_rebound = extended && object_request && Escort_objects.goal == ESCORT_GOAL_HOSTAGE &&
+							 (Escort_objects.phoenix_source_count || (Players[Player_num].primary_weapon_flags & HAS_FLAG(PHOENIX_INDEX)));
+	Escort_request_search.phoenix_stock = hostage_rebound ? escort_phoenix_stock : NULL;
+	Escort_request_search.phoenix_reverse_door = hostage_rebound ? level_metadata_phoenix_reverse_door : NULL;
+	const int hostage_stock = extended && object_request && Escort_objects.goal == ESCORT_GOAL_HOSTAGE && EMULATING_D1 &&
+	                          !(Game_mode & GM_MULTI) &&
+	                          (Escort_objects.smart_source_count || Players[Player_num].secondary_ammo[SMART_INDEX] > 0);
+	Escort_request_search.stock_door_probe = hostage_stock ? level_metadata_stock_door_probe_step : NULL;
+	Escort_request_search.stock_missile_supply = hostage_stock ? escort_stock_missile_supply : NULL;
 #ifdef DXX_XL_RUNTIME
 	Escort_request_search.panel_hit = extended && xl_level_extensions_active() ? level_metadata_live_panel_hit : NULL;
+	Escort_request_search.edge_hit = extended && object_request && !facility && !xl_level_extensions_active() ? level_metadata_live_panel_hit : NULL;
 #endif
 	Escort_request_search.guided_approach = extended ? level_metadata_guided_approach : NULL;
+	Escort_request_search.allow_guided_return = extended && object_request && !facility &&
+	                                            ((supply && Escort_objects.has_loose) || Escort_objects.goal == ESCORT_GOAL_HOSTAGE) &&
+	                                            level_metadata_guided_return_available();
+	Escort_request_search.guided_pair = extended ? level_metadata_guided_pair : NULL;
+	Escort_request_search.linked_shot = object_request && !facility && (extended || level_metadata_linked_door_active()) ? level_metadata_linked_shot : NULL;
+    Escort_request_search.return_shot = extended ? level_metadata_return_shot : NULL;
 	Escort_request_search.grille_shot = extended ? level_metadata_grille_shot : NULL;
 	Escort_request_search.outside_shot = extended ? level_metadata_outside_shot : NULL;
 	Escort_request_search.alcove_shot = extended ? level_metadata_check_alcove_shot : NULL;
+	Escort_request_search.shutter = extended ? level_metadata_shutter_pose : NULL;
 	Escort_request_search.unlock_door = extended ? level_metadata_unlock_door : NULL;
 	Escort_request_search.switch_door = extended ? level_metadata_current_switch_door : NULL;
+	Escort_request_search.grille_flare = extended && object_request && !facility ? level_metadata_grille_flare : NULL;
 	Escort_request_search.recess_shot = extended ? level_metadata_current_recess_shot : NULL;
 	Escort_request_search.door_approach = extended ? level_metadata_current_remote_door : NULL;
 	Escort_request_search.reach_hostage = object_request && extended && Escort_objects.goal == ESCORT_GOAL_HOSTAGE ? escort_reach_hostage : NULL;
@@ -3731,9 +4474,20 @@ int escort_route_prepare_destination(void)
 	else if (facility)
 		Escort_request_status = guidebot_find_facility(&view, SEGMENT_IS_REPAIRCEN, &Escort_request_search, &route, &budget);
 	else {
+		int reactor_supply = 0;
+		if (supply && extended && !Escort_objects.has_repair) {
+			if (Escort_objects.has_loose)
+				reactor_supply = GUIDEBOT_REACTOR_SUPPLY_LOOSE;
+			else if (staged_reactor && Escort_objects.carrier_count && !Escort_objects.definition_carriers) {
+				/* Observe an authored carrier at the cap. The live carrier
+				 * callback keeps the order waiting until a drop is reliable. */
+				reactor_supply = GUIDEBOT_REACTOR_SUPPLY_CARRIER;
+			}
+		}
 		const guidebot_object_index goals = {
 			Escort_objects.by_room, Escort_objects.carrier_count, escort_live_carrier,
-			Escort_objects.has_repair ? escort_repair_room : NULL, 1
+			Escort_objects.has_repair ? escort_repair_room : NULL, 1,
+			reactor_supply, Escort_objects.preferred
 		};
 		Escort_request_status = guidebot_find_indexed_object(&view, &goals, &Escort_request_search, &route, &budget);
 	}
@@ -3761,11 +4515,18 @@ int escort_route_prepare_destination(void)
 			Escort_objects.last_carrier = -1;
 			return 0;
 		}
+		if (object_request && Escort_objects.has_loose && Escort_request_search.remote.return_blocker) {
+			buddy_goal_message("Waiting for a clear shot.");
+			return 0;
+		}
 		/* Keep a proved request when its supply disappears or the
 		 * firing path is obstructed. An unrelated failed switch trial
 		 * cannot hold a new request open. */
+		/* Keep the previously certified second switch pending if
+		 * the companion is temporarily in its firing line. */
 		if (object_request && Escort_objects.has_loose && Escort_objects.guided_source >= 0 &&
-		    Escort_request_search.guided_supply && Escort_request_search.guided_source == Escort_objects.guided_source) {
+		    Escort_request_search.guided_supply && (Escort_request_search.guided_source == Escort_objects.guided_source || Escort_request_search.guided_source == Escort_objects.guided_next)) {
+			Escort_objects.guided_source = Escort_request_search.guided_source;
 			buddy_goal_message("Waiting for guided missile access.");
 			return 0;
 		}
@@ -3812,18 +4573,33 @@ int escort_route_prepare_destination(void)
 			Escort_request_dirty = 1;
 			return 0;
 		}
+		/* A door may briefly expose the pickup directly, then
+		 * close before the player gets there. Keep the same
+		 * preference until the order or object index changes. */
+		Escort_objects.preferred = supply && !Escort_objects.carrier_count && !Escort_objects.has_repair &&
+		                                   Objects[target].type == OBJ_POWERUP &&
+		                                   (route.has_prerequisite || Escort_objects.preferred == target + 1)
+		                               ? target + 1
+		                               : 0;
 		Escort_objects.selected = target;
 		Escort_objects.signature = Objects[target].signature;
 		Escort_objects.reactor_selected = route.has_prerequisite && route.prerequisite.kind == LEVEL_METADATA_ROUTE_REACTOR;
 		Escort_objects.guided_source = Escort_request_search.guided_selected ? Escort_request_search.guided_source : -1;
+		Escort_objects.guided_next = Escort_request_search.guided_selected && route.has_prerequisite &&
+		                                     route.prerequisite.requires_guided_missile
+		                                 ? Escort_request_search.guided_next
+		                                 : -1;
 	}
 	if (route.has_prerequisite) {
+		if (Escort_request_search.guided_selected && route.prerequisite.kind == LEVEL_METADATA_ROUTE_BLASTABLE_WALL)
+			Escort_request_search.remote.grille_laser = level_metadata_grille_laser();
 		if (escort_route_build_goal_for_step(&route.prerequisite, &goal) == ESCORT_GOAL_UNSPECIFIED) {
 			if (object_request)
 				return escort_decline_requested_object();
 			Escort_request_status = GUIDEBOT_ROUTE_CERTIFIER_INVALID;
 			return 0;
 		}
+		goal.requires_smart_missile = route.requires_smart_missile;
 	} else {
 		escort_route_goal_initialize(&goal);
 		goal.active = 1;
@@ -3849,6 +4625,9 @@ int escort_route_prepare_destination(void)
 				snprintf(goal.label, sizeof(goal.label), "hostage");
 			} else {
 				const int energy = Escort_objects.goal == ESCORT_GOAL_ENERGY;
+				const int from = escort_supply_approach(Escort_objects.selected, NULL);
+				if (from >= 0 && escort_request_room_reachable(from))
+					goal.target_seg = goal.guidance_seg = from;
 				goal.objective_kind = energy ? ESCORT_ROUTE_OBJECTIVE_ENERGY_PICKUP : ESCORT_ROUTE_OBJECTIVE_SHIELD;
 				snprintf(goal.label, sizeof(goal.label), "%s", energy ? "energy" : "shield");
 			}
@@ -3869,6 +4648,22 @@ int escort_route_prepare_destination(void)
 		Escort_transfer.landing = player_room;
 	}
 #endif
+	Escort_objects.phoenix_owner = -1;
+	if (goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_POWERUP_CARRIER) {
+		Escort_objects.phoenix_owner = goal.objective_object;
+		Escort_objects.phoenix_signature = Objects[goal.objective_object].signature;
+	}
+	if (object_request && route.has_prerequisite &&
+	    guidebot_goal_has_recess_closure(&Escort_request_search, route.prerequisite.wall_num)) {
+		if (escort_begin_recess_path(&goal, &route.prerequisite, -1))
+			return 0;
+		return escort_decline_requested_object();
+	}
+	if (object_request && route.has_prerequisite && goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT) {
+		const int wall = escort_nearby_closing_blast(player_room);
+		if (wall >= 0 && escort_begin_recess_path(&goal, NULL, wall))
+			return 0;
+	}
 	escort_route_publish_goal(&goal);
 	invalidate_escort_goal();
 	return 1;
@@ -3986,17 +4781,29 @@ int escort_route_prepare_object(object *objp)
 		const int marker = escort_route_is_marker_request(Escort_special_goal);
 		const int type = marker ? OBJ_MARKER : hostage ? OBJ_HOSTAGE : OBJ_POWERUP;
 		const int id = marker ? Escort_special_goal - ESCORT_GOAL_MARKER1 : hostage ? -1 : escort_requested_powerup_id(Escort_special_goal);
+		/* The last metadata query may have been made for the
+		 * player. Apply buddy-proof restrictions from the very
+		 * first direct lookup, as on a refreshed order. */
+		if (!(Game_mode & GM_MULTI) && !marker)
+			level_metadata_route_view_current(Buddy_objnum);
 		const int direct = exists_in_mine(from_player ? ConsoleObject->segnum : objp->segnum, type, id, -1);
-		if (!escort_route_has_local_authority() || (direct >= 0 && (!hostage || !escort_hostage_needs_approach(direct))))
+		if (!escort_route_has_local_authority() || (direct >= 0 && (hostage ? !escort_hostage_needs_approach(direct) : escort_supply_approach(direct, NULL) < 0)))
 			return direct;
 		Escort_objects.has_repair = escort_has_repair_center();
 		if (direct == -1) {
-			if (!Escort_objects.has_repair || !escort_needs_repair())
-				return direct;
-			/* The ordinary lookup already checked every room for both
-			 * loose objects and authored contents. Reindex on new drops. */
-			Escort_objects.next = Escort_objects.count = 0;
-			Escort_objects.has_loose = Escort_objects.carrier_count = 0;
+			if (!marker && !hostage && !Escort_objects.has_repair) {
+				for (int n = 0; n <= Highest_object_index && n < LEVEL_METADATA_MAX_OBJECTS; ++n)
+					if (escort_definition_carrier(&Objects[n], id)) {
+						Escort_objects.definition_carriers = 1;
+						break;
+					}
+			}
+			if (!Escort_objects.definition_carriers) {
+				if (!Escort_objects.has_repair || !escort_needs_repair())
+					return direct;
+				Escort_objects.next = Escort_objects.count = 0;
+				Escort_objects.has_loose = Escort_objects.carrier_count = 0;
+			}
 		}
 		Escort_objects.goal = Escort_special_goal;
 	}
@@ -4103,6 +4910,7 @@ static int escort_route_goal_semantic_equal(
 	       left->requires_guided_missile == right->requires_guided_missile &&
 	       left->requires_vulcan == right->requires_vulcan &&
 	left->requires_phoenix == right->requires_phoenix &&
+	       left->requires_smart_missile == right->requires_smart_missile &&
 	left->wait_for_phoenix_reflector == right->wait_for_phoenix_reflector &&
 	       left->beyond_remote_door == right->beyond_remote_door &&
 	       left->switch_shot_unconfirmed == right->switch_shot_unconfirmed &&
@@ -4275,7 +5083,7 @@ void escort_route_monitor_completion(void)
 {
 	if (!guidebot_routing_is_enhanced())
 		return;
-	if (escort_route_is_object_request(Escort_special_goal) && !escort_requested_object())
+	if (escort_route_is_object_request(Escort_special_goal) && !escort_requested_object() && !Escort_request_restore_pending)
 		return;
 	/* Route certificates have no consumer until a live companion exists */
 	if (!escort_is_companion_object(Buddy_objnum))
@@ -4296,6 +5104,13 @@ void escort_route_monitor_completion(void)
 	escort_route_poll_pending_cache();
 	if (!escort_route_has_local_authority())
 		return;
+	if (Escort_request_restore_pending) {
+		Escort_request_restore_pending = 0;
+		escort_create_path_to_goal(&Objects[Buddy_objnum]);
+		if (escort_route_request_pending())
+			escort_route_stop_invalid_path();
+		return;
+	}
 	if (Escort_transfer.wall != -1) {
 		const object *buddy = &Objects[Buddy_objnum];
 		if (buddy->signature != Escort_transfer.signature || !escort_transfer_command() ||
@@ -4615,6 +5430,44 @@ static int escort_route_transfer_target(object *objp, int frontier)
 }
 #endif
 
+/* A trigger door may sit at the far end of a passage too shallow for
+ * the companion. Verify a straight approach from its only entrance. */
+static int escort_trigger_entrance(const object *objp, int room)
+{
+	const int w = Escort_route_goal.objective_wall;
+	const int side = Escort_route_goal.objective_side;
+	if (!ConsoleObject || !escort_requested_object() || !escort_valid_segment(room) ||
+	    Escort_route_goal.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER ||
+	    room != Escort_route_goal.objective_seg || side < 0 || side >= MAX_SIDES_PER_SEGMENT ||
+	    !escort_valid_wall(w) || Segments[room].sides[side].wall_num != w ||
+	    Walls[w].type != WALL_DOOR || (Walls[w].flags & (WALL_DOOR_LOCKED | WALL_DOOR_OPENED)) ||
+	    wall_trigger_index(Walls[w].trigger) != Escort_route_goal.objective_trigger)
+		return -1;
+	const int entry = Side_opposite[side];
+	const int from = Segments[room].children[entry];
+	const level_metadata_scan_view *view = level_metadata_route_view_current(Buddy_objnum);
+	if (!view || !escort_valid_segment(from) || Segments[room].sides[entry].wall_num >= 0 ||
+	    !guidebot_route_gate_player_accessible(view, room, side))
+		return -1;
+	for (int i = 0; i < MAX_SIDES_PER_SEGMENT; ++i)
+		if (i != entry && i != side && Segments[room].children[i] >= 0)
+			return -1;
+	vms_vector mouth, face, start;
+	compute_center_point_on_side(&mouth, &Segments[room], entry);
+	compute_center_point_on_side(&face, &Segments[room], side);
+	if (vm_vec_dist(&mouth, &face) >= objp->size)
+		return -1;
+	compute_segment_center(&start, &Segments[from]);
+	fvi_query q = { 0 };
+	q.p0 = &start;
+	q.p1 = &face;
+	q.startseg = from;
+	q.thisobjnum = ConsoleObject - Objects;
+	q.rad = ConsoleObject->size;
+	fvi_info hit = { 0 };
+	return find_vector_intersection(&q, &hit) == HIT_WALL && hit.hit_side_seg == room && hit.hit_side == side ? from : -1;
+}
+
 int escort_route_physical_target(object *objp, int goal_seg, int max_depth)
 {
 	int frontier;
@@ -4669,6 +5522,13 @@ int escort_route_physical_target(object *objp, int goal_seg, int max_depth)
 		                                          Escort_route_goal.objective_kind,
 		                                          Escort_route_goal.activation_kind);
 		Escort_route_goal.guidance_seg = goal_seg;
+	}
+	if (frontier == goal_seg) {
+		const int entry = escort_trigger_entrance(objp, goal_seg);
+		if (entry >= 0) {
+			Escort_route_goal.guidance_seg = entry;
+			return entry;
+		}
 	}
 	return frontier;
 }

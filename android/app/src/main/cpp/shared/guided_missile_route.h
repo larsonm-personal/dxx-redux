@@ -48,6 +48,15 @@ int guided_missile_route_find_optional(int wall, const int *launch_segments, int
                                        int player_radius, int (*consume_work)(void *), void *work_user,
                                        guided_missile_route *result);
 
+/* Short optional shot at the unlocked back face of an asymmetric door. */
+int guided_missile_route_find_reverse_door(int wall, const int *rooms, int count, int player_radius,
+                                           int (*consume_work)(void *), void *work_user, guided_missile_route *result);
+
+/* A stock missile can approach some rear faces through an adjacent grate. */
+int guided_missile_route_find_return(int wall, int front_room, const unsigned short *reachable, int player_radius, int buddy_radius,
+                                     int (*consume_work)(void *), void *work_user,
+                                     guided_missile_route *result, int *projectile_room);
+
 #ifdef __cplusplus
 }
 #endif

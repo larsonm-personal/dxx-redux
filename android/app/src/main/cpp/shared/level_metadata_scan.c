@@ -139,6 +139,7 @@ const char *level_metadata_route_activation_kind_name(int kind)
 		case LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER:
 			return "unresolved_trigger";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP: return "pickup_powerup";
+		case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_POWERUP_CARRIER: return "destroy_powerup_carrier";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_FIRE_REACTOR_MISSILE: return "fire_reactor_missile";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT:
 			return "enter_teleport";

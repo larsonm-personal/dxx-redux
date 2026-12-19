@@ -2,6 +2,8 @@
 #include "android_log.h"
 #include "android_mission_assets.h"
 #include "secretarea.h"
+#include "game.h"
+#include "player.h"
 
 #include <jni.h>
 #include <stdatomic.h>
@@ -101,7 +103,7 @@ void android_route_metadata_request(
 	method = cls ? (*env)->GetMethodID(
 	                   env, cls, "onRouteMetadataNeeded",
 	                   "(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;"
-	                   "[Ljava/lang/String;[Ljava/lang/String;[IILjava/lang/String;Ljava/lang/String;)V")
+	                   "[Ljava/lang/String;[Ljava/lang/String;[IILjava/lang/String;Ljava/lang/String;II)V")
 	             : NULL;
 	jgame = (*env)->NewStringUTF(env, game);
 	jcontent_game = (*env)->NewStringUTF(env, content_game);
@@ -149,7 +151,8 @@ void android_route_metadata_request(
 		    env, g_activity, method, jgame, jmission, (jint) level_num,
 		    jlevel_file, jroute_readiness, jnormal_level_files,
 		    jsecret_level_files,
-		    jsecret_entry_levels, (jint) request_generation, jasset_context, jcontent_game);
+		    jsecret_entry_levels, (jint) request_generation, jasset_context, jcontent_game,
+		    (jint) Difficulty_level, (jint) Players[Player_num].laser_level);
 	if (jcontent_game)
 		(*env)->DeleteLocalRef(env, jcontent_game);
 	if (jasset_context)
