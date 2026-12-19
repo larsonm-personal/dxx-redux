@@ -118,6 +118,51 @@ void wide_trigger_contract()
 		rejects_profile([](auto &v) { v.segments.front().damage[0] = 1; });
 		rejects_profile([](auto &v) { v.objects.front().flags = 1; });
 	}
+	{
+		auto mixed = probe.source;
+		mixed.level_version = 30;
+		mixed.segments.resize(3, mixed.segments.front());
+		mixed.segments[0].ambient_light = { 25, 255, 255, 255 };
+		mixed.segments[1].properties = xl_compat::segment_no_damage;
+		mixed.segments[2].properties = xl_compat::segment_blocked;
+		mixed.segments[2].ambient_light = mixed.segments[0].ambient_light;
+		mixed.walls[0].type = 2;
+		mixed.segments[1].sides[0].wall = 0;
+		mixed.objects.assign(3, {});
+		auto &start = mixed.objects[0];
+		start.type = 4;
+		start.control = 5;
+		start.movement = start.render = 1;
+		auto &core = mixed.objects[1];
+		core.type = 9;
+		core.control = 16;
+		core.segment = core.render = 1;
+		auto &robot = mixed.objects[2];
+		robot.type = 2;
+		robot.control = robot.segment = robot.movement = robot.render = 1;
+		robot.render_data.resize(33);
+		robot.render_data.back() = -1;
+		mixed.object_triggers = 1;
+		mixed.object_trigger_records = { { { 0, 0, 0, -1, { { 1, 0 } } }, 1 } };
+		mixed.triggers = { { 1, 0, 0, -1, { { 1, 0 } } }, { 3, 32, 0, -1, {} } };
+		const auto issues = xl_compat::runtime_blockers(mixed);
+		check(!issue(issues, "segment_ambient_light") && !issue(issues, "format_30_gameplay"), "Mixed white scripted rooms rejected");
+		auto reject = [&](auto change) {
+			auto altered = mixed;
+			change(altered);
+			check(issue(xl_compat::runtime_blockers(altered), "format_30_gameplay"), "Unqualified mixed scripted profile admitted");
+		};
+		reject([](auto &v) { v.segments[0].ambient_light[2] = 254; });
+		reject([](auto &v) { v.segments[0].ambient_light[0] = 101; });
+		reject([](auto &v) { v.segments[0].properties = xl_compat::segment_water; });
+		reject([](auto &v) { v.objects[2].segment = 0; });
+		reject([](auto &v) { v.objects[1].segment = -1; });
+		reject([](auto &v) { v.objects[2].render_data.back() = 2; });
+		reject([](auto &v) { v.triggers[0].targets[0][1] = 6; });
+		reject([](auto &v) { v.triggers[1].flags |= 1; });
+		reject([](auto &v) { v.object_trigger_records[0].action.targets[0][0] = 3; });
+		reject([](auto &v) { v.walls[0].type = 3; });
+	}
 	auto full = bytes;
 	full[triggers + 2] = 10;
 	for (unsigned i = 0; i < 10; ++i) {
