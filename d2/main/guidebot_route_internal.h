@@ -148,6 +148,7 @@ int escort_route_rejoining(void);
 int escort_route_physical_target(object *objp, int goal_seg, int max_depth);
 int guidebot_route_adjust_waypoint(const object *objp, int segnum, vms_vector *point);
 void guidebot_route_adjust_pickup(const object *objp, const object *target);
+int guidebot_finish_station_path(const object *buddy, point_seg *path, int count);
 int guidebot_route_legs_clear(const object *objp, point_seg *turn, int count);
 int guidebot_route_waypoint_leg_clear(const object *objp, const vms_vector *from,
                                      int segnum, const vms_vector *to);
