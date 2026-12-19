@@ -3740,6 +3740,12 @@ void escort_route_align_request_endpoint(object *objp, int allocated)
 	ai_static *ai = &objp->ctype.ai_info;
 	if (ai->hide_index < 0 || ai->path_length <= 0 || ai->hide_index + ai->path_length > MAX_POINT_SEGS)
 		return;
+	if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN && ai->path_length > 2) {
+		point_seg *path = &Point_segs[ai->hide_index];
+		const int end = path[ai->path_length - 1].segnum;
+		if (end == Escort_route_goal.target_seg || end == Escort_route_goal.guidance_seg)
+			ai->path_length = guidebot_finish_station_path(objp, path, ai->path_length);
+	}
 	point_seg *last = &Point_segs[ai->hide_index + ai->path_length - 1];
 	if (Escort_route_goal.frontier_player_openable_door &&
 	    last->segnum == Escort_route_goal.guidance_seg && ai->path_length > 1 &&
