@@ -3387,8 +3387,13 @@ static void escort_route_align_station(const object *objp, point_seg *last, int 
 			return;
 		}
 	}
+	/* The far face of a shallow fuel center may be a fixed panel
+	 * across a portal. Treat only an actual closed wall as solid. */
+	const int wall = Segments[room].sides[side].wall_num;
+	const int panel = Escort_special_goal == ESCORT_GOAL_ENERGYCEN && wall >= 0 && wall < Num_walls &&
+	                  Walls[wall].type == WALL_CLOSED && Segments[room].children[side] >= 0;
 	if (Segments[room].sides[side].type != SIDE_IS_QUAD ||
-	    Segments[room].children[side] != -1 || Segments[room].sides[side].wall_num >= 0 ||
+	    (!panel && (Segments[room].children[side] != -1 || wall >= 0)) ||
 	    !(WALL_IS_DOORWAY(&Segments[room], Side_opposite[side]) & WID_FLY_FLAG))
 		return;
 	vms_vector normal, adjusted[2];
@@ -3414,6 +3419,16 @@ static void escort_route_align_station(const object *objp, point_seg *last, int 
 		if (!guidebot_route_waypoint_leg_clear(objp, from, last[-i - 1].segnum, &adjusted[i]))
 			return;
 		from = &adjusted[i];
+	}
+	if (panel && count) {
+		point_seg trial[3];
+		trial[0] = last[-count];
+		for (int i = 1; i <= count; ++i) {
+			trial[i].segnum = room;
+			trial[i].point = adjusted[count - i];
+		}
+		if (!guidebot_route_legs_clear(objp, trial, count + 1))
+			return;
 	}
 	for (int i = 0; i < count; ++i)
 		last[-i].point = adjusted[i];
@@ -3608,6 +3623,19 @@ static int escort_frontier_contact(const object *objp, point_seg *last, vms_vect
 	return 1;
 }
 
+static int escort_reaches_door(vms_vector *from, vms_vector *door, int room, int side)
+{
+	fvi_query query = { 0 };
+	fvi_info hit = { 0 };
+	query.p0 = from;
+	query.p1 = door;
+	query.startseg = room;
+	query.rad = ConsoleObject->size;
+	query.thisobjnum = ConsoleObject - Objects;
+	return find_vector_intersection(&query, &hit) == HIT_WALL &&
+	       hit.hit_side_seg == room && hit.hit_side == side;
+}
+
 /* A shallow frontier can place its center inside a keyed door.
  * Stop in the same room, just clear of that door. Verify that the
  * player's next contact is still the intended door. */
@@ -3626,6 +3654,14 @@ static void escort_align_door_frontier(object *objp, point_seg *last)
 	if (w < 0 || w >= Num_walls || Walls[w].type != WALL_DOOR ||
 	    (Walls[w].flags & (WALL_DOOR_LOCKED | WALL_DOOR_OPENED)))
 		return;
+	/* The player may open this door on contact. Leave an existing
+	 * station approach alone if the companion already fits. */
+	if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN && objp->size < probe.size) {
+		probe.size = objp->size;
+		if (!route_object_intersects_blocking_wall(&probe))
+			return;
+		probe.size = ConsoleObject->size;
+	}
 	const level_metadata_scan_view *view = level_metadata_route_view_current(Buddy_objnum);
 	if (!view || !guidebot_route_gate_player_accessible(view, room, side))
 		return;
@@ -3636,6 +3672,17 @@ static void escort_align_door_frontier(object *objp, point_seg *last)
 	}
 	vms_vector door, inward;
 	compute_center_point_on_side(&door, &Segments[room], side);
+	/* Keep a clear entry if the center would put the companion
+	 * inside the door and the player can already reach it. */
+	if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN && objp->ctype.ai_info.path_length >= 3 &&
+	    last[-1].segnum == room && last[-2].segnum != room) {
+		probe.pos = last[-1].point;
+		if (check_obj_seg(&probe) && !route_object_intersects_blocking_wall(&probe) &&
+		    guidebot_route_legs_clear(objp, last - 2, 2) && escort_reaches_door(&probe.pos, &door, room, side)) {
+			--objp->ctype.ai_info.path_length;
+			return;
+		}
+	}
 	/* A shallow connector can leave both final points in the
 	 * closed face. Keep the same destination room and require
 	 * player contact with this door from the preceding cell. */
@@ -3681,15 +3728,7 @@ static void escort_align_door_frontier(object *objp, point_seg *last)
 	trial[1].point = probe.pos;
 	if (!guidebot_route_legs_clear(objp, trial, 2))
 		return;
-	fvi_query query = { 0 };
-	fvi_info hit = { 0 };
-	query.p0 = &probe.pos;
-	query.p1 = &door;
-	query.startseg = room;
-	query.rad = ConsoleObject->size;
-	query.thisobjnum = ConsoleObject - Objects;
-	if (find_vector_intersection(&query, &hit) == HIT_WALL &&
-	    hit.hit_side_seg == room && hit.hit_side == side)
+	if (escort_reaches_door(&probe.pos, &door, room, side))
 		last->point = probe.pos;
 }
 
@@ -3704,7 +3743,8 @@ void escort_route_align_request_endpoint(object *objp, int allocated)
 	point_seg *last = &Point_segs[ai->hide_index + ai->path_length - 1];
 	if (Escort_route_goal.frontier_player_openable_door &&
 	    last->segnum == Escort_route_goal.guidance_seg && ai->path_length > 1 &&
-	    (Escort_special_goal == ESCORT_GOAL_ENERGY || Escort_special_goal == ESCORT_GOAL_SHIELD || Escort_special_goal == ESCORT_GOAL_HOSTAGE)) {
+	    (Escort_special_goal == ESCORT_GOAL_ENERGYCEN || Escort_special_goal == ESCORT_GOAL_ENERGY ||
+	     Escort_special_goal == ESCORT_GOAL_SHIELD || Escort_special_goal == ESCORT_GOAL_HOSTAGE)) {
 		escort_align_door_frontier(objp, last);
 		return;
 	}
@@ -3768,8 +3808,23 @@ void escort_route_align_request_endpoint(object *objp, int allocated)
 		         Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY &&
 		         target->type == OBJ_POWERUP && !(target->flags & OF_SHOULD_BE_DEAD) &&
 		         !(Players[Player_num].flags & escort_route_key_flag(Escort_route_goal.objective_key_index)) &&
-		         target->id == escort_route_key_powerup_id(Escort_route_goal.objective_key_index))
+		         target->id == escort_route_key_powerup_id(Escort_route_goal.objective_key_index)) {
 			escort_route_align_pickup_approach(objp, last, target);
+			/* A key centered exactly on an open portal may resolve to
+			 * its neighbor. Keep contact on the approach side. */
+			if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN && target->size > 0 &&
+			    vm_vec_equal(&last->point, &target->pos) &&
+			    get_seg_masks(&target->pos, last->segnum, target->size, __FILE__, __LINE__).facemask &&
+			    !guidebot_route_legs_clear(objp, last - 1, 2)) {
+				vms_vector incoming;
+				if (vm_vec_normalized_dir(&incoming, &last[-1].point, &target->pos) > target->size) {
+					point_seg trial[2] = { last[-1], *last };
+					vm_vec_scale_add(&trial[1].point, &target->pos, &incoming, target->size / 2);
+					if (guidebot_route_legs_clear(objp, trial, 2))
+						last->point = trial[1].point;
+				}
+			}
+		}
 		return;
 	}
 	/* A narrow firing room may have a valid entrance but an obstructed

@@ -2002,7 +2002,7 @@ static void station_panel_detour_fixture(object *bot, bool narrow)
 	const int depth = narrow ? 8 : 10;
 	const int first = Num_segments, first_vertex = Num_vertices;
 	const int blocked = first, start = first + 1, join = first + 2, detour = first + 3, goal = first + 4;
-	const bool capacity = goal < MAX_SEGMENTS && first_vertex + 24 <= MAX_VERTICES && Num_walls + 3 <= MAX_WALLS;
+	const bool capacity = goal < MAX_SEGMENTS && first_vertex + 24 <= MAX_VERTICES && Num_walls + 5 <= MAX_WALLS;
 	check("station_panel_capacity", capacity);
 	if (!capacity) return;
 	const int z[4][3] = { { 0, 0, -10 }, { 14, 14, 30 }, { 32, 32, 46 }, { 58, 58, 64 } };
@@ -2109,6 +2109,36 @@ static void station_panel_detour_fixture(object *bot, bool narrow)
 			all_clear &= clear(actor, points + i);
 		check(actor == bot ? "station_panel_guidebot_clear" : "station_panel_pilot_clear", all_clear);
 	}
+
+	if (narrow) return;
+	// End the order one room earlier, against a fixed panel across
+	// the former exit. The approach through the opposite side is open.
+	wall(join, 4, WALL_CLOSED);
+	wall(goal, 5, WALL_CLOSED);
+	Segment2s[goal].special = SEGMENT_IS_NOTHING;
+	Segment2s[join].special = SEGMENT_IS_FUELCEN;
+	Station[0].segnum = join;
+	Escort_route_goal.target_seg = Escort_route_goal.guidance_seg = join;
+	bot->ctype.ai_info.path_length = 2;
+	points[0].segnum = join;
+	compute_segment_center(&points[0].point, &Segments[join]);
+	points[1].segnum = join;
+	compute_center_point_on_side(&points[1].point, &Segments[join], 4);
+	points[1].point.z -= F1_0;
+	object probe{};
+	probe.size = ConsoleObject->size;
+	probe.segnum = join;
+	probe.pos = points[1].point;
+	check("station_panel_clips_endpoint", route_object_intersects_blocking_wall(&probe));
+	escort_route_align_request_endpoint(bot, 2);
+	check("station_panel_same_goal", ai.path_length == 2 && points[1].segnum == join &&
+	      find_point_seg(&points[1].point, join) == join);
+	probe.pos = points[1].point;
+	check("station_panel_inset", !route_object_intersects_blocking_wall(&probe) &&
+	      guidebot_route_legs_clear(bot, points, 2));
+	const auto inset = points[1].point;
+	escort_route_align_request_endpoint(bot, 2);
+	check("station_panel_stable", vm_vec_equal(&points[1].point, &inset));
 }
 
 // Use unmodified demo geometry for both the shallow destination and
