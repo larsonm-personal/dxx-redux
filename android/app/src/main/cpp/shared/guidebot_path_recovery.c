@@ -327,7 +327,10 @@ int guidebot_recess_path_begin(const object *buddy, const point_seg *path, int c
 	Recess_route.buddy_signature = buddy->signature;
 	Recess_route.count = count;
 	Recess_route.index = 0;
-	Recess_route.pose_limit = closing_wall < 0 ? 16 : RECESS_POSES_PER_ROOM;
+	/* For a firing approach, keep the four best fits per room.
+	 * Testing every nearby pair can exhaust the shared edge budget
+	 * on the first bend. Closing walls need the extra contact poses. */
+	Recess_route.pose_limit = closing_wall < 0 ? 4 : RECESS_POSES_PER_ROOM;
 	Recess_route.tested_edges = 0;
 	Recess_route.phase = RECESS_PATH;
 	return 1;

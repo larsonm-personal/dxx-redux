@@ -4129,8 +4129,11 @@ static int escort_begin_recess_path(const escort_route_goal *goal, const level_m
 	Escort_route_goal = *goal;
 	point_seg *path = Point_segs_free_ptr;
 	short count = 0;
+	/* A required firing approach is certified over multiple frames.
+	 * Give a repeated request from the same pose the same corridor.
+	 * Optional recovery after a blast keeps its normal tie breaking. */
 	const int result = create_guidebot_route_path_points(
-	    buddy, buddy->segnum, goal->target_seg, path, &count, depth, 1, 1);
+	    buddy, buddy->segnum, goal->target_seg, path, &count, depth, step ? 0 : 1, 1);
 	Escort_route_goal = previous;
 	if (result < 0 || count < 2 || path[count - 1].segnum != goal->target_seg)
 		return 0;
