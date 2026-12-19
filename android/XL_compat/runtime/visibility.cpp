@@ -75,9 +75,8 @@ std::optional<std::array<ClassicLightView, 5>> classic_light_views(int segment, 
 namespace
 {
 std::vector<int> visible_segments(int start, const std::function<GeometryScreenPoint(int)> &project,
-                                  int width, int height, unsigned detail_depth);
-}
-std::vector<int> classic_camera_visible_segments(int start, const ClassicVisibilityCamera &camera)
+                                  int width, int height, unsigned detail_depth, const std::vector<std::uint8_t> *portals = nullptr);
+std::vector<int> camera_segments(int start, const ClassicVisibilityCamera &camera, const std::vector<std::uint8_t> *portals)
 {
 	if (!geometry_lighting_available() || Highest_vertex_index < 0)
 		throw std::runtime_error("Classic camera requires a loaded D1 or admitted XL mine");
@@ -92,7 +91,57 @@ std::vector<int> classic_camera_visible_segments(int start, const ClassicVisibil
 		projected[i] = geometry_screen_point({ view[0] * camera.projection_xy[0], view[1] * camera.projection_xy[1] }, view[2], camera.half_width, camera.half_height);
 		return *projected[i];
 	};
-	return visible_segments(start, project, camera.screen_width, camera.screen_height, camera.detail_depth);
+	return visible_segments(start, project, camera.screen_width, camera.screen_height, camera.detail_depth, portals);
+}
+
+template <typename Record>
+void visit_segment_views(int segment, const ClassicVisibilityCamera &optics, const std::vector<std::uint8_t> *portals, Record record)
+{
+	record(segment);
+	for (int side = 0; side < 6; ++side) {
+		const auto geometry = compile_classic_lighting_side(segment, side);
+		auto camera = optics;
+		camera.position = geometry.segment_center;
+		for (unsigned axis = 0; axis < 3; ++axis)
+			camera.forward[axis] = -static_cast<std::int32_t>((std::int64_t(geometry.fixed_normals[0][axis]) + geometry.fixed_normals[1][axis]) / 2);
+		if (camera.forward == FixedLightPoint{}) continue;
+		for (const auto destination : camera_segments(segment, camera, portals))
+			record(destination);
+	}
+}
+} // namespace
+
+std::vector<int> classic_camera_visible_segments(int start, const ClassicVisibilityCamera &camera)
+{
+	return camera_segments(start, camera, nullptr);
+}
+
+ClassicAudioVisibility::ClassicAudioVisibility()
+{
+	if (!geometry_lighting_available() || Highest_segment_index < 0)
+		throw std::runtime_error("Audio visibility requires loaded geometry");
+	portals.resize(static_cast<std::size_t>(Highest_segment_index) + 1);
+	rows.resize(portals.size());
+	for (int segment = 0; segment <= Highest_segment_index; ++segment)
+		for (int side = 0; side < 6; ++side)
+			if (classic_light_portal_passable(segment, side))
+				portals[segment] |= static_cast<std::uint8_t>(1u << side);
+}
+
+bool ClassicAudioVisibility::directed(int from, int to)
+{
+	auto &row = rows.at(from);
+	if (row.empty()) {
+		std::vector<bool> next(rows.size());
+		visit_segment_views(from, classic_default_lighting_camera(), &portals, [&](int dest) { next.at(dest) = true; });
+		row.swap(next);
+	}
+	return row.at(to);
+}
+
+bool ClassicAudioVisibility::visible(int from, int to)
+{
+	return directed(from, to) || directed(to, from);
 }
 
 std::vector<std::vector<bool>> classic_segment_visibility(const ClassicVisibilityCamera &optics)
@@ -102,19 +151,10 @@ std::vector<std::vector<bool>> classic_segment_visibility(const ClassicVisibilit
 	const auto count = static_cast<std::size_t>(Highest_segment_index) + 1;
 	std::vector<std::vector<bool>> visibility(count, std::vector<bool>(count, false));
 	for (int segment = 0; segment <= Highest_segment_index; ++segment) {
-		visibility[segment][segment] = true;
-		for (int side = 0; side < 6; ++side) {
-			const auto geometry = compile_classic_lighting_side(segment, side);
-			auto camera = optics;
-			camera.position = geometry.segment_center;
-			for (unsigned axis = 0; axis < 3; ++axis)
-				camera.forward[axis] = -static_cast<std::int32_t>((std::int64_t(geometry.fixed_normals[0][axis]) + geometry.fixed_normals[1][axis]) / 2);
-			if (camera.forward == FixedLightPoint{}) continue;
-			for (const auto destination : classic_camera_visible_segments(segment, camera)) {
-				visibility[segment][destination] = true;
-				visibility[destination][segment] = true;
-			}
-		}
+		visit_segment_views(segment, optics, nullptr, [&](int destination) {
+			visibility[segment][destination] = true;
+			visibility[destination][segment] = true;
+		});
 	}
 	return visibility;
 }
@@ -149,7 +189,7 @@ ClassicLightViewCandidates classic_light_view_candidates(int segment, int side, 
 namespace
 {
 std::vector<int> visible_segments(int start, const std::function<GeometryScreenPoint(int)> &project,
-                                  int width, int height, unsigned detail_depth)
+                                  int width, int height, unsigned detail_depth, const std::vector<std::uint8_t> *portals)
 {
 	if (!geometry_lighting_available() || Highest_segment_index < 0 || Highest_vertex_index < 0)
 		throw std::runtime_error("Classic visibility requires a loaded D1 or admitted XL mine");
@@ -162,7 +202,8 @@ std::vector<int> visible_segments(int start, const std::function<GeometryScreenP
 		GeometryPortalSegment prepared;
 		bool rotated = false;
 		for (int side = 0; side < 6; ++side) {
-			if (!classic_light_portal_passable(segment, side)) continue;
+			const bool passable = portals ? ((*portals)[segment] & (1u << side)) != 0 : classic_light_portal_passable(segment, side);
+			if (!passable) continue;
 			if (!rotated) {
 				for (const auto id : Segments[segment].verts) (void) vertex(id);
 				rotated = true;
