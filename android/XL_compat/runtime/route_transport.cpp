@@ -336,8 +336,19 @@ static bool xl_route_transport_available()
 
 extern "C" int xl_route_continuation_available(void)
 {
-	return xl_level_extensions_active() && !(Game_mode & GM_MULTI) &&
-	       (Num_triggers || (reactor_countdown_is_active() && Countdown_timer > 0 && xl_object_trigger_count()));
+	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) ||
+	    (!Num_triggers && !(reactor_countdown_is_active() && Countdown_timer > 0 && xl_object_trigger_count())))
+		return 0;
+
+	// Every continuation needs an exit action or a switch for a keyed wall.
+	// Avoid building a mine-wide snapshot for arenas with only effects.
+	for (int i = 0; i < Num_triggers; ++i)
+		if (Triggers[i].type == TT_EXIT || Triggers[i].type == TT_SECRET_EXIT)
+			return 1;
+	for (int i = 0; i < Num_walls; ++i)
+		if (Walls[i].keys == KEY_BLUE || Walls[i].keys == KEY_RED || Walls[i].keys == KEY_GOLD)
+			return 1;
+	return 0;
 }
 
 std::optional<xl_route_gate> xl_route_find_pending_access(
