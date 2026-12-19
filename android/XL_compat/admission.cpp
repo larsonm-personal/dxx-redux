@@ -215,24 +215,78 @@ static bool format_30_hub(const Inventory &level)
 	return true;
 }
 
+// Scripted wide mines use the modern object-action runtime. Keep its
+// owner, producer, geometry, effect and asset checks below this profile.
+static bool wide_scripted_mine(const Inventory &level)
+{
+	if (level.object_trigger_records.empty()) return false;
+	for (const auto &room : level.segments) {
+		if (room.ambient_light[0] || room.damage[0] || room.damage[1]) return false;
+		if (!room.function) {
+			if (!room.properties || room.properties == segment_water || room.properties == segment_lava ||
+			    room.properties == segment_blocked || room.properties == segment_outdoors || room.properties == segment_light_fog) continue;
+		} else if (room.function == 10) {
+			if (!room.properties || room.properties == segment_blocked) continue;
+		} else if (!room.properties && ((room.function >= 1 && room.function <= 6) || room.function == 11)) continue;
+		return false;
+	}
+	for (const auto &object : level.objects) {
+		if (object.multiplayer || object.flags) return false;
+		const auto shape = [&](int control, int movement, int render) {
+			return object.control == control && object.movement == movement && object.render == render;
+		};
+		if (object.type == 2 && shape(1, 1, 1)) {
+			if (!object.contains_count || (object.contains_count > 0 && object.contains_count <= 3 &&
+			                               (object.contains_type == 2 || object.contains_type == 7))) continue;
+			return false;
+		}
+		if (object.contains_count) return false;
+		if ((object.type == 4 && (shape(0, 1, 1) || shape(5, 1, 1))) || (object.type == 14 && shape(0, 1, 1)) ||
+		    (object.type == 7 && shape(13, 0, 5)) || (object.type == 3 && shape(13, 0, 4)) ||
+		    (object.type == 5 && shape(9, 1, 1)) || (object.type == 9 && shape(16, 0, 1)) ||
+		    (object.type == 16 && shape(1, 0, 1))) continue;
+		if (authored_particle_shape(object) || authored_lightning_shape(object) || ambient_sound_shape(object)) continue;
+		return false;
+	}
+	for (const auto &record : level.object_trigger_records) {
+		if (record.object < 0 || std::size_t(record.object) >= level.objects.size()) return false;
+		const int owner = level.objects[record.object].type;
+		const auto &action = record.action;
+		if (action.flags || action.time != -1 || action.targets.empty()) return false;
+		if (owner == 16 && action.type == 16) continue;
+		if (owner == 2 && (action.type == 7 || action.type == 9 || action.type == 11 || action.type == 19 || action.type == 21)) continue;
+		return false;
+	}
+	for (const auto &action : level.triggers) {
+		if (action.time != -1) return false;
+		if (action.type == 15 && (!action.flags || action.flags == 32) && action.targets.size() <= 1) continue;
+		if ((action.type == 0 || action.type == 7) && (!action.flags || action.flags == 24) && !action.targets.empty()) continue;
+		if (action.flags) return false;
+		if ((action.type == 3 || action.type == 4) && action.targets.empty()) continue;
+		if (action.targets.empty()) return false;
+		if (action.type != 2 && action.type != 9 && action.type != 10 && action.type != 14 && action.type != 22 && action.type != 28) return false;
+	}
+	return true;
+}
+
 std::vector<Issue> runtime_blockers(const Inventory &level, bool experimental_water, bool explicit_geometry)
 {
 	std::vector<Issue> result;
-	if (level.level_version == 30) {
+	if (level.level_version >= 30) {
 		// The wall renderer consumes room ambient. Models and effects have separate consumers.
 		const bool surface_lighting_only = std::all_of(level.objects.begin(), level.objects.end(), [](const auto &object) { return object.type == 4 || object.type == 3; });
 		if (std::any_of(level.segments.begin(), level.segments.end(), [surface_lighting_only](const auto &room) {
 			    return room.ambient_light[0] && (!surface_lighting_only || room.ambient_light[0] > 100);
 		    }))
-			result.push_back({ "segment_ambient_light", -1, "format 30 room ambient requires qualified surface and object lighting" });
+			result.push_back({ "segment_ambient_light", -1, "wide room ambient requires qualified surface and object lighting" });
 		if (std::any_of(level.objects.begin(), level.objects.end(), [](const auto &object) { return object.render == 13 && object.sound_interval[0] != 0; }))
-			result.push_back({ "random_sound_interval", -1, "format 30 random sound scheduling is not qualified" });
-		if (!format_30_arena(level) && !format_30_hub(level) && (!level.triggers.empty() || !level.object_trigger_records.empty() || !level.matcens.empty() || !level.equipment.empty() || !level.reactor_targets.empty() || std::any_of(level.segments.begin(), level.segments.end(), [](const auto &segment) {
+			result.push_back({ "random_sound_interval", -1, "wide layout random sound scheduling is not qualified" });
+		if (!format_30_arena(level) && !format_30_hub(level) && !wide_scripted_mine(level) && (!level.triggers.empty() || !level.object_trigger_records.empty() || !level.matcens.empty() || !level.equipment.empty() || !level.reactor_targets.empty() || std::any_of(level.segments.begin(), level.segments.end(), [](const auto &segment) {
 			    return segment.function || segment.properties || segment.damage[0] || segment.damage[1];
 		    }) || std::any_of(level.objects.begin(), level.objects.end(), [](const auto &object) {
 			    return !format_30_object(object);
 		    })))
-			result.push_back({ "format_30_gameplay", -1, "room, object, producer or trigger requirements exceed the qualified format 30 profiles" });
+			result.push_back({ level.level_version == 31 ? "format_31_gameplay" : "format_30_gameplay", -1, "room, object, producer or trigger requirements exceed the qualified wide profiles" });
 	}
 	const bool classic_effect = classic_effect_layout(level);
 	const bool colored_walls = early_colored_wall_layout(level) || modern_runtime_layout(level) || (level.level_version == 18 && level.game_version == 36);
