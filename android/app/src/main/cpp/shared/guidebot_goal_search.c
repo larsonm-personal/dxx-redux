@@ -3656,10 +3656,11 @@ int guidebot_find_live_station(const level_metadata_scan_view *view,
 {
 	if (!view)
 		return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
-	/* Share a clock origin. A slow first pass gets no extra work. Only
+	/* Yield at 750 us to leave room for the caller and the last edge.
+	 * Both passes share a clock origin and retain finite work caps. Only
 	 * cached room edges can use the remaining fraction of a millisecond. */
 	const unsigned long long start = clock_us ? clock_us(clock_user) : 0;
-	const guidebot_route_certifier_budget normal = { clock_us, clock_user, start + 2000, 512 };
+	const guidebot_route_certifier_budget normal = { clock_us, clock_user, start + 750, 512 };
 	const guidebot_route_certifier_budget rooms = { clock_us, clock_user, start + 250, 1536 };
 	return find_requested_goal(view, view->segment_special_fuelcen, NULL, search, route, &normal, &rooms);
 }
