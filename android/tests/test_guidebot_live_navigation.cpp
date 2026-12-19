@@ -2648,8 +2648,11 @@ static void station_transfer(object *bot)
 #endif
 
 // Exercise the supplied original level at its authored spawn, without advancing physics
-static void station_clearance(object *bot)
+static void station_clearance(object *bot, int activation)
 {
+	const auto pilot = ConsoleObject->pos;
+	const auto buddy = bot->pos;
+	const int pilot_room = ConsoleObject->segnum, buddy_room = bot->segnum;
 	const auto searches = escort_route_energy_search_count();
 	set_escort_special_goal(KEY_2);
 	Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
@@ -2670,9 +2673,25 @@ static void station_clearance(object *bot)
 	if (!ready) return;
 	auto *path = Point_segs + ai.hide_index;
 	const int goal = path[ai.path_length - 1].segnum;
-	check("station_destination", goal == Escort_route_goal.target_seg && Segment2s[goal].special == SEGMENT_IS_FUELCEN);
+	check("station_destination", goal == Escort_route_goal.target_seg &&
+	      Escort_route_goal.activation_kind == activation &&
+	      (activation != LEVEL_METADATA_ROUTE_ACTIVATION_NONE || Segment2s[goal].special == SEGMENT_IS_FUELCEN));
+	check("station_fixed_pose", pilot_room == ConsoleObject->segnum && buddy_room == bot->segnum &&
+	      vm_vec_equal(&pilot, &ConsoleObject->pos) && vm_vec_equal(&buddy, &bot->pos));
+	point_seg entry[2] = { path[0], path[0] };
+	entry[0].point = pilot;
+	entry[0].segnum = pilot_room;
+	check("station_initial_approach", pilot_room == buddy_room && vm_vec_equal(&pilot, &buddy) &&
+	      (vm_vec_equal(&pilot, &path[0].point) || guidebot_route_legs_clear(bot, entry, 2)));
 	for (int i = 1; i < ai.path_length; ++i) {
-		if (!guidebot_route_legs_clear(bot, path + i - 1, 2)) {
+		// An interior chord may touch a neighboring wall before its endpoint.
+		bool interior_clear = true;
+		if (path[i-1].segnum == path[i].segnum) {
+			point_seg half[2] = { path[i-1], path[i] };
+			vm_vec_avg(&half[1].point, &path[i-1].point, &path[i].point);
+			interior_clear = guidebot_route_legs_clear(bot, half, 2);
+		}
+		if (!interior_clear || !guidebot_route_legs_clear(bot, path + i - 1, 2)) {
 			Results["blocked_leg"] = { i, path[i - 1].segnum, path[i].segnum };
 			break;
 		}
@@ -2682,11 +2701,16 @@ static void station_clearance(object *bot)
 
 int test_guidebot_live_navigation(const char *output, const char *return_target)
 {
-	if (return_target && !std::strcmp(return_target, "station-clearance")) {
+	const int activation = !return_target ? -1 :
+		!std::strcmp(return_target, "station-clearance") ? LEVEL_METADATA_ROUTE_ACTIVATION_NONE :
+		!std::strcmp(return_target, "station-gate") ? LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT :
+		!std::strcmp(return_target, "station-wall") ? LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL :
+		!std::strcmp(return_target, "station-key") ? LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY : -1;
+	if (activation >= 0) {
 		Results["scope"] = return_target;
 		escort_spawn_at_player();
 		if (!escort_is_companion_object(Buddy_objnum)) return 1;
-		station_clearance(&Objects[Buddy_objnum]);
+		station_clearance(&Objects[Buddy_objnum], activation);
 		return write_navigation_results(output);
 	}
 	const bool public_demo = !std::strcmp(Current_mission_filename, "d2demo");
