@@ -733,6 +733,11 @@ std::vector<float> vertex_brightness(const Inventory &level)
 	return brightness;
 }
 
+void apply_room_floor(ShadedVertex &vertex, const Rgb &floor)
+{
+	for (unsigned i = 0; i < 3; ++i) vertex.rgb[i] = (std::max) (vertex.rgb[i], floor[i]);
+}
+
 ShadedVertex shade_vertex(const VertexLighting &in)
 {
 	if (in.blend < 0 || in.blend > 2) throw std::runtime_error("Unknown XL face blend");

@@ -436,6 +436,11 @@ int g3_poly_get_color(ubyte *p)
 //is really a seperate pipeline. returns true if drew
 bool g3_draw_polygon_model(ubyte *p,grs_bitmap **model_bitmaps,vms_angvec *anim_angles,g3s_lrgb model_light,fix *glow_values)
 {
+	return g3_draw_polygon_model_ambient(p, model_bitmaps, anim_angles, model_light, glow_values, NULL);
+}
+
+bool g3_draw_polygon_model_ambient(ubyte *p,grs_bitmap **model_bitmaps,vms_angvec *anim_angles,g3s_lrgb model_light,fix *glow_values, const g3s_lrgb *ambient)
+{
 	glow_num = -1;		//glow off by default
 
 	while (w(p) != OP_EOF)
@@ -526,6 +531,13 @@ bool g3_draw_polygon_model(ubyte *p,grs_bitmap **model_bitmaps,vms_angvec *anim_
 						light.g = fixmul(light.g,model_light.g);
 						light.b = f1_0/4 + (light.b*3)/4;
 						light.b = fixmul(light.b,model_light.b);
+						/* Room light is a floor after normal shading. Glow faces
+						 * and unlit bitmaps supply their own brightness. */
+						if (ambient && !(model_bitmaps[w(p+28)]->bm_flags & BM_FLAG_NO_LIGHTING)) {
+							if (light.r < ambient->r) light.r = ambient->r;
+							if (light.g < ambient->g) light.g = ambient->g;
+							if (light.b < ambient->b) light.b = ambient->b;
+						}
 					}
 					else //yes glow
 					{
@@ -562,14 +574,14 @@ bool g3_draw_polygon_model(ubyte *p,grs_bitmap **model_bitmaps,vms_angvec *anim_
 
 					//draw back then front
 
-					g3_draw_polygon_model(p+w(p+30),model_bitmaps,anim_angles,model_light,glow_values);
-					g3_draw_polygon_model(p+w(p+28),model_bitmaps,anim_angles,model_light,glow_values);
+					g3_draw_polygon_model_ambient(p+w(p+30),model_bitmaps,anim_angles,model_light,glow_values,ambient);
+					g3_draw_polygon_model_ambient(p+w(p+28),model_bitmaps,anim_angles,model_light,glow_values,ambient);
 
 				}
 				else {			//not facing.  draw front then back
 
-					g3_draw_polygon_model(p+w(p+28),model_bitmaps,anim_angles,model_light,glow_values);
-					g3_draw_polygon_model(p+w(p+30),model_bitmaps,anim_angles,model_light,glow_values);
+					g3_draw_polygon_model_ambient(p+w(p+28),model_bitmaps,anim_angles,model_light,glow_values,ambient);
+					g3_draw_polygon_model_ambient(p+w(p+30),model_bitmaps,anim_angles,model_light,glow_values,ambient);
 				}
 
 				p += 32;
@@ -600,7 +612,7 @@ bool g3_draw_polygon_model(ubyte *p,grs_bitmap **model_bitmaps,vms_angvec *anim_
 
 				g3_start_instance_angles(vp(p+4),a);
 
-				g3_draw_polygon_model(p+w(p+16),model_bitmaps,anim_angles,model_light,glow_values);
+				g3_draw_polygon_model_ambient(p+w(p+16),model_bitmaps,anim_angles,model_light,glow_values,ambient);
 
 				g3_done_instance();
 

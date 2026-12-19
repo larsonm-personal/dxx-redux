@@ -269,19 +269,59 @@ static bool wide_scripted_mine(const Inventory &level)
 	return true;
 }
 
+// Player starts, unlit pickup sprites and stationary sound emitters
+// need no model lighting. Named sound actions still resolve through
+// the mission's own sound table and audio resource checks.
+static bool sound_arena(const Inventory &level)
+{
+	if (level.level_version != 30 || level.segments.empty() || level.triggers.empty() || !level.object_trigger_records.empty() ||
+	    !level.matcens.empty() || !level.equipment.empty() || !level.reactor_targets.empty()) return false;
+	for (const auto &room : level.segments) {
+		if (room.damage[0] || room.damage[1] || room.function < 0 || room.function > 2) return false;
+		if (room.properties && (room.function || (room.properties != segment_water && room.properties != segment_light_fog))) return false;
+		const auto &ambient = room.ambient_light;
+		if (ambient != level.segments.front().ambient_light || !ambient[0] || ambient[0] > 100 ||
+		    ambient[1] != 255 || ambient[2] != 255 || ambient[3] != 255) return false;
+	}
+	for (const auto &object : level.objects) {
+		if (object.flags || object.multiplayer || object.contains_count) return false;
+		if (object.type == 4 && !object.control && object.movement == 1 && object.render == 1) continue;
+		if (object.type == 7 && object.control == 13 && !object.movement && object.render == 5) continue;
+		if (ambient_sound_shape(object) && !object.sound_interval[0]) continue;
+		return false;
+	}
+	for (const auto &action : level.triggers)
+		if (action.type != 30 || action.flags || action.time != 1 || action.value <= 0 || action.value % 65536 || !action.targets.empty()) return false;
+	return true;
+}
+
+// Only ordinary polygon robots in uniformly white rooms have a
+// qualified model floor. Effects, overrides and mixed rooms stay gated.
+static bool uniform_robot_lighting(const Inventory &level)
+{
+	if (level.level_version != 30 || !std::all_of(level.segments.begin(), level.segments.end(), [](const auto &room) {
+		    return room.ambient_light == std::array<int, 4>{ 100, 255, 255, 255 };
+	    })) return false;
+	return std::all_of(level.objects.begin(), level.objects.end(), [](const auto &object) {
+		if (object.type == 4) return format_30_object(object);
+		return object.type == 2 && format_30_object(object) && object.render_data.size() == 33 && object.render_data.back() == -1;
+	});
+}
+
 std::vector<Issue> runtime_blockers(const Inventory &level, bool experimental_water, bool explicit_geometry)
 {
 	std::vector<Issue> result;
 	if (level.level_version >= 30) {
 		// The wall renderer consumes room ambient. Models and effects have separate consumers.
-		const bool surface_lighting_only = std::all_of(level.objects.begin(), level.objects.end(), [](const auto &object) { return object.type == 4 || object.type == 3; });
-		if (std::any_of(level.segments.begin(), level.segments.end(), [surface_lighting_only](const auto &room) {
+		const bool audio_arena = sound_arena(level);
+		const bool surface_lighting_only = audio_arena || std::all_of(level.objects.begin(), level.objects.end(), [](const auto &object) { return object.type == 4 || object.type == 3; });
+		if (!uniform_robot_lighting(level) && std::any_of(level.segments.begin(), level.segments.end(), [surface_lighting_only](const auto &room) {
 			    return room.ambient_light[0] && (!surface_lighting_only || room.ambient_light[0] > 100);
 		    }))
 			result.push_back({ "segment_ambient_light", -1, "wide room ambient requires qualified surface and object lighting" });
 		if (std::any_of(level.objects.begin(), level.objects.end(), [](const auto &object) { return object.render == 13 && object.sound_interval[0] != 0; }))
 			result.push_back({ "random_sound_interval", -1, "wide layout random sound scheduling is not qualified" });
-		if (!format_30_arena(level) && !format_30_hub(level) && !wide_scripted_mine(level) && (!level.triggers.empty() || !level.object_trigger_records.empty() || !level.matcens.empty() || !level.equipment.empty() || !level.reactor_targets.empty() || std::any_of(level.segments.begin(), level.segments.end(), [](const auto &segment) {
+		if (!audio_arena && !format_30_arena(level) && !format_30_hub(level) && !wide_scripted_mine(level) && (!level.triggers.empty() || !level.object_trigger_records.empty() || !level.matcens.empty() || !level.equipment.empty() || !level.reactor_targets.empty() || std::any_of(level.segments.begin(), level.segments.end(), [](const auto &segment) {
 			    return segment.function || segment.properties || segment.damage[0] || segment.damage[1];
 		    }) || std::any_of(level.objects.begin(), level.objects.end(), [](const auto &object) {
 			    return !format_30_object(object);

@@ -302,6 +302,11 @@ int alt_textures_to_ship_color(bitmap_index alt_textures[]) {
 
 void draw_polygon_model(vms_vector *pos,vms_matrix *orient,vms_angvec *anim_angles,int model_num,int flags,g3s_lrgb light,fix *glow_values,bitmap_index alt_textures[])
 {
+	draw_polygon_model_ambient(pos, orient, anim_angles, model_num, flags, light, glow_values, alt_textures, NULL);
+}
+
+void draw_polygon_model_ambient(vms_vector *pos,vms_matrix *orient,vms_angvec *anim_angles,int model_num,int flags,g3s_lrgb light,fix *glow_values,bitmap_index alt_textures[], const g3s_lrgb *ambient)
+{
 	polymodel *po;
 	int i;
 #ifdef OGL
@@ -386,7 +391,7 @@ void draw_polygon_model(vms_vector *pos,vms_matrix *orient,vms_angvec *anim_angl
 
 	if (flags == 0)		//draw entire object
 
-		g3_draw_polygon_model(po->model_data,texture_list,anim_angles,light,glow_values);
+		g3_draw_polygon_model_ambient(po->model_data,texture_list,anim_angles,light,glow_values,ambient);
 
 	else {
 		int i;
@@ -403,7 +408,7 @@ void draw_polygon_model(vms_vector *pos,vms_matrix *orient,vms_angvec *anim_angl
 				vm_vec_negate(&ofs);
 				g3_start_instance_matrix(&ofs,NULL);
 	
-				g3_draw_polygon_model(&po->model_data[po->submodel_ptrs[i]],texture_list,anim_angles,light,glow_values);
+				g3_draw_polygon_model_ambient(&po->model_data[po->submodel_ptrs[i]],texture_list,anim_angles,light,glow_values,ambient);
 	
 				g3_done_instance();
 			}	

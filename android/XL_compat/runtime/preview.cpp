@@ -2163,6 +2163,17 @@ extern "C" uint64_t xl_preview_corona_depth_failures(void)
 	return corona_depth_failures;
 }
 
+extern "C" int xl_preview_room_light(int segment, int32_t *r, int32_t *g, int32_t *b)
+{
+	if (!source || segment < 0 || std::size_t(segment) >= room_ambient.size() ||
+	    !source->segments[segment].ambient_light[0] || option("-xl-preview-stock-materials")) return 0;
+	const auto &color = room_ambient[segment];
+	*r = int32_t(color[0] * 65536);
+	*g = int32_t(color[1] * 65536);
+	*b = int32_t(color[2] * 65536);
+	return 1;
+}
+
 extern "C" void xl_preview_vertex(int vertex, int32_t light, int32_t *r, int32_t *g, int32_t *b)
 {
 	xl_compat::Rgb classic_color;
@@ -2188,7 +2199,8 @@ extern "C" void xl_preview_vertex(int vertex, int32_t light, int32_t *r, int32_t
 		// XL FlashFrame keeps the reactor branch at least one fixed-point unit
 		if (Control_center_destroyed && !Seismic_tremor_magnitude && input.flash_scale == 0)
 			input.flash_scale = 1;
-		const auto shaded = face_water_material ? xl_compat::shade_water_vertex(input, true) : xl_compat::shade_vertex(input);
+		auto shaded = face_water_material ? xl_compat::shade_water_vertex(input, true) : xl_compat::shade_vertex(input);
+		if (face_ambient && !face_water_material) xl_compat::apply_room_floor(shaded, *face_ambient);
 		*r = int32_t(shaded.rgb[0] * 65536);
 		*g = int32_t(shaded.rgb[1] * 65536);
 		*b = int32_t(shaded.rgb[2] * 65536);

@@ -734,13 +734,19 @@ void draw_polygon_object(object *obj)
 			int observed = is_observer() && Obs_at_distance && obj->type == OBJ_PLAYER && is_observing_player() && Players[Current_obs_player].objnum == obj - Objects;
 			if (observed && PlayerCfg.ObsTransparentThirdPerson[get_observer_game_mode()])
 				gr_settransblend(CLOAKED_FADE_LEVEL*2/3, GR_BLEND_NORMAL);
-			draw_polygon_model(&obj->pos,
+			const g3s_lrgb *ambient = NULL;
+#ifdef DXX_XL_RUNTIME
+			g3s_lrgb room;
+			if (obj->type == OBJ_ROBOT && xl_preview_room_light(obj->segnum, &room.r, &room.g, &room.b))
+				ambient = &room;
+#endif
+			draw_polygon_model_ambient(&obj->pos,
 					   &obj->orient,
 					   (vms_angvec *)&obj->rtype.pobj_info.anim_angles,obj->rtype.pobj_info.model_num,
 					   obj->rtype.pobj_info.subobj_flags,
 					   light,
 					   engine_glow_value,
-					   alt_textures);
+					   alt_textures, ambient);
 			if (observed && PlayerCfg.ObsTransparentThirdPerson[get_observer_game_mode()])
 				gr_settransblend(GR_FADE_OFF, GR_BLEND_NORMAL);
 

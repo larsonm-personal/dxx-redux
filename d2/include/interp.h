@@ -29,6 +29,7 @@ extern int g3_poly_faces_drawn;
 //calls the object interpreter to render an object.  The object renderer
 //is really a seperate pipeline. returns true if drew
 bool g3_draw_polygon_model(ubyte *model_ptr,grs_bitmap **model_bitmaps,vms_angvec *anim_angles,g3s_lrgb light,fix *glow_values);
+bool g3_draw_polygon_model_ambient(ubyte *model_ptr,grs_bitmap **model_bitmaps,vms_angvec *anim_angles,g3s_lrgb light,fix *glow_values, const g3s_lrgb *ambient);
 
 //init code for bitmap models
 void g3_init_polygon_model(void *model_ptr);

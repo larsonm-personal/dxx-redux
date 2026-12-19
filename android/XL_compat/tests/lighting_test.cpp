@@ -17,6 +17,10 @@ void expect(const xl_compat::VertexLighting &input, xl_compat::Rgb expected, int
 int main()
 {
 	try {
+		xl_compat::ShadedVertex corner{ { 0, 0.75f, 1.25f }, 0 };
+		xl_compat::apply_room_floor(corner, { 0.25f, 0.5f, 1 });
+		if (corner.rgb != xl_compat::Rgb{ 0.25f, 0.75f, 1.25f } || corner.scalar_light)
+			throw std::runtime_error("Room floor replaced brighter channels or changed scalar light");
 		const auto colored_floor = xl_compat::segment_ambient_floor({ 50, 255, 224, 0 });
 		for (unsigned channel = 0; channel < 3; ++channel) {
 			const float encoded = std::array<float, 3>{ 723, 678, 0 }[channel] / 1023;
