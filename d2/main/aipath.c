@@ -2990,6 +2990,46 @@ static int guidebot_boss_passage_clear(const object *actor, const point_seg *fro
 	return query.startseg == to->segnum;
 }
 
+/* A short expanding connector can put its center far to the side
+ * of the entrance. Finish crossing before steering into the larger
+ * room. Keep the original entrance point and the outgoing center. */
+static void guidebot_station_flare(const object *buddy, point_seg *p, int *count, fix radius)
+{
+	if (*count < 5 || p[0].segnum == p[1].segnum || p[1].segnum != p[2].segnum ||
+	    p[3].segnum != p[4].segnum || p[1].segnum == p[3].segnum ||
+	    Segment2s[p[1].segnum].special != SEGMENT_IS_NOTHING)
+		return;
+	const int room = p[1].segnum;
+	const int side = guidebot_open_link(room, p[3].segnum);
+	if (side < 0 || Segments[room].children[Side_opposite[side]] != p[0].segnum ||
+	    p[0].segnum == p[3].segnum)
+		return;
+	vms_vector entrance, exit;
+	compute_center_point_on_side(&entrance, &Segments[room], Side_opposite[side]);
+	compute_center_point_on_side(&exit, &Segments[room], side);
+	const vms_vector normal = guidebot_side_normal(room, Side_opposite[side]);
+	const fix depth = vm_dist_to_plane(&exit, &normal, &entrance);
+	if (depth <= 0 || depth >= radius || vm_vec_dist_quick(&p[1].point, &p[2].point) < 2 * radius ||
+	    guidebot_route_legs_clear(buddy, p + 1, 2))
+		return;
+	point_seg turn[3] = { p[1], p[3], p[4] };
+	vm_vec_scale_add(&turn[1].point, &entrance, &normal, depth + 2 * radius);
+	object probe = { 0 };
+	probe.pos = turn[1].point;
+	probe.segnum = turn[1].segnum;
+	probe.size = radius;
+	if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe) ||
+	    !guidebot_route_legs_clear(buddy, turn, 3))
+		return;
+	for (int i = 1; i < 3; ++i)
+		if (!guidebot_boss_passage_clear(buddy, &turn[i-1], &turn[i]) ||
+		    !guidebot_boss_passage_clear(ConsoleObject, &turn[i-1], &turn[i]))
+			return;
+	p[2] = turn[1];
+	memmove(p + 3, p + 4, (*count - 4) * sizeof(*p));
+	--*count;
+}
+
 /* A retry can avoid at most two open, directed connections. Leave a
  * closed door or an obstructed endpoint to the ordinary action path. */
 static int guidebot_boss_blocked_edges(const object *buddy, const point_seg *path, int length, int edges[2][2])
@@ -3406,6 +3446,9 @@ cpp_done1: ;
 		    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)
 			guidebot_align_trigger_approach(objp, original_psegs + l_num_points - 4, clearance_radius);
 	}
+	if (guidebot_route && safety_flag && clearance_radius && Escort_special_goal == ESCORT_GOAL_ENERGYCEN &&
+	    Escort_route_goal.active && Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_NONE)
+		guidebot_station_flare(objp, original_psegs, &l_num_points, clearance_radius);
 	if (guidebot_route && safety_flag && avoid_seg < 0 && avoid_seg2 < 0 && avoid_edge_from < 0 && avoid_edge_from2 < 0 &&
 	    Escort_special_goal == ESCORT_GOAL_HOSTAGE && Escort_route_goal.active &&
 	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BOSS &&

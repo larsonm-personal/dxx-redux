@@ -6809,6 +6809,12 @@ static unsigned long long station_clock_us(void *user)
 	return (clock->per_us ? polls / clock->per_us : 0) + 3000u * clock->state->transit_calls;
 }
 
+static unsigned long long slow_station_clock_us(void *user)
+{
+	station_clock *clock = (station_clock *) user;
+	return 2ull * clock->checks++;
+}
+
 static int station_test_clearance(void *user, int segment, int side)
 {
 	(void) user;
@@ -6849,6 +6855,24 @@ static void test_live_station_slice(void)
 	clock.per_us = 1;
 	assert(guidebot_find_live_station(&view, &search, &route, station_clock_us, &clock) == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
 	assert(search.evaluated_edges == 512);
+
+	/* A slower device should yield before exhausting the work cap.
+	 * Resume the same search without publishing an unfinished route. */
+	guidebot_cancel_goal_search(&search);
+	clock.checks = 0;
+	route.destination = -1;
+	assert(guidebot_find_live_station(&view, &search, &route, slow_station_clock_us, &clock) == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
+	assert(search.evaluated_edges > 350 && search.evaluated_edges < 375);
+	assert(route.destination == -1);
+	const unsigned int edges = search.evaluated_edges;
+	assert(guidebot_find_live_station(&view, &search, &route, slow_station_clock_us, &clock) == GUIDEBOT_ROUTE_CERTIFIER_PENDING);
+	assert(search.evaluated_edges > edges + 350 && search.evaluated_edges < edges + 375);
+	for (int i = 0; i < 32 && route.destination < 0; ++i) {
+		const int result = guidebot_find_live_station(&view, &search, &route, slow_station_clock_us, &clock);
+		assert(result == (route.destination < 0 ? GUIDEBOT_ROUTE_CERTIFIER_PENDING : GUIDEBOT_ROUTE_CERTIFIER_VALID));
+	}
+	assert(route.destination == BENCHMARK_SEGMENTS - 1 && !route.has_prerequisite);
+	assert(search.evaluated_edges == (BENCHMARK_SEGMENTS - 1) * LEVEL_METADATA_MAX_SIDES);
 
 	/* An uncached entrance during extra room work waits for the next
 	 * normal slice. Its expensive collision check consumes that slice. */
