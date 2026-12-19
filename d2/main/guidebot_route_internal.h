@@ -93,6 +93,7 @@ int escort_route_path_recalc_begin(const char *reason);
 void escort_route_reset_navigation(void);
 void escort_create_path_to_goal(object *objp);
 int escort_route_prepare_object(object *objp);
+int escort_route_try_refill(void);
 int escort_route_is_object_request(int goal);
 int escort_route_is_marker_request(int goal);
 /* A shaft crossing is usable only in the direction just checked.

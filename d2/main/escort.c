@@ -1891,22 +1891,8 @@ void escort_create_path_to_goal(object *objp)
 				Escort_goal_index = -1;
 			return;
 		}
-		/* Only a missing pickup qualifies. Keep inaccessible items and
-		 * pending carrier drops on their own command. A station refills
-		 * to INITIAL_ENERGY and completes on entry, not on pickup. */
-		if (requested_index == -1 && Escort_special_goal == ESCORT_GOAL_ENERGY &&
-		    !(Game_mode & GM_MULTI) && !Player_is_dead && Players[Player_num].energy < INITIAL_ENERGY) {
-			for (int i = 0; i < Num_fuelcenters; ++i) {
-				const int room = Station[i].segnum;
-				if (Station[i].Type != SEGMENT_IS_FUELCEN || room < 0 || room >= Num_segments ||
-				    Segment2s[room].special != SEGMENT_IS_FUELCEN)
-					continue;
-				Escort_special_goal = ESCORT_GOAL_ENERGYCEN;
-				requested_object = 0;
-				buddy_goal_message("No energy pickups. Finding ENERGY CENTER.");
-				break;
-			}
-		}
+		if (requested_index == -1 && escort_route_try_refill())
+			requested_object = 0;
 		Escort_goal_object = Escort_special_goal;
 	}
 	if (guidebot_routing_is_enhanced() && Escort_special_goal == ESCORT_GOAL_ENERGYCEN) {

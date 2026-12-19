@@ -4037,6 +4037,29 @@ static int escort_request_waits_for_wall(void)
 	return 0;
 }
 
+/* Use the usual station order only after a missing pickup or
+ * exhausted object search. A pending drop or an opening wall
+ * still belongs to the original command. */
+int escort_route_try_refill(void)
+{
+	if (Escort_special_goal != ESCORT_GOAL_ENERGY || (Game_mode & GM_MULTI) ||
+	    Player_is_dead || Players[Player_num].energy >= INITIAL_ENERGY)
+		return 0;
+	for (int i = 0; i < Num_fuelcenters; ++i) {
+		const int room = Station[i].segnum;
+		if (Station[i].Type != SEGMENT_IS_FUELCEN || room < 0 || room >= Num_segments ||
+		    Segment2s[room].special != SEGMENT_IS_FUELCEN)
+			continue;
+		escort_route_clear_goal();
+		Escort_special_goal = ESCORT_GOAL_ENERGYCEN;
+		Escort_goal_index = -1;
+		invalidate_escort_goal();
+		buddy_goal_message("No reachable energy pickups. Finding ENERGY CENTER.");
+		return 1;
+	}
+	return 0;
+}
+
 static int escort_decline_requested_object(void)
 {
 	if (Escort_objects.has_repair && escort_seeking_station() && !escort_needs_repair()) {
@@ -4624,6 +4647,10 @@ int escort_route_prepare_destination(void)
 			buddy_goal_message("Waiting for %s below 100.", Escort_objects.goal == ESCORT_GOAL_ENERGY ? "energy" : "shields");
 			return 0;
 		}
+		/* Start the replacement on a later frame, after both
+		 * passes have ruled out a reachable supply. */
+		if (object_request && extended && !Escort_route_goal.active && escort_route_try_refill())
+			return 0;
 		if (object_request)
 			return escort_decline_requested_object();
 		for (int i = 0; i < Num_fuelcenters; ++i)
