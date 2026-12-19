@@ -1207,7 +1207,7 @@ static int secret_area_anchor_fits(secret_area_anchor point, int radius)
 	probe.pos = point.pos;
 	probe.segnum = point.seg;
 	probe.size = radius;
-	return find_point_seg(&probe.pos, point.seg) == point.seg && !route_object_intersects_blocking_wall(&probe);
+	return secret_area_point_in_segment(&probe.pos, point.seg) && !route_object_intersects_blocking_wall(&probe);
 }
 
 static int secret_area_confined_leg(secret_area_anchor from, secret_area_anchor to, int radius)
@@ -1287,50 +1287,70 @@ static int secret_area_sample_crossing(const secret_area_portal *portal, int u, 
 	       secret_area_confined_leg(*entry, *exit, radius);
 }
 
-static int secret_area_collect_landings(const secret_area_portal *portal, int incoming, int radius, secret_area_anchor *landings)
+// Start near the center and spread early attempts over the aperture.
+// The stride is coprime to 225, so every interior point is still visited once.
+static int secret_area_portal_sample(int index)
+{
+	return (SECRET_AREA_PORTAL_SAMPLES / 2 + 67 * index) % SECRET_AREA_PORTAL_SAMPLES;
+}
+
+// Cache each qualified endpoint for later attempts across this bend.
+typedef struct secret_area_landings {
+	int next, count;
+	secret_area_anchor points[SECRET_AREA_PORTAL_SAMPLES];
+} secret_area_landings;
+
+static int secret_area_connect_landing(const secret_area_portal *portal, int incoming, int radius,
+                                      secret_area_anchor middle, secret_area_landings *landings)
 {
 	const int broad = incoming ? portal->from : portal->to;
 	const secret_area_anchor center = { broad, Level_metadata_segment_centers[broad] };
-	int n = 0;
-	if (!secret_area_anchor_fits(center, radius))
+	if (!landings->next && !secret_area_anchor_fits(center, radius))
 		return 0;
-	for (int u = 1; u < SECRET_AREA_PORTAL_SUBDIVISIONS; ++u)
-		for (int v = 1; v < SECRET_AREA_PORTAL_SUBDIVISIONS; ++v) {
+	for (int i = 0;; ++i) {
+		if (Level_metadata_analysis_budget_exhausted || Level_metadata_analysis_cancelled)
+			return 0;
+		while (i == landings->count) {
+			if (landings->next == SECRET_AREA_PORTAL_SAMPLES ||
+			    Level_metadata_analysis_budget_exhausted || Level_metadata_analysis_cancelled)
+				return 0;
+			const int sample = secret_area_portal_sample(landings->next++);
+			const int u = 1 + sample / (SECRET_AREA_PORTAL_SUBDIVISIONS - 1);
+			const int v = 1 + sample % (SECRET_AREA_PORTAL_SUBDIVISIONS - 1);
 			secret_area_anchor entry, exit;
-			if (secret_area_sample_crossing(portal, u, v, radius, &entry, &exit) &&
-			    (incoming ? secret_area_confined_leg(center, entry, radius) : secret_area_confined_leg(exit, center, radius)))
-				landings[n++] = incoming ? exit : entry;
+			if (!secret_area_sample_crossing(portal, u, v, radius, &entry, &exit))
+				continue;
+			if (incoming ? secret_area_confined_leg(center, entry, radius) : secret_area_confined_leg(exit, center, radius))
+				landings->points[landings->count++] = incoming ? exit : entry;
 		}
-	return n;
+		const secret_area_anchor point = landings->points[i];
+		if (incoming ? secret_area_confined_leg(point, middle, radius) : secret_area_confined_leg(middle, point, radius))
+			return 1;
+	}
 }
 
 static int secret_area_bent_passage(const secret_area_portal *first, const secret_area_portal *middle,
                                     const secret_area_portal *last, int radius)
 {
-	secret_area_anchor starts[SECRET_AREA_PORTAL_SAMPLES], ends[SECRET_AREA_PORTAL_SAMPLES];
-	int nstarts = -1, nends = -1;
-	for (int u = 1; u < SECRET_AREA_PORTAL_SUBDIVISIONS; ++u)
-		for (int v = 1; v < SECRET_AREA_PORTAL_SUBDIVISIONS; ++v) {
-			secret_area_anchor entry, exit;
-			if (!secret_area_sample_crossing(middle, u, v, radius, &entry, &exit))
-				continue;
-			if (nstarts < 0)
-				nstarts = secret_area_collect_landings(first, 1, radius, starts);
-			if (!nstarts)
+	secret_area_landings starts, ends;
+	starts.next = starts.count = ends.next = ends.count = 0;
+	for (int index = 0; index < SECRET_AREA_PORTAL_SAMPLES; ++index) {
+		const int sample = secret_area_portal_sample(index);
+		const int u = 1 + sample / (SECRET_AREA_PORTAL_SUBDIVISIONS - 1);
+		const int v = 1 + sample % (SECRET_AREA_PORTAL_SUBDIVISIONS - 1);
+		secret_area_anchor entry, exit;
+		if (!secret_area_sample_crossing(middle, u, v, radius, &entry, &exit))
+			continue;
+		if (!secret_area_connect_landing(first, 1, radius, entry, &starts)) {
+			if (!starts.count || Level_metadata_analysis_budget_exhausted || Level_metadata_analysis_cancelled)
 				return 0;
-			int i = 0;
-			while (i < nstarts && !secret_area_confined_leg(starts[i], entry, radius))
-				++i;
-			if (i == nstarts)
-				continue;
-			if (nends < 0)
-				nends = secret_area_collect_landings(last, 0, radius, ends);
-			if (!nends)
-				return 0;
-			for (i = 0; i < nends; ++i)
-				if (secret_area_confined_leg(exit, ends[i], radius))
-					return 1;
+			continue;
 		}
+		if (secret_area_connect_landing(last, 0, radius, exit, &ends))
+			return 1;
+		if (!ends.count || Level_metadata_analysis_budget_exhausted || Level_metadata_analysis_cancelled)
+			return 0;
+	}
 	return 0;
 }
 
