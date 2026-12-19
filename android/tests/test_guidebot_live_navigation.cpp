@@ -2159,6 +2159,61 @@ static void station_panel_detour_fixture(object *bot, bool narrow)
 	const auto inset = points[1].point;
 	escort_route_align_request_endpoint(bot, 2);
 	check("station_panel_stable", vm_vec_equal(&points[1].point, &inset));
+
+	// The ship can refill at a station only below the cap. Isolate
+	// one loose pickup, then remove it and repeat the same order.
+	int pickup = -1;
+	for (int i = Highest_object_index; i >= 0; --i) {
+		auto &item = Objects[i];
+		if (item.type == OBJ_ROBOT && i != Buddy_objnum) {
+			item.contains_count = 0;
+			item.flags |= OF_DESTROYED;
+		}
+		if (item.type != OBJ_POWERUP) continue;
+		if (item.id == POW_ENERGY)
+			obj_delete(i);
+		else if (pickup < 0 && !(item.flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)))
+			pickup = i;
+	}
+	check("refill_pickup_fixture", pickup >= 0);
+	if (pickup < 0) return;
+	const auto energy = [&]() {
+		set_escort_special_goal(KEY_0);
+		set_escort_special_goal(KEY_1);
+		Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+		escort_create_path_to_goal(bot);
+		for (int i = 0; i < 32; ++i) {
+			GameTime64 += FrameTime;
+			escort_route_monitor_completion();
+		}
+		if (Escort_route_goal.active)
+			escort_create_path_to_goal(bot);
+	};
+	Players[Player_num].energy = INITIAL_ENERGY;
+	energy();
+	check("refill_at_cap_declines", Escort_special_goal == -1 && !Escort_route_goal.active);
+	Players[Player_num].energy -= F1_0;
+	Objects[pickup].id = POW_ENERGY;
+	place(&Objects[pickup], start);
+	energy();
+	check("refill_pickup_first", Escort_special_goal == ESCORT_GOAL_ENERGY && Escort_goal_index == pickup);
+	obj_delete(pickup);
+	const auto jobs = escort_route_energy_search_count();
+	const auto calls = d_rand_get_call_count();
+	energy();
+	check("refill_preserves_sim_rng", calls == d_rand_get_call_count());
+	check("refill_station", Escort_special_goal == ESCORT_GOAL_ENERGYCEN && Escort_route_goal.active &&
+	                              Escort_route_goal.target_seg == join && Escort_goal_index == join &&
+	                              escort_route_energy_search_count() == jobs + 1);
+	detect_escort_goal_accomplished(pickup);
+	check("refill_survives_pickup_event", Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
+	place(ConsoleObject, join);
+	const fix amount = fuelcen_give_fuel(&Segments[join], F1_0);
+	check("refill_arrival", amount > 0 && Escort_special_goal == -1 && !Escort_route_goal.active);
+	Segment2s[join].special = SEGMENT_IS_NOTHING;
+	Num_fuelcenters = 0;
+	energy();
+	check("refill_missing_station_declines", Escort_special_goal == -1 && !Escort_route_goal.active);
 }
 
 // Use unmodified demo geometry for both the shallow destination and

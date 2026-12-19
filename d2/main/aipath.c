@@ -47,6 +47,8 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "guidebot_routing.h"
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 #include "escort.h"
+#include "guidebot_extensions.h"
+#include "key.h"
 #include "escort_goal_policy.h"
 #include "guidebot_route_internal.h"
 #include "guidebot_path_recovery.h"
@@ -3370,6 +3372,13 @@ static int create_path_points_avoiding(object *objp, int start_seg, int end_seg,
 	int		raw_num_points = 0;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 	const int requested_end_seg = end_seg;
+	/* A missing pickup used to consume no path RNG. Keep the substitute
+	 * route stable across reissues and leave later commands' draws alone.
+	 * Visit the front face first, then the remaining sides in index order. */
+	const int refill = guidebot_route && Escort_special_goal == ESCORT_GOAL_ENERGYCEN &&
+	                   escort_get_last_buddy_key() == KEY_1;
+	if (refill)
+		random_flag = 0;
 	guidebot_shaft_list passages = { 0 };
 	const int direct_request = guidebot_route == GUIDEBOT_DIRECT_REQUEST;
 	/* Direct targets came from the native companion search. Keep its
@@ -3460,6 +3469,8 @@ if (!guidebot_route && (objp->type == OBJ_ROBOT) && (objp->ctype.ai_info.behavio
 			if (random_flag)
 				snum = random_xlate[sidenum];
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+			if (refill)
+				snum = sidenum ? sidenum - 1 : WFRONT;
 			/* The first side updates recovery state even in a dead end.
 			 * Later solid sides and visited rooms cannot extend the queue. */
 			if (guidebot_route && Escort_special_goal == ESCORT_GOAL_ENERGYCEN && sidenum &&

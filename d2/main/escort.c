@@ -1863,7 +1863,7 @@ void escort_create_path_to_goal(object *objp)
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 	int using_route_goal = 0;
 	int requested_index = -1;
-	const int requested_object = guidebot_routing_is_enhanced() && escort_route_is_object_request(Escort_special_goal);
+	int requested_object = guidebot_routing_is_enhanced() && escort_route_is_object_request(Escort_special_goal);
 #endif
 
 	input_demo_log_escort_goal_probe("entry", objp, ailp, aip, -1, -1);
@@ -1890,6 +1890,22 @@ void escort_create_path_to_goal(object *objp)
 			if (Escort_special_goal != -1)
 				Escort_goal_index = -1;
 			return;
+		}
+		/* Only a missing pickup qualifies. Keep inaccessible items and
+		 * pending carrier drops on their own command. A station refills
+		 * to INITIAL_ENERGY and completes on entry, not on pickup. */
+		if (requested_index == -1 && Escort_special_goal == ESCORT_GOAL_ENERGY &&
+		    !(Game_mode & GM_MULTI) && !Player_is_dead && Players[Player_num].energy < INITIAL_ENERGY) {
+			for (int i = 0; i < Num_fuelcenters; ++i) {
+				const int room = Station[i].segnum;
+				if (Station[i].Type != SEGMENT_IS_FUELCEN || room < 0 || room >= Num_segments ||
+				    Segment2s[room].special != SEGMENT_IS_FUELCEN)
+					continue;
+				Escort_special_goal = ESCORT_GOAL_ENERGYCEN;
+				requested_object = 0;
+				buddy_goal_message("No energy pickups. Finding ENERGY CENTER.");
+				break;
+			}
 		}
 		Escort_goal_object = Escort_special_goal;
 	}
