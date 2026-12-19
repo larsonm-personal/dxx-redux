@@ -1,3 +1,4 @@
+#include "route_bitmaps.hpp"
 #include "pog_resources.h"
 #include "scoped_texture_playback.h"
 #include "retained_resource.h"
@@ -168,6 +169,40 @@ static std::vector<unsigned> bank_state(const std::vector<xl_compat::PogBitmap> 
 		                          unsigned(bitmap.bm_rowsize), unsigned(bitmap.bm_flags), hash }) result.push_back(value);
 	}
 	return result;
+}
+
+// A metadata worker can scan another level before starting a game. Its collision
+// tests need the prepared pixels only for the duration of each scan.
+static void route_bitmap_scope(const std::vector<xl_compat::PogBitmap> &images)
+{
+	char level[] = "rtarena.rl2";
+	for (int scan = 0; scan < 2; ++scan) {
+		require(load_level(level) == 0 && xl_level_extensions_active(), "Route scan did not prepare the original XL level");
+		const auto indexed = bank_state(images);
+		const std::string palette = last_palette_loaded;
+		const std::string bank = last_palette_loaded_pig;
+		{
+			const RouteBitmaps replacements(level, true);
+			installed(images);
+		}
+		require(bank_state(images, &indexed) == indexed, "Route scan changed the indexed pixels after cleanup");
+		require(palette == last_palette_loaded && bank == last_palette_loaded_pig, "Route scan changed the active palette");
+	}
+	std::cout << "POG route scans restored the indexed bank twice\n";
+}
+
+static void route_energy_profile()
+{
+	auto &player = Players[Player_num];
+	const auto energy = player.energy;
+	player.energy = 0;
+	const auto *view = level_metadata_route_view_current(-1);
+	require(view && view->phoenix_door_aim && !view->phoenix_needs_energy, "Level-start route lost its initial energy");
+	view = level_metadata_route_view_current(player.objnum);
+	require(view && view->phoenix_door_aim && view->phoenix_needs_energy && player.energy == 0, "Live route borrowed the starting energy");
+	player.energy = energy;
+	view = level_metadata_route_view_current(player.objnum);
+	require(view && view->phoenix_door_aim && !view->phoenix_needs_energy, "Live route retained a stale energy requirement");
 }
 
 static void bank_transitions(const std::vector<xl_compat::PogBitmap> &images, xl_pog_resources *resources)
@@ -475,10 +510,12 @@ static int pog_test(int argc, char **argv)
 		StartNewGame(1);
 		const auto stock_definitions = gameplay_definitions();
 		require(load_base_mission("rtarena", error, sizeof(error)), error);
+		const auto arena = original("rtarena.pog", 19);
+		route_bitmap_scope(arena);
 		StartNewGame(1);
 		require(xl_level_extensions_active() && !std::strcmp(Gamesave_current_filename, "rtarena.rl2"), "Original RGBA mission did not start normally");
-		const auto arena = original("rtarena.pog", 19);
 		installed(arena);
+		route_energy_profile();
 		auto arena_resources = prepare("rtarena.pog");
 		bank_transitions(arena, arena_resources.get());
 		require(xl_pog_install(arena_resources.get()), "Cannot recover original POG after bank transitions");

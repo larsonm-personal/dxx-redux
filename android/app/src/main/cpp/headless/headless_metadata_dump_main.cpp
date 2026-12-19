@@ -54,6 +54,7 @@ extern "C" {
 
 #include "headless_audio.h"
 #include "level_statistics.hpp"
+#include "route_bitmaps.hpp"
 #include "flyout_metadata.hpp"
 #include "route_planner.h"
 #include "midi_metadata_json.hpp"
@@ -1281,6 +1282,8 @@ static int dump_level(nlohmann::ordered_json &levels, int level_num, const char 
 	trace_wall_inventory(level_num, level_file);
 	Current_level_num = level_num;
 #ifdef DXX_BUILD_DESCENT_II
+	std::string writable_level_file(level_file);
+	const RouteBitmaps route_bitmaps(writable_level_file.data(), Current_mission && Current_mission->descent_version != 1);
 	base_player_ship_radius = load_level_robots_file(level_file);
 	level_metadata_set_switch_projectile_radius_override(
 	    base_switch_projectile_radius);

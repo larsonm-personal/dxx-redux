@@ -1301,7 +1301,7 @@ typedef struct secret_area_landings {
 } secret_area_landings;
 
 static int secret_area_connect_landing(const secret_area_portal *portal, int incoming, int radius,
-                                      secret_area_anchor middle, secret_area_landings *landings)
+                                       secret_area_anchor middle, secret_area_landings *landings)
 {
 	const int broad = incoming ? portal->from : portal->to;
 	const secret_area_anchor center = { broad, Level_metadata_segment_centers[broad] };
@@ -8399,7 +8399,9 @@ static level_metadata_scan_view *level_metadata_refresh_scan_view(int start_objn
 	view->boss_replaces_reactor = controlcen_boss_replaces_reactor();
 	view->phoenix_equipped = 0;
 	const int phoenix = Primary_weapon_to_weapon_info[PHOENIX_INDEX];
-	const fix available = Players[Player_num].energy;
+	/* A level-start scan has no live ship. As for the reactor laser,
+	 * use the starting energy here and the actual reserve for an actor. */
+	const fix available = start_objnum < 0 ? INITIAL_ENERGY : Players[Player_num].energy;
 	const fix one_boost = 3 * F1_0 * (1 + NDL - Difficulty_level);
 	if (Current_mission && !EMULATING_D1 && !(Game_mode & GM_MULTI) && phoenix >= 0 && phoenix < N_weapon_types &&
 	    (long long) available + one_boost >= Weapon_info[phoenix].energy_usage) {
