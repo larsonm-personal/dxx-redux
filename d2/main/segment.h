@@ -21,6 +21,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #define _SEGMENT_H
 
 #include "physfsx.h"
+#include "../../android/XL_compat/capacity.h"
 #include "pstypes.h"
 #include "fix.h"
 #include "vecmat.h"
@@ -47,8 +48,12 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 
 #define MAX_SEGMENTS_ORIGINAL         900
 #define MAX_SEGMENT_VERTICES_ORIGINAL (4*MAX_SEGMENTS_ORIGINAL)
-#define MAX_SEGMENTS                  9000
-#define MAX_SEGMENT_VERTICES          (4*MAX_SEGMENTS)
+#ifdef DXX_XL_RUNTIME
+#define MAX_SEGMENTS                  DXX_XL_MAX_SEGMENTS
+#else
+#define MAX_SEGMENTS                  DXX_CLASSIC_MAX_SEGMENTS
+#endif
+#define MAX_SEGMENT_VERTICES          DXX_D2_MAX_VERTICES
 
 //normal everyday vertices
 

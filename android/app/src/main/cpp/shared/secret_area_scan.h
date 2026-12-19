@@ -1,6 +1,8 @@
 #ifndef DXX_SECRET_AREA_SCAN_H
 #define DXX_SECRET_AREA_SCAN_H
 
+#include "../../../../../XL_compat/capacity.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -10,7 +12,7 @@ extern "C" {
 #pragma pack(push, 8)
 #endif
 
-#define SECRET_AREA_MAX_SEGMENTS       9000
+#define SECRET_AREA_MAX_SEGMENTS       DXX_XL_MAX_SEGMENTS
 #define SECRET_AREA_MAX_GENERATED      30
 #define SECRET_AREA_MAX_ENTRANCES      16
 #define SECRET_AREA_MAX_SIDES          6

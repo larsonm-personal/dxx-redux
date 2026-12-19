@@ -684,9 +684,13 @@ int load_mine_data_compiled(PHYSFS_file *LoadFile)
 		num_segments = PHYSFSX_readShort(LoadFile);
 	else
 		num_segments = PHYSFSX_readInt(LoadFile);
+	int segment_limit = DXX_CLASSIC_MAX_SEGMENTS;
+#ifdef DXX_XL_RUNTIME
+	if (xl_loading_level_extensions()) segment_limit = MAX_SEGMENTS;
+#endif
 	if (PHYSFSX_readStatusFailed(&Level_mine_read_status) ||
 	    !level_count_is_valid(num_vertices, 1, MAX_VERTICES) ||
-	    !level_count_is_valid(num_segments, 1, MAX_SEGMENTS)) {
+	    !level_count_is_valid(num_segments, 1, segment_limit)) {
 		Warning("Invalid compiled mine counts vertices=%d segments=%d", num_vertices, num_segments);
 		return -1;
 	}

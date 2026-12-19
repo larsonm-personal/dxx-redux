@@ -22,13 +22,15 @@ Json matcen_regression_serialize(bool admitted = true)
 #ifdef DXX_BUILD_DESCENT_II
 	constexpr int classic_robot_center_limit = DXX_CLASSIC_MAX_ROBOT_CENTERS;
 	constexpr int classic_station_limit = DXX_CLASSIC_MAX_STATIONS;
+	constexpr int classic_segment_limit = DXX_CLASSIC_MAX_SEGMENTS;
 #else
 	constexpr int classic_robot_center_limit = MAX_ROBOT_CENTERS;
 	constexpr int classic_station_limit = MAX_NUM_FUELCENS;
+	constexpr int classic_segment_limit = MAX_SEGMENTS;
 #endif
 	const int robot_center_limit = c.robot_center_limit ? c.robot_center_limit : classic_robot_center_limit;
 	Json out = { { "schema_version", 1 }, { "admission", admitted ? "loaded" : "rejected_or_missing" }, { "capture_status", c.complete ? "complete" : "incomplete" }, { "generated_count", c.generated_count }, { "disk_count", c.disk_count }, { "declared_disk_count", c.declared_disk_count }, { "scope", "fresh_level_load" }, { "trigger_representation", "decoded_disk_before_runtime_linking" } };
-	out["engine_limits"] = { { "segments", MAX_SEGMENTS }, { "robot_centers", robot_center_limit }, { "stations", c.station_limit ? c.station_limit : classic_station_limit }, { "robot_types", MAX_ROBOT_TYPES }, { "polygon_models", MAX_POLYGON_MODELS } };
+	out["engine_limits"] = { { "segments", c.segment_limit ? c.segment_limit : classic_segment_limit }, { "robot_centers", robot_center_limit }, { "stations", c.station_limit ? c.station_limit : classic_station_limit }, { "robot_types", MAX_ROBOT_TYPES }, { "polygon_models", MAX_POLYGON_MODELS } };
 	out["runtime_counts"] = { { "segments", Highest_segment_index + 1 }, { "robot_centers", Num_robot_centers }, { "stations", Num_fuelcenters }, { "robot_types", N_robot_types }, { "polygon_models", N_polygon_models } };
 	Json authored = Json::array(), records = Json::array(), triggers = Json::array(), runtime = Json::array();
 	auto record = [](const matcen_info &r) {

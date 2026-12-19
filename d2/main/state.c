@@ -3290,8 +3290,10 @@ int state_restore_all_sub(char *filename, int secret_restore)
 	fix tmptime32 = 0;
 	fix64	old_gametime = GameTime64;
 	fix64 saved_epoch = 0;
-	short TempTmapNum[MAX_SEGMENTS][MAX_SIDES_PER_SEGMENT];
-	short TempTmapNum2[MAX_SEGMENTS][MAX_SIDES_PER_SEGMENT];
+	// Save restoration owns the global level. Keep its texture scratch
+	// off the thread stack when restoring large XL maps.
+	static short TempTmapNum[MAX_SEGMENTS][MAX_SIDES_PER_SEGMENT];
+	static short TempTmapNum2[MAX_SEGMENTS][MAX_SIDES_PER_SEGMENT];
 #ifdef __ANDROID__
 	player coop_live_players[MAX_PLAYERS];
 	const fix64 coop_live_time = GameTime64;

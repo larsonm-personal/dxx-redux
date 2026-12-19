@@ -147,6 +147,10 @@ void fuelcen_reset()
 	matcen_capture_reset();
 	Matcen_regression_capture.robot_center_limit = matcen_level_load_limit();
 	Matcen_regression_capture.station_limit = fuelcen_level_load_limit();
+	Matcen_regression_capture.segment_limit = DXX_CLASSIC_MAX_SEGMENTS;
+#ifdef DXX_XL_RUNTIME
+	if (xl_loading_level_extensions()) Matcen_regression_capture.segment_limit = MAX_SEGMENTS;
+#endif
 	Num_fuelcenters = 0;
 
 	for(unsigned i=0; i<sizeof(Segment2s)/sizeof(Segment2s[0]); i++ )

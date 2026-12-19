@@ -297,13 +297,21 @@ static bool sound_arena(const Inventory &level)
 {
 	if (level.level_version != 30 || level.segments.empty() || level.triggers.empty() || !level.object_trigger_records.empty() ||
 	    !level.matcens.empty() || !level.equipment.empty() || !level.reactor_targets.empty()) return false;
+	bool white = false;
 	for (const auto &room : level.segments) {
 		if (room.damage[0] || room.damage[1] || room.function < 0 || room.function > 2) return false;
 		if (room.properties && (room.function || (room.properties != segment_water && room.properties != segment_light_fog))) return false;
 		const auto &ambient = room.ambient_light;
-		if (ambient != level.segments.front().ambient_light || !ambient[0] || ambient[0] > 100 ||
-		    ambient[1] != 255 || ambient[2] != 255 || ambient[3] != 255) return false;
+		if (!ambient[0] || ambient[0] > 100) return false;
+		if (ambient[1] == 255 && ambient[2] == 255 && ambient[3] == 255) {
+			white = true;
+			continue;
+		}
+		// Ordinary, fuel and repair surfaces share the per-face floor.
+		// Water and fog have separate blending, qualified with white only.
+		if (room.properties || (!ambient[1] && !ambient[2] && !ambient[3])) return false;
 	}
+	if (!white) return false;
 	for (const auto &object : level.objects) {
 		if (object.flags || object.multiplayer || object.contains_count) return false;
 		if (object.type == 4 && !object.control && object.movement == 1 && object.render == 1) continue;
@@ -495,7 +503,7 @@ std::vector<Issue> runtime_blockers(const Inventory &level, bool experimental_wa
 		}
 	}
 	limit(xl_object_capacity_for_count(level.objects.size()) > DXX_XL_MAX_OBJECTS, "object capacity", ("authored objects require " + std::to_string(xl_object_capacity_for_count(level.objects.size())) + " runtime slots; supported signed-index pool is 32768").c_str());
-	limit(level.segments.size() > 9000 || level.vertices.size() > 36000, "geometry capacity", "more than 9000 segments or 36000 vertices");
+	limit(level.segments.size() > DXX_XL_MAX_SEGMENTS || level.vertices.size() > DXX_D2_MAX_VERTICES, "geometry capacity", "more than 24576 segments or 36000 vertices");
 	limit(level.triggers.size() > DXX_XL_MAX_TRIGGERS, "trigger capacity", "more than 254 triggers");
 	limit(countdown_total(0, level.countdown, 0) < 0, "reactor countdown", "difficulty-adjusted duration must fit 0..32767 whole seconds");
 	const auto countdown_action = [&](const Trigger &action, int index, const char *kind) {
