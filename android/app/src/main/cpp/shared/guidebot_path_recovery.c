@@ -83,11 +83,13 @@ static struct {
 	enum recess_route_phase phase;
 	point_seg path[RECESS_PATH_CAPACITY];
 	int buddy_signature, start_room, count, index, start, target;
+	int preferred_target, deferred_target;
 	recess_route_contact contact;
 	int closing_wall, closed_link_count;
 	recess_route_contact closed_links[LEVEL_METADATA_MAX_ROUTE_LINKS];
 	short rooms[RECESS_ROOM_CAPACITY];
 	unsigned char room_depth[RECESS_ROOM_CAPACITY];
+	signed char sampled[RECESS_ROOM_CAPACITY]; /* -1 until the first approach, then the number of fits */
 	int room_count, next_room, pose_room, pose_side, pose_count, node_count;
 	int pose_limit;
 	point_seg poses[RECESS_POSES_PER_ROOM];
@@ -178,6 +180,9 @@ static int recess_native_leg(const object *actor, point_seg from, point_seg to, 
 	query.thisobjnum = actor - Objects;
 	query.rad = actor->size;
 	query.flags = FQ_GET_SEGLIST;
+#ifdef FQ_REUSE_HULL_MASKS
+	query.flags |= FQ_REUSE_HULL_MASKS;
+#endif
 	int crossed = through < 0;
 	for (int step = 1; step <= parts; ++step) {
 		vms_vector point = {
@@ -341,6 +346,11 @@ static void recess_route_find_target(const object *buddy)
 	const point_seg *path = Recess_route.path;
 	while (Recess_route.target > Recess_route.index) {
 		const int i = Recess_route.target;
+		/* The descending fallback already tried the preferred entry. */
+		if (i == Recess_route.preferred_target && Recess_route.deferred_target < 0) {
+			--Recess_route.target;
+			continue;
+		}
 		if ((i + 1 == Recess_route.count || path[i].segnum != path[i - 1].segnum) &&
 		    recess_pose_fits(buddy, path[i])) {
 			Recess_route.rooms[0] = path[Recess_route.start].segnum;
@@ -360,6 +370,7 @@ static void recess_route_find_target(const object *buddy)
  * direction when it is already flyable. */
 static void recess_route_begin_window(const object *buddy)
 {
+	int crossing = -1;
 	const point_seg *path = Recess_route.path;
 	const int index = Recess_route.index;
 	int start = index;
@@ -375,8 +386,23 @@ static void recess_route_begin_window(const object *buddy)
 			if (Recess_route.contact.from >= 0 || !recess_retained_contact(from, to))
 				break;
 			Recess_route.contact = (recess_route_contact) { from, to };
+			crossing = limit;
 		}
 		++limit;
+	}
+	/* A firing approach must retain the upcoming opening. Try the first
+	 * usable room entry beyond it before searching across another bend.
+	 * Keep the original long rejoin as a fallback. */
+	Recess_route.preferred_target = Recess_route.deferred_target = -1;
+	if (Recess_route.closing_wall < 0 && crossing >= index) {
+		for (int i = crossing + 2; i < limit; ++i) {
+			if (path[i].segnum == path[i - 1].segnum || !recess_pose_fits(buddy, path[i]))
+				continue;
+			Recess_route.preferred_target = i;
+			Recess_route.deferred_target = limit;
+			limit = i;
+			break;
+		}
 	}
 	Recess_route.target = limit;
 	recess_route_find_target(buddy);
@@ -404,9 +430,14 @@ static void recess_route_visit_room(void)
 	if (Recess_route.next_room == Recess_route.room_count) {
 		Recess_route.nodes[0] = (recess_route_node) { Recess_route.path[Recess_route.start], 0, 0 };
 		Recess_route.nodes[1] = (recess_route_node) { Recess_route.path[Recess_route.target], -1, 0 };
-		Recess_route.node_count = 2;
-		Recess_route.pose_room = Recess_route.pose_side = Recess_route.pose_count = 0;
-		Recess_route.phase = RECESS_POSES;
+		/* Reserve slots in discovery order. Fit a room's candidate poses
+		 * only when an edge can reach it, preserving queue tie breaks. */
+		Recess_route.node_count = 2 + Recess_route.room_count * Recess_route.pose_limit;
+		memset(Recess_route.sampled, -1, sizeof(Recess_route.sampled));
+		Recess_route.queued[0] = 0;
+		Recess_route.queue_count = 1;
+		Recess_route.queue_head = Recess_route.edge = 0;
+		Recess_route.phase = RECESS_NODES;
 	}
 }
 
@@ -513,17 +544,11 @@ static void recess_route_sample_face(const object *buddy)
 			recess_sample_shallow_face(buddy, room, side, &center);
 		return;
 	}
+	const int first = 2 + Recess_route.pose_room * Recess_route.pose_limit;
 	for (int i = 0; i < *count; ++i)
-		Recess_route.nodes[Recess_route.node_count++] = (recess_route_node) { best[i], -1, 0 };
-	Recess_route.pose_side = Recess_route.pose_count = 0;
-	++Recess_route.pose_room;
-	if (Recess_route.pose_room == Recess_route.room_count) {
-		Recess_route.queued[0] = 0;
-		Recess_route.queue_count = 1;
-		Recess_route.queue_head = 0;
-		Recess_route.edge = 0;
-		Recess_route.phase = RECESS_NODES;
-	}
+		Recess_route.nodes[first + i] = (recess_route_node) { best[i], -1, 0 };
+	Recess_route.sampled[Recess_route.pose_room] = *count;
+	Recess_route.phase = RECESS_NODES;
 }
 
 static int recess_route_join(void)
@@ -561,12 +586,21 @@ static fix64 recess_route_priority(int index)
 	       node->depth * i2f(2);
 }
 
+static void recess_next_target(const object *buddy)
+{
+	if (Recess_route.deferred_target >= 0) {
+		Recess_route.target = Recess_route.deferred_target;
+		Recess_route.deferred_target = -1;
+	} else
+		--Recess_route.target;
+	recess_route_find_target(buddy);
+}
+
 static void recess_route_visit_edge(const object *buddy)
 {
 	const int head = Recess_route.queue_head;
 	if (head >= Recess_route.queue_count) {
-		--Recess_route.target;
-		recess_route_find_target(buddy);
+		recess_next_target(buddy);
 		return;
 	}
 	if (Recess_route.edge == 0) {
@@ -582,6 +616,26 @@ static void recess_route_visit_edge(const object *buddy)
 	const int index = Recess_route.queued[head];
 	const recess_route_node *from = &Recess_route.nodes[index];
 	while (Recess_route.edge < Recess_route.node_count) {
+		if (Recess_route.edge >= 2) {
+			const int limit = Recess_route.pose_limit;
+			const int room = (Recess_route.edge - 2) / limit;
+			const int slot = (Recess_route.edge - 2) % limit;
+			const int count = Recess_route.sampled[room];
+			if (slot == 0 && count != 0 && recess_route_intermediate(from->pose.segnum, Recess_route.rooms[room]) < -1) {
+				Recess_route.edge += limit;
+				continue;
+			}
+			if (count < 0) {
+				Recess_route.pose_room = room;
+				Recess_route.pose_side = Recess_route.pose_count = 0;
+				Recess_route.phase = RECESS_POSES;
+				return;
+			}
+			if (slot >= count) {
+				Recess_route.edge += limit - slot;
+				continue;
+			}
+		}
 		const int next = Recess_route.edge++;
 		recess_route_node *to = &Recess_route.nodes[next];
 		if (to->parent >= 0 || vm_vec_dist_quick(&from->pose.point, &to->pose.point) > i2f(100))
@@ -598,10 +652,8 @@ static void recess_route_visit_edge(const object *buddy)
 		to->parent = index;
 		to->depth = from->depth + 1;
 		if (next == 1) {
-			if (!recess_route_join()) {
-				--Recess_route.target;
-				recess_route_find_target(buddy);
-			}
+			if (!recess_route_join())
+				recess_next_target(buddy);
 		} else
 			Recess_route.queued[Recess_route.queue_count++] = next;
 		return;

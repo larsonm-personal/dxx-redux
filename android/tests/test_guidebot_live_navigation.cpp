@@ -1800,6 +1800,56 @@ static void shallow_frontier(object *bot)
 	                              Point_segs[ai.hide_index + ai.path_length - 1].segnum == goal);
 }
 
+// The first bend clips the hull. Rejoin at the first usable entry after
+// the trigger, leaving the final room and the original contact in order.
+static void firing_rejoin(object *bot)
+{
+	const int start = Num_segments;
+	const int sections[][4] = {
+		{ 10, 0, -10, 0 }, { 10, 20, -10, 20 }, { 10, 40, -10, 40 },
+		{ 10, 60, -10, 60 }, { 10, 80, -10, 80 }
+	};
+	if (!add_corridor(sections, 5, WALL_OPEN)) return;
+	if (Num_triggers >= MAX_TRIGGERS) {
+		check("firing_trigger_capacity", false);
+		return;
+	}
+	for (int i : { 0, 1 }) {
+		const int side = i ? 5 : 4;
+		const int wall = Segments[start + 2 + i].sides[side].wall_num;
+		Segments[start + 2 + i].sides[side].wall_num = -1;
+		Segments[start + i].sides[side].wall_num = wall;
+		Walls[wall].segnum = start + i;
+	}
+	const int opening = Segments[start].sides[4].wall_num;
+	Walls[opening].trigger = Num_triggers;
+	Triggers[Num_triggers] = {};
+	Triggers[Num_triggers++].type = TT_OPEN_WALL;
+	place(bot, start);
+	place(ConsoleObject, start);
+	point_seg path[4]{}, result[16]{};
+	for (int i = 0; i < 4; ++i) {
+		path[i].segnum = start + i;
+		compute_segment_center(&path[i].point, &Segments[start + i]);
+	}
+	path[1].point.x = 9 * F1_0;
+	path[2].point.x = F1_0;
+	auto solve = [&]() {
+		if (!guidebot_recess_path_begin(bot, path, 4, -1)) return 0;
+		int status = 0;
+		for (int step = 0; !status && step < 1024; ++step)
+			status = guidebot_recess_path_step(bot, 1);
+		return status;
+	};
+	const int length = solve();
+	check("firing_near_rejoin", length == 3 && guidebot_recess_path_copy(result, 16) == length &&
+	                               result[1].segnum == start + 2 && result[1].point.x == F1_0 &&
+	                               result[2].segnum == start + 3);
+	Walls[opening].type = WALL_CLOSED;
+	check("firing_closed_contact", solve() < 0 && !guidebot_recess_path_copy(result, 16));
+	guidebot_recess_path_cancel();
+}
+
 // The shield is within reach through the opening, even though the
 // player cannot fit at the center of its shallow room.
 static void supply_recess(object *bot)
@@ -2928,6 +2978,7 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 	if (public_demo && return_target && !std::strcmp(return_target, "supply-recess")) {
 		Results["scope"] = return_target;
 		supply_recess(&Objects[Buddy_objnum]);
+		firing_rejoin(&Objects[Buddy_objnum]);
 		return write_navigation_results(output);
 	}
 	if (public_demo && return_target && !std::strcmp(return_target, "offset-supply")) {
