@@ -7079,6 +7079,10 @@ class dependency_planner
 		std::string last_problem;
 		for (const int key : recovery_order) {
 			const int bit = 1 << key;
+			// Recovery may only try pickups allowed by this prerequisite trial.
+			// An excluded pickup would mask the original obstacle on failure.
+			if (semantic_key_mask_ >= 0 && !(semantic_key_mask_ & bit))
+				continue;
 			if (((state_.progress.key_mask | state_.progress.key_in_progress |
 			      state_.progress.avoided_key_mask) &
 			     bit) != 0 ||
