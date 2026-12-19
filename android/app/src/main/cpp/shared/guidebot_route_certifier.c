@@ -1721,6 +1721,12 @@ int guidebot_route_select_compiled_current_state(
 		if (candidate->kind == LEVEL_METADATA_ROUTE_START ||
 		    !guidebot_planned_step_required(view, live_state, step))
 			continue;
+		/* Match current exit selection after a verified player transfer.
+		 * A room change alone does not establish arrival. */
+		if (candidate->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT &&
+		    view->transport_has_arrived &&
+		    view->transport_has_arrived(view, candidate->seg, candidate->side, candidate->trigger_num))
+			continue;
 		if (step < 64)
 			local_summary.required_steps_low |= 1ULL << step;
 		local_summary.evaluated_actions++;
@@ -1783,8 +1789,8 @@ int guidebot_route_select_compiled_current_state(
 		certificate->source_wall = pending->wall_num;
 		certificate->source_object = pending->key_carrier_objnum;
 		certificate->frontier_segment = selected_segment;
-	} else
-		live_state->route_status = LEVEL_METADATA_ROUTE_OK;
+	}
+	/* No remaining action does not prove a failed or partial plan complete. */
 	certificate->status = GUIDEBOT_ROUTE_CERTIFICATE_VALID;
 	local_summary.selected_step = selected;
 	local_summary.selected_segment = selected_segment;
@@ -3167,7 +3173,7 @@ int guidebot_route_certify_current_state_budgeted(
 			guidebot_route_certifier_reset_job(workspace);
 			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
 		}
-		live_state->route_status = LEVEL_METADATA_ROUTE_OK;
+		/* Preserve the prepared route status when its prefix is exhausted. */
 	} else {
 		const level_metadata_route_step *pending =
 		    &live_state->route_steps[selected];
