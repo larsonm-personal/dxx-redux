@@ -821,6 +821,8 @@ static int guidebot_crossing_clear(const object *objp, point_seg *turn, int coun
 		q.rad = radius;
 		q.thisobjnum = objp - Objects;
 		q.flags = FQ_PASSABLE_WALL_CALLBACK | FQ_GET_SEGLIST;
+		if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN)
+			q.flags |= FQ_REUSE_HULL_MASKS;
 		q.wall_is_passable = objp == ConsoleObject ? guidebot_crossing_door : guidebot_route_wall_is_passable;
 		if (find_vector_intersection(&q, &hit) != HIT_NONE || hit.hit_seg != turn[j].segnum || hit.n_segs >= MAX_FVI_SEGS)
 			return 0;
@@ -1379,7 +1381,8 @@ static int guidebot_shift_door_approach(const object *objp, point_seg *path, int
 	const vms_vector normal = guidebot_side_normal(room, hit->hit_side);
 	vm_vec_scale_add2(&turn[1].point, &normal, radius / 4);
 	if (!guidebot_route_legs_clear(objp, turn, 4)) {
-		if (!guidebot_object_order() || hit->hit_side < 0 || hit->hit_side >= MAX_SIDES_PER_SEGMENT)
+		if ((!guidebot_object_order() && Escort_special_goal != ESCORT_GOAL_ENERGYCEN) ||
+		    hit->hit_side < 0 || hit->hit_side >= MAX_SIDES_PER_SEGMENT)
 			return 0;
 		vms_vector edge;
 		compute_center_point_on_side(&edge, &Segments[room], Side_opposite[hit->hit_side]);
@@ -2190,6 +2193,142 @@ static int guidebot_station_detour_link(int from, int to)
 	return side >= 0 && reciprocal >= 0 && guidebot_plain_door(from, side) && guidebot_plain_door(to, reciprocal);
 }
 
+/* Where two shallow cells turn around a common open edge, their
+ * centers can both clip the inside corner. Follow the outside edge
+ * on the open end, keeping a radius of space for the turn. */
+static int guidebot_station_edge(const object *objp, point_seg *p, fix radius, int face)
+{
+	const int a = p[1].segnum, b = p[2].segnum;
+	if (a == b || b != p[3].segnum || a == Escort_route_goal.target_seg || b == Escort_route_goal.target_seg ||
+	    Segment2s[a].special != SEGMENT_IS_NOTHING || Segment2s[b].special != SEGMENT_IS_NOTHING ||
+	    Segments[a].children[face] != -1)
+		return 0;
+	const int in = guidebot_open_link(a, p[0].segnum), out = guidebot_open_link(b, p[4].segnum);
+	const int cross = guidebot_open_link(a, b);
+	if (in != Side_opposite[face] || out < 0 || cross < 0 || Segments[b].children[Side_opposite[out]] != -1)
+		return 0;
+	int flank = -1;
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		const int n = Segments[a].children[side];
+		if (n >= 0 && n <= Highest_segment_index && n != b && n != p[0].segnum &&
+		    guidebot_open_link(a, n) == side && guidebot_open_link(b, n) >= 0) {
+			flank = side;
+			break;
+		}
+	}
+	if (flank < 0)
+		return 0;
+	/* Both outer openings must share the same two portal vertices. */
+	int portal[4], approach[4], departure[4], opening[4];
+	if (get_side_verts(portal, a, cross) != 4 || get_side_verts(approach, a, in) != 4 ||
+	    get_side_verts(departure, b, out) != 4 || get_side_verts(opening, a, flank) != 4)
+		return 0;
+	const vms_vector *edge[2] = { NULL, NULL };
+	for (int j = 0; j < 4; ++j) {
+		const int v = portal[j];
+		int entry = 0, exit = 0, open = 0;
+		for (int k = 0; k < 4; ++k) {
+			entry |= v == approach[k];
+			exit |= v == departure[k];
+			open |= v == opening[k];
+		}
+		if (entry && exit)
+			edge[open] = &Vertices[v];
+	}
+	if (!edge[0] || !edge[1])
+		return 0;
+	vms_vector mid, along;
+	vm_vec_avg(&mid, edge[0], edge[1]);
+	if (vm_vec_normalized_dir(&along, edge[1], edge[0]) <= 2 * radius)
+		return 0;
+	point_seg turn[4] = { p[0], p[1], p[2], p[4] };
+	object probe = { 0 };
+	probe.size = radius;
+	for (int j = 1; j <= 2; ++j) {
+		const int side = j == 1 ? in : out;
+		probe.segnum = turn[j].segnum;
+		vms_vector mouth, across;
+		const vms_vector normal = guidebot_side_normal(probe.segnum, side);
+		compute_center_point_on_side(&mouth, &Segments[probe.segnum], side);
+		if (vm_vec_normalized_dir(&across, &mouth, &mid) < radius)
+			return 0;
+		vm_vec_scale_add(&probe.pos, &mid, &along, radius);
+		vm_vec_scale_add2(&probe.pos, &across, radius);
+		vm_vec_scale_add2(&probe.pos, &normal, radius / 8);
+		if (route_object_intersects_blocking_wall(&probe))
+			return 0;
+		turn[j].point = probe.pos;
+	}
+	if (!guidebot_route_legs_clear(objp, turn, 4))
+		return 0;
+	p[1] = turn[1];
+	p[2] = turn[2];
+	return 1;
+}
+
+/* A cramped bend may have no room at its center. Stay inside
+ * the two mouths and preserve the actual passage through this cell. */
+static int guidebot_station_turn(const object *objp, point_seg *p, int remaining,
+                                 const fvi_info *hit, fix radius)
+{
+	const int room = p[1].segnum, face = hit->hit_side;
+	const int end = 2 + (p[2].segnum == room);
+	if (end >= remaining || room == Escort_route_goal.target_seg ||
+	    Segment2s[room].special != SEGMENT_IS_NOTHING || p[0].segnum == p[end].segnum)
+		return 0;
+	const int entry = guidebot_open_link(room, p[0].segnum);
+	if (entry < 0 || !guidebot_station_detour_link(room, p[end].segnum))
+		return 0;
+	const int out = find_connect_side(&Segments[p[end].segnum], &Segments[room]);
+	if (out < 0 || Escort_route_goal.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_NONE)
+		return 0;
+	if (hit->hit_side_seg == room) {
+		if (end != 3 || entry != Side_opposite[face] || Segments[room].children[face] != -1)
+			return 0;
+	} else if (hit->hit_side_seg != p[end].segnum || !guidebot_plain_door(room, out))
+		return 0;
+	object probe = { 0 };
+	probe.segnum = room;
+	probe.size = radius;
+	probe.pos = p[end-1].point;
+	if (!route_object_intersects_blocking_wall(&probe))
+		return 0;
+	point_seg turn[3] = { p[0], p[1], p[end] };
+	guidebot_inset_turn(turn + 1, out, 3 * F1_0 / 4);
+	probe.pos = turn[1].point;
+	if (route_object_intersects_projected_wall(&probe, guidebot_crossing_door, NULL) ||
+	    !guidebot_route_legs_clear(objp, turn, 3))
+		return 0;
+	p[1] = turn[1];
+	if (end == 3)
+		memmove(p+2, p+3, (remaining-3) * sizeof(*p));
+	return end;
+}
+
+/* Repeated bends in a tunnel can consume the normal repair budget.
+ * Where the next opening already has a retained crossing, try a single
+ * inset at the preceding center. Do not add another search or waypoint. */
+static int guidebot_station_tunnel(const object *objp, point_seg *p, int face, fix radius)
+{
+	const int room = p[1].segnum;
+	const int entry = guidebot_open_link(room, p[0].segnum);
+	if (entry < 0 || p[2].segnum != p[3].segnum || room == Escort_route_goal.target_seg ||
+	    Segment2s[room].special != SEGMENT_IS_NOTHING ||
+	    guidebot_open_link(room, p[2].segnum) != Side_opposite[entry] ||
+	    Segments[room].children[face] != -1 || Segments[room].children[Side_opposite[face]] != -1)
+		return 0;
+	point_seg turn[3] = { p[0], p[1], p[2] };
+	guidebot_inset_turn(turn+1, Side_opposite[face], F1_0 / 8);
+	object probe = { 0 };
+	probe.segnum = room;
+	probe.size = radius;
+	probe.pos = turn[1].point;
+	if (route_object_intersects_blocking_wall(&probe) || !guidebot_route_legs_clear(objp, turn, 3))
+		return 0;
+	p[1] = turn[1];
+	return 1;
+}
+
 static int guidebot_station_panel_detour(const object *objp, point_seg *path, int *count, int index)
 {
 	const int start = path[index].segnum, blocked = path[index + 1].segnum;
@@ -2301,6 +2440,8 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 		query.rad = radius;
 		query.thisobjnum = objp - Objects;
 		query.flags = FQ_PASSABLE_WALL_CALLBACK;
+		if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN)
+			query.flags |= FQ_REUSE_HULL_MASKS;
 		query.wall_is_passable = guidebot_route_wall_is_passable;
 		hit_type = find_vector_intersection(&query, &hit_data);
 		if (hits && avoid_segment && hit_type != HIT_NONE) {
@@ -2350,6 +2491,39 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 				}
 			}
 			continue;
+		}
+		if (capacity && repairs == repair_limit && hit_type == HIT_WALL &&
+		    Escort_special_goal == ESCORT_GOAL_ENERGYCEN && i + 3 < num_points &&
+		    hit_data.hit_side_seg == psegs[i].segnum && hit_data.hit_side >= 0 &&
+		    hit_data.hit_side < MAX_SIDES_PER_SEGMENT && psegs[i+2].segnum == psegs[i+3].segnum &&
+		    Segments[hit_data.hit_side_seg].children[hit_data.hit_side] == -1) {
+			++repairs;
+			if (guidebot_station_tunnel(objp, psegs+i, hit_data.hit_side, radius)) {
+				++i;
+				continue;
+			}
+		}
+		if (capacity && repairs < repair_limit && hit_type == HIT_WALL &&
+		    Escort_special_goal == ESCORT_GOAL_ENERGYCEN && i + 2 < num_points &&
+		    hit_data.hit_side >= 0 && hit_data.hit_side < MAX_SIDES_PER_SEGMENT) {
+			if (repairing && i + 4 < num_points && hit_data.hit_side_seg == psegs[i+1].segnum &&
+			    guidebot_station_edge(objp, psegs + i, radius, hit_data.hit_side)) {
+				memmove(psegs+i+3, psegs+i+4, (num_points-i-4) * sizeof(*psegs));
+				*count = --num_points;
+				++repairs;
+				i += 2;
+				continue;
+			}
+			if (hit_data.hit_side_seg != psegs[i+1].segnum) {
+				const int end = guidebot_station_turn(objp, psegs + i, num_points - i, &hit_data, radius);
+				if (end) {
+					++repairs;
+					num_points -= end - 2;
+					*count = num_points;
+					++i;
+					continue;
+				}
+			}
 		}
 		if (capacity && repairs < repair_limit && hit_type == HIT_WALL && hit_data.hit_side_seg >= 0 &&
 		    hit_data.hit_side_seg <= Highest_segment_index && hit_data.hit_side >= 0 &&
@@ -2404,6 +2578,18 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 					continue;
 				}
 			}
+		}
+		/* Keep a usable crossing. Only replace an occupied center after
+		 * the existing adjustments have declined the solid-face hit. */
+		if (capacity && prior_repairs < repair_limit && hit_type == HIT_WALL &&
+		    Escort_special_goal == ESCORT_GOAL_ENERGYCEN && i + 3 < num_points &&
+		    hit_data.hit_side_seg == psegs[i+1].segnum && hit_data.hit_side >= 0 &&
+		    hit_data.hit_side < MAX_SIDES_PER_SEGMENT && psegs[i+1].segnum == psegs[i+2].segnum &&
+		    Segments[hit_data.hit_side_seg].children[hit_data.hit_side] == -1 &&
+		    guidebot_station_turn(objp, psegs+i, num_points-i, &hit_data, radius)) {
+			*count = --num_points;
+			++i;
+			continue;
 		}
 		if (capacity && repairs < repair_limit && hit_type == HIT_WALL && guidebot_object_order() &&
 		    i > 0 && i + 2 < num_points && hit_data.hit_side_seg == psegs[i].segnum &&
