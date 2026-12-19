@@ -109,9 +109,8 @@ struct segment {
 	sbyte   matcen_num; // which center segment is associated with.
 	fix     static_light;
 	int     degenerated; // true if this segment has gotten turned inside out, or something.
-	sbyte   value;
+	short   value;      // station index rebuilt at load, serialized byte stays unchanged
 	ubyte   s2_flags;
-	//short   value;
 	//fix     static_light; //average static light in segment
 	//#ifndef EDITOR
 	//short   pad;        //make structure longword aligned

@@ -3924,8 +3924,17 @@ int state_restore_all_sub(char *filename, int secret_restore)
 		PHYSFS_close(fp);
 		return 0;
 	}
-	Num_fuelcenters = PHYSFSX_readSXE32(fp, swap);
-	fuelcen_read_n_swap(Station, Num_fuelcenters, swap, fp);
+	i = PHYSFSX_readSXE32(fp, swap);
+	if (i < 0 || i > MAX_NUM_FUELCENS ||
+#ifdef DXX_XL_RUNTIME
+		(xl_level_extensions_active() ? i != Num_fuelcenters : i > DXX_CLASSIC_MAX_STATIONS) ||
+#endif
+		!fuelcen_read_n_swap(Station, i, swap, fp)) {
+		Warning("Invalid saved station table");
+		PHYSFS_close(fp);
+		return 0;
+	}
+	Num_fuelcenters = i;
 
 	// Restore the control cen info
 	Control_center_been_hit = PHYSFSX_readSXE32(fp, swap);

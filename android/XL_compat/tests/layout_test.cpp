@@ -211,8 +211,34 @@ void wide_trigger_contract()
 	rejects(bytes, "object trigger count exceeds");
 }
 
+void station_contract()
+{
+	xl_compat::Inventory level{};
+	level.level_version = 23;
+	level.game_version = 40;
+	level.segments.resize(501);
+	for (std::size_t i = 0; i < level.segments.size(); ++i) {
+		auto &room = level.segments[i];
+		room.function = i % 2 ? 1 : 2;
+		room.producer = -1;
+	}
+	auto blocked = [&] { return issue(xl_compat::runtime_blockers(level), "generator assignment"); };
+	check(blocked(), "Station capacity overflow accepted");
+	level.segments.pop_back();
+	check(!blocked(), "Full fuel and repair table rejected");
+	level.matcens.resize(1);
+	level.segments[127].function = 4;
+	check(!blocked(), "Last representable robot creator rejected");
+	level.segments[127].function = 3;
+	level.segments[128].function = 4;
+	check(blocked(), "Robot station would wrap its creator tag");
+	level.segments.front().producer = 500;
+	check(!blocked(), "Disabled repair center consumed a station");
+}
+
 void contract()
 {
+	station_contract();
 	wide_trigger_contract();
 	{
 		xl_compat::Inventory arena{};

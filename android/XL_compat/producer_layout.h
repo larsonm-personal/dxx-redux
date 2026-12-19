@@ -1,6 +1,7 @@
 #ifndef DXX_XL_PRODUCER_LAYOUT_H
 #define DXX_XL_PRODUCER_LAYOUT_H
 #include "inventory.h"
+#include "capacity.h"
 
 namespace xl_compat
 {
@@ -8,8 +9,7 @@ namespace xl_compat
 // initialization can disable a fuel/repair function with an invalid producer ID
 inline int producer_function(const Segment &segment)
 {
-	constexpr int reference_max_fuel_centers = 500;
-	return (segment.function == 1 || segment.function == 2) && segment.producer >= reference_max_fuel_centers ? 0 : segment.function;
+	return (segment.function == 1 || segment.function == 2) && segment.producer >= DXX_XL_MAX_STATIONS ? 0 : segment.function;
 }
 
 inline bool equipment_layout(const Inventory &level)
