@@ -286,6 +286,22 @@ void contract()
 		rejects_robot_exemption([](auto &v) { v.level_version = 27; });
 	}
 	{
+		const auto early_wide = xl_test::layout_fixture(28, 2);
+		const auto early = xl_compat::inspect_level(early_wide.bytes);
+		check(early.level_version == 28 && early.vertices.size() == 8 && early.segments.size() == 1 &&
+		          early.segments[0].vertices[2] == 0xfff8 && !early.segments[0].ambient_light[0] &&
+		          early.fog_settings.size() == 4 && early.level_name == "Layout control",
+		      "Format 28 wide geometry displaced later records");
+		check(issue(xl_compat::runtime_blockers(early), "format_28_gameplay"), "Format 28 unqualified behavior admitted");
+		auto malformed = early_wide.bytes;
+		xl_test::layout_patch(malformed, early_wide.mine + 1, 32768);
+		rejects(malformed, "wide geometry exceeds native signed index capacity");
+		malformed = early_wide.bytes;
+		xl_test::layout_patch(malformed, 4, 30);
+		rejects(malformed);
+		malformed = early_wide.bytes;
+		malformed.resize(early_wide.game - 1);
+		rejects(malformed);
 		auto wide = xl_test::layout_fixture(30, 2);
 		const auto level = xl_compat::inspect_level(wide.bytes);
 		check(level.level_version == 30 && level.vertices.size() == 8 && level.segments.size() == 1 &&
@@ -335,6 +351,12 @@ void contract()
 			return issue(issues, "format_30_gameplay") || issue(issues, "segment_ambient_light");
 		};
 		check(!sound_blocked(sounds_only), "Uniformly lit sound arena rejected");
+		auto early_sounds = sounds_only;
+		early_sounds.level_version = 28;
+		early_sounds.segments.front().ambient_light[0] = 0;
+		check(!issue(xl_compat::runtime_blockers(early_sounds), "format_28_gameplay"), "Format 28 sound arena rejected");
+		early_sounds.triggers.front().targets.push_back({ 0, 1 });
+		check(issue(xl_compat::runtime_blockers(early_sounds), "format_28_gameplay"), "Format 28 accepted a targeted sound");
 		auto reject_sound = [&](auto change) {
 			auto changed = sounds_only;
 			change(changed);
@@ -595,7 +617,7 @@ void contract()
 			xl_test::layout_patch(truncated, cut + 71, static_cast<std::uint32_t>(fixture.walls + 25 - fixture.game + cut));
 			rejects(truncated, "truncated section");
 		}
-		for (int invalid : { 20, 24, 28 }) {
+		for (int invalid : { 20, 24, 29 }) {
 			auto bytes = fixture.bytes;
 			xl_test::layout_patch(bytes, 4, invalid);
 			rejects(bytes, "unsupported level version");
