@@ -954,6 +954,46 @@ static void test_reflected_switch_requirements(void)
 	assert(selected.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR);
 }
 
+static void test_switch_behind_its_own_gate(void)
+{
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.wall_trigger = wall_trigger;
+	level_metadata_route_step step = { 0 };
+	step.kind = LEVEL_METADATA_ROUTE_TRIGGER;
+	step.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER;
+	step.wall_num = 3;
+	step.trigger_num = 0;
+	fixture.wall_trigger[3] = 0;
+	fixture.wall_trigger[1] = -1;
+	fixture.trigger_type[0] = view.trigger_type_unlock_door;
+	fixture.trigger_link_count[0] = 1;
+	fixture.trigger_link_segment[0][0] = 1;
+	fixture.trigger_link_side[0][0] = 0;
+	fixture.wall_extra_flags[1] = view.wall_flag_door_locked;
+	assert(guidebot_route_switch_gate(&view, &step) == 1);
+	/* Preserve an existing firing position. Never infer the locked face
+	 * from a different switch, a used link or an ambiguous target. */
+	step.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
+	assert(guidebot_route_switch_gate(&view, &step) < 0);
+	step.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER;
+	fixture.wall_trigger[3] = 1;
+	assert(guidebot_route_switch_gate(&view, &step) < 0);
+	fixture.wall_trigger[3] = 0;
+	fixture.trigger_flags[0] = view.trigger_flag_disabled;
+	assert(guidebot_route_switch_gate(&view, &step) < 0);
+	fixture.trigger_flags[0] = 0;
+	fixture.trigger_link_count[0] = 2;
+	assert(guidebot_route_switch_gate(&view, &step) < 0);
+	fixture.trigger_link_count[0] = 1;
+	fixture.trigger_link_side[0][0] = LEVEL_METADATA_MAX_SIDES;
+	assert(guidebot_route_switch_gate(&view, &step) < 0);
+	fixture.trigger_link_side[0][0] = 0;
+	fixture.wall_extra_flags[1] = 0;
+	assert(guidebot_route_switch_gate(&view, &step) < 0);
+}
+
 static void test_compiled_approximate_pose_observes_live_door(void)
 {
 	certifier_fixture fixture;
@@ -2146,6 +2186,67 @@ static void test_exit_projection_skips_only_countdown_steps(void)
 	assert(guidebot_route_select_exit_step_current_state(
 	    &view, &Prepared, NULL, &selected, &selected_index, &selected_segment));
 	assert(selected_index == 4);
+}
+
+static int alternate_exit(void *user, int room, int side)
+{
+	(void) user;
+	return room == 1 && side == 5;
+}
+
+static int projected_exit_target(level_metadata_scan_view *view, const route_planner_plan_summary *plan)
+{
+	level_metadata_route_step step;
+	int index, destination;
+	assert(guidebot_route_select_exit_step_current_state(view, &Prepared, plan, &step, &index, &destination));
+	assert(destination == step.seg && index >= 0 && step.kind == Prepared.route_steps[index].kind);
+	return destination;
+}
+
+static void test_exit_corridor_requires_reactor(void)
+{
+	certifier_fixture fixture;
+	route_planner_plan_summary plan;
+	initialize_fixture(&fixture);
+	initialize_plan(&plan);
+	level_metadata_scan_view view = make_view(&fixture);
+	fixture.wall_open[0] = fixture.wall_open[1] = 1;
+	fixture.control_center_link[2] = 1;
+	fixture.wall_extra_flags[2] = view.wall_flag_door_locked;
+	Prepared.route_steps[4].seg = Prepared.route_steps[4].path_terminal_segment = 4;
+	Prepared.route_steps[4].side = 5;
+	plan.first_pending_step = 3;
+	plan.first_pending_path_terminal_segment = 2;
+	/* The reactor is in room 2, the locked door leads to 3 and the
+	 * normal exit is in 4. Require both approach and escape. */
+	assert(projected_exit_target(&view, &plan) == 2);
+	fixture.narrow_wall = 0;
+	fixture.narrow_clearance = 1;
+	assert(projected_exit_target(&view, &plan) == 4);
+	fixture.narrow_wall = 3;
+	assert(projected_exit_target(&view, &plan) == 4);
+	fixture.narrow_wall = -1;
+
+	fixture.child[1][2] = 4;
+	fixture.child[4][3] = 1;
+	assert(projected_exit_target(&view, &plan) == 4);
+	fixture.child[1][2] = fixture.child[4][3] = -1;
+	view.side_has_exit_trigger = alternate_exit;
+	assert(projected_exit_target(&view, &plan) == 4);
+	view.side_has_exit_trigger = NULL;
+	assert(projected_exit_target(&view, &plan) == 2);
+
+	fixture.control_center_link[2] = 0;
+	assert(projected_exit_target(&view, &plan) == 4);
+	fixture.control_center_link[2] = 1;
+	fixture.wall_opening[2] = 1;
+	assert(projected_exit_target(&view, &plan) == 4);
+	fixture.wall_opening[2] = 0;
+	fixture.wall_open[2] = 1;
+	assert(projected_exit_target(&view, &plan) == 4);
+	fixture.wall_open[2] = 0;
+	view.initial_control_center_destroyed = 1;
+	assert(projected_exit_target(&view, &plan) == 4);
 }
 
 static void test_exit_projection_uses_certified_reactor_for_closed_exit(void)
@@ -7911,6 +8012,7 @@ int main(int argc, char **argv)
 	test_compiled_selector_preserves_reactor_firing_segment();
 	test_compiled_selector_chooses_reachable_switch_guidance();
 	test_reflected_switch_requirements();
+	test_switch_behind_its_own_gate();
 	test_compiled_approximate_pose_observes_live_door();
 	test_compiled_selector_recovers_access_without_completing_objective();
 	test_access_trigger_beyond_owned_key_door();
@@ -7943,6 +8045,7 @@ int main(int argc, char **argv)
 	test_physical_frontier_follows_strategic_route();
 	test_nearby_frontier_stops_reverse_search();
 	test_exit_projection_skips_only_countdown_steps();
+	test_exit_corridor_requires_reactor();
 	test_exit_projection_uses_certified_reactor_for_closed_exit();
 	test_exit_projection_prefers_required_boss_to_unconfirmed_escape();
 	test_partial_exit_checks_carrier_countdown();

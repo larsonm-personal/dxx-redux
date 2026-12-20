@@ -1495,6 +1495,36 @@ static int guidebot_prepare_access_action(
 	return 1;
 }
 
+int guidebot_route_switch_gate(const level_metadata_scan_view *view, const level_metadata_route_step *step)
+{
+	if (!view || !step || step->kind != LEVEL_METADATA_ROUTE_TRIGGER ||
+	    step->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER ||
+	    step->requires_guided_missile || step->requires_phoenix || step->requires_vulcan ||
+	    !view->wall_trigger || !view->wall_is_shootable_trigger || !view->trigger_type ||
+	    !view->trigger_link_count || !view->trigger_link_segment || !view->trigger_link_side ||
+	    !view->wall_num || !view->wall_type || !view->wall_flags ||
+	    !view->wall_segment || !view->wall_side)
+		return -1;
+	const int source = step->wall_num, trigger = step->trigger_num;
+	if (source < 0 || source >= view->num_walls || guidebot_trigger_is_spent(view, trigger) ||
+	    view->wall_trigger(view->user, source) != trigger ||
+	    !view->wall_is_shootable_trigger(view->user, source) ||
+	    view->trigger_type(view->user, trigger) != view->trigger_type_unlock_door ||
+	    view->trigger_link_count(view->user, trigger) != 1)
+		return -1;
+	const int room = view->trigger_link_segment(view->user, trigger, 0);
+	const int side = view->trigger_link_side(view->user, trigger, 0);
+	if (!guidebot_valid_segment(view, room) || side < 0 || side >= LEVEL_METADATA_MAX_SIDES)
+		return -1;
+	const int gate = view->wall_num(view->user, room, side);
+	if (gate < 0 || gate >= view->num_walls || gate == source ||
+	    view->wall_segment(view->user, gate) != room || view->wall_side(view->user, gate) != side ||
+	    view->wall_type(view->user, gate) != view->wall_type_door ||
+	    !(view->wall_flags(view->user, gate) & view->wall_flag_door_locked))
+		return -1;
+	return gate;
+}
+
 int guidebot_route_prepare_compiled_step_current(
     const level_metadata_scan_view *view,
     level_metadata_route_step *step,
@@ -2581,6 +2611,77 @@ static void guidebot_confirm_escape_switch_shot(
 	                                : LEVEL_METADATA_SWITCH_SHOT_CONFIRMED;
 }
 
+/* A countdown door may seal the corridor several rooms before the exit.
+ * Ignore every other obstacle when checking for a way around it. */
+static int guidebot_locked_countdown_door(const level_metadata_scan_view *view, int room, int side, int next)
+{
+	const int wall = view->wall_num(view->user, room, side);
+	if (wall < 0 || wall >= view->num_walls ||
+	    view->wall_type(view->user, wall) != view->wall_type_door ||
+	    !(view->wall_flags(view->user, wall) & view->wall_flag_door_locked) ||
+	    view->side_is_flyable(view->user, room, side) ||
+	    (view->wall_is_opening && view->wall_is_opening(view->user, wall)))
+		return 0;
+	const int back = view->reverse_side(view->user, room, next);
+	if (back < 0 || back >= LEVEL_METADATA_MAX_SIDES ||
+	    (view->triggered_side_opener_count &&
+	     (view->triggered_side_opener_count(view->user, room, side) ||
+	      view->triggered_side_opener_count(view->user, next, back))))
+		return 0;
+	return view->side_is_control_center_link(view->user, room, side) ||
+	       view->side_is_control_center_link(view->user, next, back);
+}
+
+enum guidebot_countdown_path { GUIDEBOT_CHECK_BYPASS,
+	                           GUIDEBOT_APPROACH_OBJECTIVE,
+	                           GUIDEBOT_LEAVE_OBJECTIVE };
+
+static int guidebot_countdown_path_exists(
+    const level_metadata_scan_view *view, int start, int target, enum guidebot_countdown_path mode)
+{
+	int queue[LEVEL_METADATA_MAX_SEGMENTS], head = 0, tail = 0;
+	unsigned char seen[LEVEL_METADATA_MAX_SEGMENTS];
+	memset(seen, 0, view->num_segments);
+	queue[tail++] = start;
+	seen[start] = 1;
+	while (head < tail) {
+		const int room = queue[head++];
+		if (room == target)
+			return 1;
+		for (int side = 0; side < LEVEL_METADATA_MAX_SIDES; ++side) {
+			const int next = view->segment_child(view->user, room, side);
+			if (mode == GUIDEBOT_CHECK_BYPASS && view->side_has_exit_trigger &&
+			    view->side_has_exit_trigger(view->user, room, side))
+				return 1;
+			if (!guidebot_valid_segment(view, next) || seen[next])
+				continue;
+			if (mode == GUIDEBOT_CHECK_BYPASS) {
+				if (guidebot_locked_countdown_door(view, room, side, next))
+					continue;
+			} else if (!guidebot_route_side_passable(view, room, side, 1, mode == GUIDEBOT_LEAVE_OBJECTIVE, 1, 1))
+				continue;
+			seen[next] = 1;
+			queue[tail++] = next;
+		}
+	}
+	return 0;
+}
+
+static int guidebot_exit_behind_countdown_door(
+    const level_metadata_scan_view *view, int objective, int destination)
+{
+	/* A transport can cross disconnected components. A graph cut alone
+	 * cannot establish a prerequisite in that case. */
+	return !view->side_entry_rule && view->segment_child && view->reverse_side &&
+	       view->wall_type && view->wall_num && view->wall_flags && view->side_is_flyable &&
+	       view->side_is_control_center_link && view->num_segments <= LEVEL_METADATA_MAX_SEGMENTS &&
+	       guidebot_valid_segment(view, view->start_segment) &&
+	       guidebot_valid_segment(view, objective) && guidebot_valid_segment(view, destination) &&
+	       !guidebot_countdown_path_exists(view, view->start_segment, destination, GUIDEBOT_CHECK_BYPASS) &&
+	       guidebot_countdown_path_exists(view, view->start_segment, objective, GUIDEBOT_APPROACH_OBJECTIVE) &&
+	       guidebot_countdown_path_exists(view, objective, destination, GUIDEBOT_LEAVE_OBJECTIVE);
+}
+
 static int guidebot_countdown_prerequisite_for_escape(
     const level_metadata_scan_view *view,
     const level_metadata_state *state,
@@ -2626,7 +2727,9 @@ static int guidebot_countdown_prerequisite_for_escape(
 			return 1;
 	}
 	/* This boss cannot start the countdown while another authored objective remains. */
-	return blocked_exit || ((unconfirmed_switch || gate_robot) && remaining > 1);
+	return blocked_exit || ((unconfirmed_switch || gate_robot) && remaining > 1) ||
+	       (exit && prerequisite->kind == LEVEL_METADATA_ROUTE_REACTOR &&
+	        guidebot_exit_behind_countdown_door(view, prerequisite->seg, escape_step->seg));
 }
 
 int guidebot_route_select_exit_step_current_state(

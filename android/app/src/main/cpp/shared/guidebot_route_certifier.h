@@ -207,6 +207,8 @@ int guidebot_route_find_progress_past_hidden_door(
     level_metadata_route_step *selected_step,
     int *selected_index,
     int *selected_segment);
+/* Locked face controlled by this unresolved switch, or -1. */
+int guidebot_route_switch_gate(const level_metadata_scan_view *view, const level_metadata_route_step *step);
 int guidebot_route_prepare_compiled_step_current(
     const level_metadata_scan_view *view,
     level_metadata_route_step *step,
