@@ -1722,11 +1722,13 @@ static void split_shaft(object *bot, int width, int mouth)
 enum class ExitBend { Single,
 	                  Pair,
 	                  Door,
-	                  Chain };
+	                  Chain,
+	                  Touch };
 
 static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 {
 	const bool door = kind == ExitBend::Door;
+	const bool touch = kind == ExitBend::Touch;
 	// Moving the corner farther out obstructs several successive
 	// waypoints. Individual and paired adjustments both fall short.
 	const int shift = kind == ExitBend::Chain ? 34 : 20;
@@ -1749,15 +1751,26 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 		{ 36, 40, 8, 40 },
 		{ 36, 60, 8, 60 }
 	};
-	if (!add_corridor(kind == ExitBend::Pair ? offset : sections, 6, WALL_OPEN)) return;
+	if (!add_corridor(kind == ExitBend::Pair || touch ? offset : sections, 6, WALL_OPEN)) return;
 	const auto verify = [&](const char *name, bool ok) { check((prefix + name).c_str(), ok); };
-	// Keep the same obstructed bend and put an ordinary door before it.
-	if (door) {
+	const int crossing = start + 1;
+	if (door || touch) {
 		verify("capacity", Num_walls + 2 <= MAX_WALLS && Num_triggers < MAX_TRIGGERS);
 		if (Num_walls + 2 > MAX_WALLS || Num_triggers >= MAX_TRIGGERS) return;
-		add_fixture_wall(start + 1, 4, WALL_DOOR);
-		add_fixture_wall(start + 2, 5, WALL_DOOR);
-		Walls[Num_walls - 1].flags = Walls[Num_walls - 2].flags = WALL_DOOR_AUTO;
+		add_fixture_wall(crossing, 4, door ? WALL_DOOR : WALL_OPEN);
+		add_fixture_wall(crossing + 1, 5, door ? WALL_DOOR : WALL_OPEN);
+		if (door) {
+			Walls[Num_walls - 1].flags = Walls[Num_walls - 2].flags = WALL_DOOR_AUTO;
+		} else {
+			// Only the entering face carries a trigger.
+			const int trigger = Num_triggers++;
+			Walls[Num_walls - 2].trigger = trigger;
+			Triggers[trigger] = {};
+			Triggers[trigger].type = TT_OPEN_DOOR;
+			Triggers[trigger].num_links = 1;
+			Triggers[trigger].seg[0] = start + 3;
+			Triggers[trigger].side[0] = 4;
+		}
 	}
 	place(bot, start);
 	place(ConsoleObject, start);
@@ -1780,30 +1793,50 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 	verify("target", in_order && Escort_route_goal.active && Escort_route_goal.target_seg == start + 4);
 	verify("both_hulls", guidebot_route_legs_clear(bot, Point_segs + ai.hide_index, ai.path_length));
 
-	if (!door) return;
+	if (!door && !touch) return;
 	auto &near_face = Walls[Num_walls - 2];
 	auto &far_face = Walls[Num_walls - 1];
+	const auto recheck = [&](bool clear) {
+		if (!level_metadata_prepare_guidebot_path_view(Buddy_objnum)) return false;
+		create_guidebot_route_path_to_segment(bot, start + 4, 16, 1);
+		return ai.hide_index >= 0 && ai.path_length >= 5 && ai.hide_index + ai.path_length <= MAX_POINT_SEGS &&
+		       Point_segs[ai.hide_index + ai.path_length - 1].segnum == start + 4 &&
+		       guidebot_route_legs_clear(bot, Point_segs + ai.hide_index, ai.path_length) == clear;
+	};
+	if (touch) {
+		int hits = 0;
+		for (int j = 1; j < ai.path_length; ++j)
+			if (exit_path[j - 1].segnum == crossing && exit_path[j].segnum == crossing + 1) ++hits;
+		verify("crossing", hits == 1 && wall_trigger_index(Walls[Num_walls - 2].trigger) == Num_triggers - 1 &&
+		                       wall_trigger_index(Walls[Num_walls - 1].trigger) < 0 && !Triggers[Num_triggers - 1].flags);
+		auto &action = Triggers[Num_triggers - 1];
+		action.type = TT_CLOSE_DOOR;
+		verify("close", recheck(false));
+		action.type = TT_OPEN_DOOR;
+		action.flags = TF_DISABLED;
+		verify("disabled", recheck(false));
+		action.flags = 0;
+		action.type = TT_MATCEN;
+		far_face.trigger = near_face.trigger;
+		verify("opposite", recheck(false));
+		far_face.trigger = -1;
+		verify("matcen", recheck(true));
+		return;
+	}
 	verify("closed", near_face.flags == WALL_DOOR_AUTO && far_face.flags == WALL_DOOR_AUTO);
 	// Keep the passage flyable. Each restriction on the opposite face
 	// must still exclude the door from bend adjustment.
 	near_face.flags |= WALL_DOOR_OPENED;
 	far_face.flags |= WALL_DOOR_OPENED;
-	const auto protected_turn = [&]() {
-		if (!level_metadata_prepare_guidebot_path_view(Buddy_objnum)) return false;
-		create_guidebot_route_path_to_segment(bot, start + 4, 16, 1);
-		return ai.hide_index >= 0 && ai.path_length >= 5 && ai.hide_index + ai.path_length <= MAX_POINT_SEGS &&
-		       Point_segs[ai.hide_index + ai.path_length - 1].segnum == start + 4 &&
-		       !guidebot_route_legs_clear(bot, Point_segs + ai.hide_index, ai.path_length);
-	};
 	far_face.flags |= WALL_DOOR_LOCKED;
-	verify("locked", protected_turn());
+	verify("locked", recheck(false));
 	far_face.flags &= ~WALL_DOOR_LOCKED;
 	far_face.keys = KEY_BLUE;
-	verify("key", protected_turn());
+	verify("key", recheck(false));
 	far_face.keys = KEY_NONE;
 	far_face.trigger = Num_triggers++;
 	Triggers[far_face.trigger] = {};
-	verify("trigger", protected_turn());
+	verify("trigger", recheck(false));
 }
 
 // A short offset between two straight sections can put the player's
@@ -3282,6 +3315,7 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Pair, "exit_pair_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Door, "exit_door_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Chain, "exit_chain_");
+		exit_bend(&Objects[Buddy_objnum], ExitBend::Touch, "exit_touch_");
 		return write_navigation_results(output);
 	}
 	if (public_demo && return_target && !std::strcmp(return_target, "shallow-frontier")) {

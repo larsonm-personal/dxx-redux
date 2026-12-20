@@ -3393,6 +3393,36 @@ static int guidebot_adjust_inner_point(const object *bot, point_seg *p, int *bud
 	return 0;
 }
 
+/* An open portal can carry a directional touch trigger. Keep that
+ * crossing between the same rooms and leave its action to the player. */
+static int guidebot_open_trigger(int room, int neighbor)
+{
+	const int side = find_connect_side(&Segments[neighbor], &Segments[room]);
+	const int back = find_connect_side(&Segments[room], &Segments[neighbor]);
+	if (side < 0 || back < 0 ||
+	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)
+		return -1;
+	const int w = Segments[room].sides[side].wall_num;
+	const int far = Segments[neighbor].sides[back].wall_num;
+	if (w < 0 || w >= Num_walls || Walls[w].type != WALL_OPEN || Walls[w].flags ||
+	    (Walls[w].keys && Walls[w].keys != KEY_NONE) ||
+	    !level_metadata_guidebot_side_passable_current(room, side) ||
+	    !(WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG))
+		return -1;
+	if (far >= 0 && (far >= Num_walls || Walls[far].type != WALL_OPEN || Walls[far].flags ||
+	                 (Walls[far].keys && Walls[far].keys != KEY_NONE) ||
+	                 wall_trigger_index(Walls[far].trigger) >= 0 ||
+	                 !level_metadata_guidebot_side_passable_current(neighbor, back) ||
+	                 !(WALL_IS_DOORWAY(&Segments[neighbor], back) & WID_FLY_FLAG)))
+		return -1;
+	const int trigger_num = wall_trigger_index(Walls[w].trigger);
+	if (trigger_num < 0 || trigger_num >= Num_triggers || Triggers[trigger_num].flags ||
+	    Triggers[trigger_num].num_links <= 0 || Triggers[trigger_num].num_links > MAX_WALLS_PER_LINK)
+		return -1;
+	const int type = Triggers[trigger_num].type;
+	return type == TT_OPEN_DOOR || type == TT_MATCEN ? side : -1;
+}
+
 /* Adjacent waypoints can block each other's independent correction.
  * Keep the outside anchors and all four rooms. Test each hull through
  * the entire crossing, including both approaches, before committing. */
@@ -3405,6 +3435,9 @@ static int guidebot_adjust_exit_pair(const object *bot, point_seg *p, int *budge
 	int portal = guidebot_open_link(a, b);
 	if (portal < 0 && allow_door)
 		portal = guidebot_door_link(a, b);
+	const int triggered = portal < 0 && allow_door;
+	if (triggered)
+		portal = guidebot_open_trigger(a, b);
 	if (portal < 0 || !guidebot_exit_link(a, p[-1].segnum, allow_door) || !guidebot_exit_link(b, p[2].segnum, allow_door))
 		return 0;
 
@@ -3429,6 +3462,9 @@ static int guidebot_adjust_exit_pair(const object *bot, point_seg *p, int *budge
 			turn[1].point = choice[0][x];
 			turn[2].point = choice[1][y];
 			if (guidebot_check_bend(bot, turn) && guidebot_check_bend(bot, turn + 1)) {
+				if (triggered && (!guidebot_boss_passage_clear(bot, turn + 1, turn + 2) ||
+				                  !guidebot_boss_passage_clear(ConsoleObject, turn + 1, turn + 2)))
+					continue;
 				p[0].point = turn[1].point;
 				p[1].point = turn[2].point;
 				return 1;
