@@ -3302,6 +3302,81 @@ static int station_refit(const object *buddy, point_seg *p, int *count, const fv
 }
 
 
+/* Finishing the selected path can leave one or both hulls grazing a
+ * corner. Check each new leg both whole and split, without allowing
+ * the ship to cut across a third room. */
+static int guidebot_check_bend(const object *bot, point_seg *turn)
+{
+	object probe = *bot;
+	probe.segnum = turn[1].segnum;
+	probe.pos = turn[1].point;
+	if (probe.size < ConsoleObject->size)
+		probe.size = ConsoleObject->size;
+	if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe) ||
+	    !guidebot_route_legs_clear(bot, turn, 3))
+		return 0;
+	for (int i = 0; i < 2; ++i) {
+		point_seg halves[] = { turn[i], turn[i], turn[i+1] };
+		halves[1].point = guidebot_midpoint(&halves[0].point, &halves[2].point);
+		if (get_seg_masks(&halves[1].point, halves[0].segnum, 0, __FILE__, __LINE__).centermask)
+			halves[1].segnum = halves[2].segnum;
+		if (!guidebot_route_legs_clear(bot, halves, 3))
+			return 0;
+	}
+	return 1;
+}
+
+static int guidebot_adjust_inner_point(const object *bot, point_seg *p, int *budget)
+{
+	const int room = p->segnum;
+	if (Segment2s[room].special != SEGMENT_IS_NOTHING ||
+	    (Escort_route_goal.active && room == Escort_route_goal.target_seg) ||
+	    (p[-1].segnum != room && guidebot_open_link(room, p[-1].segnum) < 0) ||
+	    (p[1].segnum != room && guidebot_open_link(room, p[1].segnum) < 0))
+		return 0;
+
+	point_seg trial[] = { p[-1], p[0], p[1] };
+	for (int side = -2; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		vms_vector pivot, offset;
+		if (side == -2)
+			pivot = guidebot_midpoint(&trial[0].point, &trial[2].point);
+		else if (side == -1)
+			compute_segment_center(&pivot, &Segments[room]);
+		else
+			compute_center_point_on_side(&pivot, &Segments[room], side);
+		vm_vec_sub(&offset, &pivot, &p->point);
+		for (int part = 1; part <= 8; ++part) {
+			if (*budget <= 0)
+				return 0;
+			--*budget;
+			vm_vec_scale_add(&trial[1].point, &p->point, &offset, F1_0 * part / 8);
+			if (guidebot_check_bend(bot, trial)) {
+				p->point = trial[1].point;
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+static void guidebot_finish_bends(const object *bot, point_seg *path, int count)
+{
+	if (!ConsoleObject || count < 3 || (Game_mode & GM_MULTI))
+		return;
+	/* Leave a prepared contact approach intact. Both endpoints always stay fixed. */
+	if (Escort_route_goal.active && Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)
+		count -= 3;
+	int budget = 256;
+	for (int j = 1; j < count && budget > 0; ++j) {
+		if (guidebot_route_legs_clear(bot, path + j - 1, 2))
+			continue;
+		if (j + 1 < count && guidebot_adjust_inner_point(bot, path + j, &budget))
+			continue;
+		if (j > 1)
+			guidebot_adjust_inner_point(bot, path + j - 1, &budget);
+	}
+}
+
 /* Work on the final route only. Changing an intermediate candidate
  * can change avoidance retries and the random choices on later orders.
  * At most four obstructed legs can start a repair. All layered trials
@@ -3338,6 +3413,9 @@ int guidebot_finish_station_path(const object *buddy, point_seg *path, int count
 			i = start;
 		}
 	}
+	/* Give the ordinary station refit priority. Only the remaining
+	 * failures may move a point inside its current room. */
+	guidebot_finish_bends(buddy, path, count);
 	return count;
 }
 
@@ -4105,6 +4183,12 @@ static int create_path_to_segment_internal(object *objp, int goalseg, int max_le
 			ai_reset_all_paths();
 			return 0;
 		}
+
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		if (!prepared_count && guidebot_route && safety_flag && guidebot_object_order() && aip->path_length > 2 &&
+		    Point_segs[aip->hide_index + aip->path_length - 1].segnum == end_seg)
+			guidebot_finish_bends(objp, &Point_segs[aip->hide_index], aip->path_length);
+#endif
 
 		aip->PATH_DIR = 1;		//	Initialize to moving forward.
 		// -- UNUSED! aip->SUBMODE = AISM_GOHIDE;		//	This forces immediate movement.
