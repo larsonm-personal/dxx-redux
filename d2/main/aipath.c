@@ -3452,6 +3452,147 @@ static void guidebot_adjust_bends(const object *bot, point_seg *path, int count,
 			guidebot_adjust_exit_pair(bot, path + j - 1, &pairs, allow_door);
 }
 
+enum { GUIDEBOT_MAX_BEND_POINTS = 8 };
+
+/* A run of obstructed points can block every one-point change.
+ * Connect a few legal positions per room to the two fixed anchors. */
+static int guidebot_exit_chain(const object *bot, point_seg *path, int count, int *budget)
+{
+	enum { choices = 4 + 2 * MAX_SIDES_PER_SEGMENT };
+	if (count < 3 || count > GUIDEBOT_MAX_BEND_POINTS) return 0;
+	for (int j = 1; j < count; ++j)
+		if (!guidebot_exit_link(path[j - 1].segnum, path[j].segnum, 1))
+			return 0;
+	for (int j = 1; j + 1 < count; ++j) {
+		const int room = path[j].segnum;
+		/* The last approach may already be in the reactor room.
+		 * Keep the firing position itself fixed. */
+		if (Segment2s[room].special == SEGMENT_IS_CONTROLCEN && room == Escort_route_goal.target_seg &&
+		    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_REACTOR &&
+		    j + 2 == count && room == path[j + 1].segnum)
+			continue;
+		if (Segment2s[room].special != SEGMENT_IS_NOTHING || room == Escort_route_goal.target_seg)
+			return 0;
+	}
+
+	struct next_point {
+		vms_vector point;
+		int previous;
+	};
+	struct next_point route[GUIDEBOT_MAX_BEND_POINTS][choices];
+	/* Each entry remembers one reachable predecessor. Backtrack only
+	 * after reaching the fixed last point, then recheck every bend
+	 * including its two halves before publishing any changes. */
+	int previous_count = 1;
+	route[0][0].point = path[0].point;
+	route[0][0].previous = 0;
+	object probe = *bot;
+	if (probe.size < ConsoleObject->size) probe.size = ConsoleObject->size;
+	for (int j = 1; j < count; ++j) {
+		int used = 0;
+		const int room = path[j].segnum;
+		probe.segnum = room;
+		vms_vector center;
+		compute_segment_center(&center, &Segments[room]);
+		/* Keep the last anchor. Interior choices include the existing
+		 * point, center, two chords and offsets toward each side. */
+		const int candidates = j + 1 == count ? 1 : choices;
+		for (int i = 0; i < candidates; ++i) {
+			if (*budget <= 0) return 0;
+			--*budget;
+			vms_vector p;
+			if (!i)
+				p = path[j].point;
+			else if (i == 1)
+				p = center;
+			else if (i == 2)
+				p = guidebot_midpoint(&path[j - 1].point, &path[j + 1].point);
+			else if (i == 3)
+				p = guidebot_midpoint(&center, &path[j].point);
+			else {
+				vms_vector pivot;
+				compute_center_point_on_side(&pivot, &Segments[room], (i - 4) % MAX_SIDES_PER_SEGMENT);
+				p = guidebot_midpoint(i < 4 + MAX_SIDES_PER_SEGMENT ? &center : &path[j].point, &pivot);
+			}
+			probe.pos = p;
+			if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe))
+				continue;
+			point_seg leg[] = { path[j - 1], path[j] };
+			leg[1].point = p;
+			for (int q = 0; q < previous_count; ++q) {
+				if (*budget <= 0) return 0;
+				--*budget;
+				leg[0].point = route[j - 1][q].point;
+				if (!guidebot_route_legs_clear(bot, leg, 2))
+					continue;
+				route[j][used].point = p;
+				route[j][used++].previous = q;
+				break;
+			}
+		}
+		if (!used) return 0;
+		previous_count = used;
+	}
+	point_seg trial[GUIDEBOT_MAX_BEND_POINTS];
+	for (int j = count - 1, k = 0; j >= 0; --j) {
+		trial[j] = path[j];
+		trial[j].point = route[j][k].point;
+		if (j) k = route[j][k].previous;
+	}
+	for (int j = 1; j + 1 < count; ++j)
+		if (!guidebot_check_bend(bot, trial + j - 1)) return 0;
+	for (int j = 1; j + 1 < count; ++j)
+		path[j] = trial[j];
+	return 1;
+}
+
+static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
+{
+	int budget = 860;
+	for (int j = 1; j < count && budget > 0; ++j) {
+		if (guidebot_route_legs_clear(bot, path + j - 1, 2))
+			continue;
+		int end = j;
+		while (end + 1 < count && !guidebot_route_legs_clear(bot, path + end, 2))
+			++end;
+
+		/* Anchor the blocked run on each side. Do not cross a
+		 * protected portal to find an extra anchor. */
+		int left = j >= 2 ? j - 2 : 0;
+		int right = end + 1 < count ? end + 1 : count - 1;
+		if (left < j - 1 && !guidebot_exit_link(path[left].segnum, path[left + 1].segnum, 1))
+			++left;
+		if (right > end && !guidebot_exit_link(path[right].segnum, path[right - 1].segnum, 1))
+			--right;
+
+		/* A sweep can reach a waypoint where the larger hull would
+		 * still overlap rock. Look for a clear landing farther on. */
+		object probe = *bot;
+		if (probe.size < ConsoleObject->size) probe.size = ConsoleObject->size;
+		while (right + 1 < count && right - left + 1 < GUIDEBOT_MAX_BEND_POINTS) {
+			probe.pos = path[right].point;
+			probe.segnum = path[right].segnum;
+			if (!route_object_intersects_blocking_wall(&probe) ||
+			    !guidebot_exit_link(probe.segnum, path[right + 1].segnum, 1))
+				break;
+			++right;
+		}
+
+		/* Prefer the smallest change, then include one adjacent point
+		 * on both sides or on just one side if necessary. */
+		const int length = right - left + 1;
+		j = end;
+		if (guidebot_exit_chain(bot, path + left, length, &budget))
+			continue;
+		if (left > 0 && right + 1 < count && guidebot_exit_chain(bot, path + left - 1, length + 2, &budget))
+			continue;
+		if (left > 0 && guidebot_exit_chain(bot, path + left - 1, length + 1, &budget))
+			continue;
+		if (right + 1 < count)
+			guidebot_exit_chain(bot, path + left, length + 1, &budget);
+	}
+}
+
 static void guidebot_finish_bends(const object *bot, point_seg *path, int count, int find_exit)
 {
 	if (!ConsoleObject || count < 3 || (Game_mode & GM_MULTI))
@@ -3463,8 +3604,10 @@ static void guidebot_finish_bends(const object *bot, point_seg *path, int count,
 	 * spend a second bounded pass on the remaining obstructions, now
 	 * allowing ordinary doors that are openable from either side. */
 	guidebot_adjust_bends(bot, path, count, find_exit ? 1024 : 256, find_exit ? 384 : 0, 0);
-	if (find_exit)
+	if (find_exit) {
 		guidebot_adjust_bends(bot, path, count, 768, 256, 1);
+		guidebot_chain_pass(bot, path, count);
+	}
 }
 
 /* Work on the final route only. Changing an intermediate candidate
