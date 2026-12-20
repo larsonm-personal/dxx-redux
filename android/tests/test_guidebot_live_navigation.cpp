@@ -1723,15 +1723,19 @@ enum class ExitBend { Single,
 	                  Pair,
 	                  Door,
 	                  Chain,
-	                  Touch };
+	                  Touch,
+	                  Return };
 
 static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 {
 	const bool door = kind == ExitBend::Door;
-	const bool touch = kind == ExitBend::Touch;
+	const bool returning = kind == ExitBend::Return;
+	const bool touch = kind == ExitBend::Touch || returning;
 	// Moving the corner farther out obstructs several successive
 	// waypoints. Individual and paired adjustments both fall short.
-	const int shift = kind == ExitBend::Chain ? 34 : 20;
+	// Use a shallow offset to put both switches on consecutive legs.
+	const int shift = kind == ExitBend::Chain ? 34 : returning ? 4
+	                                                           : 20;
 	const int start = Num_segments;
 	const int sections[][4] = {
 		{ 14, -35, -14, -35 },
@@ -1751,8 +1755,14 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 		{ 36, 40, 8, 40 },
 		{ 36, 60, 8, 60 }
 	};
-	if (!add_corridor(kind == ExitBend::Pair || touch ? offset : sections, 6, WALL_OPEN)) return;
+	if (!add_corridor(kind == ExitBend::Pair || kind == ExitBend::Touch ? offset : sections, 6, WALL_OPEN)) return;
 	const auto verify = [&](const char *name, bool ok) { check((prefix + name).c_str(), ok); };
+	if (returning) {
+		for (int wall_num = Num_walls - 2; wall_num < Num_walls; ++wall_num) {
+			Walls[wall_num].type = WALL_DOOR;
+			Walls[wall_num].flags = WALL_DOOR_OPENED;
+		}
+	}
 	const int crossing = start + 1;
 	if (door || touch) {
 		verify("capacity", Num_walls + 2 <= MAX_WALLS && Num_triggers < MAX_TRIGGERS);
@@ -1771,6 +1781,14 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 			Triggers[trigger].seg[0] = start + 3;
 			Triggers[trigger].side[0] = 4;
 		}
+	}
+	if (returning) {
+		verify("second_capacity", Num_walls < MAX_WALLS && Num_triggers < MAX_TRIGGERS);
+		if (Num_walls >= MAX_WALLS || Num_triggers >= MAX_TRIGGERS) return;
+		add_fixture_wall(crossing + 2, 5, WALL_OPEN);
+		const int back = Num_triggers++;
+		Walls[Num_walls - 1].trigger = back;
+		Triggers[back] = Triggers[back - 1];
 	}
 	place(bot, start);
 	place(ConsoleObject, start);
@@ -1803,6 +1821,21 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 		       Point_segs[ai.hide_index + ai.path_length - 1].segnum == start + 4 &&
 		       guidebot_route_legs_clear(bot, Point_segs + ai.hide_index, ai.path_length) == clear;
 	};
+	if (returning) {
+		// The second switch faces back toward the middle room.
+		auto &action = Triggers[Num_triggers - 1];
+		bool consecutive = false;
+		for (int j = 2; j < ai.path_length; ++j)
+			if (exit_path[j - 2].segnum == crossing && exit_path[j - 1].segnum == crossing + 1 &&
+			    exit_path[j].segnum == crossing + 2) consecutive = true;
+		verify("same_gate", consecutive && action.seg[0] == start + 3 && action.side[0] == 4);
+		action.side[0] = 5;
+		verify("different", recheck(false));
+		action.side[0] = 4;
+		action.type = TT_CLOSE_DOOR;
+		verify("close", recheck(false));
+		return;
+	}
 	if (touch) {
 		int hits = 0;
 		for (int j = 1; j < ai.path_length; ++j)
@@ -3316,6 +3349,7 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Door, "exit_door_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Chain, "exit_chain_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Touch, "exit_touch_");
+		exit_bend(&Objects[Buddy_objnum], ExitBend::Return, "exit_return_");
 		return write_navigation_results(output);
 	}
 	if (public_demo && return_target && !std::strcmp(return_target, "shallow-frontier")) {
