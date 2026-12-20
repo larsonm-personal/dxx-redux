@@ -53,7 +53,8 @@ try {
             @{ Name = 'station-bend'; Mission = 'd2demo'; Level = 2 },
             @{ Name = 'station-panel-detour'; Mission = 'd2demo'; Level = 1 },
             @{ Name = 'station-panel-control'; Mission = 'd2demo'; Level = 1 },
-            @{ Name = 'station-transfer'; Mission = 'd2demo'; Level = 1 }
+            @{ Name = 'station-transfer'; Mission = 'd2demo'; Level = 1 },
+            @{ Name = 'transit-refresh'; Mission = 'd2demo'; Level = 1 }
         )
     }
     foreach ($case in $cases) {
@@ -74,8 +75,8 @@ try {
             if ($namedFixture -and ($result | ConvertFrom-Json).scope -ne $target) {
                 throw "Wrong navigation test selected for $output"
             }
-            if ($case.Name -eq 'station-transfer' -and ($result | ConvertFrom-Json).PSObject.Properties['skipped']) {
-                Write-Host 'RESULT: SKIP (station transfer requires the XL runtime)'
+            if ($case.Name -in @('station-transfer', 'transit-refresh') -and ($result | ConvertFrom-Json).PSObject.Properties['skipped']) {
+                Write-Host "RESULT: SKIP ($($case.Name) requires the XL runtime)"
                 break
             }
             if ($repeat -eq 1) { $reference = $result }

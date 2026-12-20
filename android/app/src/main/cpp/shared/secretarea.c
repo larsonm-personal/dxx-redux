@@ -1745,6 +1745,39 @@ static unsigned int secret_area_broad_transits(int seg, int entry)
 static guidebot_transit_cache Level_metadata_request_transits;
 static int Level_metadata_transits_prepared;
 
+#ifdef DXX_XL_RUNTIME
+/* The geometry belongs to one topology and hull. The wall sweeps have
+ * no moving object and use no transparency or object flags. Compare the
+ * bare portals and both doorway decisions used by the hull and the ray. */
+static guidebot_transit_cache Level_metadata_snapshot_turns;
+static unsigned char Level_metadata_snapshot_faces[LEVEL_METADATA_MAX_SEGMENTS][MAX_SIDES_PER_SEGMENT];
+
+/* A negative result disables both lookup and publication for this scan. */
+static int secret_area_same_sweep_faces(int count, int radius)
+{
+	int same = Level_metadata_snapshot_turns.num_segments == count && Level_metadata_snapshot_turns.radius == radius;
+	for (int room = 0; room < count; ++room) {
+		for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+			unsigned char flags = 0;
+			const int wall = Segments[room].sides[side].wall_num;
+			if (wall >= 0) {
+				if (!secret_area_wall_index_valid(wall))
+					return -1;
+				const int hull = WALL_IS_DOORWAY(&Segments[room], side);
+				const int ray = xl_wall_doorway(-1, room, side);
+				flags = 1 | ((hull & WID_FLY_FLAG) ? 2 : 0) |
+				        (((ray < 0 ? hull : ray) & WID_FLY_FLAG) ? 4 : 0);
+			}
+			if (Level_metadata_snapshot_faces[room][side] != flags) {
+				Level_metadata_snapshot_faces[room][side] = flags;
+				same = 0;
+			}
+		}
+	}
+	return same;
+}
+#endif
+
 /* Initializing the companion normally follows a completed level
  * scan. Only that first initialization can inherit its results. */
 void level_metadata_start_request_transits(void)
@@ -1794,9 +1827,7 @@ static unsigned int secret_area_segment_transit_mask(
 }
 
 #ifdef LEVEL_METADATA_REQUEST_TRANSITS
-/* A canonical snapshot already checks every entrance for this hull.
- * Keep these exact results for requests until a passage changes. The
- * snapshot itself never consumes cached answers. */
+/* Record each checked entrance until a passage changes. */
 static unsigned int secret_area_record_transit_mask(void *user, int seg, int side)
 {
 	const unsigned int mask = secret_area_segment_transit_mask(user, seg, side);
@@ -7849,6 +7880,9 @@ static void secret_area_rebuild_level_topology(int clearance_radius)
 	Level_metadata_topology_valid = 0;
 #ifdef LEVEL_METADATA_REQUEST_TRANSITS
 	Level_metadata_request_transits.num_segments = 0;
+#ifdef DXX_XL_RUNTIME
+	Level_metadata_snapshot_turns.num_segments = 0;
+#endif
 #endif
 	Level_metadata_clearance_radius = clearance_radius;
 	Level_metadata_opener_index_valid = 1;
@@ -9178,6 +9212,66 @@ static void level_metadata_run_route_shadow(
 #endif
 }
 
+#if defined(LEVEL_METADATA_REQUEST_TRANSITS) && defined(DXX_XL_RUNTIME)
+static unsigned int secret_area_request_exits(void *user, int segment, int entry);
+#endif
+
+/* Snapshot identity and progression are always rebuilt. Share only
+ * checked turns with the same hull and collision inputs. */
+static int level_metadata_build_snapshot(level_metadata_scan_view *view, route_snapshot_summary *snapshot)
+{
+#ifndef LEVEL_METADATA_REQUEST_TRANSITS
+	return route_snapshot_build_summary(view, snapshot, NULL, 0);
+#else
+#ifdef DXX_XL_RUNTIME
+	const int xl_level = xl_level_extensions_active();
+#else
+	const int xl_level = 0;
+#endif
+	if (snapshot != &Level_metadata_canonical_snapshot && !xl_level)
+		return route_snapshot_build_summary(view, snapshot, NULL, 0);
+
+	guidebot_transit_cache *cache = &Level_metadata_request_transits;
+	cache->num_segments = 0;
+	const int eligible = Level_metadata_topology_valid && view->num_segments > 0 &&
+	                     view->segment_transit_mask == secret_area_segment_transit_mask &&
+	                     view->num_segments <= LEVEL_METADATA_MAX_SEGMENTS && view->passage_radius > 0 &&
+	                     Level_metadata_analysis_fvi_limit == LEVEL_METADATA_ANALYSIS_FVI_LIMIT;
+#ifdef DXX_XL_RUNTIME
+	const int track = eligible && xl_level && !Level_metadata_cancel_callback &&
+	                  !Level_metadata_analysis_cancelled && !Level_metadata_analysis_budget_exhausted;
+	const int reuse = track ? secret_area_same_sweep_faces(view->num_segments, view->passage_radius) : -1;
+	if (reuse > 0) {
+		memcpy(cache->exits, Level_metadata_snapshot_turns.exits, view->num_segments * sizeof(cache->exits[0]));
+		view->segment_transit_mask = secret_area_request_exits;
+	}
+#endif
+	if (eligible) {
+		cache->num_segments = view->num_segments;
+		cache->radius = view->passage_radius;
+		if (view->segment_transit_mask == secret_area_segment_transit_mask) {
+			memset(cache->exits, 0, view->num_segments * sizeof(cache->exits[0]));
+			view->segment_transit_mask = secret_area_record_transit_mask;
+		}
+	}
+	const int valid = route_snapshot_build_summary(view, snapshot, NULL, 0);
+	if (eligible)
+		view->segment_transit_mask = secret_area_segment_transit_mask;
+	if (!valid || Level_metadata_analysis_budget_exhausted || Level_metadata_analysis_cancelled)
+		cache->num_segments = 0;
+#ifdef DXX_XL_RUNTIME
+	if (reuse < 0 || !cache->num_segments)
+		Level_metadata_snapshot_turns.num_segments = 0;
+	else if (!reuse) {
+		Level_metadata_snapshot_turns.num_segments = cache->num_segments;
+		Level_metadata_snapshot_turns.radius = cache->radius;
+		memcpy(Level_metadata_snapshot_turns.exits, cache->exits, cache->num_segments * sizeof(cache->exits[0]));
+	}
+#endif
+	return valid;
+#endif
+}
+
 static void level_metadata_rescan_current_level_internal(
     int start_objnum,
     int route_target_seg,
@@ -9228,27 +9322,7 @@ static void level_metadata_rescan_current_level_internal(
 		Level_metadata_published_route_decision_valid = 0;
 		guidebot_route_decision_clear(
 		    &Level_metadata_published_route_decision);
-#ifdef LEVEL_METADATA_REQUEST_TRANSITS
-		guidebot_transit_cache *cache = &Level_metadata_request_transits;
-		cache->num_segments = 0;
-		if (Level_metadata_topology_valid && view->num_segments > 0 && view->num_segments <= LEVEL_METADATA_MAX_SEGMENTS &&
-		    Level_metadata_analysis_fvi_limit == LEVEL_METADATA_ANALYSIS_FVI_LIMIT) {
-			memset(cache->exits, 0, view->num_segments * sizeof(cache->exits[0]));
-			cache->num_segments = view->num_segments;
-			cache->radius = view->passage_radius;
-			view->segment_transit_mask = secret_area_record_transit_mask;
-		}
-#endif
-		Level_metadata_canonical_snapshot_valid = route_snapshot_build_summary(
-		    view,
-		    &Level_metadata_canonical_snapshot,
-		    NULL,
-		    0);
-#ifdef LEVEL_METADATA_REQUEST_TRANSITS
-		view->segment_transit_mask = secret_area_segment_transit_mask;
-		if (!Level_metadata_canonical_snapshot_valid || Level_metadata_analysis_budget_exhausted || Level_metadata_analysis_cancelled)
-			cache->num_segments = 0;
-#endif
+		Level_metadata_canonical_snapshot_valid = level_metadata_build_snapshot(view, &Level_metadata_canonical_snapshot);
 #ifdef __ANDROID__
 		snapshot_finished_us = android_profile_monotonic_us();
 #endif
@@ -9268,11 +9342,7 @@ static void level_metadata_rescan_current_level_internal(
 			previous_snapshot = Level_metadata_live_snapshot;
 		else if (Level_metadata_canonical_snapshot_valid)
 			previous_snapshot = Level_metadata_canonical_snapshot;
-		Level_metadata_live_snapshot_valid = route_snapshot_build_summary(
-		    view,
-		    &Level_metadata_live_snapshot,
-		    NULL,
-		    0);
+		Level_metadata_live_snapshot_valid = level_metadata_build_snapshot(view, &Level_metadata_live_snapshot);
 		level_metadata_visibility_cache_sync();
 		if (Level_metadata_live_snapshot_valid) {
 			if (previous_valid)
@@ -10700,6 +10770,25 @@ static unsigned int secret_area_request_exits(void *user, int segment, int entry
 }
 #endif
 
+#ifdef DXX_XL_RUNTIME
+static const level_metadata_scan_view *secret_area_request_view(
+    const level_metadata_scan_view *view, level_metadata_scan_view *request)
+{
+#ifdef LEVEL_METADATA_REQUEST_TRANSITS
+	if (view && view->segment_transit_mask == secret_area_segment_transit_mask &&
+	    view->num_segments > 0 && view->num_segments == Level_metadata_request_transits.num_segments &&
+	    view->passage_radius > 0 && view->passage_radius == Level_metadata_request_transits.radius) {
+		*request = *view;
+		request->segment_transit_mask = secret_area_request_exits;
+		return request;
+	}
+#else
+	(void) request;
+#endif
+	return view;
+}
+#endif
+
 int level_metadata_get_xl_continuation_current(level_metadata_route_step *step)
 {
 #ifdef DXX_XL_RUNTIME
@@ -10727,16 +10816,8 @@ int level_metadata_get_xl_continuation_current(level_metadata_route_step *step)
 				counted_prefix = 1;
 		}
 	}
-#ifdef LEVEL_METADATA_REQUEST_TRANSITS
 	level_metadata_scan_view request;
-	if (view && view->segment_transit_mask == secret_area_segment_transit_mask &&
-	    view->num_segments > 0 && view->num_segments == Level_metadata_request_transits.num_segments &&
-	    view->passage_radius > 0 && view->passage_radius == Level_metadata_request_transits.radius) {
-		request = *view;
-		request.segment_transit_mask = secret_area_request_exits;
-		view = &request;
-	}
-#endif
+	view = secret_area_request_view(view, &request);
 	const int selected = xl_route_continuation_step_current(view, failed_start, counted_prefix, step);
 	if (previous_start != pilot)
 		level_metadata_refresh_scan_view(previous_start);
@@ -11920,12 +12001,15 @@ int level_metadata_get_exit_route_step_current_with_detour(
 		}
 #endif
 #ifdef DXX_BUILD_DESCENT_II
-		if (xl_level && step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT &&
-		    !route_planner_segment_physically_reachable_view(&Level_metadata_scan_view, step->seg) &&
-		    xl_route_current_sector_objective(&Level_metadata_scan_view, step)) {
-			index = -1;
-			if (target_segment)
-				*target_segment = step->path_terminal_segment;
+		if (xl_level && step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT) {
+			level_metadata_scan_view request;
+			const level_metadata_scan_view *view = secret_area_request_view(&Level_metadata_scan_view, &request);
+			if (!route_planner_segment_physically_reachable_view(view, step->seg) &&
+			    xl_route_current_sector_objective(view, step)) {
+				index = -1;
+				if (target_segment)
+					*target_segment = step->path_terminal_segment;
+			}
 		}
 #endif
 		if (step->kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR && step->side < 0 && ConsoleObject) {
@@ -12083,6 +12167,11 @@ int level_metadata_player_can_approach_current(int destination)
 	const int previous_start = Level_metadata_game_context.start_objnum;
 	const int player = Players[Player_num].objnum;
 	const level_metadata_scan_view *view = level_metadata_refresh_scan_view(player);
+#ifdef DXX_XL_RUNTIME
+	level_metadata_scan_view request;
+	if (xl_level_extensions_active())
+		view = secret_area_request_view(view, &request);
+#endif
 	const int reached = route_planner_segment_physically_reachable_view(view, destination);
 	if (previous_start != player)
 		level_metadata_refresh_scan_view(previous_start);
@@ -12145,6 +12234,9 @@ void secret_area_restore_found_from_automap(const unsigned char *visited, int vi
 #ifdef LEVEL_METADATA_REQUEST_TRANSITS
 	/* Restoring a save can replace walls without individual events. */
 	level_metadata_request_transits()->num_segments = 0;
+#ifdef DXX_XL_RUNTIME
+	Level_metadata_snapshot_turns.num_segments = 0;
+#endif
 #endif
 	secret_area_restore_found_from_visited(&Secret_area_state, visited, visited_count);
 }
