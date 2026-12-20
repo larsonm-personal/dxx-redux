@@ -36,9 +36,59 @@ static bool rejected(const Bytes &bytes)
 		return true;
 	}
 }
+static void subcall_angles()
+{
+	// Two OP_DEFPOINTS clouds and a translated child, with one header root
+	Bytes bytes(80);
+	for (const int start : { 0, 50 }) {
+		bytes[start] = 1;
+		bytes[start + 2] = 2;
+		for (int axis = 0; axis < 3; ++axis)
+			bytes[start + 16 + axis * 4] = 64;
+	}
+	bytes[28] = 6; // OP_SUBCALL
+	bytes[30] = 9;
+	bytes[32] = 128;
+	bytes[44] = 22; // The child starts after the parent's OP_EOF
+	const xl_compat::ModelGeometry geometry(bytes.data(), bytes.size(), 1);
+	const auto boxes = geometry.hitbox_bounds();
+	check(boxes.size() == 3 && boxes[2].offset[0] == 128 && boxes[0].high[0] == 192,
+	      "POF angle slot changed child traversal or translated bounds");
+	const auto radius = geometry.custom_radius();
+	bytes[30] = 0;
+	check(radius > 0 && xl_compat::ModelGeometry(bytes.data(), bytes.size(), 1).custom_radius() == radius,
+	      "POF radius depends on animation slot");
+	const auto invalid = [&](unsigned count) {
+		try {
+			(void) xl_compat::ModelGeometry(bytes.data(), bytes.size(), count);
+			return false;
+		} catch (const std::runtime_error &) {
+			return true;
+		}
+	};
+	check(invalid(0) && invalid(11), "Invalid POF model count accepted");
+	bytes[30] = 10;
+	check(invalid(1) && invalid(10), "Out-of-range POF animation slot accepted");
+	bytes[30] = bytes[31] = 255;
+	check(invalid(1), "Negative POF animation slot accepted");
+	bytes[30] = bytes[31] = 0;
+	bytes[44] = 0;
+	check(invalid(1), "Recursive POF child accepted");
+	bytes[44] = 52;
+	check(invalid(1), "Missing POF child accepted");
+	// Every child uses slot zero. The independent hitbox bound must still hold.
+	bytes.assign(10 * 22 + 2, 0);
+	for (int index = 0; index < 10; ++index) {
+		bytes[index * 22] = 6;
+		bytes[index * 22 + 16] = 22;
+	}
+	check(invalid(1), "Too many POF hitboxes accepted through a shared angle slot");
+}
+
 int main(int argc, char **argv)
 {
 	try {
+		subcall_angles();
 		metadata_controls();
 		const auto bytes = fixture();
 		const auto model = xl_compat::read_oof(bytes);
