@@ -4207,7 +4207,13 @@ static int create_path_to_segment_internal(object *objp, int goalseg, int max_le
 		}
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
-		if (!prepared_count && guidebot_route && safety_flag && guidebot_object_order() && aip->path_length > 2 &&
+		/* Find Exit can lead to a key, a switch or the reactor. Repair
+		 * obstructed turns only after choosing that objective and its
+		 * approach. Leave prepared paths and other commands alone. */
+		const int find_exit = guidebot_route != GUIDEBOT_DIRECT_REQUEST && Escort_special_goal == ESCORT_GOAL_UNSPECIFIED &&
+		                      Escort_route_goal.active &&
+		                      escort_get_route_target_mode() == ESCORT_ROUTE_TARGET_EXIT;
+		if (!prepared_count && guidebot_route && safety_flag && (guidebot_object_order() || find_exit) && aip->path_length > 2 &&
 		    Point_segs[aip->hide_index + aip->path_length - 1].segnum == end_seg)
 			guidebot_finish_bends(objp, &Point_segs[aip->hide_index], aip->path_length);
 #endif
