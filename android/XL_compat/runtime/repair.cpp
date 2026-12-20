@@ -20,11 +20,21 @@ extern "C" void xl_repair_clear(void)
 	last_cue = 0;
 	cues = map_calls = 0;
 }
+static int64_t station_elapsed(fix64 previous)
+{
+	if (previous < 0 && GameTime64 > (std::numeric_limits<fix64>::max)() + previous) return (std::numeric_limits<fix64>::max)();
+	if (previous > 0 && GameTime64 < (std::numeric_limits<fix64>::min)() + previous) return (std::numeric_limits<fix64>::min)();
+	return GameTime64 - previous;
+}
 extern "C" int64_t xl_repair_elapsed(void)
 {
-	if (last_cue < 0 && GameTime64 > (std::numeric_limits<fix64>::max)() + last_cue) return (std::numeric_limits<fix64>::max)();
-	if (last_cue > 0 && GameTime64 < (std::numeric_limits<fix64>::min)() + last_cue) return (std::numeric_limits<fix64>::min)();
-	return GameTime64 - last_cue;
+	return station_elapsed(last_cue);
+}
+extern "C" int xl_station_cue_due(int64_t *previous)
+{
+	// Refuel and Repair each reset their own clock on the first request after a rollback.
+	if (*previous > GameTime64) *previous = 0;
+	return station_elapsed(*previous) > F1_0 / 4;
 }
 extern "C" int xl_repair_restore(int64_t elapsed, int apply)
 {
@@ -40,8 +50,7 @@ extern "C" int32_t xl_repair_amount(int segment, int32_t maximum)
 	if (!xl_repair_segment(segment) || maximum <= 0 || Players[Player_num].shields < 0) return 0;
 	fix amount = fixmul(FrameTime, i2f(11));
 	if (amount > maximum) amount = maximum;
-	if (last_cue > GameTime64) last_cue = 0;
-	if (xl_repair_elapsed() > F1_0 / 4) {
+	if (xl_station_cue_due(&last_cue)) {
 		digi_play_sample(SOUND_REFUEL_STATION_GIVING_FUEL, F1_0 / 2);
 		++cues;
 		last_cue = GameTime64;

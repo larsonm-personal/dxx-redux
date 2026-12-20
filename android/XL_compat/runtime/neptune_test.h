@@ -57,6 +57,23 @@ static int neptune_test(int argc, char **argv)
 			require((fuel > 0) == (Segment2s[segment].special == SEGMENT_IS_FUELCEN), "fuel station behavior differs from authored function");
 			require((repair > 0) == (Segment2s[segment].special == SEGMENT_IS_REPAIRCEN), "repair station behavior differs from authored function");
 			require(fuel <= F1_0 && repair <= F1_0, "station exceeded requested resource amount");
+			if (fuel > 0) {
+				const auto prior_clock = GameTime64;
+				const auto prior_cue = fuelcen_get_last_sound_time();
+				const auto amount = fixmul(FrameTime, i2f(25));
+				const auto dispense = [segment](fix maximum) { return fuelcen_give_fuel(&Segments[segment], maximum); };
+				// CSegment::Refuel resets a future timestamp only when there is demand.
+				GameTime64 = 1;
+				fuelcen_set_last_sound_time(F1_0);
+				require(dispense(0) == 0 && fuelcen_get_last_sound_time() == F1_0, "A full tank consumed the XL refuel cue");
+				require(dispense(F1_0) == amount && fuelcen_get_last_sound_time() == 0, "XL refueling played immediately on clock rollback");
+				GameTime64 = F1_0 / 4;
+				require(dispense(1) == 1 && fuelcen_get_last_sound_time() == 0, "XL refueling played on the quarter-second boundary");
+				++GameTime64;
+				require(dispense(F1_0) == amount && fuelcen_get_last_sound_time() == GameTime64, "XL refueling missed the first cue after rollback");
+				GameTime64 = prior_clock;
+				fuelcen_set_last_sound_time(prior_cue);
+			}
 			fuel_stations += fuel > 0;
 			repair_stations += repair > 0;
 			require(fuelcen_give_fuel(&Segments[segment], 0) == 0 && repaircen_give_shields(&Segments[segment], 0) == 0, "full player still receives station resources");

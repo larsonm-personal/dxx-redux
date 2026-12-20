@@ -736,6 +736,15 @@ void fuelcen_set_last_sound_time(fix64 last_sound_time)
 	Fuelcen_last_sound_time = last_sound_time;
 }
 
+static int fuelcen_sound_due(void)
+{
+#ifdef DXX_XL_RUNTIME
+	if (xl_level_extensions_active())
+		return xl_station_cue_due(&Fuelcen_last_sound_time);
+#endif
+	return Fuelcen_last_sound_time + d1_in_d2_refuel_sound_delay(FUELCEN_SOUND_DELAY) < GameTime64 || Fuelcen_last_sound_time > GameTime64;
+}
+
 fix fuelcen_give_fuel(segment *segp, fix MaxAmountCanTake )
 {
 	segment2	*seg2p = &Segment2s[segp-Segments];
@@ -778,7 +787,7 @@ fix fuelcen_give_fuel(segment *segp, fix MaxAmountCanTake )
 //				Station[segp->value].Capacity -= amount;
 //			}
 
-		if (Fuelcen_last_sound_time + d1_in_d2_refuel_sound_delay(FUELCEN_SOUND_DELAY) < GameTime64 || Fuelcen_last_sound_time > GameTime64)
+		if (fuelcen_sound_due())
 		{
 			Fuelcen_last_sound_time = GameTime64;
 			digi_play_sample( SOUND_REFUEL_STATION_GIVING_FUEL, F1_0/2 );
