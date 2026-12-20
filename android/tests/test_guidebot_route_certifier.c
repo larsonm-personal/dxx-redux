@@ -73,6 +73,7 @@ typedef struct certifier_fixture {
 	int object_id;
 	int object_segment;
 	int required_countdown_objects;
+	int reactor_shot_blocked;
 	int removal_seconds;
 	int gate_robot_bound;
 	int live_landing;
@@ -2247,6 +2248,106 @@ static void test_exit_corridor_requires_reactor(void)
 	fixture.wall_open[2] = 0;
 	view.initial_control_center_destroyed = 1;
 	assert(projected_exit_target(&view, &plan) == 4);
+}
+
+static int check_reactor_laser(void *user, int room, int reactor, int stance[3], int aim[3])
+{
+	const certifier_fixture *fixture = (const certifier_fixture *) user;
+	assert(reactor == 0 && room == 2);
+	stance[0] = 300;
+	aim[0] = 500;
+	return fixture->object_segment == 5 && !fixture->reactor_shot_blocked;
+}
+
+static void test_exit_requires_reactor_firing_room(void)
+{
+	certifier_fixture fixture;
+	route_planner_plan_summary plan;
+	initialize_fixture(&fixture);
+	initialize_plan(&plan);
+	fixture.num_segments = 6;
+	for (int i = 0; i < LEVEL_METADATA_MAX_SIDES; ++i) {
+		fixture.child[5][i] = -1;
+		fixture.wall[5][i] = -1;
+	}
+	fixture.object_segment = 5;
+	level_metadata_scan_view view = make_view(&fixture);
+	fixture.wall_open[0] = fixture.wall_open[1] = 1;
+	fixture.control_center_link[2] = 1;
+	fixture.wall_extra_flags[2] = view.wall_flag_door_locked;
+	Prepared.route_steps[4].seg = Prepared.route_steps[4].path_terminal_segment = 4;
+	Prepared.route_steps[4].side = 5;
+	plan.first_pending_step = 3;
+	plan.first_pending_path_terminal_segment = 2;
+	level_metadata_route_step *core = &Prepared.route_steps[3];
+	core->seg = 5;
+	core->activation_pos_valid = core->aim_pos_valid = 1;
+	assert(projected_exit_target(&view, &plan) == 4);
+
+	view.reactor_shot_in_room = check_reactor_laser;
+	level_metadata_route_step selected;
+	int index, room;
+	assert(guidebot_route_select_exit_step_current_state(&view, &Prepared, &plan, &selected, &index, &room));
+	assert(index == 3 && room == 2 && selected.seg == 5 && selected.key_carrier_objnum == 0);
+	assert(selected.activation_pos[0] == 300 && selected.aim_pos[0] == 500);
+	assert(!core->activation_pos[0] && !core->aim_pos[0]);
+
+	fixture.reactor_shot_blocked = 1;
+	assert(projected_exit_target(&view, &plan) == 4);
+	fixture.reactor_shot_blocked = 0;
+	core->aim_pos_valid = 0;
+	assert(projected_exit_target(&view, &plan) == 4);
+	core->aim_pos_valid = 1;
+	plan.first_pending_path_terminal_segment = 1;
+	assert(projected_exit_target(&view, &plan) == 4);
+	plan.first_pending_path_terminal_segment = 2;
+	view.side_has_exit_trigger = alternate_exit;
+	assert(projected_exit_target(&view, &plan) == 4);
+}
+
+static int countdown_key_object(void *user, int number)
+{
+	/* The second object is the blue powerup in make_view. */
+	return number ? 2 : object_type(user, number);
+}
+
+static int countdown_key_room(void *user, int number)
+{
+	return number ? 3 : object_segment(user, number);
+}
+
+static void test_countdown_before_escape_key(void)
+{
+	certifier_fixture fixture;
+	route_planner_plan_summary plan;
+	initialize_fixture(&fixture);
+	initialize_plan(&plan);
+	level_metadata_scan_view view = make_view(&fixture);
+	fixture.required_countdown_objects = 2;
+	fixture.object_id = view.powerup_key_blue;
+	view.object_type = countdown_key_object;
+	view.object_segment = countdown_key_room;
+	fixture.wall_open[0] = fixture.wall_open[1] = 1;
+	fixture.control_center_link[2] = 1;
+	fixture.wall_extra_flags[2] = view.wall_flag_door_locked;
+	plan.first_pending_step = 3;
+	plan.first_pending_path_terminal_segment = 2;
+	Prepared.route_steps[5] = Prepared.route_steps[4];
+	Prepared.route_steps[5].seg = Prepared.route_steps[5].path_terminal_segment = 4;
+	Prepared.route_steps[5].side = 5;
+	plan.route_step_count = Prepared.route_step_count = 6;
+	level_metadata_route_step *key = &Prepared.route_steps[4];
+	key->kind = LEVEL_METADATA_ROUTE_KEY;
+	key->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY;
+	key->key_index = 0;
+	key->key_carrier_objnum = -1;
+	assert(projected_exit_target(&view, &plan) == 2);
+	fixture.child[1][2] = 3;
+	fixture.child[3][3] = 1;
+	assert(projected_exit_target(&view, &plan) == 3);
+	fixture.child[1][2] = fixture.child[3][3] = -1;
+	fixture.wall_open[2] = 1;
+	assert(projected_exit_target(&view, &plan) == 3);
 }
 
 static void test_exit_projection_uses_certified_reactor_for_closed_exit(void)
@@ -8046,6 +8147,8 @@ int main(int argc, char **argv)
 	test_nearby_frontier_stops_reverse_search();
 	test_exit_projection_skips_only_countdown_steps();
 	test_exit_corridor_requires_reactor();
+	test_exit_requires_reactor_firing_room();
+	test_countdown_before_escape_key();
 	test_exit_projection_uses_certified_reactor_for_closed_exit();
 	test_exit_projection_prefers_required_boss_to_unconfirmed_escape();
 	test_partial_exit_checks_carrier_countdown();
