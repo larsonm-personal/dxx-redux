@@ -1771,7 +1771,7 @@ void XlPreparedResources::prepare_scoped_textures(const xl_compat::Inventory &le
 #ifdef __ANDROID__
 	const auto storage_started = android_profile_monotonic_us();
 #endif
-	if (level.level_version == 7 && (!state->texture_playback->effects.empty() || !state->texture_playback->clips.empty() || !state->texture_playback->doors.empty()))
+	if (level.level_version <= 8 && (!state->texture_playback->effects.empty() || !state->texture_playback->clips.empty() || !state->texture_playback->doors.empty()))
 		throw std::runtime_error("Clocked animation frames on a classic mine require XL texture playback");
 	validate_blastable_strips(level, state->texture_playback->doors);
 	if (!state->texture_playback->doors.empty()) {
