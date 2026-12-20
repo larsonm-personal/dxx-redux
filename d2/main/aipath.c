@@ -3381,14 +3381,57 @@ static int guidebot_adjust_inner_point(const object *bot, point_seg *p, int *bud
 	return 0;
 }
 
-static void guidebot_finish_bends(const object *bot, point_seg *path, int count)
+/* Adjacent waypoints can block each other's independent correction.
+ * Keep the outside anchors and all four rooms. Test each hull through
+ * the entire crossing, including both approaches, before committing. */
+static int guidebot_adjust_exit_pair(const object *bot, point_seg *p, int *budget)
+{
+	const int a = p[0].segnum, b = p[1].segnum;
+	if (a == b || Segment2s[a].special != SEGMENT_IS_NOTHING || Segment2s[b].special != SEGMENT_IS_NOTHING ||
+	    a == Escort_route_goal.target_seg || b == Escort_route_goal.target_seg)
+		return 0;
+	const int portal = guidebot_open_link(a, b);
+	if (portal < 0 || !guidebot_bend_link(a, p[-1].segnum) || !guidebot_bend_link(b, p[2].segnum))
+		return 0;
+
+	point_seg turn[] = { p[-1], p[0], p[1], p[2] };
+	vms_vector mouth;
+	compute_center_point_on_side(&mouth, &Segments[a], portal);
+	vms_vector choice[2][7];
+	for (int j = 0; j < 2; ++j) {
+		vms_vector center;
+		compute_segment_center(&center, &Segments[p[j].segnum]);
+		choice[j][0] = guidebot_midpoint(&p[j].point, &mouth);
+		choice[j][1] = guidebot_midpoint(&center, &mouth);
+		choice[j][2] = center;
+		choice[j][3] = guidebot_midpoint(&choice[j][0], &mouth);
+		choice[j][4] = guidebot_midpoint(&choice[j][1], &mouth);
+		choice[j][5] = guidebot_midpoint(&p[j].point, &center);
+		choice[j][6] = p[j].point;
+	}
+	for (int x = 0; x < 7 && *budget > 0; ++x)
+		for (int y = 0; y < 7 && *budget > 0; ++y) {
+			--*budget;
+			turn[1].point = choice[0][x];
+			turn[2].point = choice[1][y];
+			if (guidebot_check_bend(bot, turn) && guidebot_check_bend(bot, turn + 1)) {
+				p[0].point = turn[1].point;
+				p[1].point = turn[2].point;
+				return 1;
+			}
+		}
+	return 0;
+}
+
+static void guidebot_finish_bends(const object *bot, point_seg *path, int count, int find_exit)
 {
 	if (!ConsoleObject || count < 3 || (Game_mode & GM_MULTI))
 		return;
 	/* Leave a prepared contact approach intact. Both endpoints always stay fixed. */
 	if (Escort_route_goal.active && Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)
 		count -= 3;
-	int budget = 256;
+	/* Exit routes can span the mine. Bound both passes per new path. */
+	int budget = find_exit ? 1024 : 256;
 	for (int j = 1; j < count && budget > 0; ++j) {
 		if (guidebot_route_legs_clear(bot, path + j - 1, 2))
 			continue;
@@ -3396,6 +3439,12 @@ static void guidebot_finish_bends(const object *bot, point_seg *path, int count)
 			continue;
 		if (j > 1)
 			guidebot_adjust_inner_point(bot, path + j - 1, &budget);
+	}
+	if (find_exit) {
+		int pairs = 384;
+		for (int j = 2; j + 1 < count && pairs > 0; ++j)
+			if (!guidebot_route_legs_clear(bot, path + j - 1, 2))
+				guidebot_adjust_exit_pair(bot, path + j - 1, &pairs);
 	}
 }
 
@@ -3437,7 +3486,7 @@ int guidebot_finish_station_path(const object *buddy, point_seg *path, int count
 	}
 	/* Give the ordinary station refit priority. Only the remaining
 	 * failures may move a point inside its current room. */
-	guidebot_finish_bends(buddy, path, count);
+	guidebot_finish_bends(buddy, path, count, 0);
 	return count;
 }
 
@@ -4215,7 +4264,7 @@ static int create_path_to_segment_internal(object *objp, int goalseg, int max_le
 		                      escort_get_route_target_mode() == ESCORT_ROUTE_TARGET_EXIT;
 		if (!prepared_count && guidebot_route && safety_flag && (guidebot_object_order() || find_exit) && aip->path_length > 2 &&
 		    Point_segs[aip->hide_index + aip->path_length - 1].segnum == end_seg)
-			guidebot_finish_bends(objp, &Point_segs[aip->hide_index], aip->path_length);
+			guidebot_finish_bends(objp, &Point_segs[aip->hide_index], aip->path_length, find_exit);
 #endif
 
 		aip->PATH_DIR = 1;		//	Initialize to moving forward.
