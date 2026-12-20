@@ -42,11 +42,36 @@ static void original_lighting_controls(const std::filesystem::path &root)
 	require(!xl_prepared_classic_lighting() && xl_level_extensions_active(), "Native lighting survived into an extended mine");
 	require(state_restore_all_sub(save, 0) && Current_level_num == 6 && before.at("raw_rgb") == xl_original_lighting_face(113, 1).at("raw_rgb"), "Disk restore lost native original colors");
 	const auto restored = xl_original_lighting_face(113, 1);
+	{
+		// Use the existing light's authored deltas and a deterministic
+		// off/on pair. Only the native clock owns this classic mine.
+		require(!Num_flickering_lights && !xl_flicker_count(), "Expected static native lighting before clock control");
+		Num_flickering_lights = 1;
+		auto &row = Flickering_lights[0];
+		row = { 113, 1, 4, 0, 1 };
+		const auto on = face_lights();
+		flicker_frame(1);
+		const auto off = face_lights();
+		require(row.mask == 2 && row.timer == 0 && !xl_flicker_count() && off != on &&
+		            xl_original_lighting_face(113, 1).at("subtracted").get<bool>(),
+		        "Native companion lighting did not rotate right and subtract its deltas");
+		flicker_frame(1);
+		require(row.mask == 1 && off != face_lights() && !xl_original_lighting_face(113, 1).at("subtracted").get<bool>(),
+		        "Native companion lighting did not restore its source");
+		flicker_frame(1);
+		require(row.mask == 0x80000000u, "Native flicker did not wrap bit zero into bit 31");
+		row.timer = INT32_MIN;
+		flicker_frame(F1_0);
+		require(row.mask == 0x80000000u && row.timer == INT32_MIN, "Disabled native flicker advanced");
+		add_light(113, 1);
+		Num_flickering_lights = 0;
+		std::cout << "Native companion flicker rotation and light deltas passed\n";
+	}
 
 	// Use Vignette's native Standoff geometry in both lighting controls. Chaos also contains classic lightning objects.
 	// The original POGs remain in the readiness corpus. Only these isolated controls omit them.
 	const auto standoff_geometry = hog_test_read("standoff.rl2");
-	for (const auto &pair : { std::pair{ "ctheo-xl", "ctlight" }, std::pair{ "vignette-xl", "vglight" } }) {
+	for (const auto &pair : { std::pair{ "ctheo-xl", "ctlight" }, std::pair{ "vignette-xl", "vglight" }, std::pair{ "ctheo-xl", "ctclr" } }) {
 		std::ifstream input(root / "missions" / (std::string(pair.first) + ".hog"), std::ios::binary);
 		require(bool(input), "Cannot open original Standoff distribution");
 		const xl_compat::Bytes archive{ std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>() };
@@ -55,7 +80,7 @@ static void original_lighting_controls(const std::filesystem::path &root)
 			auto name = xl_compat::hog_key(member.name);
 			if (name == "standoff.rl2")
 				xl_test::hog_member(control, name, standoff_geometry, false);
-			else if (name == "standoff.lgt" || name == "standoff.clr" || name == "standoff.hxm")
+			else if ((name == "standoff.lgt" && std::strcmp(pair.second, "ctclr")) || name == "standoff.clr" || name == "standoff.hxm")
 				xl_test::hog_member(control, name, member.bytes, false);
 		}
 		write_bytes((root / "missions" / (std::string(pair.second) + ".hog")).string().c_str(), control);
@@ -98,6 +123,32 @@ static void original_lighting_controls(const std::filesystem::path &root)
 	}
 	require(xl_original_lighting_face(235, 2) == first && !xl_level_supported_at("standoff.rl2", 0, 2) && xl_original_lighting_face(235, 2) == first,
 	        "Discard or rejected signed ordinal changed native lighting");
+	// Same geometry and colors, this time with no brightness override.
+	// Texture 380 uses the D2 default instead of the outgoing level's LGT.
+	auto *color_only = mission_prepare_by_name("ctclr");
+	require(color_only != nullptr, "Cannot prepare CLR-only lighting control");
+	{
+		struct Discard {
+			mission_preparation **mission;
+			~Discard()
+			{
+				mission_discard_prepared(mission);
+			}
+		} discard{ &color_only };
+		auto incoming = XlPreparedResources::prepare_level(color_only, 1);
+		const auto *tables = incoming->classic_lighting();
+		require(tables && tables->brightness && tables->brightness->at(380) == 26200 &&
+		            tables->colors && tables->colors->at(380).channels == chaos && tables->sources.size() == 1 &&
+		            xl_original_lighting_face(235, 2) == first,
+		        "Incoming CLR-only lighting lost its defaults or changed the selected mission");
+	}
+	start("ctclr", 1);
+	const auto independent = xl_original_lighting_face(235, 2);
+	require(independent.at("brightness") == 26200 && independent.at("raw_rgb") == chaos &&
+	            independent.at("sources").size() == 1 && independent.at("sources").at("standoff.clr") == first.at("sources").at("standoff.clr") &&
+	            independent.at("shaded") != first.at("shaded"),
+	        "Selected CLR-only mission reused the outgoing brightness or lost its authored color");
+	std::cout << "CLR-only lighting used the D2 default and the selected colors\n";
 	const auto second = examine("vglight", 235, vignette);
 	require(examine("ctlight", 235, chaos) == first, "Return to the first Standoff HOG changed its displayed colors");
 	start("kkr-xl", 1);

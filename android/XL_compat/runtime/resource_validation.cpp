@@ -1,4 +1,5 @@
 #include "resource_validation.h"
+#include "texture_brightness.h"
 #include "slow_motion_runtime.h"
 #include "camera_collision.h"
 #include "level_messages.h"
@@ -2096,11 +2097,16 @@ void XlPreparedResources::prepare_level_resources(const char *level_filename, co
 		if (target ? target->archive().empty() : !*mission_resource_archive())
 			throw std::runtime_error("D2 XL lighting companions require an owned mission HOG: " + base);
 		state->lighting = xl_compat::load_mission_lighting_companions(level_filename, target);
-		if (level && level->level_version == 7 && level->game_version == 31 && state->lighting.brightness) {
-			if (!level->flicker_lights.empty() || std::any_of(level->triggers.begin(), level->triggers.end(), [](const xl_compat::Trigger &trigger) {
+		if (level && level->level_version == 7 && level->game_version == 31 && (state->lighting.brightness || state->lighting.colors)) {
+			// Pinned D2 defaults precede the two independent level overrides.
+			if (!state->lighting.brightness) {
+				auto &table = state->lighting.brightness.emplace();
+				for (const auto &entry : xl_compat::texture_brightness) table[entry.texture] = entry.brightness;
+			}
+			if (std::any_of(level->triggers.begin(), level->triggers.end(), [](const xl_compat::Trigger &trigger) {
 				    return trigger.type == TT_LIGHT_OFF || trigger.type == TT_LIGHT_ON;
 			    }))
-				throw std::runtime_error("Classic mine LGT requires native variable-light integration: " + std::string(level_filename));
+				throw std::runtime_error("Classic mine lighting requires native wall light trigger integration: " + std::string(level_filename));
 			if (!state->lighting.colors) {
 				const auto defaults = classic_default_texture_colors();
 				state->lighting.colors = defaults.colors;

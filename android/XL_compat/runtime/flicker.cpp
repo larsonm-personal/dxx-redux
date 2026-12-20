@@ -105,7 +105,27 @@ extern "C" int xl_flicker_step(xl_flicker_state *state, int elapsed, int visible
 }
 extern "C" int xl_flicker_frame(void)
 {
-	if (!authored || !xl_level_extensions_active()) return 0;
+	if (!authored || !xl_level_extensions_active()) {
+		if (!xl_prepared_classic_lighting() || (Game_mode & GM_MULTI)) return 0;
+		// Native mines keep their own timers for triggers and saves. Apply
+		// the same 32-bit XL mask rotation and level brightness as XL mines.
+		for (int index = 0; index < Num_flickering_lights; ++index) {
+			auto &row = Flickering_lights[index];
+			if (row.timer == INT32_MIN || row.segnum < 0 || row.segnum >= Num_segments || row.sidenum < 0 || row.sidenum >= 6) continue;
+			const auto &face = Segments[row.segnum].sides[row.sidenum];
+			int base = 0, overlay = 0;
+			xl_prepared_texture_brightness(face.tmap_num, &base);
+			xl_prepared_texture_brightness(face.tmap_num2 & 0x3fff, &overlay);
+			xl_flicker_state state{ row.segnum, row.sidenum, row.delay, row.timer, static_cast<uint32_t>(row.mask) };
+			const auto visible = WALL_IS_DOORWAY(&Segments[row.segnum], row.sidenum) & WID_RENDER_FLAG;
+			const int action = xl_flicker_step(&state, FrameTime, visible, base || overlay);
+			row.mask = state.mask;
+			row.timer = state.timer;
+			if (action == 1) add_light(row.segnum, row.sidenum);
+			else if (action == 0) subtract_light(row.segnum, row.sidenum);
+		}
+		return 1;
+	}
 	for (auto &state : live) {
 		if (state.timer == INT32_MIN) continue;
 		const auto &face = Segments[state.segment].sides[state.side];
