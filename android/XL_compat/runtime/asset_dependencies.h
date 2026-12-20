@@ -249,17 +249,17 @@ struct ObjectDependencies {
 		                  (!definition.contains_count || (definition.contains_count > 0 && definition.contains_type == OBJ_POWERUP)),
 		              "inert authored contents with robot, thief or companion drops require secondary lifecycle support");
 	}
-	void robot_behavior(int id, int behavior, bool static_control = false)
+	void robot_behavior(int id, int behavior, bool static_control = false, bool placed_classic = false)
 	{
 		asset_require(id >= 0 && id < robot_count, "object dependency references missing robot");
 		const bool inert = static_control && behavior == 135 && !robot_data[id].attack_type &&
 		                   !robot_data[id].companion && !robot_data[id].thief;
-		robot(id, !inert);
+		robot(id, !inert, placed_classic);
 		// Source melee initialization changes static behavior to NORMAL before contact
 		asset_require(behavior != 135 || robot_data[id].attack_type || (!robot_data[id].companion && !robot_data[id].thief),
 		              "static companion/thief contact response requires source qualification");
 	}
-	void robot(int id, bool animated = true)
+	void robot(int id, bool animated = true, bool placed_classic = false)
 	{
 		if (id < 0 || id >= robot_count) {
 			throw std::runtime_error("Missing robot definition " + std::to_string(id) + " (loaded " + std::to_string(robot_count) + ")");
@@ -267,6 +267,12 @@ struct ObjectDependencies {
 		if (robot_data[id].model_num < 0 || robot_data[id].model_num >= model_count)
 			throw std::runtime_error("Robot " + std::to_string(id) + " references unusable model " +
 			                         std::to_string(robot_data[id].model_num) + " (loaded " + std::to_string(model_count) + ")");
+		// Check the use before reusing a definition. A boss placed in a
+		// native mine does not qualify that robot for a factory or a drop.
+		const int profile = robot_data[id].boss_flag;
+		if (profile && !(placed_classic ? xl_compat::classic_placed_boss(profile)
+		                                : xl_boss_spawning && xl_compat::supported_boss_profile(profile)))
+			throw std::runtime_error("boss profile " + std::to_string(profile) + " requires an implemented XL boss runtime");
 		if (!robot_profiles.emplace(id, animated).second) return;
 		robots.insert(id);
 		const auto &r = robot_data[id];
@@ -286,8 +292,6 @@ struct ObjectDependencies {
 		if (r.contains_count > 0 && !xl_unspawnable_robot_payload(r.contains_type, r.contains_id))
 			contents(r.contains_type, r.contains_id);
 		if (r.smart_blobs || r.energy_blobs) weapon(ROBOT_SMART_HOMING_ID);
-		if (r.boss_flag && !(xl_boss_spawning && xl_compat::supported_boss_profile(r.boss_flag)))
-			throw std::runtime_error("boss profile " + std::to_string(int(r.boss_flag)) + " requires an implemented XL boss runtime");
 		// Pinned AIB_STATIC installs CT_NONE/MT_NONE, so no AI joint animation runs
 		if (!animated) return;
 		asset_require(r.n_guns >= 0 && r.n_guns <= MAX_GUNS, "robot gun count invalid");

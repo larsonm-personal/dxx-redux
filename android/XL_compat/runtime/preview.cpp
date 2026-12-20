@@ -401,6 +401,7 @@ void collect_dependencies(const xl_compat::Inventory &level, bool multiplayer, b
                           xl_assets::ObjectDependencies &graph, bool incoming)
 {
 	graph.xl_boss_spawning = level.level_version > 8;
+	const bool classic = level.level_version <= 8 && !multiplayer && !xl_compat::classic_effect_layout(level);
 	graph.xl_time_equipment = level.level_version > 8;
 	const int robot_count = incoming ? graph.robot_count : N_robot_types;
 	const int clip_count = incoming ? graph.clip_count : Num_vclips;
@@ -472,12 +473,16 @@ void collect_dependencies(const xl_compat::Inventory &level, bool multiplayer, b
 		if (obj.type == OBJ_NONE || obj.type == OBJ_COOP) continue;
 		try {
 			if (obj.type == OBJ_ROBOT) {
-				graph.robot_behavior(obj.id, obj.control_data.empty() ? 0 : obj.control_data[0], level.level_version >= 21);
+				graph.robot_behavior(obj.id, obj.control_data.empty() ? 0 : obj.control_data[0], level.level_version >= 21,
+				                     classic && obj.control == CT_AI && obj.render == RT_POLYOBJ);
 				if (!obj.control_data.empty() && obj.control_data[0] == 135 && !graph.robot_data[obj.id].attack_type)
 					xl_assets::asset_require(obj.movement_data.empty() || (obj.movement_data.size() >= 3 &&
 					                                                       !obj.movement_data[0] && !obj.movement_data[1] && !obj.movement_data[2]),
 					                         "static robot with authored velocity requires source qualification");
-				if (graph.robot_data[obj.id].boss_flag) {
+				// The native collision handler only spawns robots for D2
+				// profiles. Those share the standard eight spawn tables.
+				const int boss = graph.robot_data[obj.id].boss_flag;
+				if (boss && (!classic || boss >= 21)) {
 					const bool authored_spawn = std::any_of(level.object_trigger_records.begin(), level.object_trigger_records.end(), [&](const xl_compat::ObjectTrigger &entry) { return entry.object == static_cast<int>(i) && entry.action.type == 26; });
 					if (!authored_spawn)
 						for (int index = 0, id; (id = xl_boss_spawn_default_type(graph.robot_data[obj.id].boss_flag, index)) >= 0; ++index) graph.robot(id);

@@ -136,6 +136,26 @@ static void hxm_dependency_controls(const std::filesystem::path &root)
 	write_bytes(path.string().c_str(), boss);
 	XlPreparedResources supported_boss("alarlof.rl2");
 	require(supported_boss.dependencies().robot_data[3].boss_flag == 21, "Supported custom boss profile was not staged");
+	{
+		// The same definition can appear in a placed robot and in a
+		// producer. Its first use must not authorize the second.
+		auto classic = supported_boss.dependencies();
+		classic.xl_boss_spawning = false;
+		classic.robot_profiles.clear();
+		classic.robot_behavior(3, 129, false, true);
+		bool blocked = false;
+		try {
+			classic.robot(3);
+		} catch (const std::runtime_error &error) {
+			blocked = std::strstr(error.what(), "boss profile") != nullptr;
+		}
+		require(blocked, "A placed classic boss authorized a generated boss");
+		for (int raw = -128; raw <= 127; ++raw) {
+			const bool native = raw == 1 || raw == 2 || (raw >= BOSS_D2 && raw < BOSS_D2 + NUM_D2_BOSSES);
+			require(xl_compat::classic_placed_boss(raw) == native, "Classic boss outside the native AI dispatch range");
+		}
+		std::cout << "Classic boss profile and independent producer checks passed\n";
+	}
 	boss[16 + 280] = uint8_t(-2);
 	write_bytes(path.string().c_str(), boss);
 	require(!xl_level_supported("alarlof.rl2", 0) && std::strstr(xl_level_rejection(), "boss profile"), "Unimplemented signed boss lifecycle admitted");
