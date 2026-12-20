@@ -1569,6 +1569,19 @@ static void countdown_station(object *bot, bool timed, bool alcove)
 }
 
 // Build an isolated corridor with a reciprocal wall at the last portal.
+static void add_fixture_wall(int room, int side, int wall_type)
+{
+	Segments[room].sides[side].wall_num = Num_walls;
+	auto &door = Walls[Num_walls++];
+	door = {};
+	door.type = wall_type;
+	door.keys = KEY_NONE;
+	door.segnum = room;
+	door.sidenum = side;
+	door.linked_wall = -1;
+	door.trigger = -1;
+}
+
 // Each section specifies right and left (x, z) coordinates.
 static bool add_corridor(const int sections[][4], int count, int wall_type)
 {
@@ -1604,15 +1617,7 @@ static bool add_corridor(const int sections[][4], int count, int wall_type)
 	}
 	for (int room : { goal - 1, goal }) {
 		const int side = room != goal ? 4 : 5;
-		Segments[room].sides[side].wall_num = Num_walls;
-		auto &door = Walls[Num_walls++];
-		door = {};
-		door.type = wall_type;
-		door.keys = KEY_NONE;
-		door.segnum = room;
-		door.sidenum = side;
-		door.linked_wall = -1;
-		door.trigger = -1;
+		add_fixture_wall(room, side, wall_type);
 	}
 	for (int room = start; room <= goal; ++room)
 		validate_segment(&Segments[room]);
@@ -1621,12 +1626,12 @@ static bool add_corridor(const int sections[][4], int count, int wall_type)
 
 // Four open cells meet at a longitudinal edge. The shaft has
 // room for both ships along the seam, but no room at a cell center.
-static void split_shaft(object *bot, int width, int mouth)
+static bool add_split_shaft(int width, int mouth)
 {
 	const int start = Num_segments, first = Num_vertices;
 	if (start + 12 > MAX_SEGMENTS || first + 36 > MAX_VERTICES) {
 		check("shaft_capacity", false);
-		return;
+		return false;
 	}
 	const int z[] = { -40, 0, 20, 60 };
 	for (int i = 0; i < 4; ++i) {
@@ -1657,6 +1662,13 @@ static void split_shaft(object *bot, int width, int mouth)
 	}
 	for (int i = start; i < Num_segments; ++i)
 		validate_segment(&Segments[i]);
+	return true;
+}
+
+static void split_shaft(object *bot, int width, int mouth)
+{
+	const int start = Num_segments;
+	if (!add_split_shaft(width, mouth)) return;
 	place(bot, start);
 	place(ConsoleObject, start);
 	int pickup = -1;
@@ -2637,6 +2649,7 @@ static void shallow_key(object *bot)
 
 #ifdef DXX_XL_RUNTIME
 extern "C" int xl_navigation_contact_fixture(int destination);
+extern "C" int xl_navigation_reused_turns;
 
 // Isolate the XL scan from movement and contact activation. Each live
 // snapshot must replace the companion's mutable search rows, even when
@@ -2644,6 +2657,24 @@ extern "C" int xl_navigation_contact_fixture(int destination);
 static void transit_refresh()
 {
 	const int player = Players[Player_num].objnum;
+	// Seal the side beside the shaft's entrance, where the player
+	// overlaps the adjoining cell. The separate corridor is a control.
+	const int start = Num_segments;
+	if (!add_split_shaft(6, 16)) return;
+	const int sections[][4] = {
+		{ 10, 80, -10, 80 },
+		{ 10, 100, -10, 100 },
+		{ 10, 120, -10, 120 }
+	};
+	const int remote_wall = Num_walls;
+	if (!add_corridor(sections, 3, WALL_CLOSED)) return;
+	check("shaft_wall_capacity", Num_walls + 2 <= MAX_WALLS);
+	if (Num_walls + 2 > MAX_WALLS) return;
+	const int shaft_wall = Num_walls;
+	for (int room : { start, start + 1 }) {
+		const int side = room == start ? 2 : 0;
+		add_fixture_wall(room, side, WALL_OPEN);
+	}
 	const int trigger = xl_navigation_contact_fixture(41);
 	check("refresh_xl_fixture", trigger >= 0);
 	if (trigger < 0) return;
@@ -2652,7 +2683,25 @@ static void transit_refresh()
 	auto *cache = level_metadata_request_transits();
 	std::memset(cache->exits, 0, sizeof(cache->exits));
 	level_metadata_rescan_route_from_object(player);
+	check("refresh_reuses_turns", xl_navigation_reused_turns);
 	check_prepared_transits("refresh_restores_live_turns");
+	const auto shaft_open = [&]() {
+		const int row = cache->exits[start + 4][5];
+		return cache->num_segments == Num_segments && row && ((row - 1) & (1 << 4));
+	};
+	check("shaft_initially_open", shaft_open());
+	Walls[remote_wall].type = Walls[remote_wall + 1].type = WALL_OPEN;
+	level_metadata_rescan_route_from_object(player);
+	check("unrelated_wall_preserves_turns", xl_navigation_reused_turns && shaft_open());
+	check_prepared_transits("refresh_after_unrelated_open");
+	Walls[shaft_wall].type = Walls[shaft_wall + 1].type = WALL_CLOSED;
+	level_metadata_rescan_route_from_object(player);
+	check("closed_wall_blocks_shaft", !xl_navigation_reused_turns && !shaft_open());
+	check_prepared_transits("refresh_closed_shaft");
+	Walls[shaft_wall].type = Walls[shaft_wall + 1].type = WALL_OPEN;
+	level_metadata_rescan_route_from_object(player);
+	check("reopened_shaft_restores_turn", !xl_navigation_reused_turns && shaft_open());
+	check_prepared_transits("refresh_reopened_shaft");
 
 	level_metadata_set_analysis_fvi_limit(1);
 	level_metadata_rescan_route_from_object(player);
