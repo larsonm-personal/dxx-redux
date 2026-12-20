@@ -232,6 +232,85 @@ static void hxm_projectile_controls(const std::filesystem::path &root)
 #include "robot_animation_test.h"
 #include "player_starts_test.h"
 
+static void hxm_archive_extension_controls(const std::filesystem::path &root)
+{
+	// One extra weapon and no other extensions. No level is started with
+	// these synthetic definitions.
+	xl_compat::Bytes extension{ 'M', 'A', 'H', 'X', 1, 0, 0, 0, 1 };
+	extension.resize(32 + 125);
+	std::ifstream input(root / "missions/hxmtest.hog", std::ios::binary);
+	const xl_compat::Bytes original{ std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>() };
+	const auto fixture = [&](const std::string &stem, const std::string &member, bool valid) {
+		auto archive = original;
+		require(member.size() < 13, "Invalid extension control name");
+		archive.insert(archive.end(), member.begin(), member.end());
+		archive.resize(archive.size() + 13 - member.size());
+		for (unsigned shift = 0; shift < 32; shift += 8) archive.push_back(uint8_t(extension.size() >> shift));
+		archive.insert(archive.end(), extension.begin(), extension.end());
+		if (!valid) archive[archive.size() - extension.size()] = 0;
+		write_bytes((root / "missions" / (stem + ".hog")).string().c_str(), archive);
+		std::ofstream descriptor(root / "missions" / (stem + ".mn2"));
+		descriptor << "d2x-name = " << stem << "\nnum_levels = 1\nalarlof.rl2\n";
+		require(bool(descriptor), "Cannot create mission extension descriptor");
+	};
+	fixture("xllayer", "XLLAYER.HAM", true);
+	fixture("xlguard", "xlguard.ham", false);
+	fixture("xlwrong", "xlwrong.ham", false);
+	fixture("xlother", "xlguard.ham", true);
+	std::filesystem::create_directories(root / "mods/xlguard");
+	write_bytes((root / "mods/xlguard/xlguard.vham").string().c_str(), extension);
+	write_bytes((root / "xlother.ham").string().c_str(), extension);
+
+	const auto incoming = [](const char *path) {
+		auto *mission = mission_prepare_from_current_dir(path);
+		require(mission, "Cannot retain mission extension descriptor");
+		struct Discard {
+			mission_preparation *mission;
+			~Discard()
+			{
+				mission_discard_prepared(&mission);
+			}
+		} discard{ mission };
+		return XlPreparedResources::prepare_mission(mission);
+	};
+	const auto original_state = gameplay_definitions();
+	const auto retained = incoming("missions/xllayer.mn2");
+	require(retained->dependencies().weapon_count == 63 && retained->sources().count("xllayer.ham"),
+	        "Incoming mission did not use its archive extension");
+	const auto digest = retained->sources().at("xllayer.ham");
+	const auto preferred = incoming("missions/xlguard.mn2");
+	require(preferred->sources().at("mods/xlguard/xlguard.vham") == digest && !preferred->sources().count("xlguard.ham"),
+	        "Incoming mission ignored explicit V-HAM precedence");
+	bool rejected = false;
+	try {
+		incoming("missions/xlwrong.mn2");
+	} catch (const std::runtime_error &) {
+		rejected = true;
+	}
+	require(rejected && gameplay_definitions() == original_state, "Malformed archive extension changed live definitions");
+
+	char error[256]{};
+	require(load_base_mission("xllayer", error, sizeof(error)), error);
+	const auto &sources = xl_resource_mod_sources();
+	const bool found = std::any_of(sources.begin(), sources.end(), [&](const auto &source) {
+		return xl_resource_same_mod_sources({ source }, { { "xllayer.ham", digest } });
+	});
+	require(N_weapon_types == 63 && found,
+	        "Selected mission did not install the retained extension");
+	const auto other = incoming("missions/xlother.mn2");
+	require(!other->sources().count("xlother.ham") && !other->sources().count("xllayer.ham"),
+	        "Incoming mission borrowed an unrelated extension");
+	require(load_base_mission("xlguard", error, sizeof(error)), error);
+	require(N_weapon_types == 63 && xl_resource_mod_sources().at("mods/xlguard/xlguard.vham") == digest,
+	        "Selected mission ignored explicit V-HAM precedence");
+	require(load_base_mission("xlwrong", error, sizeof(error)), error);
+	require(!xl_level_supported("alarlof.rl2", 0) && std::strstr(xl_level_rejection(), "Malformed XL mission V-HAM"),
+	        "Selected mission ignored a malformed archive extension");
+	require(load_base_mission("xlother", error, sizeof(error)), error);
+	require(!xl_resource_mod_sources().count("xlother.ham") && !xl_resource_mod_sources().count("xllayer.ham"),
+	        "Selected mission borrowed an unrelated extension");
+	std::cout << "Owned mission archive extension and explicit V-HAM priority passed\n";
+}
 static int hxm_test(int argc, char **argv)
 {
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -350,6 +429,7 @@ static int hxm_test(int argc, char **argv)
 		hxm_boss_binding_controls(root);
 		hxm_projectile_controls(root);
 		camera_resource_controls(root);
+		hxm_archive_extension_controls(root);
 		std::cout << "Original HXM normal startup, custom model/guns/projectiles/combat, disk through stock and repeated load passed\n";
 		return 0;
 	} catch (const std::exception &error) {
