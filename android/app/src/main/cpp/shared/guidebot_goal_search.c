@@ -48,6 +48,7 @@ void guidebot_cancel_goal_search(guidebot_goal_search *search)
 	search->phase = SEARCH_IDLE;
 	search->fallback_room = -1;
 	search->remote.flare_switch = 0;
+	search->remote.pair_laser = 0;
 	search->remote.grille_check = search->remote.grille_laser = search->remote.laser_switch = 0;
 	search->phoenix_index = search->phoenix_supply = search->phoenix_goal = 0;
 	search->remote.outside_check = 0;
@@ -1423,12 +1424,14 @@ static int paired_shot(const level_metadata_scan_view *view, guidebot_goal_searc
 /* Check both shots from a single independent approach. Even when
  * the shutter is open, the grille still separates the pilot from
  * the switch. A shot never grants passage through either face. */
-static int check_grille_flare(const level_metadata_scan_view *view, guidebot_goal_search *search,
-                              int barrier, int source, int *room, int *door, guidebot_switch_stance *stance)
+static int check_grille_pair(const level_metadata_scan_view *view, guidebot_goal_search *search,
+                             int barrier, int source, int *room, int *door, guidebot_switch_stance *stance, int *laser)
 {
 	if (!search->grille_flare || !view->wall_flags || !view->wall_keys) return 0;
 	int blocker = 0;
-	const int stage = search->grille_flare(barrier, source, door, room, stance->position, stance->aim, search->observed_wall, &blocker);
+	int stage = search->grille_flare(barrier, source, door, room, stance->position, stance->aim, search->observed_wall, &blocker);
+	if (!stage && !blocker && search->screened_pair)
+		stage = search->screened_pair(barrier, source, door, room, stance->position, stance->aim, search->observed_wall, laser);
 	if (*room < 0 || *room >= view->num_segments || search->distance[*room] < 0 || search->seen_exits[*room] != ALL_EXITS ||
 	    search->first_action[*room] >= 0 || *door < 0 || *door >= view->num_walls || *door == barrier ||
 	    view->wall_type(view->user, *door) != view->wall_type_door || view->wall_keys(view->user, *door) != view->wall_key_none ||
@@ -1463,12 +1466,16 @@ static void try_switch_door(const level_metadata_scan_view *view, guidebot_goal_
 	if (search->grille_flare && gate->first_action < 0 && scan->stance_count < GUIDEBOT_SWITCH_SOURCES &&
 	    view->wall_flags && (view->wall_flags(view->user, barrier) & view->wall_flag_door_locked) &&
 	    level_metadata_trigger_effect_type(view, trigger) == view->trigger_type_unlock_door) {
-		int shutter = -1, from = -1;
+		int shutter = -1, from = -1, laser = 0;
 		guidebot_switch_stance *st = scan->stances + scan->stance_count;
-		const int stage = check_grille_flare(view, search, barrier, source, &from, &shutter, st);
+		const int stage = check_grille_pair(view, search, barrier, source, &from, &shutter, st, &laser);
 		if (stage == GUIDEBOT_SHUTTER_OPEN) {
 			st->source = source;
-			scan->flare_stances |= 1u << scan->stance_count;
+			if (laser > 0) {
+				scan->grille_laser = laser;
+				scan->laser_stances |= 1u << scan->stance_count;
+			} else
+				scan->flare_stances |= 1u << scan->stance_count;
 			scan->aimed_stances |= 1u << scan->stance_count++;
 			search->remote_approach[source] = (short) (from + 1);
 			try_opener(view, search, entry.gate, source, 0);
@@ -3180,12 +3187,16 @@ static int describe_route(const level_metadata_scan_view *view, guidebot_goal_se
 		const int key = required_wall_key(view, door);
 		const int *pose;
 		if (key < 0) {
-			int shutter = -1;
+			int shutter = -1, laser = 0;
 			guidebot_switch_stance *st = search->remote.stances + search->remote.stance_count;
-			if (check_grille_flare(view, search, barrier, entry.source, &room, &shutter, st) != GUIDEBOT_SHUTTER_CLOSED || shutter != door)
+			if (check_grille_pair(view, search, barrier, entry.source, &room, &shutter, st, &laser) != GUIDEBOT_SHUTTER_CLOSED || shutter != door)
 				return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
 			pose = st->position;
-			search->remote.flare_switch = door + 1;
+			if (laser > 0) {
+				search->remote.pair_laser = laser;
+				search->remote.laser_switch = door + 1;
+			} else
+				search->remote.flare_switch = door + 1;
 		} else if (!(view->initial_key_mask & (1 << key)) || search->first_action[room] >= 0 ||
 		           paired_shot(view, search, entry.source, search->remote.paired_trigger[index], &room, &pose) != door)
 			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
@@ -3202,6 +3213,10 @@ static int describe_route(const level_metadata_scan_view *view, guidebot_goal_se
 			memcpy(step->activation_pos, pose, sizeof(step->activation_pos));
 		step->aim_pos_valid = view->side_center(view->user, view->wall_segment(view->user, door),
 		                                        view->wall_side(view->user, door), step->aim_pos);
+		if (key < 0 && search->remote.laser_switch == door + 1) {
+			memcpy(step->aim_pos, search->remote.stances[search->remote.stance_count].aim, sizeof(step->aim_pos));
+			step->aim_pos_valid = 1;
+		}
 		if (!step->activation_pos_valid || !step->aim_pos_valid)
 			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
 		guidebot_switch_stance *stance = &search->remote.stances[search->remote.stance_count++];
