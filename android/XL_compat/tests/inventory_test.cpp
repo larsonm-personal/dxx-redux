@@ -1841,6 +1841,22 @@ int main(int argc, char **argv)
 			          xl_classic_native_segment_function(7, function, true) == function &&
 			          xl_classic_native_segment_function(8, function, false) == function,
 			      "Classic solo team rooms changed an unrelated segment function");
+			xl_compat::Inventory classic;
+			classic.level_version = 7;
+			classic.game_version = 31;
+			classic.segments.resize(1);
+			classic.segments[0].function = function;
+			classic.unsupported = { { "segment_function", 0, std::to_string(function) }, { "other", 0, "9" } };
+			const auto blockers = xl_compat::classic_native_blockers(classic, false);
+			check(blockers.size() == ((function == 9 || function == 10) ? 1u : 2u) && blockers.back().feature == "other" &&
+			          classic.unsupported.size() == 2 && classic.segments[0].function == function &&
+			          xl_compat::classic_native_blockers(classic, true).size() == 2,
+			      "Classic solo team room admission changed other blockers or the inspection");
+			classic.game_version = 32;
+			check(xl_compat::classic_native_blockers(classic, false).size() == 2, "Classic team room escaped its game version");
+			classic.level_version = 8;
+			classic.game_version = 31;
+			check(xl_compat::classic_native_blockers(classic, false).size() == 2, "Classic team room escaped its level version");
 			property_segment.function = function;
 			for (int bits = 0; bits < 256; ++bits) {
 				property_segment.properties = bits;

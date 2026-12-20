@@ -628,7 +628,10 @@ void validate_requirements(const xl_compat::Inventory &level, bool multiplayer, 
 
 	if (classic) {
 		if (!level.unknown.empty()) throw std::runtime_error(xl_compat::blocker_message(level.unknown));
-		if (!classic_effect && !level.unsupported.empty()) throw std::runtime_error(xl_compat::blocker_message(level.unsupported));
+		if (!classic_effect && !level.unsupported.empty()) {
+			const auto blockers = xl_compat::classic_native_blockers(level, multiplayer);
+			if (!blockers.empty()) throw std::runtime_error(xl_compat::blocker_message(blockers));
+		}
 		if (level.objects.size() > DXX_CLASSIC_MAX_OBJECTS || level.walls.size() > DXX_CLASSIC_MAX_WALLS ||
 		    level.triggers.size() > DXX_CLASSIC_MAX_TRIGGERS || level.segments.size() > MAX_SEGMENTS || level.vertices.size() > MAX_VERTICES)
 			throw std::runtime_error("Classic mine exceeds native level capacity");

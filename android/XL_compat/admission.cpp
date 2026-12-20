@@ -1,4 +1,5 @@
 #include "admission.h"
+#include "classic_segment_function.h"
 #include "capacity.h"
 #include "producer_layout.h"
 #include "fog.h"
@@ -28,6 +29,22 @@ bool classic_effect_layout(const Inventory &level)
 {
 	return level.level_version == 7 && level.game_version == 31 &&
 	       std::any_of(level.objects.begin(), level.objects.end(), classic_effect_shape);
+}
+
+std::vector<Issue> classic_native_blockers(const Inventory &level, bool multiplayer)
+{
+	std::vector<Issue> blockers;
+	for (const auto &issue : level.unsupported) {
+		if (level.level_version == 7 && level.game_version == 31 && issue.feature == "segment_function" &&
+		    issue.record >= 0 && std::size_t(issue.record) < level.segments.size()) {
+			// Match the native fuel-center pass. A solo team room has no station.
+			const int function = level.segments[issue.record].function;
+			if (function && issue.detail == std::to_string(function) &&
+			    !xl_classic_native_segment_function(level.level_version, function, multiplayer)) continue;
+		}
+		blockers.push_back(issue);
+	}
+	return blockers;
 }
 
 bool legacy_water_has_actors(const Inventory &level)
