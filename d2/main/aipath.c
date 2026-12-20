@@ -1244,6 +1244,8 @@ static int guidebot_illusion_face(int room, int child)
 	       wall_trigger_index(Walls[wall].trigger) < 0 && level_metadata_guidebot_side_passable_current(room, side) && (WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG);
 }
 
+static int guidebot_adjust_inner_point(const object *bot, point_seg *p, int *budget);
+
 /* The normal contact adjustment can already have moved the last
  * point. Leave it alone unless the final leg still hits a wall. */
 void guidebot_route_adjust_pickup(const object *objp, const object *target)
@@ -1267,9 +1269,15 @@ void guidebot_route_adjust_pickup(const object *objp, const object *target)
 		guidebot_recenter_turn(objp, last - 2, larger);
 	point_seg trial[2] = { last[-1], *last };
 	/* A clear room center can still be too far from the pickup. */
-	if (vm_vec_dist(&last->point, &target->pos) - radius < target->size &&
-	    guidebot_route_legs_clear(objp, trial, 2))
-		return;
+	if (vm_vec_dist(&last->point, &target->pos) - radius < target->size) {
+		if (guidebot_route_legs_clear(objp, trial, 2))
+			return;
+		/* Aligning contact can send the last leg through a third
+		 * room. Preserve that contact and refit only the approach. */
+		int budget = 64;
+		if (ai->path_length >= 3 && guidebot_adjust_inner_point(objp, last - 1, &budget))
+			return;
+	}
 	object probe = { 0 };
 	probe.size = larger;
 	probe.segnum = room;
@@ -3326,13 +3334,20 @@ static int guidebot_check_bend(const object *bot, point_seg *turn)
 	return 1;
 }
 
+/* Both faces of an illusion must already allow flight. A touch
+ * trigger is a separate action and keeps its original approach. */
+static int guidebot_bend_link(int room, int neighbor)
+{
+	return room == neighbor || guidebot_open_link(room, neighbor) >= 0 ||
+	       (guidebot_illusion_face(room, neighbor) && guidebot_illusion_face(neighbor, room));
+}
+
 static int guidebot_adjust_inner_point(const object *bot, point_seg *p, int *budget)
 {
 	const int room = p->segnum;
 	if (Segment2s[room].special != SEGMENT_IS_NOTHING ||
 	    (Escort_route_goal.active && room == Escort_route_goal.target_seg) ||
-	    (p[-1].segnum != room && guidebot_open_link(room, p[-1].segnum) < 0) ||
-	    (p[1].segnum != room && guidebot_open_link(room, p[1].segnum) < 0))
+	    !guidebot_bend_link(room, p[-1].segnum) || !guidebot_bend_link(room, p[1].segnum))
 		return 0;
 
 	point_seg trial[] = { p[-1], p[0], p[1] };
