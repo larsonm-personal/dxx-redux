@@ -2068,17 +2068,6 @@ void escort_route_note_door_closed(int wall_num)
 		escort_route_invalidate_request();
 }
 
-static void escort_route_record_wall_change(int wall_num)
-{
-	level_metadata_request_transits()->num_segments = 0;
-	int matches_objective = Escort_route_goal.active && wall_num >= 0 &&
-	                        wall_num == Escort_route_goal.objective_wall;
-	escort_route_record_event(
-	    ESCORT_ROUTE_EVENT_WALL,
-	    &Escort_route_wall_generation,
-	    matches_objective);
-}
-
 /* A replacement can take several updates or fail outright. Drop the old
  * destination immediately, preserving any trip back to the player. */
 void escort_route_release_object_path(void)
@@ -2127,44 +2116,73 @@ static int escort_direct_marker(void)
 	return escort_route_is_marker_request(Escort_special_goal) && escort_direct_object();
 }
 
-/* Check the short path only on a locked door event, in the direction
- * the companion uses. */
-static void escort_check_marker_lock(int wall_num)
+/* Only a crossing still ahead in the current direction matters.
+ * Inspect the short waypoint list on a door event. */
+static int escort_path_crosses_wall(int wall_num)
 {
-	if (wall_num < 0 || wall_num >= Num_walls || Walls[wall_num].type != WALL_DOOR ||
-	    !(Walls[wall_num].flags & WALL_DOOR_LOCKED) || !escort_direct_marker() ||
-	    !escort_is_companion_object(Buddy_objnum) || Ai_local_info[Buddy_objnum].mode != AIM_GOTO_OBJECT)
-		return;
+	if (!escort_is_companion_object(Buddy_objnum) || Ai_local_info[Buddy_objnum].mode != AIM_GOTO_OBJECT)
+		return 0;
 	const int from = Walls[wall_num].segnum, side = Walls[wall_num].sidenum;
 	const ai_static *ai = &Objects[Buddy_objnum].ctype.ai_info;
 	if (!escort_valid_segment(from) || side < 0 || side >= 6 || ai->hide_index < 0 ||
 	    ai->path_length <= 0 || ai->hide_index + ai->path_length > MAX_POINT_SEGS)
-		return;
+		return 0;
 	const int to = Segments[from].children[side];
 	int previous = Objects[Buddy_objnum].segnum;
 	const int step = ai->PATH_DIR < 0 ? -1 : 1;
 	for (int i = ai->cur_path_index; i >= 0 && i < ai->path_length; i += step) {
 		const int room = Point_segs[ai->hide_index + i].segnum;
-		if (previous == from && room == to) {
-			escort_release_direct_path();
-			return;
-		}
+		if (previous == from && room == to)
+			return 1;
 		previous = room;
 	}
+	return 0;
 }
 
-/* The midpoint blocks the hull, but a hidden door's texture can
- * still reject a contact until its last frame. Coalesce these two
- * transitions only for an observed automatic station barrier. */
-static int escort_station_door_closing(int wall_num)
+static void escort_check_marker_lock(int wall_num)
+{
+	if (escort_valid_wall(wall_num) && Walls[wall_num].type == WALL_DOOR &&
+	    (Walls[wall_num].flags & WALL_DOOR_LOCKED) && escort_direct_marker() && escort_path_crosses_wall(wall_num))
+		escort_release_direct_path();
+}
+
+/* At the closing midpoint the door blocks the hull, even if
+ * the animation has not yet reached its last frame. */
+static int escort_hidden_door_closing(int wall_num)
 {
 	if (!escort_valid_wall(wall_num))
 		return 0;
 	const wall *w = &Walls[wall_num];
 	const int clip = w->clip_num;
-	return w->type == WALL_DOOR && w->state == WALL_DOOR_CLOSING && w->keys == KEY_NONE &&
+	return w->type == WALL_DOOR && w->state == WALL_DOOR_CLOSING &&
 	       (w->flags & (WALL_DOOR_AUTO | WALL_DOOR_LOCKED | WALL_DOOR_OPENED)) == WALL_DOOR_AUTO &&
 	       clip >= 0 && clip < Num_wall_anims && (WallAnims[clip].flags & WCF_HIDDEN);
+}
+
+/* Station searches also wait for the final texture. */
+static int escort_station_door_closing(int wall_num)
+{
+	return escort_hidden_door_closing(wall_num) && Walls[wall_num].keys == KEY_NONE;
+}
+
+static void escort_route_record_wall_change(int wall_num)
+{
+	level_metadata_request_transits()->num_segments = 0;
+	int matches_objective = Escort_route_goal.active && wall_num >= 0 &&
+	                        wall_num == Escort_route_goal.objective_wall;
+	/* The next instruction can already point beyond a hidden door
+	 * when it closes again. Reconsider the order on loss of passage
+	 * without waiting for the periodic navigation audit. The player
+	 * can also open a door whose key field is zero. */
+	if (!matches_objective && Escort_route_goal.active && !(Game_mode & GM_MULTI) &&
+	    Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT && Escort_special_goal == ESCORT_GOAL_UNSPECIFIED &&
+	    escort_hidden_door_closing(wall_num) &&
+	    (Walls[wall_num].keys == KEY_NONE || !Walls[wall_num].keys) && escort_path_crosses_wall(wall_num))
+		matches_objective = 1;
+	escort_route_record_event(
+	    ESCORT_ROUTE_EVENT_WALL,
+	    &Escort_route_wall_generation,
+	    matches_objective);
 }
 
 void escort_route_notify_wall_changed(int wall_num)

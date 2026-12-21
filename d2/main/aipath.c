@@ -3674,7 +3674,8 @@ static void guidebot_hidden_door_stop(const object *bot, point_seg *path, int co
 	    goal->target_seg != room || goal->objective_seg != room || goal->guidance_seg != room ||
 	    side < 0 || side >= MAX_SIDES_PER_SEGMENT || w < 0 || w >= Num_walls ||
 	    Segments[room].sides[side].wall_num != w || Walls[w].segnum != room || Walls[w].sidenum != side ||
-	    Walls[w].type != WALL_DOOR || Walls[w].state != WALL_DOOR_CLOSED || Walls[w].keys != KEY_NONE ||
+	    Walls[w].type != WALL_DOOR || Walls[w].keys != KEY_NONE ||
+	    (Walls[w].state != WALL_DOOR_CLOSED && Walls[w].state != WALL_DOOR_CLOSING) ||
 	    (Walls[w].flags & (WALL_DOOR_LOCKED | WALL_DOOR_OPENED)) || wall_trigger_index(Walls[w].trigger) >= 0)
 		return;
 	const int entry = guidebot_open_link(room, path[count - 2].segnum);

@@ -1779,6 +1779,11 @@ static void hidden_door_stop(object *bot)
 	ship.pos = p[1].point;
 	check("hidden_stop_inside", ship.pos.z > 0 && ship.pos.z < center.z && !route_object_intersects_blocking_wall(&ship));
 	check("hidden_stop_both_hulls", guidebot_route_legs_clear(bot, p, 2));
+	const auto stop = ship.pos;
+	Walls[front].state = WALL_DOOR_CLOSING;
+	auto *closing = path();
+	check("hidden_stop_closing", closing && vm_vec_equal(&closing[1].point, &stop));
+	Walls[front].state = WALL_DOOR_CLOSED;
 	fvi_query query{};
 	fvi_info hit{};
 	query.p0 = &ship.pos;
@@ -1817,6 +1822,47 @@ static void hidden_door_stop(object *bot)
 	Walls[front].flags &= ~WALL_DOOR_OPENED;
 	goal.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_NONE;
 	check("hidden_stop_other", unchanged());
+
+	// Build the next order through the open door, then let the
+	// same face stop admitting ships while that order is retained.
+	auto &ai = bot->ctype.ai_info;
+	auto &mode = Ai_local_info[Buddy_objnum].mode;
+	mode = AIM_GOTO_OBJECT;
+	goal.target_seg = goal.guidance_seg = goal.objective_seg = room + 1;
+	goal.objective_wall = goal.objective_side = -1;
+	goal.objective_kind = LEVEL_METADATA_ROUTE_EXIT;
+	goal.guidance_mode = ESCORT_ROUTE_GUIDANCE_REACH_OBJECTIVE;
+	for (int w : { front, front + 1 }) {
+		Walls[w].state = WALL_DOOR_WAITING;
+		Walls[w].flags = WALL_DOOR_AUTO | WALL_DOOR_OPENED;
+	}
+	check("hidden_reclose_view", level_metadata_prepare_guidebot_path_view(Buddy_objnum));
+	create_guidebot_route_path_to_segment(bot, room + 1, 16, 1);
+	const bool valid = ai.hide_index >= 0 && ai.path_length >= 3 && ai.hide_index + ai.path_length <= MAX_POINT_SEGS;
+	check("hidden_reclose_path", valid && Point_segs[ai.hide_index + ai.path_length - 1].segnum == room + 1);
+	if (!valid) return;
+	const auto pending = [](int w) {
+		escort_route_notify_wall_changed(w);
+		return escort_get_route_pending_event_mask() != 0;
+	};
+	for (int w : { front, front + 1 }) Walls[w].state = WALL_DOOR_CLOSING;
+	check("hidden_reclose_passable", !pending(front));
+	for (int w : { front, front + 1 }) Walls[w].flags &= ~WALL_DOOR_OPENED;
+	check("hidden_reclose_reverse", !pending(front + 1));
+	mode = AIM_GOTO_PLAYER;
+	check("hidden_reclose_return", !pending(front));
+	mode = AIM_GOTO_OBJECT;
+	const auto cursor = ai.cur_path_index;
+	ai.cur_path_index = ai.path_length - 1;
+	check("hidden_reclose_behind", !pending(front));
+	ai.cur_path_index = cursor;
+	escort_route_set_target_mode(ESCORT_ROUTE_TARGET_END_OF_LEVEL);
+	check("hidden_reclose_other", !pending(front));
+	escort_route_set_target_mode(ESCORT_ROUTE_TARGET_EXIT);
+	Walls[front].keys = KEY_BLUE;
+	check("hidden_reclose_key", !pending(front));
+	Walls[front].keys = 0;
+	check("hidden_reclose_ahead", pending(front));
 }
 
 // The selected exit route crosses a bend that admits the companion
