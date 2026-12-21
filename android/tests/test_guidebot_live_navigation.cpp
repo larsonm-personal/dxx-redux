@@ -1963,6 +1963,7 @@ static void hidden_door_stop(object *bot)
 // The selected exit route crosses a bend that admits the companion
 // but clips the ship before the approach is adjusted.
 enum class ExitBend { Single,
+	                  Steep,
 	                  Pair,
 	                  Door,
 	                  Chain,
@@ -2309,16 +2310,20 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 	// Moving the corner farther out obstructs several successive
 	// waypoints. Individual and paired adjustments both fall short.
 	// Use a shallow offset to put both switches on consecutive legs.
-	const int shift = kind == ExitBend::Chain ? 34 : returning ? 4
-	                                                           : 20;
+	// The steep bend enters a parallel passage. A midpoint
+	// between a room center and its face still clips the corner.
+	const int shift = kind == ExitBend::Steep ? 43 : kind == ExitBend::Chain ? 34
+	                                             : returning                 ? 4
+	                                                                         : 20;
+	const int end = kind == ExitBend::Steep ? shift : 0;
 	const int start = Num_segments;
 	const int sections[][4] = {
 		{ 14, -35, -14, -35 },
 		{ 14, -15, -14, -15 },
 		{ 12, 0, -12, 0 },
 		{ shift + 12, 20, shift - 12, 20 },
-		{ 14, 40, -14, 40 },
-		{ 14, 60, -14, 60 }
+		{ end + 14, 40, end - 14, 40 },
+		{ end + 14, 60, end - 14, 60 }
 	};
 	// A longer offset needs both waypoints on a shared crossing
 	// to shift together. Either one alone leaves a blocked approach.
@@ -2384,6 +2389,12 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 	for (int j = 1; j < ai.path_length; ++j)
 		in_order &= exit_path[j].segnum == exit_path[j - 1].segnum || exit_path[j].segnum == exit_path[j - 1].segnum + 1;
 	verify("target", in_order && Escort_route_goal.active && Escort_route_goal.target_seg == start + 4);
+	if (kind == ExitBend::Steep) {
+		vms_vector target;
+		compute_segment_center(&target, &Segments[start + 4]);
+		verify("endpoints", vm_vec_equal(&exit_path[0].point, &bot->pos) &&
+		                        vm_vec_equal(&exit_path[ai.path_length - 1].point, &target));
+	}
 	verify("both_hulls", guidebot_route_legs_clear(bot, Point_segs + ai.hide_index, ai.path_length));
 
 	if (!door && !touch) return;
@@ -3935,6 +3946,7 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Pair, "exit_pair_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Door, "exit_door_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Chain, "exit_chain_");
+		exit_bend(&Objects[Buddy_objnum], ExitBend::Steep, "exit_steep_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Touch, "exit_touch_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Return, "exit_return_");
 		hidden_door_stop(&Objects[Buddy_objnum]);
