@@ -2019,13 +2019,39 @@ static void parallel_passages(object *bot)
 	check("parallel_endpoints", vm_vec_equal(&p[0].point, &from) &&
 	                                vm_vec_equal(&p[ai.path_length - 1].point, &to));
 
-	// An intervening control must prevent a repair across the row.
+	// Keep every original room, including a fuel center that
+	// the exit path only passes through.
 	const int edge = start + 5;
+	const auto recheck = [&]() -> bool {
+		if (!level_metadata_prepare_guidebot_path_view(Buddy_objnum)) return false;
+		create_guidebot_route_path_to_segment(bot, target, 32, 1);
+		if (ai.hide_index < 0 || ai.path_length != length - 1 || ai.hide_index + ai.path_length > MAX_POINT_SEGS)
+			return false;
+		p = Point_segs + ai.hide_index;
+		for (int j = 0; j < ai.path_length; ++j)
+			if (p[j].segnum != start + j) return false;
+		return guidebot_route_legs_clear(bot, p, ai.path_length);
+	};
+	Segment2s[edge].special = SEGMENT_IS_FUELCEN;
+	check("parallel_fuel", recheck());
+	Segment2s[edge].special = SEGMENT_IS_NOTHING;
 	if (Num_walls >= MAX_WALLS || Num_triggers >= MAX_TRIGGERS) {
 		check("parallel_capacity", false);
 		return;
 	}
-	add_fixture_wall(edge, 4, WALL_OPEN);
+	add_fixture_wall(edge, 4, WALL_ILLUSION);
+	auto &face = Walls[Num_walls - 1];
+	check("parallel_illusion", recheck());
+	face.type = WALL_OPEN;
+	check("parallel_open", recheck());
+	face.keys = KEY_BLUE;
+	check("parallel_key", !recheck());
+	face.keys = KEY_NONE;
+	face.flags = WALL_BUDDY_PROOF;
+	check("parallel_flag", !recheck());
+	face.flags = 0;
+
+	// An intervening control must prevent a repair across the row.
 	const int action = Num_triggers++;
 	Walls[Num_walls - 1].trigger = action;
 	Triggers[action] = {};
