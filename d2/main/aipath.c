@@ -3684,10 +3684,31 @@ static int guidebot_passive_face(int room, int next)
 	       level_metadata_guidebot_side_passable_current(room, side);
 }
 
+static int guidebot_blastable_face(int room, int side, int w, int flags)
+{
+	return w >= 0 && w < Num_walls && Walls[w].segnum == room && Walls[w].sidenum == side &&
+	       Walls[w].type == WALL_BLASTABLE && (Walls[w].flags & ~WALL_DOOR_AUTO) == flags &&
+	       (!Walls[w].keys || Walls[w].keys == KEY_NONE) && wall_trigger_index(Walls[w].trigger) < 0;
+}
+
+/* A wall can be out of hit points while its explosion still
+ * blocks flight. Both faces must have finished opening. */
+static int guidebot_destroyed_face(int room, int other)
+{
+	const int side = find_connect_side(&Segments[other], &Segments[room]);
+	if (side < 0)
+		return 0;
+	const int w = Segments[room].sides[side].wall_num;
+	return w != Escort_route_goal.objective_wall && guidebot_blastable_face(room, side, w, WALL_BLASTED) &&
+	       (WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG) &&
+	       level_metadata_guidebot_side_passable_current(room, side);
+}
+
 static int guidebot_corridor_link(int room, int next)
 {
 	return guidebot_exit_link(room, next, 1) ||
-	       (guidebot_passive_face(room, next) && guidebot_passive_face(next, room));
+	       (guidebot_passive_face(room, next) && guidebot_passive_face(next, room)) ||
+	       (guidebot_destroyed_face(room, next) && guidebot_destroyed_face(next, room));
 }
 
 static int guidebot_xl_corridor_link(int room, int next)
@@ -4048,12 +4069,23 @@ static int guidebot_stop_side(int room)
 		return Walls[w].sidenum;
 	}
 	const int side = goal->objective_side, w = goal->objective_wall;
+	if (!goal->active || goal->target_seg != room || goal->objective_seg != room ||
+	    side < 0 || side >= MAX_SIDES_PER_SEGMENT || w < 0 || w >= Num_walls ||
+	    Segments[room].sides[side].wall_num != w || Walls[w].segnum != room || Walls[w].sidenum != side)
+		return -1;
+	if (goal->objective_kind == LEVEL_METADATA_ROUTE_BLASTABLE_WALL) {
+		if (goal->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL ||
+		    goal->guidance_mode != ESCORT_ROUTE_GUIDANCE_REACH_SWITCH_AREA ||
+		    goal->objective_trigger >= 0 || goal->beyond_remote_door || goal->switch_firing_position_available ||
+		    goal->player_approach_available || goal->requires_guided_missile || goal->requires_smart_missile ||
+		    goal->requires_phoenix || goal->requires_vulcan || !guidebot_blastable_face(room, side, w, 0) ||
+		    Walls[w].hps < 0 || (WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG))
+			return -1;
+		return side;
+	}
 	if (goal->objective_kind != LEVEL_METADATA_ROUTE_HIDDEN_DOOR ||
 	    goal->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR ||
 	    goal->guidance_mode != ESCORT_ROUTE_GUIDANCE_REACH_HIDDEN_DOOR || goal->door_requires_shot ||
-	    goal->target_seg != room || goal->objective_seg != room ||
-	    side < 0 || side >= MAX_SIDES_PER_SEGMENT || w < 0 || w >= Num_walls ||
-	    Segments[room].sides[side].wall_num != w || Walls[w].segnum != room || Walls[w].sidenum != side ||
 	    Walls[w].type != WALL_DOOR || Walls[w].keys != KEY_NONE ||
 	    (Walls[w].state != WALL_DOOR_CLOSED && Walls[w].state != WALL_DOOR_CLOSING) ||
 	    (Walls[w].flags & (WALL_DOOR_LOCKED | WALL_DOOR_OPENED)) || wall_trigger_index(Walls[w].trigger) >= 0)
@@ -4061,10 +4093,10 @@ static int guidebot_stop_side(int room)
 	return side;
 }
 
-/* A shallow room can put the stop inside the door the player
- * still has to open. Back up toward the entrance, staying in the
- * marked room. Never move a firing position or a trigger approach. */
-static void guidebot_door_stop(const object *bot, point_seg *path, int count)
+/* A shallow room can put the stop inside the wall the player
+ * needs to open or destroy. Back up within the marked room.
+ * Leave prepared firing positions and trigger approaches alone. */
+static void guidebot_wall_stop(const object *bot, point_seg *path, int count)
 {
 	const int room = path[count - 1].segnum;
 	const int side = guidebot_stop_side(room);
@@ -4094,8 +4126,7 @@ static void guidebot_door_stop(const object *bot, point_seg *path, int count)
 		if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe))
 			continue;
 
-		/* The ship must be able to touch this face first from the
-		 * revised stop, with the door still closed. */
+		/* The requested face must be the first obstacle. */
 		fvi_query q = { 0 };
 		fvi_info hit = { 0 };
 		q.p0 = &probe.pos;
@@ -4105,6 +4136,15 @@ static void guidebot_door_stop(const object *bot, point_seg *path, int count)
 		q.thisobjnum = ConsoleObject - Objects;
 		if (find_vector_intersection(&q, &hit) != HIT_WALL || hit.hit_side_seg != room || hit.hit_side != side)
 			continue;
+
+		if (Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_BLASTABLE_WALL &&
+		    !Escort_route_goal.frontier_player_openable_door) {
+			const int pose[3] = { probe.pos.x, probe.pos.y, probe.pos.z };
+			const level_metadata_scan_view *view = level_metadata_route_view_current(Buddy_objnum);
+			if (!view || !view->wall_shootable_from_live_pose ||
+			    !view->wall_shootable_from_live_pose(view->user, room, pose, Escort_route_goal.objective_wall))
+				continue;
+		}
 
 		/* A blocked stop can also have prevented the preceding turn
 		 * from being repaired. Publish the short tail together. */
@@ -4123,7 +4163,7 @@ static void guidebot_finish_bends(const object *bot, point_seg *path, int count,
 	if (!ConsoleObject || count < 2 || (Game_mode & GM_MULTI))
 		return;
 	if (find_exit)
-		guidebot_door_stop(bot, path, count);
+		guidebot_wall_stop(bot, path, count);
 	if (count < 3)
 		return;
 	/* Leave a prepared contact approach intact. Keep both anchors fixed during bend repair. */
