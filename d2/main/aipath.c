@@ -3332,17 +3332,24 @@ static int guidebot_split_leg_clear(const object *bot, const point_seg *leg)
 	return guidebot_route_legs_clear(bot, halves, 3);
 }
 
-static int guidebot_check_bend(const object *bot, point_seg *turn)
+static int guidebot_bend_point_clear(const object *bot, const point_seg *point)
 {
 	object probe = *bot;
-	probe.segnum = turn[1].segnum;
-	probe.pos = turn[1].point;
-	if (probe.size < ConsoleObject->size)
-		probe.size = ConsoleObject->size;
-	if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe) ||
-	    !guidebot_route_legs_clear(bot, turn, 3))
-		return 0;
-	return guidebot_split_leg_clear(bot, turn) && guidebot_split_leg_clear(bot, turn + 1);
+	probe.segnum = point->segnum;
+	probe.pos = point->point;
+	probe.size = max(bot->size, ConsoleObject->size);
+	return check_obj_seg(&probe) && !route_object_intersects_blocking_wall(&probe);
+}
+
+static int guidebot_bend_leg_clear(const object *bot, point_seg *leg)
+{
+	return guidebot_route_legs_clear(bot, leg, 2) && guidebot_split_leg_clear(bot, leg);
+}
+
+static int guidebot_check_bend(const object *bot, point_seg *turn)
+{
+	return guidebot_bend_point_clear(bot, turn + 1) && guidebot_route_legs_clear(bot, turn, 3) &&
+	       guidebot_split_leg_clear(bot, turn) && guidebot_split_leg_clear(bot, turn + 1);
 }
 
 /* Both faces of an illusion must already allow flight. A touch
@@ -3505,12 +3512,25 @@ static int guidebot_adjust_exit_pair(const object *bot, point_seg *p, int *budge
 		choice[j][5] = guidebot_midpoint(&p[j].point, &center);
 		choice[j][6] = p[j].point;
 	}
-	for (int x = 0; x < 7 && *budget > 0; ++x)
+	/* Each outside leg depends on only one of the two choices.
+	 * Test it once per position. Keep the pair order and charge
+	 * every combination against the same search budget. */
+	int exit_checked[7] = { 0 }, exit_clear[7] = { 0 };
+	for (int x = 0; x < 7 && *budget > 0; ++x) {
+		turn[1].point = choice[0][x];
+		const int entry = guidebot_bend_point_clear(bot, turn + 1) &&
+		                  guidebot_bend_leg_clear(bot, turn);
 		for (int y = 0; y < 7 && *budget > 0; ++y) {
 			--*budget;
-			turn[1].point = choice[0][x];
+			if (!entry)
+				continue;
 			turn[2].point = choice[1][y];
-			if (guidebot_check_bend(bot, turn) && guidebot_check_bend(bot, turn + 1)) {
+			if (!exit_checked[y]) {
+				exit_clear[y] = guidebot_bend_point_clear(bot, turn + 2) &&
+				           guidebot_bend_leg_clear(bot, turn + 2);
+				exit_checked[y] = 1;
+			}
+			if (exit_clear[y] && guidebot_bend_leg_clear(bot, turn + 1)) {
 				if (triggered && (!guidebot_boss_passage_clear(bot, turn + 1, turn + 2) ||
 				                  !guidebot_boss_passage_clear(ConsoleObject, turn + 1, turn + 2)))
 					continue;
@@ -3522,18 +3542,29 @@ static int guidebot_adjust_exit_pair(const object *bot, point_seg *p, int *budge
 				return 1;
 			}
 		}
+	}
 	return 0;
 }
 
 static void guidebot_adjust_bends(const object *bot, point_seg *path, int count, int budget, int pairs, int allow_door)
 {
+	/* Two consecutive blocked legs share a waypoint. If its
+	 * search failed and neither neighbor moved, the second search
+	 * would try the same points. Preserve its budget cost. */
+	int repeat_cost = 0;
 	for (int j = 1; j < count && budget > 0; ++j) {
+		const int retry = repeat_cost;
+		repeat_cost = 0;
 		if (guidebot_route_legs_clear(bot, path + j - 1, 2))
 			continue;
+		const int before = budget;
 		if (j + 1 < count && guidebot_adjust_inner_point(bot, path + j, &budget, allow_door))
 			continue;
-		if (j > 1)
-			guidebot_adjust_inner_point(bot, path + j - 1, &budget, allow_door);
+		repeat_cost = before - budget;
+		if (retry)
+			budget -= min(retry, budget);
+		else if (j > 1 && guidebot_adjust_inner_point(bot, path + j - 1, &budget, allow_door))
+			repeat_cost = 0;
 	}
 	for (int j = 2; j + 1 < count && pairs > 0; ++j)
 		if (!guidebot_route_legs_clear(bot, path + j - 1, 2))
