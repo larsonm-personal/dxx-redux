@@ -1964,6 +1964,84 @@ enum class ExitBend { Single,
 	                  Touch,
 	                  Return };
 
+// A straight stretch can fit both ships at the room centers
+// while a series of outward offsets leaves the ship in the wall.
+static void narrow_passage(object *bot)
+{
+	constexpr int length = 29;
+	const int start = Num_segments;
+	int edges[length + 1][4];
+	for (int i = 0; i <= length; ++i) {
+		const int half = i == 0 || i >= length - 1 ? 10 : 6;
+		edges[i][0] = half;
+		edges[i][2] = -half;
+		edges[i][1] = edges[i][3] = i * 24;
+	}
+	if (!add_corridor(edges, length + 1, WALL_OPEN)) return;
+	place(bot, start);
+	place(ConsoleObject, start);
+	guidebot_routing_restore_mode(GUIDEBOT_ROUTING_ENHANCED);
+	escort_route_set_target_mode(ESCORT_ROUTE_TARGET_EXIT);
+	Escort_special_goal = ESCORT_GOAL_UNSPECIFIED;
+	Escort_route_goal = {};
+	Escort_route_goal.active = 1;
+	Escort_route_goal.objective_kind = LEVEL_METADATA_ROUTE_POWERUP;
+	const int target = start + length - 2;
+	Escort_route_goal.target_seg = Escort_route_goal.guidance_seg = target;
+	check("narrow_view", level_metadata_prepare_guidebot_path_view(Buddy_objnum));
+	create_guidebot_route_path_to_segment(bot, target, 48, 1);
+	const auto &ai = bot->ctype.ai_info;
+	const bool ok = ai.hide_index >= 0 && ai.path_length >= length - 1 &&
+	                ai.hide_index + ai.path_length <= MAX_POINT_SEGS;
+	check("narrow_path", ok);
+	if (!ok) return;
+	auto *p = Point_segs + ai.hide_index;
+	bool ordered = p[0].segnum == start && p[ai.path_length - 1].segnum == target;
+	for (int j = 1; j < ai.path_length; ++j)
+		ordered &= p[j].segnum == p[j - 1].segnum || p[j].segnum == p[j - 1].segnum + 1;
+	check("narrow_rooms", ordered);
+	check("narrow_clear", guidebot_route_legs_clear(bot, p, ai.path_length));
+	vms_vector from, to;
+	compute_segment_center(&from, &Segments[start]);
+	compute_segment_center(&to, &Segments[target]);
+	check("narrow_endpoints", vm_vec_equal(&p[0].point, &from) &&
+	                              vm_vec_equal(&p[ai.path_length - 1].point, &to));
+	auto stopped = *ConsoleObject;
+	bool clear = true;
+	for (int j = 1; j + 1 < ai.path_length; ++j) {
+		stopped.segnum = p[j].segnum;
+		stopped.pos = p[j].point;
+		if (route_object_intersects_blocking_wall(&stopped))
+			clear = false;
+	}
+	check("narrow_stops", clear);
+
+	// A switch inside the same stretch protects its original crossing.
+	if (Num_walls >= MAX_WALLS || Num_triggers >= MAX_TRIGGERS) {
+		check("narrow_capacity", false);
+		return;
+	}
+	const int edge = start + length / 2;
+	add_fixture_wall(edge, 4, WALL_OPEN);
+	const int trigger = Num_triggers++;
+	Walls[Num_walls - 1].trigger = trigger;
+	Triggers[trigger] = {};
+	Triggers[trigger].type = TT_CLOSE_DOOR;
+	Triggers[trigger].num_links = 1;
+	Triggers[trigger].seg[0] = target;
+	Triggers[trigger].side[0] = 4;
+	check("narrow_trigger_view", level_metadata_prepare_guidebot_path_view(Buddy_objnum));
+	create_guidebot_route_path_to_segment(bot, target, 48, 1);
+	bool preserved = false;
+	if (ai.hide_index >= 0 && ai.path_length >= length - 1 && ai.hide_index + ai.path_length <= MAX_POINT_SEGS) {
+		p = Point_segs + ai.hide_index;
+		for (int j = 1; j < ai.path_length; ++j)
+			if (p[j - 1].segnum == edge && p[j].segnum == edge + 1)
+				preserved = p[j - 1].point.x > 0 && p[j].point.x > 0;
+	}
+	check("narrow_trigger", preserved);
+}
+
 // The outside offset can put consecutive points on the shared
 // edge of two long parallel passages.
 static void parallel_passages(object *bot)
@@ -3712,6 +3790,7 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Return, "exit_return_");
 		hidden_door_stop(&Objects[Buddy_objnum]);
 		parallel_passages(&Objects[Buddy_objnum]);
+		narrow_passage(&Objects[Buddy_objnum]);
 		return write_navigation_results(output);
 	}
 	if (public_demo && return_target && !std::strcmp(return_target, "shallow-frontier")) {
