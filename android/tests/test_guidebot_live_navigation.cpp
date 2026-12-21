@@ -1932,6 +1932,27 @@ static void hidden_door_stop(object *bot)
 	check("hidden_reclose_key", !pending(front));
 	Walls[front].keys = 0;
 	check("hidden_reclose_ahead", pending(front));
+
+	// The next hidden door may have a flyable illusion across its
+	// entrance. Keep the stop clear on the far side of that opening.
+	check("hidden_illusion_capacity", Num_walls + 2 <= MAX_WALLS);
+	if (Num_walls + 2 > MAX_WALLS) return;
+	add_fixture_wall(start, 4, WALL_ILLUSION);
+	add_fixture_wall(room, 5, WALL_ILLUSION);
+	for (int w : { front, front + 1 }) {
+		Walls[w].state = WALL_DOOR_CLOSED;
+		Walls[w].keys = KEY_NONE;
+	}
+	goal.target_seg = goal.objective_seg = goal.guidance_seg = room;
+	goal.objective_wall = front;
+	goal.objective_side = 4;
+	goal.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR;
+	goal.objective_kind = LEVEL_METADATA_ROUTE_HIDDEN_DOOR;
+	goal.guidance_mode = ESCORT_ROUTE_GUIDANCE_REACH_HIDDEN_DOOR;
+	auto *illusion = path();
+	check("hidden_illusion_stop", illusion && vm_vec_equal(&illusion[1].point, &stop) && guidebot_route_legs_clear(bot, illusion, 2));
+	Walls[Num_walls - 2].trigger = Num_triggers - 1;
+	check("hidden_illusion_trigger", unchanged());
 }
 
 // The selected exit route crosses a bend that admits the companion
@@ -2083,10 +2104,23 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 	far_face.flags &= ~WALL_DOOR_LOCKED;
 	far_face.keys = KEY_BLUE;
 	verify("key", recheck(false));
+	far_face.keys = 0;
+	verify("open_unset_key", recheck(true));
+	far_face.flags &= ~WALL_DOOR_OPENED;
+	verify("closed_unset_key", recheck(false));
+	far_face.flags |= WALL_DOOR_OPENED;
+	far_face.flags |= WALL_BUDDY_PROOF;
+	verify("protected_unset_key", recheck(false));
+	far_face.flags &= ~WALL_BUDDY_PROOF;
+	far_face.flags |= WALL_DOOR_LOCKED;
+	verify("locked_unset_key", recheck(false));
+	far_face.flags &= ~WALL_DOOR_LOCKED;
 	far_face.keys = KEY_NONE;
 	far_face.trigger = Num_triggers++;
 	Triggers[far_face.trigger] = {};
 	verify("trigger", recheck(false));
+	far_face.keys = 0;
+	verify("trigger_unset_key", recheck(false));
 }
 
 // A short offset between two straight sections can put the player's
