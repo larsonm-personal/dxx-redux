@@ -882,6 +882,34 @@ extern "C" int xl_route_spawn_contact(int wall)
 	return index >= 0 && index < Num_triggers && route_spawn_points(Triggers[index]);
 }
 
+// Consecutive turning boosts point at the next contact face.
+// Leave releases, delayed actions and switches that can change
+// state on contact to the normal trigger path.
+extern "C" int xl_route_speed_boost_pair(int first, int next)
+{
+	if (!xl_level_extensions_active() || first == next || first < 0 || first >= Num_walls || next < 0 || next >= Num_walls)
+		return 0;
+	constexpr int orientation_flag = 32;
+	for (int w : { first, next }) {
+		const auto &face = Walls[w];
+		const int index = wall_trigger_index(face.trigger);
+		if (face.type != WALL_OPEN || face.flags || (face.keys && face.keys != KEY_NONE) ||
+		    face.segnum < 0 || face.segnum >= Num_segments || face.sidenum < 0 || face.sidenum >= 6 ||
+		    Segments[face.segnum].sides[face.sidenum].wall_num != w || index < 0 || index >= Num_triggers)
+			return 0;
+		const auto &action = Triggers[index];
+		if (action.type != 15 || action.flags != orientation_flag || action.num_links != 1 ||
+		    action.value < 1 || action.value > 10)
+			return 0;
+		const auto boost = xl_route_action_at(face.segnum, face.sidenum);
+		if (boost.kind != xl_route_action_kind::boost)
+			return 0;
+		if (w == first && (boost.destination != Walls[next].segnum || boost.target_side != Walls[next].sidenum))
+			return 0;
+	}
+	return Walls[first].trigger != Walls[next].trigger;
+}
+
 // A linkless release ends a boost. Its opposite face can point
 // straight back through the same opening. Only the release direction
 // is eligible for a change of approach.

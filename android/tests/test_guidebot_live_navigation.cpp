@@ -2350,6 +2350,84 @@ static void parallel_passages(object *bot)
 #endif
 }
 
+#ifdef DXX_XL_RUNTIME
+// Two turning boosts face down a narrowing passage. The leg into
+// the bend can clip rock before the player reaches the second boost.
+static void boost_bend(object *bot)
+{
+	const int start = Num_segments;
+	const int sections[][4] = {
+		{ 21, -35, -21, -35 },
+		{ 21, -15, -21, -15 },
+		{ 14, 0, -14, 0 },
+		{ 13, 20, -29, 20 },
+		{ 9, 46, -33, 46 },
+		{ 9, 78, -33, 78 },
+		{ 9, 116, -33, 116 }
+	};
+	const bool room = Num_walls + 4 <= MAX_WALLS && Num_triggers + 2 < 127 && Num_triggers + 2 <= MAX_TRIGGERS;
+	check("boost_bend_capacity", room);
+	if (!room || !add_corridor(sections, 7, WALL_OPEN)) return;
+	const int first = Num_triggers;
+	for (int i = 0; i < 2; ++i) {
+		const int from = start + 1 + 2 * i;
+		add_fixture_wall(from, 4, WALL_OPEN);
+		Walls[Num_walls - 1].trigger = Num_triggers++;
+		auto &boost = Triggers[first + i];
+		boost = {};
+		boost.type = 15;  // TT_SPEEDBOOST
+		boost.flags = 32; // TF_SET_ORIENT
+		boost.time = -1;
+		boost.value = 3;
+		boost.num_links = 1;
+		boost.seg[0] = start + 3 + i;
+		boost.side[0] = 4;
+	}
+	place(bot, start);
+	place(ConsoleObject, start);
+	Escort_route_goal = {};
+	Escort_route_goal.active = 1;
+	Escort_route_goal.target_seg = Escort_route_goal.guidance_seg = start + 5;
+	Escort_route_goal.objective_wall = Escort_route_goal.objective_trigger = -1;
+	int paths = 0;
+	const auto clear = [&]() -> bool {
+		if (!level_metadata_prepare_guidebot_path_view(Buddy_objnum)) return false;
+		create_guidebot_route_path_to_segment(bot, start + 5, 16, 1);
+		const auto &ai = bot->ctype.ai_info;
+		if (ai.hide_index < 0 || ai.path_length != 6 || ai.hide_index + 6 > MAX_POINT_SEGS) return false;
+		auto *path = Point_segs + ai.hide_index;
+		for (int i = 0; i < 6; ++i)
+			if (path[i].segnum != start + i) return false;
+		++paths;
+		return guidebot_route_legs_clear(bot, path, 6);
+	};
+	check("boost_bend_clear", clear());
+	auto &enter = Triggers[first];
+	auto &leave = Triggers[first + 1];
+	enter.side[0] = 2;
+	check("boost_bend_wrong_turn", !clear());
+	enter.side[0] = 4;
+	leave.flags |= TF_DISABLED;
+	check("boost_bend_disabled", !clear());
+	leave.flags = 32;
+	enter.time = 500;
+	check("boost_bend_delay", !clear());
+	enter.time = -1;
+	leave.num_links = 0;
+	check("boost_bend_release", !clear());
+	leave.num_links = 1;
+	Escort_route_goal.objective_trigger = first;
+	check("boost_bend_objective", !clear());
+	Escort_route_goal.objective_trigger = -1;
+	check("boost_bend_restored", clear());
+	check("boost_bend_rooms", paths == 7);
+	const int player = Players[Player_num].objnum;
+	check("boost_bend_not_fired", !xl_speed_boost_active(player) && !xl_speed_boost_active(Buddy_objnum));
+	check_trigger(&Segments[start + 1], 4, player, 0);
+	check("boost_bend_contact", xl_speed_boost_active(player) == 1 && !xl_speed_boost_active(Buddy_objnum));
+}
+#endif
+
 static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 {
 	const bool door = kind == ExitBend::Door;
@@ -4000,6 +4078,9 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		hidden_door_stop(&Objects[Buddy_objnum]);
 		narrow_passage(&Objects[Buddy_objnum]);
 		parallel_passages(&Objects[Buddy_objnum]);
+#ifdef DXX_XL_RUNTIME
+		boost_bend(&Objects[Buddy_objnum]);
+#endif
 		return write_navigation_results(output);
 	}
 	if (public_demo && return_target && !std::strcmp(return_target, "shallow-frontier")) {
