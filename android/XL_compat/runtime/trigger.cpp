@@ -865,6 +865,33 @@ extern "C" int xl_route_scan_contact_destination(int wall)
 	return contact_transport_destination(wall, true);
 }
 
+// A linkless release ends a boost. Its opposite face can point
+// straight back through the same opening. Only the release direction
+// is eligible for a change of approach.
+extern "C" int xl_route_speed_release_pair(int room, int side, int child, int back)
+{
+	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) || room < 0 || room >= Num_segments ||
+	    child < 0 || child >= Num_segments || side < 0 || side >= 6 || back < 0 || back >= 6 ||
+	    Segments[room].children[side] != child || Segments[child].children[back] != room)
+		return 0;
+	const int forward = Segments[room].sides[side].wall_num, reverse = Segments[child].sides[back].wall_num;
+	for (int wall : { forward, reverse }) {
+		if (wall < 0 || wall >= Num_walls || Walls[wall].type != WALL_OPEN || Walls[wall].flags ||
+		    (Walls[wall].keys && Walls[wall].keys != KEY_NONE) ||
+		    Walls[wall].segnum != (wall == forward ? room : child) ||
+		    Walls[wall].sidenum != (wall == forward ? side : back))
+			return 0;
+		const int index = wall_trigger_index(Walls[wall].trigger);
+		if (index < 0 || index >= Num_triggers || Triggers[index].type != 15 || Triggers[index].flags ||
+		    Triggers[index].num_links != (wall == forward ? 0 : 1))
+			return 0;
+	}
+	const auto release = xl_route_action_at(room, side);
+	const auto boost = xl_route_action_at(child, back);
+	return release.kind == xl_route_action_kind::release && boost.kind == xl_route_action_kind::boost &&
+	       boost.destination == room && boost.target_side == side;
+}
+
 // A live request observes eligibility changes on the actual triggers.
 // Inspect only this contact and its direct links. The static scan needs
 // a repeatability proof over all potential disablers, which can be costly.

@@ -53,6 +53,9 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "guidebot_route_internal.h"
 #include "guidebot_path_recovery.h"
 #include "route_collision.h"
+#ifdef DXX_XL_RUNTIME
+#include "route_transport.h"
+#endif
 #include "route_confirmation.h"
 #include "secretarea.h"
 #include "switch.h"
@@ -3653,12 +3656,38 @@ static int guidebot_corridor_link(int room, int next)
 	       (guidebot_passive_face(room, next) && guidebot_passive_face(next, room));
 }
 
-static int guidebot_corridor_clear_of_actions(const point_seg *path, int count)
+static int guidebot_release_link(int room, int next)
+{
+#ifdef DXX_XL_RUNTIME
+	const int side = find_connect_side(&Segments[next], &Segments[room]);
+	const int back = find_connect_side(&Segments[room], &Segments[next]);
+	if (side < 0 || back < 0 || !xl_route_speed_release_pair(room, side, next, back) ||
+	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER ||
+	    Segments[room].sides[side].wall_num == Escort_route_goal.objective_wall ||
+	    Segments[next].sides[back].wall_num == Escort_route_goal.objective_wall ||
+	    wall_trigger_index(Walls[Segments[room].sides[side].wall_num].trigger) == Escort_route_goal.objective_trigger ||
+	    wall_trigger_index(Walls[Segments[next].sides[back].wall_num].trigger) == Escort_route_goal.objective_trigger)
+		return 0;
+	return (WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG) &&
+	       (WALL_IS_DOORWAY(&Segments[next], back) & WID_FLY_FLAG) &&
+	       level_metadata_guidebot_side_passable_current(room, side) &&
+	       level_metadata_guidebot_side_passable_current(next, back);
+#else
+	(void)room;
+	(void)next;
+	return 0;
+#endif
+}
+
+static int guidebot_corridor_allowed(const point_seg *path, int count, int *release)
 {
 	for (int i = 1; i < count; ++i) {
 		const int room = path[i].segnum;
-		if (!guidebot_corridor_link(path[i - 1].segnum, room))
-			return 0;
+		if (!guidebot_corridor_link(path[i - 1].segnum, room)) {
+			if (!release || *release >= 0 || !guidebot_release_link(path[i - 1].segnum, room))
+				return 0;
+			*release = i;
+		}
 		/* Fuel is granted by room. In Find Exit, keep the same
 		 * crossing and never move the actual objective. */
 		const int special = Segment2s[room].special;
@@ -3675,7 +3704,8 @@ static int guidebot_corridor_clear_of_actions(const point_seg *path, int count)
 static int guidebot_inset_corridor(const object *bot, point_seg *path, int count, int *budget)
 {
 	enum { limit = 24, scales = 6 };
-	if (count < 3 || count > limit || !guidebot_corridor_clear_of_actions(path, count))
+	int release = -1;
+	if (count < 3 || count > limit || !guidebot_corridor_allowed(path, count, &release))
 		return 0;
 	point_seg trial[limit];
 	memcpy(trial, path, count * sizeof(*trial));
@@ -3709,6 +3739,11 @@ static int guidebot_inset_corridor(const object *bot, point_seg *path, int count
 			if (!guidebot_check_bend(bot, trial + i - 1))
 				break;
 		if (i + 1 == count) {
+			/* Preserve the directed contact even in short steps. */
+			if (release > 0 &&
+			    (!guidebot_boss_passage_clear(bot, trial + release - 1, trial + release) ||
+			     !guidebot_boss_passage_clear(ConsoleObject, trial + release - 1, trial + release)))
+				continue;
 			memcpy(path + 1, trial + 1, (count - 2) * sizeof(*path));
 			return 1;
 		}
@@ -3750,7 +3785,7 @@ static int guidebot_recenter_corridors(const object *bot, point_seg *path, int c
 		j = right;
 		budget -= width;
 		if (width < minimum || width > limit || budget < 0 ||
-		    !guidebot_corridor_clear_of_actions(path + left, width)) {
+		    !guidebot_corridor_allowed(path + left, width, NULL)) {
 			clear = 0;
 			continue;
 		}

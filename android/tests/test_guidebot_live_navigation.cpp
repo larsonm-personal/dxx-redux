@@ -6,6 +6,10 @@
 #include <nlohmann/json.hpp>
 
 #include "guidebot_route_certifier.h"
+#ifdef DXX_XL_RUNTIME
+#include "speed_boost.h"
+extern "C" int xl_navigation_contact_fixture(int destination);
+#endif
 
 extern "C" {
 #include "inferno.h"
@@ -2149,6 +2153,58 @@ static void parallel_passages(object *bot)
 				protected_pair = p[i - 1].point.x == 10 * F1_0 && p[i].point.x == 10 * F1_0;
 	}
 	check("parallel_trigger", protected_pair);
+#ifdef DXX_XL_RUNTIME
+	// Only a release on the outgoing face can be inset. The opposite
+	// contact still belongs to the native speed boost handler.
+	const int opposite = xl_navigation_contact_fixture(edge);
+	const bool ready = opposite >= 0 && Num_walls < MAX_WALLS;
+	check("release_fixture", ready);
+	if (!ready) return;
+	add_fixture_wall(edge + 1, 5, WALL_OPEN);
+	auto &reverse = Walls[Num_walls - 1];
+	reverse.trigger = opposite;
+	const auto pair = [&]() {
+		auto &release = Triggers[action];
+		auto &boost = Triggers[opposite];
+		release = {};
+		boost = {};
+		release.type = boost.type = 15;
+		release.time = boost.time = -1;
+		release.value = boost.value = 10;
+		boost.num_links = 1;
+		boost.seg[0] = edge;
+		boost.side[0] = 4;
+	};
+	pair();
+	const int player = Players[Player_num].objnum;
+	check("release_clear", recheck());
+	check("release_not_fired", !xl_speed_boost_active(player) && !xl_speed_boost_active(Buddy_objnum));
+	Triggers[action].flags = TF_DISABLED;
+	check("release_disabled", !recheck());
+	Triggers[action].flags = 0;
+	Triggers[action].time = 500;
+	check("release_delayed", !recheck());
+	pair();
+	Triggers[opposite].flags = 32; // TF_SET_ORIENT
+	check("release_rotating", !recheck());
+	Triggers[opposite].flags = 0;
+	Triggers[opposite].side[0] = 2;
+	check("release_wrong_target", !recheck());
+	pair();
+	face.trigger = opposite;
+	reverse.trigger = action;
+	Triggers[opposite].seg[0] = edge + 1;
+	Triggers[opposite].side[0] = 5;
+	check("release_reverse", !recheck());
+	face.trigger = action;
+	reverse.trigger = opposite;
+	pair();
+	check("release_restored", recheck());
+	check_trigger(&Segments[edge + 1], 5, player, 0);
+	check("release_reverse_contact", xl_speed_boost_active(player) == -1 && !xl_speed_boost_player_locked());
+	check_trigger(&Segments[edge], 4, player, 0);
+	check("release_native", !xl_speed_boost_active(player) && !xl_speed_boost_player_locked());
+#endif
 }
 
 static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
@@ -3376,7 +3432,6 @@ static void shallow_key(object *bot)
 }
 
 #ifdef DXX_XL_RUNTIME
-extern "C" int xl_navigation_contact_fixture(int destination);
 extern "C" int xl_navigation_reused_turns;
 
 // Isolate the XL scan from movement and contact activation. Each live
@@ -3789,8 +3844,8 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Touch, "exit_touch_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Return, "exit_return_");
 		hidden_door_stop(&Objects[Buddy_objnum]);
-		parallel_passages(&Objects[Buddy_objnum]);
 		narrow_passage(&Objects[Buddy_objnum]);
+		parallel_passages(&Objects[Buddy_objnum]);
 		return write_navigation_results(output);
 	}
 	if (public_demo && return_target && !std::strcmp(return_target, "shallow-frontier")) {
