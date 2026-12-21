@@ -8,6 +8,7 @@
 #include "guidebot_route_certifier.h"
 #ifdef DXX_XL_RUNTIME
 #include "speed_boost.h"
+#include "spawn_points.h"
 extern "C" int xl_navigation_contact_fixture(int destination);
 #endif
 
@@ -2251,6 +2252,53 @@ static void parallel_passages(object *bot)
 	check("return_delayed", !recheck());
 	opener.time = -1;
 	check("return_available", recheck());
+#ifdef DXX_XL_RUNTIME
+	// A native spawn contact changes the next respawn, never the
+	// player's position or the requested destination.
+	inbound.trigger = -1;
+	face.trigger = action;
+	opener.type = 28; // TT_SET_SPAWN
+	opener.flags = TF_NO_MESSAGE;
+	opener.num_links = 2;
+	opener.seg[0] = start;
+	opener.side[0] = 4;
+	opener.seg[1] = target;
+	opener.side[1] = 5;
+	check("spawn_clear", recheck());
+	opener.time = 500;
+	check("spawn_delayed", !recheck());
+	opener.time = -1;
+	opener.flags |= TF_ONE_SHOT;
+	check("spawn_once", !recheck());
+	opener.flags = TF_DISABLED;
+	check("spawn_disabled", !recheck());
+	opener.flags = TF_NO_MESSAGE;
+	face.keys = KEY_BLUE;
+	check("spawn_locked", !recheck());
+	face.keys = KEY_NONE;
+	Escort_route_goal.objective_trigger = action;
+	check("spawn_objective", !recheck());
+	Escort_route_goal = saved;
+	opener.type = 31; // TT_MASTER
+	check("spawn_master", !recheck());
+	opener.type = 28;
+	opener.side[1] = MAX_SIDES_PER_SEGMENT;
+	check("spawn_bad_link", !recheck());
+	opener.side[1] = 5;
+	inbound.trigger = opposite;
+	check("spawn_opposing_boost", !recheck());
+	inbound.trigger = -1;
+	check("spawn_restored", recheck());
+	check("spawn_not_fired", !xl_spawn_state_count());
+	check_trigger(&Segments[edge], 4, player, 0);
+	bool cycled = xl_spawn_state_count() == XL_SPAWN_SLOTS;
+	for (int i = 0; i < XL_SPAWN_SLOTS; ++i) {
+		xl_spawn_point point{};
+		cycled &= xl_spawn_state_get(i, &point) && point.segment == opener.seg[i % 2] &&
+		          point.side == opener.side[i % 2];
+	}
+	check("spawn_native", cycled);
+#endif
 }
 
 static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
