@@ -3630,10 +3630,63 @@ static int guidebot_exit_chain(const object *bot, point_seg *path, int count, in
 	return 1;
 }
 
+/* A row of points on shared edges may land in neighboring rooms,
+ * even when the mine looks like a straight corridor. Keep the rooms
+ * and both anchors, and try a common inset toward each room center. */
+static int guidebot_inset_corridor(const object *bot, point_seg *path, int count, int *budget)
+{
+	enum { limit = 24, scales = 6 };
+	if (count < 3 || count > limit)
+		return 0;
+	for (int i = 1; i < count; ++i) {
+		const int room = path[i].segnum;
+		if (!guidebot_exit_link(path[i - 1].segnum, room, 1) ||
+		    (i + 1 < count && (Segment2s[room].special != SEGMENT_IS_NOTHING || room == Escort_route_goal.target_seg)))
+			return 0;
+	}
+	point_seg trial[limit];
+	memcpy(trial, path, count * sizeof(*trial));
+	/* Begin at 1/32 and double up to the center. When a leg's
+	 * midpoint falls on a portal, also try the half inset biased
+	 * slightly toward the outgoing or incoming face. */
+	for (int attempt = 0; attempt < scales + 2; ++attempt) {
+		const int divisor = attempt < scales ? 32 >> attempt : 2;
+		if (*budget < count - 2)
+			return 0;
+		*budget -= count - 2;
+		for (int i = 1; i + 1 < count; ++i) {
+			vms_vector center, delta;
+			compute_segment_center(&center, &Segments[path[i].segnum]);
+			vm_vec_sub(&delta, &center, &path[i].point);
+			vm_vec_scale_add(&trial[i].point, &path[i].point, &delta, F1_0 / divisor);
+			if (attempt >= scales) {
+				const int to = path[attempt == scales ? i + 1 : i - 1].segnum;
+				const int room = path[i].segnum;
+				const int side = find_connect_side(&Segments[to], &Segments[room]);
+				if (side >= 0) {
+					vms_vector face;
+					compute_center_point_on_side(&face, &Segments[room], side);
+					vm_vec_sub(&delta, &face, &trial[i].point);
+					vm_vec_scale_add2(&trial[i].point, &delta, F1_0 / 16);
+				}
+			}
+		}
+		int i;
+		for (i = 1; i + 1 < count; ++i)
+			if (!guidebot_check_bend(bot, trial + i - 1))
+				break;
+		if (i + 1 == count) {
+			memcpy(path + 1, trial + 1, (count - 2) * sizeof(*path));
+			return 1;
+		}
+	}
+	return 0;
+}
+
 static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 {
-	int budget = 860;
-	for (int j = 1; j < count && budget > 0; ++j) {
+	int budget = 860, inset = 320;
+	for (int j = 1; j < count && (budget > 0 || inset > 0); ++j) {
 		if (guidebot_route_legs_clear(bot, path + j - 1, 2))
 			continue;
 		int end = j;
@@ -3664,6 +3717,7 @@ static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 
 		/* Prefer the smallest change, then include one adjacent point
 		 * on both sides or on just one side if necessary. */
+		const int immediate = j - 1;
 		const int length = right - left + 1;
 		j = end;
 		if (guidebot_exit_chain(bot, path + left, length, &budget))
@@ -3672,8 +3726,12 @@ static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 			continue;
 		if (left > 0 && guidebot_exit_chain(bot, path + left - 1, length + 1, &budget))
 			continue;
-		if (right + 1 < count)
-			guidebot_exit_chain(bot, path + left, length + 1, &budget);
+		if (right + 1 < count && guidebot_exit_chain(bot, path + left, length + 1, &budget))
+			continue;
+		/* Keep the last good point as the near anchor if moving
+		 * it with the rest of the corridor did not work. */
+		if (inset > 0 && !guidebot_inset_corridor(bot, path + left, length, &inset) && immediate != left)
+			guidebot_inset_corridor(bot, path + immediate, right - immediate + 1, &inset);
 	}
 }
 
