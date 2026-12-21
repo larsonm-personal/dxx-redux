@@ -2305,6 +2305,79 @@ static void test_exit_requires_reactor_firing_room(void)
 	assert(projected_exit_target(&view, &plan) == 4);
 }
 
+static void test_automatic_door_before_locked_exit(void)
+{
+	certifier_fixture fixture;
+	route_planner_plan_summary plan;
+	initialize_fixture(&fixture);
+	initialize_plan(&plan);
+	fixture.num_segments = 6;
+	for (int i = 0; i < LEVEL_METADATA_MAX_SIDES; ++i) {
+		fixture.child[5][i] = -1;
+		fixture.wall[5][i] = -1;
+	}
+	fixture.object_segment = 5;
+	level_metadata_scan_view view = make_view(&fixture);
+	view.reactor_shot_in_room = check_reactor_laser;
+	view.wall_trigger = wall_trigger;
+	view.wall_flag_door_auto = 16;
+	fixture.wall_open[0] = fixture.wall_open[1] = 1;
+	fixture.wall_extra_flags[2] = view.wall_flag_door_auto;
+	fixture.wall_clip[2] = view.wall_clip_hidden;
+	fixture.wall_trigger[2] = -1;
+	fixture.control_center_link[3] = 1;
+	fixture.wall_extra_flags[3] = view.wall_flag_door_locked;
+	plan.first_pending_step = 3;
+	plan.first_pending_path_terminal_segment = 2;
+	Prepared.route_steps[3].seg = 5;
+	Prepared.route_steps[3].activation_pos_valid = Prepared.route_steps[3].aim_pos_valid = 1;
+	Prepared.route_step_count = plan.route_step_count = 6;
+	Prepared.route_steps[5] = Prepared.route_steps[4];
+	Prepared.route_steps[5].wall_num = 3;
+	level_metadata_route_step *door = &Prepared.route_steps[4];
+	memset(door, 0, sizeof(*door));
+	door->kind = LEVEL_METADATA_ROUTE_HIDDEN_DOOR;
+	door->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR;
+	door->seg = door->path_terminal_segment = door->wall_num = 2;
+	door->trigger_num = -1;
+
+	/* Closed automatic door, then an exit unlocked by the reactor.
+	 * Present the reachable shot first, without changing the plan. */
+	level_metadata_route_step chosen;
+	int index, room;
+	assert(guidebot_route_select_exit_step_current_state(&view, &Prepared, &plan, &chosen, &index, &room));
+	assert(index == 3 && room == 2 && chosen.kind == LEVEL_METADATA_ROUTE_REACTOR);
+	assert(chosen.activation_pos[0] == 300 && chosen.aim_pos[0] == 500);
+	assert(!Prepared.route_steps[3].activation_pos[0] && !Prepared.route_steps[3].aim_pos[0]);
+
+	fixture.reactor_shot_blocked = 1;
+	assert(projected_exit_target(&view, &plan) == 2);
+	fixture.reactor_shot_blocked = 0;
+	fixture.child[0][0] = -1;
+	assert(projected_exit_target(&view, &plan) == 2);
+	fixture.child[0][0] = 1;
+	fixture.wall_extra_flags[2] = 0;
+	assert(projected_exit_target(&view, &plan) == 2);
+	fixture.wall_extra_flags[2] = view.wall_flag_door_auto;
+	fixture.wall_trigger[2] = 1;
+	assert(projected_exit_target(&view, &plan) == 2);
+	fixture.wall_trigger[2] = -1;
+	fixture.wall_clip[2] = 0;
+	assert(projected_exit_target(&view, &plan) == 2);
+	fixture.wall_clip[2] = view.wall_clip_hidden;
+	fixture.wall_key[2] = 1;
+	assert(projected_exit_target(&view, &plan) == 2);
+	fixture.wall_key[2] = view.wall_key_none;
+	fixture.control_center_link[3] = 0;
+	assert(projected_exit_target(&view, &plan) == 2);
+	fixture.control_center_link[3] = 1;
+	fixture.wall_open[3] = 1;
+	view.initial_control_center_destroyed = 1;
+	assert(projected_exit_target(&view, &plan) == 2);
+	fixture.wall_open[2] = 1;
+	assert(projected_exit_target(&view, &plan) == 3);
+}
+
 static int countdown_key_object(void *user, int number)
 {
 	/* The second object is the blue powerup in make_view. */
@@ -8197,6 +8270,7 @@ int main(int argc, char **argv)
 	test_exit_projection_skips_only_countdown_steps();
 	test_exit_corridor_requires_reactor();
 	test_exit_requires_reactor_firing_room();
+	test_automatic_door_before_locked_exit();
 	test_countdown_before_escape_key();
 	test_exit_projection_uses_certified_reactor_for_closed_exit();
 	test_exit_projection_prefers_required_boss_to_unconfirmed_escape();
