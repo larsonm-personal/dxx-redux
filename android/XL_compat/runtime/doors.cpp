@@ -150,7 +150,12 @@ int animate(int index, fix elapsed, bool opening)
 	if (opening) {
 		const bool already_open = w.flags & WALL_DOOR_OPENED;
 		if (frame < n) texture(index, frame);
-		if (frame > n / 2) w.flags |= WALL_DOOR_OPENED;
+		if (frame > n / 2 && !already_open) {
+			w.flags |= WALL_DOOR_OPENED;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+			escort_route_note_door_opened(index);
+#endif
+		}
 		if (frame < n - 1) return 0;
 		texture(index, n - 1);
 		const auto completed = w.flags & WALL_DOOR_AUTO ? WALL_DOOR_WAITING : WALL_DOOR_OPEN;
