@@ -801,6 +801,11 @@ static void escort_build_bfs_list(int start_seg, short bfs_list[], int *length, 
 				 * the player still needs the instruction to open it. */
 				if (direct_object) {
 					const int w = cursegp->sides[i].wall_num;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+					if (w >= 0 && w < Num_walls && Walls[w].type == WALL_DOOR &&
+					    Walls[w].keys == KEY_NONE && !level_metadata_guidebot_side_open_current(curseg, i))
+						continue;
+#endif
 					if (w >= 0 && w < Num_walls && Walls[w].type == WALL_BLASTABLE && !(Walls[w].flags & WALL_BLASTED))
 						continue;
 				}
@@ -1446,7 +1451,7 @@ int get_boss_id(void)
 //	-----------------------------------------------------------------------------
 //	Return object index if object of objtype, objid exists in mine, else return -1
 //	"special" is used to find objects spewed by player which is hacked into flags field of powerup.
-int exists_in_mine_2(int segnum, int objtype, int objid, int special)
+static int exists_in_mine_2(int segnum, int objtype, int objid, int special, int loose_only)
 {
 	if (Segments[segnum].objects != -1) {
 		int		objnum = Segments[segnum].objects;
@@ -1459,7 +1464,7 @@ int exists_in_mine_2(int segnum, int objtype, int objid, int special)
 					return objnum;
 			}
 
-			if (curobjp->type == objtype
+			if (curobjp->type == objtype && (!loose_only || !(curobjp->flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)))
 #ifdef __ANDROID__
 			    && !(objtype == OBJ_POWERUP &&
 			         coop_powerup_duplication_hide(curobjp))
@@ -1477,7 +1482,7 @@ int exists_in_mine_2(int segnum, int objtype, int objid, int special)
 					return objnum;
 			}
 
-			if (objtype == OBJ_POWERUP)
+			if (!loose_only && objtype == OBJ_POWERUP)
 				if (curobjp->contains_count)
 					if (curobjp->contains_type == OBJ_POWERUP)
 						if (curobjp->contains_id == objid)
@@ -1506,6 +1511,11 @@ int exists_in_mine(int start_seg, int objtype, int objid, int special)
 	direct_object = !(Game_mode & GM_MULTI) && guidebot_routing_is_enhanced() && escort_route_is_object_request(Escort_special_goal) &&
 	                (objtype == OBJ_HOSTAGE || objtype == OBJ_MARKER || objtype == OBJ_POWERUP);
 #endif
+	/* Only loose supplies can satisfy a direct order. Leave authored
+	 * contents to the ordinary carrier search, which checks the owner,
+	 * drop threshold and inventory changes. */
+	const int loose_only = direct_object && objtype == OBJ_POWERUP &&
+	                       (objid == POW_ENERGY || objid == POW_SHIELD_BOOST);
 	escort_build_bfs_list(start_seg, bfs_list, &length, MAX_SEGMENTS, direct_object);
 
 	if (objtype == FUELCEN_CHECK) {
@@ -1520,7 +1530,7 @@ int exists_in_mine(int start_seg, int objtype, int objid, int special)
 
 			segnum = bfs_list[segindex];
 
-			objnum = exists_in_mine_2(segnum, objtype, objid, special);
+			objnum = exists_in_mine_2(segnum, objtype, objid, special, loose_only);
 			if (objnum != -1)
 				return objnum;
 
@@ -1538,7 +1548,7 @@ int exists_in_mine(int start_seg, int objtype, int objid, int special)
 		for (segnum=0; segnum<=Highest_segment_index; segnum++) {
 			int	objnum;
 
-			objnum = exists_in_mine_2(segnum, objtype, objid, special);
+			objnum = exists_in_mine_2(segnum, objtype, objid, special, 0);
 			if (objnum != -1)
 				return -2;
 		}

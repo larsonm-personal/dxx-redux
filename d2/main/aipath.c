@@ -778,7 +778,7 @@ static int guidebot_restore_turn(const object *objp, point_seg *path, int *count
 /* If a leg brushes a slope, move one interior point away from rock.
  * At a crossing, slide along the opening to preserve the point's depth.
  * Both adjacent legs must clear the larger hull in their original rooms. */
-static int guidebot_shift_clearance(const object *objp, point_seg *p, int count, int i, const fvi_info *hit, fix radius)
+static int guidebot_shift_clearance(const object *objp, point_seg *p, int count, int i, const fvi_info *hit, fix radius, int direct)
 {
 	vms_vector normal = guidebot_side_normal(hit->hit_side_seg, hit->hit_side);
 	for (int j = i + 1; j >= i; --j) {
@@ -801,8 +801,9 @@ static int guidebot_shift_clearance(const object *objp, point_seg *p, int count,
 		object probe = { 0 };
 		probe.size = radius;
 		probe.segnum = room;
-		for (int half = 1; half <= 2; ++half) {
-			vm_vec_scale_add(&probe.pos, &p[j].point, &delta, (radius / 2) * half);
+		const fix offsets[] = { radius / 2, radius, radius / 4 };
+		for (int step = 0; step < (direct ? 3 : 2); ++step) {
+			vm_vec_scale_add(&probe.pos, &p[j].point, &delta, offsets[step]);
 			if (check_obj_seg(&probe) && !route_object_intersects_blocking_wall(&probe) &&
 			    guidebot_route_waypoint_leg_clear(objp, &p[j-1].point, p[j-1].segnum, &probe.pos) &&
 			    guidebot_route_waypoint_leg_clear(objp, &probe.pos, room, &p[j+1].point)) {
@@ -854,10 +855,21 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 			if ((repairs == 1 && (guidebot_try_taper(objp, psegs, *count, i, radius) ||
 			                      guidebot_try_station_bend(objp, psegs, count, i, radius))) ||
 			    guidebot_restore_turn(objp, psegs, count, capacity, i, radius) ||
-			    guidebot_shift_clearance(objp, psegs, *count, i, &hit_data, radius)) {
+			    guidebot_shift_clearance(objp, psegs, *count, i, &hit_data, radius, !avoid_segment)) {
 				num_points = *count;
 				--i;
 				continue;
+			}
+			/* Drop a redundant crossing only if the larger hull can reach the next point. */
+			if (!avoid_segment && i + 3 < num_points && psegs[i+1].segnum == psegs[i+2].segnum &&
+			    guidebot_open_link(psegs[i].segnum, psegs[i+1].segnum) >= 0) {
+				query.p1 = &psegs[i+2].point;
+				fvi_info alternate = { 0 };
+				if (find_vector_intersection(&query, &alternate) == HIT_NONE) {
+					memmove(psegs+i+1,psegs+i+2,(num_points-i-2)*sizeof(*psegs));
+					*count = --num_points;
+					continue;
+				}
 			}
 		}
 		/* Direct orders allow local repairs but no new graph search. */
@@ -1050,6 +1062,10 @@ if (!guidebot_route && (objp->type == OBJ_ROBOT) && (objp->ctype.ai_info.behavio
 				    ai_door_is_openable(objp, segp, snum);
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+			if (direct_request && side_passable && segp->sides[snum].wall_num >= 0 &&
+			    segp->sides[snum].wall_num < Num_walls && Walls[segp->sides[snum].wall_num].type == WALL_DOOR &&
+			    Walls[segp->sides[snum].wall_num].keys == KEY_NONE && !level_metadata_guidebot_side_open_current(cur_seg, snum))
+				side_passable = 0;
 			if (guidebot_route && guidebot_route_recovery_edge_blocked(objp, end_seg, cur_seg, segp->children[snum]))
 				side_passable = 0;
 #endif
