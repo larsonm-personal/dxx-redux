@@ -1018,6 +1018,67 @@ static void countdown_station(object *bot, bool timed)
 	update();
 	path();
 	check("countdown_restores_switch", selected() && escort_get_route_goal_path_endpoint_seg() == middle);
+
+	// The closing midpoint blocks passage before the final texture is
+	// available. A reversal must also wake the same station request.
+	const auto old_front = Walls[front], old_rear = Walls[rear];
+	int hidden = -1;
+	for (int i = 0; i < Num_wall_anims; ++i)
+		if (WallAnims[i].flags & WCF_HIDDEN) {
+			hidden = i;
+			break;
+		}
+	check("hidden_station_clip", hidden >= 0);
+	if (hidden >= 0) {
+		auto midpoint = [&]() {
+			for (int w : { front, rear }) {
+				Walls[w].flags = WALL_DOOR_AUTO;
+				Walls[w].keys = KEY_NONE;
+				Walls[w].state = WALL_DOOR_CLOSING;
+				Walls[w].clip_num = hidden;
+				escort_route_notify_wall_changed(w);
+			}
+			update();
+		};
+		const auto before_close = escort_route_energy_search_count();
+		midpoint();
+		// The completion monitor replaces the invalid approach with a
+		// path back to the player, here in the same room as the bot.
+		check("hidden_station_returns_to_player", approach.path_length == 1 && approach.hide_index >= 0 &&
+		                                              approach.hide_index < MAX_POINT_SEGS &&
+		                                              Point_segs[approach.hide_index].segnum == ConsoleObject->segnum &&
+		                                              ConsoleObject->segnum != middle && !Escort_route_goal.active &&
+		                                              Escort_special_goal == ESCORT_GOAL_ENERGYCEN &&
+		                                              escort_route_energy_search_count() == before_close);
+		Walls[front].state = Walls[rear].state = WALL_DOOR_CLOSED;
+		escort_route_note_door_closed(front);
+		escort_route_note_door_closed(rear);
+		update();
+		check("hidden_station_one_search_on_close", escort_route_energy_search_count() == before_close + 1);
+		const auto restore = [&]() {
+			Walls[front] = old_front;
+			Walls[rear] = old_rear;
+			escort_route_notify_wall_changed(front);
+			escort_route_notify_wall_changed(rear);
+			update();
+			path();
+		};
+		restore();
+		const auto before_reversal = escort_route_energy_search_count();
+		midpoint();
+		restore();
+		check("hidden_station_reversal", selected() && escort_route_energy_search_count() == before_reversal + 1);
+		midpoint();
+		set_escort_special_goal(KEY_0);
+		Walls[front] = old_front;
+		Walls[rear] = old_rear;
+		update();
+		check("hidden_station_cancel", Escort_special_goal != ESCORT_GOAL_ENERGYCEN && !Escort_route_goal.active);
+		set_escort_special_goal(KEY_2);
+		update();
+		path();
+		check("hidden_station_reissue", selected());
+	}
 	const auto changed = escort_route_energy_search_count();
 	Walls[gate].flags |= WALL_DOOR_OPENED;
 	escort_route_notify_wall_changed(gate);
