@@ -122,6 +122,7 @@ static struct {
 	unsigned short carriers[LEVEL_METADATA_MAX_OBJECTS];
 	int carrier_count, last_carrier, watch_amount, has_loose, has_carrier;
 	int has_repair, extended, guided_source;
+	int from_player;
 	vms_vector rescue_position;
 } Escort_objects;
 
@@ -1038,6 +1039,7 @@ void escort_route_clear_goal(void)
 	Escort_station_closing = -1;
 	Escort_objects.extended = 0;
 	Escort_objects.goal = 0;
+	Escort_objects.from_player = 0;
 	Escort_objects.guided_source = -1;
 	Escort_objects.has_repair = 0;
 	Escort_objects.next = Escort_objects.selected = -1;
@@ -1984,7 +1986,7 @@ void escort_route_release_object_path(void)
 	}
 }
 
-static void escort_release_marker_path(void)
+static void escort_release_direct_path(void)
 {
 	Escort_goal_index = -1;
 	invalidate_escort_goal();
@@ -1992,18 +1994,38 @@ static void escort_release_marker_path(void)
 	escort_route_release_object_path();
 }
 
-/* A directly reachable marker has no search subscription. */
-static int escort_direct_marker(void)
+static int escort_object_matches_goal(const object *objp, int goal)
+{
+	if (escort_route_is_marker_request(goal))
+		return objp->type == OBJ_MARKER && objp->id == goal - ESCORT_GOAL_MARKER1;
+	if (goal == ESCORT_GOAL_HOSTAGE)
+		return objp->type == OBJ_HOSTAGE;
+	return objp->type == OBJ_POWERUP && objp->id == escort_requested_powerup_id(goal);
+}
+
+/* A directly reachable object has no search subscription. */
+static int escort_direct_object(void)
 {
 #ifdef INTROSPECT_ON
 	if (Escort_route_notifications_suppressed)
 		return 0;
 #endif
-	return escort_route_is_marker_request(Escort_special_goal) && !escort_requested_object() &&
-	       Escort_goal_index >= 0 && Escort_goal_index <= Highest_object_index &&
-	       Objects[Escort_goal_index].type == OBJ_MARKER &&
-	       Objects[Escort_goal_index].id == Escort_special_goal - ESCORT_GOAL_MARKER1 &&
-	       guidebot_routing_is_enhanced() && escort_route_has_local_authority();
+	if (!escort_route_is_object_request(Escort_special_goal) || escort_requested_object() ||
+	    Escort_goal_index < 0 || Escort_goal_index > Highest_object_index ||
+	    !guidebot_routing_is_enhanced() || !escort_route_has_local_authority())
+		return 0;
+	const object *target = &Objects[Escort_goal_index];
+	if (escort_object_matches_goal(target, Escort_special_goal))
+		return 1;
+	/* The direct lookup can also select an authored carrier. */
+	return (Escort_special_goal == ESCORT_GOAL_ENERGY || Escort_special_goal == ESCORT_GOAL_SHIELD) &&
+	       target->contains_count > 0 && target->contains_type == OBJ_POWERUP &&
+	       target->contains_id == escort_requested_powerup_id(Escort_special_goal);
+}
+
+static int escort_direct_marker(void)
+{
+	return escort_route_is_marker_request(Escort_special_goal) && escort_direct_object();
 }
 
 /* Check the short path only on a locked door event, in the direction
@@ -2025,7 +2047,7 @@ static void escort_check_marker_lock(int wall_num)
 	for (int i = ai->cur_path_index; i >= 0 && i < ai->path_length; i += step) {
 		const int room = Point_segs[ai->hide_index + i].segnum;
 		if (previous == from && room == to) {
-			escort_release_marker_path();
+			escort_release_direct_path();
 			return;
 		}
 		previous = room;
@@ -2250,11 +2272,7 @@ static int escort_request_room_reachable(int room)
 
 static int escort_object_matches_request(const object *objp)
 {
-	if (escort_route_is_marker_request(Escort_objects.goal))
-		return objp->type == OBJ_MARKER && objp->id == Escort_objects.goal - ESCORT_GOAL_MARKER1;
-	if (Escort_objects.goal == ESCORT_GOAL_HOSTAGE)
-		return objp->type == OBJ_HOSTAGE;
-	return objp->type == OBJ_POWERUP && objp->id == escort_requested_powerup_id(Escort_objects.goal);
+	return escort_object_matches_goal(objp, Escort_objects.goal);
 }
 
 /* Only authored, unambiguous single-player contents qualify. Never
@@ -2352,7 +2370,7 @@ void escort_route_note_object_source(int objnum, int previous_seg)
 	if (objnum < 0 || objnum > Highest_object_index || objnum >= LEVEL_METADATA_MAX_OBJECTS)
 		return;
 	const object *objp = &Objects[objnum];
-	const int direct = objp == ConsoleObject && escort_direct_marker();
+	const int direct = objp == ConsoleObject && escort_direct_object();
 	if (!direct && !escort_route_watches_request())
 		return;
 	if (objp == ConsoleObject) {
@@ -2369,8 +2387,11 @@ void escort_route_note_object_source(int objnum, int previous_seg)
 				 * next search from the player's new room before it can
 				 * rebuild the same direct path from its own position. */
 				if (view && !guidebot_route_gate_player_accessible(view, objp->segnum, side)) {
-					escort_release_marker_path();
-					Escort_objects.goal = Escort_special_goal;
+					escort_release_direct_path();
+					if (escort_route_is_marker_request(Escort_special_goal))
+						Escort_objects.goal = Escort_special_goal;
+					else
+						Escort_objects.from_player = 1;
 				}
 				return;
 			}
@@ -2494,7 +2515,7 @@ void escort_route_notify_object_changed(int objnum)
 	 * deletes its old object before placing a replacement, often in
 	 * the same slot. Resolve the number on the next path request. */
 	if (objnum == Escort_goal_index && escort_direct_marker()) {
-		escort_release_marker_path();
+		escort_release_direct_path();
 	}
 
 	if (Escort_route_goal.active && objnum >= 0 && objnum <= Highest_object_index) {
@@ -3797,12 +3818,18 @@ static int escort_hostage_needs_approach(int index)
 int escort_route_prepare_object(object *objp)
 {
 	if (!escort_requested_object()) {
+		/* Preserve direct pickup and carrier selection on the player's
+		 * side until the companion catches up or the order changes. */
+		const int from_player = Escort_objects.from_player && ConsoleObject &&
+		                        escort_valid_segment(ConsoleObject->segnum) && ConsoleObject->segnum != objp->segnum &&
+		                        escort_route_has_local_authority();
 		escort_route_clear_goal();
+		Escort_objects.from_player = from_player;
 		const int hostage = Escort_special_goal == ESCORT_GOAL_HOSTAGE;
 		const int marker = escort_route_is_marker_request(Escort_special_goal);
 		const int type = marker ? OBJ_MARKER : hostage ? OBJ_HOSTAGE : OBJ_POWERUP;
 		const int id = marker ? Escort_special_goal - ESCORT_GOAL_MARKER1 : hostage ? -1 : escort_requested_powerup_id(Escort_special_goal);
-		const int direct = exists_in_mine(objp->segnum, type, id, -1);
+		const int direct = exists_in_mine(from_player ? ConsoleObject->segnum : objp->segnum, type, id, -1);
 		if (!escort_route_has_local_authority() || (direct >= 0 && (!hostage || !escort_hostage_needs_approach(direct))))
 			return direct;
 		Escort_objects.has_repair = escort_has_repair_center();

@@ -346,6 +346,34 @@ static void energy_center_key_changes(object *bot)
 			                                          Escort_special_goal == ESCORT_GOAL_MARKER2 && !Escort_route_goal.active);
 			obj_delete(marker);
 			set_escort_special_goal(KEY_0);
+
+			Objects[key].id = POW_ENERGY;
+			place(&Objects[key], destination);
+			place(ConsoleObject, center);
+			place(bot, center);
+			const auto supply = escort_route_energy_search_count();
+			set_escort_special_goal(KEY_1);
+			Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+			escort_create_path_to_goal(bot);
+			check("direct_pickup_no_search", Escort_goal_index == key && path.path_length > 0 &&
+			                                     escort_route_energy_search_count() == supply);
+			place(ConsoleObject, start);
+			check("direct_pickup_stops_at_crossing", !path.path_length && Escort_goal_index == -1);
+			Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+			escort_create_path_to_goal(bot);
+			place(bot, start);
+			for (int i = 0; i < 32; ++i)
+				update();
+			// The ordinary pass and the wider prerequisite search each
+			// run once before declining this unreachable pickup.
+			check("direct_pickup_rechecks_access", escort_route_energy_search_count() == supply + 2 &&
+			                                           Escort_special_goal == -1 && !Escort_route_goal.active);
+			for (int i = 0; i < 64; ++i)
+				update();
+			check("direct_pickup_stays_idle", escort_route_energy_search_count() == supply + 2);
+			set_escort_special_goal(KEY_0);
+			Objects[key].id = POW_KEY_BLUE;
+			place(&Objects[key], start);
 		}
 		FrameTime = frame;
 		Walls[door] = saved_door;
