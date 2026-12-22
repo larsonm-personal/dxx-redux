@@ -2744,6 +2744,35 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 	near_face.trigger = far_face.trigger;
 	far_face.trigger = -1;
 
+	// A switch facing the player leaves the path blocked until
+	// the door actually opens. Keep the original waypoints.
+	const auto held = [&](bool clear) {
+		if (!recheck(false) || near_face.state != WALL_DOOR_CLOSED || far_face.state != WALL_DOOR_CLOSED ||
+		    (WALL_IS_DOORWAY(&Segments[crossing], 4) & WID_FLY_FLAG))
+			return false;
+		near_face.state = far_face.state = WALL_DOOR_WAITING;
+		near_face.flags |= WALL_DOOR_OPENED;
+		far_face.flags |= WALL_DOOR_OPENED;
+		const bool fits = guidebot_route_legs_clear(bot, Point_segs + ai.hide_index, ai.path_length);
+		near_face.flags &= ~WALL_DOOR_OPENED;
+		far_face.flags &= ~WALL_DOOR_OPENED;
+		near_face.state = far_face.state = WALL_DOOR_CLOSED;
+		return fits == clear && !guidebot_route_legs_clear(bot, Point_segs + ai.hide_index, ai.path_length);
+	};
+	verify("held_generator", held(true));
+	far_face.flags |= WALL_DOOR_LOCKED;
+	verify("held_lock", held(false));
+	far_face.flags &= ~WALL_DOOR_LOCKED;
+	far_face.controlling_trigger = Num_triggers - 1;
+	verify("held_control", held(false));
+	far_face.controlling_trigger = -1;
+	Escort_route_goal.objective_trigger = Num_triggers - 1;
+	verify("held_objective", held(false));
+	Escort_route_goal.objective_trigger = -1;
+	maker.flags = TF_ONE_SHOT;
+	verify("held_once", held(true));
+	verify("held_attached", wall_trigger_index(near_face.trigger) == Num_triggers - 1 && maker.flags == TF_ONE_SHOT);
+
 	// There is no door to wait for on an open passage. The
 	// switch can also face back into the approach.
 	near_face.state = far_face.state = WALL_DOOR_CLOSED;

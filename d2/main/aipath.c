@@ -814,7 +814,24 @@ static int guidebot_crossing_door(void *user, int room, int side)
 	return guidebot_plain_door(room, side);
 }
 
-static int guidebot_crossing_clear(const object *objp, point_seg *turn, int count, fix radius)
+/* Test a proposed turn after the player opens this one face.
+ * Keep the live path check and the companion's own rules intact. */
+static int guidebot_project_door(void *user, int room, int side)
+{
+	const wall *opening = user;
+	return (opening->segnum == room && opening->sidenum == side) || guidebot_plain_door(room, side);
+}
+
+static void guidebot_sweep_walls(fvi_query *query, const object *actor, wall *opening)
+{
+	if (actor == ConsoleObject && opening) {
+		query->wall_is_passable = guidebot_project_door;
+		query->wall_is_passable_user = opening;
+	} else
+		query->wall_is_passable = actor == ConsoleObject ? guidebot_crossing_door : guidebot_route_wall_is_passable;
+}
+
+static int guidebot_turn_sweep(const object *objp, point_seg *turn, int count, fix radius, wall *opening)
 {
 	for (int j = 1; j < count; ++j) {
 		if (get_seg_masks(&turn[j].point, turn[j].segnum, 0, __FILE__, __LINE__).centermask)
@@ -829,7 +846,7 @@ static int guidebot_crossing_clear(const object *objp, point_seg *turn, int coun
 		q.flags = FQ_PASSABLE_WALL_CALLBACK | FQ_GET_SEGLIST;
 		if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN)
 			q.flags |= FQ_REUSE_HULL_MASKS;
-		q.wall_is_passable = objp == ConsoleObject ? guidebot_crossing_door : guidebot_route_wall_is_passable;
+		guidebot_sweep_walls(&q, objp, opening);
 		if (find_vector_intersection(&q, &hit) != HIT_NONE || hit.hit_seg != turn[j].segnum || hit.n_segs >= MAX_FVI_SEGS)
 			return 0;
 		for (int k = 0; k < hit.n_segs; ++k)
@@ -837,6 +854,11 @@ static int guidebot_crossing_clear(const object *objp, point_seg *turn, int coun
 				return 0;
 	}
 	return 1;
+}
+
+static int guidebot_crossing_clear(const object *objp, point_seg *turn, int count, fix radius)
+{
+	return guidebot_turn_sweep(objp, turn, count, radius, NULL);
 }
 
 /* An almost flat connector can taper to a much smaller exit.
@@ -1064,10 +1086,15 @@ static int guidebot_try_open_bend(const object *objp, point_seg *path, int *coun
 	return 0;
 }
 
+static int guidebot_bend_clear(const object *bot, point_seg *turn, int count, wall *opening)
+{
+	return ConsoleObject && guidebot_crossing_clear(bot, turn, count, bot->size) &&
+	       guidebot_turn_sweep(ConsoleObject, turn, count, ConsoleObject->size, opening);
+}
+
 int guidebot_route_legs_clear(const object *objp, point_seg *turn, int count)
 {
-	return ConsoleObject && guidebot_crossing_clear(objp, turn, count, objp->size) &&
-	       guidebot_crossing_clear(ConsoleObject, turn, count, ConsoleObject->size);
+	return guidebot_bend_clear(objp, turn, count, NULL);
 }
 
 static vms_vector guidebot_midpoint(const vms_vector *p, const vms_vector *q)
@@ -2977,7 +3004,7 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 
 /* Check the pilot and companion independently through a small interval.
  * The full-segment sweep can miss a lip near the start of a turn. */
-static int guidebot_boss_passage_clear(const object *actor, const point_seg *from, const point_seg *to)
+static int guidebot_short_sweep(const object *actor, const point_seg *from, const point_seg *to, wall *opening)
 {
 	const int distance = vm_vec_dist(&from->point, &to->point);
 	if (!distance)
@@ -2989,7 +3016,7 @@ static int guidebot_boss_passage_clear(const object *actor, const point_seg *fro
 	query.rad = actor->size;
 	query.thisobjnum = actor - Objects;
 	query.flags = FQ_GET_SEGLIST | FQ_PASSABLE_WALL_CALLBACK;
-	query.wall_is_passable = actor == ConsoleObject ? guidebot_crossing_door : guidebot_route_wall_is_passable;
+	guidebot_sweep_walls(&query, actor, opening);
 	for (int i = 1; i <= samples; ++i) {
 		vms_vector end = {
 			from->point.x + (fix) (((fix64) to->point.x - from->point.x) * i / samples),
@@ -3009,6 +3036,11 @@ static int guidebot_boss_passage_clear(const object *actor, const point_seg *fro
 		start = end;
 	}
 	return query.startseg == to->segnum;
+}
+
+static int guidebot_boss_passage_clear(const object *actor, const point_seg *from, const point_seg *to)
+{
+	return guidebot_short_sweep(actor, from, to, NULL);
 }
 
 /* A short expanding connector can put its center far to the side
@@ -3324,13 +3356,13 @@ static int station_refit(const object *buddy, point_seg *p, int *count, const fv
 /* Finishing the selected path can leave one or both hulls grazing a
  * corner. Check each new leg both whole and split, without allowing
  * the ship to cut across a third room. */
-static int guidebot_split_leg_clear(const object *bot, const point_seg *leg)
+static int guidebot_split_sweep(const object *bot, const point_seg *leg, wall *opening)
 {
 	point_seg halves[] = { leg[0], leg[0], leg[1] };
 	halves[1].point = guidebot_midpoint(&halves[0].point, &halves[2].point);
 	if (get_seg_masks(&halves[1].point, halves[0].segnum, 0, __FILE__, __LINE__).centermask)
 		halves[1].segnum = halves[2].segnum;
-	return guidebot_route_legs_clear(bot, halves, 3);
+	return guidebot_bend_clear(bot, halves, 3, opening);
 }
 
 static int guidebot_bend_point_clear(const object *bot, const point_seg *point)
@@ -3344,13 +3376,18 @@ static int guidebot_bend_point_clear(const object *bot, const point_seg *point)
 
 static int guidebot_bend_leg_clear(const object *bot, point_seg *leg)
 {
-	return guidebot_route_legs_clear(bot, leg, 2) && guidebot_split_leg_clear(bot, leg);
+	return guidebot_route_legs_clear(bot, leg, 2) && guidebot_split_sweep(bot, leg, NULL);
+}
+
+static int guidebot_check_turn(const object *bot, point_seg *turn, wall *opening)
+{
+	return guidebot_bend_point_clear(bot, turn + 1) && guidebot_bend_clear(bot, turn, 3, opening) &&
+	       guidebot_split_sweep(bot, turn, opening) && guidebot_split_sweep(bot, turn + 1, opening);
 }
 
 static int guidebot_check_bend(const object *bot, point_seg *turn)
 {
-	return guidebot_bend_point_clear(bot, turn + 1) && guidebot_route_legs_clear(bot, turn, 3) &&
-	       guidebot_split_leg_clear(bot, turn) && guidebot_split_leg_clear(bot, turn + 1);
+	return guidebot_check_turn(bot, turn, NULL);
 }
 
 /* Both faces of an illusion must already allow flight. A touch
@@ -3647,14 +3684,14 @@ static void guidebot_adjust_bends(const object *bot, point_seg *path, int count,
 			guidebot_adjust_exit_pair(bot, path + j - 1, &pairs, allow_door);
 }
 
-/* A switch on the return face does not keep the player
- * from opening a plain timed door from this side. Only clear
- * the approach in that direction. */
-static int guidebot_return_generator(int room, int next)
+/* A generator reacts to a crossing in one direction. It
+ * does not lock the door. If it faces the approach, project
+ * this door only while fitting the turn through it. */
+static int guidebot_generator_turn(int room, int next, wall **opening)
 {
 	const int side = find_connect_side(&Segments[next], &Segments[room]);
 	const int back = find_connect_side(&Segments[room], &Segments[next]);
-	if (side < 0 || back < 0 || !guidebot_plain_door(room, side))
+	if (side < 0 || back < 0)
 		return 0;
 	for (int i = 0; i < 2; ++i) {
 		const int seg = i ? next : room, face = i ? back : side;
@@ -3666,8 +3703,15 @@ static int guidebot_return_generator(int room, int next)
 		    wall_trigger_index(Walls[w].controlling_trigger) >= 0)
 			return 0;
 	}
-	const int w = Segments[next].sides[back].wall_num;
-	return guidebot_crossing_switch(-1, wall_trigger_index(Walls[w].trigger), 0);
+	wall *front = &Walls[Segments[room].sides[side].wall_num];
+	const int rear = Segments[next].sides[back].wall_num;
+	const int action = wall_trigger_index(front->trigger);
+	if (!level_metadata_guidebot_side_passable_current(room, side) ||
+	    !guidebot_crossing_switch(action, wall_trigger_index(Walls[rear].trigger), 0))
+		return 0;
+	if (action >= 0)
+		*opening = front;
+	return 1;
 }
 
 static int guidebot_xl_open_entry(int room, int next)
@@ -3707,12 +3751,13 @@ static int guidebot_try_chain(const object *bot, point_seg *path, int count, int
 	};
 	if (count < 3 || count > GUIDEBOT_MAX_BEND_POINTS) return 0;
 	int directional = 0;
+	wall *opening = NULL;
 	for (int j = 1; j < count; ++j) {
 		const int from = path[j - 1].segnum, to = path[j].segnum;
 		if (guidebot_exit_link(from, to, 1))
 			continue;
 		if (!detailed || directional ||
-		    (!guidebot_xl_open_entry(from, to) && !guidebot_return_generator(from, to) &&
+		    (!guidebot_xl_open_entry(from, to) && !guidebot_generator_turn(from, to, &opening) &&
 		     !guidebot_paired_entry(from, to)))
 			return 0;
 		directional = 1;
@@ -3792,14 +3837,14 @@ static int guidebot_try_chain(const object *bot, point_seg *path, int count, int
 				if (*budget <= 0) return 0;
 				--*budget;
 				leg[0].point = route[j - 1][q].point;
-				if (!guidebot_route_legs_clear(bot, leg, 2))
+				if (!guidebot_bend_clear(bot, leg, 2, opening))
 					continue;
-				if (detailed && !guidebot_split_leg_clear(bot, leg))
+				if (detailed && !guidebot_split_sweep(bot, leg, opening))
 					continue;
 				/* Keep the two hulls on the forward path through
 				 * each adjusted leg at a directional opening. */
 				if (directional && (!guidebot_boss_passage_clear(bot, leg, leg + 1) ||
-				                    !guidebot_boss_passage_clear(ConsoleObject, leg, leg + 1)))
+				                    !guidebot_short_sweep(ConsoleObject, leg, leg + 1, opening)))
 					continue;
 				route[j][used].point = p;
 				route[j][used++].previous = q;
@@ -3816,7 +3861,7 @@ static int guidebot_try_chain(const object *bot, point_seg *path, int count, int
 		if (j) k = route[j][k].previous;
 	}
 	for (int j = 1; j + 1 < count; ++j)
-		if (!guidebot_check_bend(bot, trial + j - 1)) return 0;
+		if (!guidebot_check_turn(bot, trial + j - 1, opening)) return 0;
 	for (int j = 1; j + 1 < count; ++j)
 		path[j] = trial[j];
 	return 1;
