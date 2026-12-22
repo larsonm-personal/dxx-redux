@@ -598,7 +598,9 @@ void xl_object_trigger_load(const xl_compat::Inventory &level)
 		entry.action.type = source.type;
 		entry.action.flags = source.flags;
 		entry.action.value = source.type == 31 ? 0 : source.value;
-		entry.action.time = source.type == 25 || source.type == 29 || source.type == 30 || source.type == 36 ? source.time : -1;
+		// CTrigger::Read clears other attached timers, including
+		// mine shakes, which then use their default duration.
+		entry.action.time = source.type == 25 || source.type == 29 || source.type == 30 ? source.time : -1;
 		const auto targets = xl_compat::effect_targets(source, level.segments.size(), level.objects.size(), true);
 		entry.action.num_links = static_cast<short>(targets.size());
 		for (std::size_t link = 0; link < targets.size(); ++link) {
