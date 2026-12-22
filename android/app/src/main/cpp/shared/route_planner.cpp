@@ -396,6 +396,7 @@ struct trigger_wall_effect {
 	bool locked;
 	bool opened;
 	bool clears_shot = false;
+	bool clears_key = false;
 	trigger_wall_effect(route_wall_kind k, bool l, bool o) : kind(k), locked(l), opened(o) {}
 };
 
@@ -422,7 +423,11 @@ trigger_wall_effect apply_trigger_wall_actions(
 			case route_trigger_kind::open_wall: effect.kind = route_wall_kind::open; break;
 			case route_trigger_kind::illusion_on:
 			case route_trigger_kind::illusory_wall: effect.kind = route_wall_kind::illusion; break;
-			case route_trigger_kind::unlock_door: effect.locked = false; break;
+			case route_trigger_kind::unlock_door:
+				// Native do_unlock_doors clears keys only on the linked face.
+				effect.locked = false;
+				effect.clears_key = true;
+				break;
 			case route_trigger_kind::lock_door:
 				effect.locked = true;
 				effect.clears_shot = true;
@@ -449,7 +454,8 @@ bool trigger_effect_needed(
 		const trigger_wall_effect before(route_progress_wall_kind(snapshot, progress, wall),
 		                                 route_progress_wall_locked(snapshot, progress, wall), route_progress_wall_opened(snapshot, progress, wall));
 		const auto after = apply_trigger_wall_actions(actions, before, paired);
-		return before.kind != after.kind || before.locked != after.locked || before.opened != after.opened;
+		return before.kind != after.kind || before.locked != after.locked || before.opened != after.opened ||
+		       (after.clears_key && route_progress_wall_key(snapshot, progress, wall) != route_key_requirement::none);
 	};
 	for (const auto &link : actions.links) {
 		if (!valid_segment(snapshot, link.segment) || link.side < 0 || link.side >= LEVEL_METADATA_MAX_SIDES)
@@ -1050,10 +1056,15 @@ static void apply_navigation_wall_actions(
 		const auto after = apply_trigger_wall_actions(actions, before, paired);
 		progress.wall_kinds[wall] = after.kind;
 		progress.wall_locked[wall] = after.locked;
+		const bool cleared_key = after.clears_key && route_progress_wall_key(snapshot, progress, wall) != route_key_requirement::none;
+		if (cleared_key) {
+			progress.cleared_wall_keys.resize(snapshot.state.walls.size());
+			progress.cleared_wall_keys[wall] = 1;
+		}
 		progress.wall_opened[wall] = after.opened;
 		if (after.clears_shot && wall < static_cast<int>(progress.opened_hidden_walls.size()))
 			progress.opened_hidden_walls[wall] = 0;
-		if ((before.kind != after.kind || before.locked != after.locked || before.opened != after.opened) &&
+		if ((cleared_key || before.kind != after.kind || before.locked != after.locked || before.opened != after.opened) &&
 		    std::find(changed_walls.begin(), changed_walls.end(), wall) == changed_walls.end())
 			changed_walls.push_back(wall);
 	};
@@ -1100,6 +1111,7 @@ bool route_progress_apply_trigger(
 	    progress.wall_locked.size() != snapshot.state.walls.size() ||
 	    progress.wall_opened.size() != snapshot.state.walls.size()) {
 		progress.wall_kinds.clear();
+		progress.cleared_wall_keys.clear();
 		progress.wall_locked.clear();
 		progress.wall_opened.clear();
 		for (const auto &wall : snapshot.state.walls) {
@@ -1533,7 +1545,7 @@ route_target_selection select_key_target(
 }
 
 int path_traversed_key_mask(
-    const route_snapshot &snapshot,
+    const route_snapshot &snapshot, const route_progress_state &progress,
     const route_path_result &path)
 {
 	int mask = 0;
@@ -1547,7 +1559,7 @@ int path_traversed_key_mask(
 		const int wall = snapshot.topology.segments[segment].sides[side].wall;
 		if (!valid_wall(snapshot, wall))
 			continue;
-		const int key = key_index(snapshot.state.walls[wall].key);
+		const int key = key_index(route_progress_wall_key(snapshot, progress, wall));
 		if (key >= 0)
 			mask |= 1 << key;
 	}
@@ -1907,7 +1919,7 @@ static route_trigger_path_selection select_trigger_firing_path_internal(
 			if (progress.key_mask && valid_segment(snapshot, source.source_segment) &&
 			    search.nodes[source.source_segment].reachable) {
 				auto path = build_route_path(search, source.source_segment);
-				if (path_traversed_key_mask(snapshot, path) & progress.key_mask) {
+				if (path_traversed_key_mask(snapshot, progress, path) & progress.key_mask) {
 					double extra_distance = 0.0;
 					route_position terminal;
 					if (visible_source_position(
@@ -4746,13 +4758,13 @@ class dependency_planner
 			set_problem("conditional shot blocker is not shoot-open");
 			return false;
 		}
-		const bool ordinary_door = !remote_door && !wall_state.hidden && wall_state.key == route_key_requirement::none;
+		const bool ordinary_door = !remote_door && !wall_state.hidden && route_progress_wall_key(snapshot_, state_.progress, wall) == route_key_requirement::none;
 		if (ordinary_door &&
 		    (!visibility_.allow_linked_door_shots || !route_progress_wall_locked(snapshot_, state_.progress, wall))) {
 			set_problem("conditional shot blocker is not shoot-open");
 			return false;
 		}
-		const int required_key = key_index(wall_state.key);
+		const int required_key = key_index(route_progress_wall_key(snapshot_, state_.progress, wall));
 		if (required_key >= 0 && !acquire_key(required_key, depth + 1))
 			return false;
 		auto edge = evaluate_route_edge(
@@ -5224,7 +5236,7 @@ class dependency_planner
 			    state_flag(state_.progress.fired_triggers, trigger))
 				return true;
 		}
-		const int required_key = key_index(exit_wall.key);
+		const int required_key = key_index(route_progress_wall_key(snapshot_, state_.progress, wall));
 		return required_key < 0 || acquire_key(required_key, 0);
 	}
 
@@ -6671,7 +6683,7 @@ class dependency_planner
 		if (!shootable && valid_wall(snapshot_, source.source_wall) &&
 		    route_progress_wall_kind(snapshot_, state_.progress, source.source_wall) == route_wall_kind::door &&
 		    !route_progress_wall_opened(snapshot_, state_.progress, source.source_wall)) {
-			const int key = key_index(snapshot_.state.walls[source.source_wall].key);
+			const int key = key_index(route_progress_wall_key(snapshot_, state_.progress, source.source_wall));
 			if (key >= 0 && !(state_.progress.key_mask & (1 << key))) {
 				const auto keyed_source_start = state_;
 				state_.progress.trigger_in_progress[source.trigger] = 1;
