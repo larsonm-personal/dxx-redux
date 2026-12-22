@@ -1419,10 +1419,13 @@ int guidebot_route_prepare_compiled_step_current(
 	if (!view->segment_child ||
 	    !guidebot_valid_segment(view, view->start_segment))
 		return shooting ? guidebot_compiled_switch_fallback(view, step, summary) : 1;
-	for (segment = 0; segment < view->num_segments; ++segment) {
+	/* A fixed objective only needs a reachability witness. Switch poses
+	 * compete on path length and still need the full distance map */
+	const int target = shooting ? -1 : guidebot_step_target_segment(view, step);
+	if (!shooting && (!guidebot_valid_segment(view, target) || target == view->start_segment))
+		return 1;
+	for (segment = 0; segment < view->num_segments; ++segment)
 		distance[segment] = -1;
-		player_distance[segment] = -1;
-	}
 	distance[view->start_segment] = 0;
 	queue[tail++] = view->start_segment;
 	while (head < tail) {
@@ -1439,22 +1442,22 @@ int guidebot_route_prepare_compiled_step_current(
 			    distance[child] >= 0 ||
 			    !guidebot_route_side_passable_current(view, segment, side))
 				continue;
+			if (child == target)
+				return 1;
 			distance[child] = distance[segment] + 1;
 			queue[tail++] = child;
 		}
 	}
-	if (!shooting) {
-		const int target = guidebot_step_target_segment(view, step);
-		if (!guidebot_valid_segment(view, target) || distance[target] >= 0)
-			return 1;
-		if (guidebot_prepare_alternative_exit(view, step, distance))
-			return 1;
-	}
-	if (guidebot_valid_segment(view, step->path_terminal_segment) &&
-	    distance[step->path_terminal_segment] < 0) {
+	if (!shooting && guidebot_prepare_alternative_exit(view, step, distance))
+		return 1;
+	const int check_player_path = guidebot_valid_segment(view, step->path_terminal_segment) &&
+	                              distance[step->path_terminal_segment] < 0;
+	if (check_player_path) {
 		/* Keep the planned firing pose when the player can reach it through
 		 * player-assisted doors, including keyless doors already opening.
 		 * An unrelated approach waypoint is not a firing pose */
+		for (segment = 0; segment < view->num_segments; ++segment)
+			player_distance[segment] = -1;
 		head = tail = 0;
 		queue[tail++] = view->start_segment;
 		player_distance[view->start_segment] = 0;
@@ -1465,6 +1468,8 @@ int guidebot_route_prepare_compiled_step_current(
 				if (!guidebot_valid_segment(view, child) || player_distance[child] >= 0 ||
 				    !guidebot_route_side_passable(view, current, side, 1, 0, 1, 1))
 					continue;
+				if (child == target)
+					return 1;
 				player_distance[child] = player_distance[current] + 1;
 				queue[tail++] = child;
 			}
@@ -1473,7 +1478,7 @@ int guidebot_route_prepare_compiled_step_current(
 	}
 	if (!shooting) {
 		if (!prefer_keyed_frontier && !guidebot_prepare_access_action(view, step, summary, distance) &&
-		    player_distance[view->start_segment] >= 0)
+		    check_player_path)
 			guidebot_prepare_access_action(view, step, summary, player_distance);
 		return 1;
 	}
@@ -1525,7 +1530,7 @@ int guidebot_route_prepare_compiled_step_current(
 		if ((!prefer_keyed_frontier || validate_live_pose) && guidebot_prepare_access_action(view, step, summary, distance))
 			return 1;
 		/* The player can open an owned-key door on the way to an access trigger */
-		if ((!prefer_keyed_frontier || validate_live_pose) && player_distance[view->start_segment] >= 0 &&
+		if ((!prefer_keyed_frontier || validate_live_pose) && check_player_path &&
 		    guidebot_prepare_access_action(view, step, summary, player_distance))
 			return 1;
 		if (validate_live_pose) {
