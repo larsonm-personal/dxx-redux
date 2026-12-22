@@ -1830,6 +1830,7 @@ static void test_trigger_exit_queries()
 		int types[LEVEL_METADATA_MAX_TRIGGER_ACTIONS] = {};
 		require(trigger_navigation_action_types(0, types) == 1 && types[0] == type,
 		        "ordinary D2 metadata retains exactly its stored action");
+		require(trigger_navigation_primary_type(0) == type, "ordinary D2 wall contacts preserve the stored action");
 		require(trigger_navigation_flags(0) == Triggers[0].flags, "ordinary D2 routing preserves one-shot and disabled admission flags");
 		require(find_exit_segment() == (type == TT_EXIT ? 0 : -1), "ordinary D2 Guide-Bot destinations retain normal-exit semantics");
 	}
@@ -1856,6 +1857,12 @@ static void test_trigger_exit_queries()
 			if (flags & action) expected.push_back(action);
 #endif
 		require(std::vector<int>(types, types + count) == expected, "metadata retains all native navigation actions in engine execution order");
+		int primary = expected.empty() ? -1 : expected.front();
+#ifdef DXX_BUILD_DESCENT_II
+		if ((flags & ~(TRIGGER_ON | TRIGGER_ONE_SHOT)) == TRIGGER_MATCEN)
+			primary = TT_MATCEN;
+#endif
+		require(trigger_navigation_primary_type(0) == primary, "only pure imported robot generators supply a non-navigation contact");
 		const bool opener = !(flags & (TRIGGER_EXIT | TRIGGER_SECRET_EXIT)) &&
 		                    ((flags & TRIGGER_ILLUSION_OFF) || (!(flags & TRIGGER_ILLUSION_ON) && (flags & TRIGGER_CONTROL_DOORS)));
 		require((trigger_navigation_opens_links(0) != 0) == opener, "metadata openers honor final compound wall effect and terminal exits");

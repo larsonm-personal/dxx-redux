@@ -6162,10 +6162,8 @@ static int secret_area_metadata_triggered_side_opener_wall_num(void *user, int s
 
 static int secret_area_trigger_type(void *user, int trigger_num)
 {
-	int types[LEVEL_METADATA_MAX_TRIGGER_ACTIONS];
 	(void) user;
-	/* The step's representative exit destination precedes linked wall actions */
-	return trigger_navigation_action_types(trigger_num, types) ? types[0] : -1;
+	return trigger_navigation_primary_type(trigger_num);
 }
 
 static int secret_area_trigger_flags(void *user, int trigger_num)
