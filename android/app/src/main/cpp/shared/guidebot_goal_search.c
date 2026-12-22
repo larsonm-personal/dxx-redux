@@ -69,6 +69,8 @@ static void begin_search(const level_metadata_scan_view *view, int special, guid
 	search->keys = view->initial_key_mask;
 	search->target_special = special;
 	search->fallback_room = -1;
+	search->rescue_room = -1;
+	search->rescue_trials = 0;
 	search->num_segments = view->num_segments;
 	search->head = search->side = search->door_count = 0;
 	search->tail = 1;
@@ -461,16 +463,25 @@ static int can_shoot_local_wall(const level_metadata_scan_view *view, guidebot_g
 	const int trigger = view->wall_trigger(view->user, wall);
 	if (trigger >= 0) {
 		if (trigger >= view->num_triggers || trigger >= LEVEL_METADATA_MAX_TRIGGERS ||
-		    view->wall_type(view->user, wall) != view->wall_type_door || !view->wall_is_shootable_trigger ||
-		    view->wall_is_shootable_trigger(view->user, wall))
+		    !view->wall_is_shootable_trigger || view->wall_is_shootable_trigger(view->user, wall))
 			return 0;
-		const int effect = level_metadata_trigger_effect_type(view, trigger);
-		if (effect != view->trigger_type_toggle_door && effect != view->trigger_type_open_door)
-			return 0;
+		if (view->wall_type(view->user, wall) == view->wall_type_blastable) {
+			/* A robot producer activates on crossing. It does not change
+			 * the passage or supply a shortcut through the intact wall. */
+			if (view->trigger_type_matcen <= 0 || !view->trigger_type ||
+			    view->trigger_type(view->user, trigger) != view->trigger_type_matcen)
+				return 0;
+		} else {
+			const int effect = level_metadata_trigger_effect_type(view, trigger);
+			if (view->wall_type(view->user, wall) != view->wall_type_door ||
+			    (effect != view->trigger_type_toggle_door && effect != view->trigger_type_open_door))
+				return 0;
+		}
 	}
 	++search->recess_trials;
 	search->remote_approach[wall] = -1;
-	const int room = search->recess_shot(wall, search->observed_wall);
+	int aim[3] = { 0 };
+	const int room = search->recess_shot(wall, search->observed_wall, aim);
 	if (room < 0 || room >= view->num_segments || search->distance[room] < 0 ||
 	    search->distance[room] + 1 != search->distance[gate->from] || search->seen_exits[room] != ALL_EXITS ||
 	    search->first_action[room] != gate->first_action)
@@ -479,6 +490,8 @@ static int can_shoot_local_wall(const level_metadata_scan_view *view, guidebot_g
 		guidebot_switch_stance *stance = &search->remote.stances[search->remote.stance_count];
 		if (!view->segment_center(view->user, room, stance->position))
 			return 0;
+		memcpy(stance->aim, aim, sizeof(aim));
+		search->remote.aimed_stances |= 1u << search->remote.stance_count;
 		stance->source = wall;
 		++search->remote.stance_count;
 	}
@@ -1763,7 +1776,7 @@ static void visit_remote_switch(const level_metadata_scan_view *view, guidebot_g
 
 /* Leave the cursor on an uncached entrance for the next ordinary slice. */
 static int visit_side(const level_metadata_scan_view *view, guidebot_goal_search *search,
-                      guidebot_transit_cache *cache, int side, int cached_only)
+                      guidebot_transit_cache *cache, int side, int cached_only, const guidebot_object_index *objects)
 {
 	const guidebot_room_visit *visit = &search->queue[search->head];
 	const int from = visit->room;
@@ -1781,6 +1794,20 @@ static int visit_side(const level_metadata_scan_view *view, guidebot_goal_search
 	const unsigned int exits = available_exits(view, from, side, to, reverse, cache, cached_only);
 	if (exits == NEEDS_SWEEP)
 		return 0;
+	/* The player may touch a hostage just inside a shallow dead end.
+	 * Keep the approach separate from the traversal and prefer a full
+	 * route if one emerges. Only test open, untriggered faces. */
+	if (!exits && objects && search->reach_hostage && search->rescue_room < 0 &&
+	    search->rescue_trials < 4 && wall < 0 && visit->exits == ALL_EXITS && objects->by_room[to] &&
+	    reverse >= 0 && reverse < LEVEL_METADATA_MAX_SIDES && view->wall_num &&
+	    view->wall_num(view->user, to, reverse) < 0 && view->side_is_flyable &&
+	    view->side_is_flyable(view->user, from, side) && view->side_is_flyable(view->user, to, reverse)) {
+		++search->rescue_trials;
+		if (search->reach_hostage(from, side, objects->by_room[to] - 1)) {
+			search->rescue_room = to;
+			search->rescue_from = from;
+		}
+	}
 	if (!exits || (!contact && !(exits & ~search->seen_exits[to])))
 		return 1;
 	watch_wall(view, search, from, side);
@@ -2018,6 +2045,13 @@ static int describe_route(const level_metadata_scan_view *view, guidebot_goal_se
 		step->wall_num = wall;
 		step->activation_pos_valid = view->segment_center(view->user, room, step->activation_pos);
 		step->aim_pos_valid = view->side_center(view->user, face, side, step->aim_pos);
+		if (room != face)
+			for (int i = 0; i < search->remote.stance_count; ++i)
+				if (search->remote.stances[i].source == wall && (search->remote.aimed_stances & (1u << i))) {
+					memcpy(step->aim_pos, search->remote.stances[i].aim, sizeof(step->aim_pos));
+					step->aim_pos_valid = 1;
+					break;
+				}
 		step->label_pos_valid = step->aim_pos_valid;
 		memcpy(step->label_pos, step->aim_pos, sizeof(step->label_pos));
 		snprintf(step->label, sizeof(step->label), "%s",
@@ -2144,7 +2178,7 @@ static int advance_goal_search(
 				const unsigned int exits = search->queue[search->head].exits;
 				while (!(exits & (1u << search->side)))
 					++search->side;
-				if (!visit_side(view, search, cache, search->side, cached_only))
+				if (!visit_side(view, search, cache, search->side, cached_only, objects))
 					return GUIDEBOT_ROUTE_CERTIFIER_PENDING;
 				++search->evaluated_edges;
 				if (!(exits >> ++search->side)) {
@@ -2264,6 +2298,12 @@ static int advance_goal_search(
 		search->phase = search->head == search->tail && !search->ready ? SEARCH_REMOTE : SEARCH_ROOMS;
 	}
 	search->phase = SEARCH_IDLE;
+	if (objects && search->rescue_room >= 0 && search->reach_hostage) {
+		const int result = describe_route(view, search, search->rescue_from, route);
+		route->destination = search->rescue_room;
+		route->destination_object = objects->by_room[route->destination] - 1;
+		return result;
+	}
 	if (objects && objects->fallback && search->fallback_room >= 0 && objects->fallback(search->fallback_room)) {
 		route->destination_object = -1;
 		return describe_route(view, search, search->fallback_room, route);

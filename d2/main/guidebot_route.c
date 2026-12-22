@@ -121,6 +121,7 @@ static struct {
 	unsigned short carriers[LEVEL_METADATA_MAX_OBJECTS];
 	int carrier_count, last_carrier, watch_amount, has_loose, has_carrier;
 	int has_repair, extended;
+	vms_vector rescue_position;
 } Escort_objects;
 
 int Escort_route_target_mode = ESCORT_ROUTE_TARGET_END_OF_LEVEL;
@@ -2057,6 +2058,30 @@ static int escort_keep_countdown_switch(int wall_num, int opposite)
 	       escort_switch_ray_clear(source, room) == 1;
 }
 
+/* A keyed automatic door may finish opening after the object
+ * search has already crossed it. Reuse only a still-clear switch
+ * shot with both sides and the firing room in the accessible region. */
+static int escort_keep_keyed_switch(int front, int back, int source, int room)
+{
+	const int key = Walls[front].keys;
+	const int flag = key == KEY_BLUE ? PLAYER_FLAGS_BLUE_KEY :
+	                 key == KEY_RED ? PLAYER_FLAGS_RED_KEY :
+	                 key == KEY_GOLD ? PLAYER_FLAGS_GOLD_KEY : 0;
+	if (!(Players[Player_num].flags & flag) || Walls[back].keys != key ||
+	    Escort_request_search.waiting_for_opening || !escort_request_room_reachable(room))
+		return 0;
+	for (int i = 0; i < 2; ++i) {
+		const int wall = i ? back : front;
+		const int flags = WALL_DOOR_AUTO | WALL_DOOR_OPENED;
+		if (Walls[wall].type != WALL_DOOR || Walls[wall].trigger >= 0 ||
+		    (Walls[wall].flags & (flags | WALL_DOOR_LOCKED)) != flags ||
+		    (Walls[wall].state != WALL_DOOR_OPENING && Walls[wall].state != WALL_DOOR_WAITING) ||
+		    !Escort_request_search.observed_wall[wall] || !escort_request_room_reachable(Walls[wall].segnum))
+			return 0;
+	}
+	return escort_switch_ray_clear(source, room) == 1;
+}
+
 /* The last frame of an already passable automatic door can leave a
  * different contact or a nearby switch usable. */
 static int escort_keep_opening_goal(int wall_num, int opposite)
@@ -2078,13 +2103,15 @@ static int escort_keep_opening_goal(int wall_num, int opposite)
 	/* An object command must have reached the firing room at the
 	 * opening itself and its shot must still clear from that pose. */
 	const int room = Escort_route_goal.target_seg;
-	if (!escort_requested_object() || Escort_route_goal.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH ||
-	    room < 0 || room >= Escort_request_search.num_segments || Escort_request_search.distance[room] < 0 ||
-	    Escort_request_search.first_action[room] >= 0 || !Escort_request_search.observed_wall[wall_num] ||
+	if (!escort_requested_object() || Escort_route_goal.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH)
+		return 0;
+	if (Walls[wall_num].keys != KEY_NONE)
+		return escort_keep_keyed_switch(wall_num, opposite, source, room);
+	if (!escort_request_room_reachable(room) || !Escort_request_search.observed_wall[wall_num] ||
 	    (room != Walls[wall_num].segnum && room != Walls[opposite].segnum))
 		return 0;
 	const int clip = Walls[wall_num].clip_num;
-	if (Walls[wall_num].keys != KEY_NONE || clip < 0 || clip >= Num_wall_anims || !(WallAnims[clip].flags & WCF_HIDDEN))
+	if (clip < 0 || clip >= Num_wall_anims || !(WallAnims[clip].flags & WCF_HIDDEN))
 		return 0;
 	return escort_switch_ray_clear(source, room) == 1;
 }
@@ -2947,17 +2974,17 @@ static void escort_route_align_carrier_approach(const object *objp, point_seg *l
 		last[-i].point = adjusted[i];
 }
 
-static void escort_route_accept_key_point(const object *objp, point_seg *last, object *probe)
+static void escort_route_accept_pickup_point(const object *objp, point_seg *last, object *probe)
 {
 	if (check_obj_seg(probe) && !route_object_intersects_blocking_wall(probe) &&
 	    guidebot_route_waypoint_leg_clear(objp, &last[-1].point, last[-1].segnum, &probe->pos))
 		last->point = probe->pos;
 }
 
-/* A loose key can sit in a shallow alcove whose geometric center is
+/* A key or hostage can sit in a shallow alcove whose geometric center is
  * inside solid rock at ship radius. Stand just clear of that same face
- * at the key's lateral position and verify the actual incoming leg. */
-static void escort_route_align_key_approach(const object *objp, point_seg *last, const object *key)
+ * at the object's lateral position and verify the actual incoming leg. */
+static void escort_route_align_pickup_approach(const object *objp, point_seg *last, const object *target)
 {
 	object probe = { 0 };
 	probe.segnum = last->segnum;
@@ -2966,11 +2993,12 @@ static void escort_route_align_key_approach(const object *objp, point_seg *last,
 	int room, side;
 	if (!escort_valid_segment(probe.segnum))
 		return;
-	if (!get_seg_masks(&probe.pos, probe.segnum, probe.size, __FILE__, __LINE__).facemask) {
-		/* A clear room center can be well outside pickup range. */
-		if (vm_vec_dist(&probe.pos, &key->pos) - ConsoleObject->size >= key->size) {
-			probe.pos = key->pos;
-			escort_route_accept_key_point(objp, last, &probe);
+	/* An off-center hostage can be clear even when the room center
+	 * clips a different face. Check contact directly before backing off. */
+	if (target->type == OBJ_HOSTAGE || !get_seg_masks(&probe.pos, probe.segnum, probe.size, __FILE__, __LINE__).facemask) {
+		if (vm_vec_dist(&probe.pos, &target->pos) - ConsoleObject->size >= target->size) {
+			probe.pos = target->pos;
+			escort_route_accept_pickup_point(objp, last, &probe);
 		}
 		return;
 	}
@@ -2979,12 +3007,12 @@ static void escort_route_align_key_approach(const object *objp, point_seg *last,
 	if (Segments[room].sides[side].type != SIDE_IS_QUAD ||
 	    Segments[room].children[side] != -1 || Segments[room].sides[side].wall_num >= 0) {
 		/* For a split face or a wall across a portal, try the near
-		 * edge of the key along the incoming line. */
+		 * edge of the object along the incoming line. */
 		vms_vector incoming;
-		if (key->size > 0 && vm_vec_normalized_dir(&incoming, &last[-1].point, &key->pos) > key->size) {
-			vm_vec_scale_add(&probe.pos, &key->pos, &incoming, key->size);
-			if (vm_vec_dist(&probe.pos, &key->pos) - ConsoleObject->size < key->size)
-				escort_route_accept_key_point(objp, last, &probe);
+		if (target->size > 0 && vm_vec_normalized_dir(&incoming, &last[-1].point, &target->pos) > target->size) {
+			vm_vec_scale_add(&probe.pos, &target->pos, &incoming, target->size);
+			if (vm_vec_dist(&probe.pos, &target->pos) - ConsoleObject->size < target->size)
+				escort_route_accept_pickup_point(objp, last, &probe);
 		}
 		return;
 	}
@@ -3000,12 +3028,12 @@ static void escort_route_align_key_approach(const object *objp, point_seg *last,
 	normal = Segments[room].sides[side].normals[0];
 #endif
 	const int vertex = Segments[room].verts[Side_to_verts[side][0]];
-	const fix clearance = vm_dist_to_plane(&key->pos, &normal, &Vertices[vertex]);
+	const fix clearance = vm_dist_to_plane(&target->pos, &normal, &Vertices[vertex]);
 	if (clearance < 0 || clearance > probe.size)
 		return;
-	vm_vec_scale_add(&probe.pos, &key->pos, &normal, probe.size + F1_0 / 64 - clearance);
-	if (vm_vec_dist(&probe.pos, &key->pos) - ConsoleObject->size < key->size)
-		escort_route_accept_key_point(objp, last, &probe);
+	vm_vec_scale_add(&probe.pos, &target->pos, &normal, probe.size + F1_0 / 64 - clearance);
+	if (vm_vec_dist(&probe.pos, &target->pos) - ConsoleObject->size < target->size)
+		escort_route_accept_pickup_point(objp, last, &probe);
 }
 
 /* The station is entered anywhere in its segment. Stop just clear of a
@@ -3073,7 +3101,56 @@ static void escort_route_align_station(const object *objp, point_seg *last, int 
 }
 
 
-void escort_route_align_request_endpoint(const object *objp)
+static void escort_route_finish_rescue(object *objp, point_seg *last, int allocated, const vms_vector *contact)
+{
+	const ai_static *ai = &objp->ctype.ai_info;
+	if (ai->path_length > 1 && guidebot_route_waypoint_leg_clear(objp, &last[-1].point, last[-1].segnum, contact))
+		last->point = *contact;
+	else if (ai->path_length < Max_escort_length && last + 1 < Point_segs + MAX_POINT_SEGS &&
+	         (ai->path_length < allocated || last + 1 == Point_segs_free_ptr) &&
+	         guidebot_route_waypoint_leg_clear(objp, &last->point, last->segnum, contact)) {
+		/* A straight shortcut can clip the lip. Reuse a slot freed
+		 * by polishing or extend only the most recent allocation. */
+		if (last + 1 == Point_segs_free_ptr)
+			++Point_segs_free_ptr;
+		last[1] = *last;
+		last[1].point = *contact;
+		++objp->ctype.ai_info.path_length;
+	}
+}
+
+/* Ordinary hostage lookup and held requests share the same final
+ * leg. Leave intermediate actions and stops outside the room intact. */
+void escort_route_align_rescue(object *objp, int index, int allocated)
+{
+	if (!ConsoleObject || (Game_mode & GM_MULTI) || index < 0 || index > Highest_object_index ||
+	    (Escort_route_goal.active && Escort_route_goal.objective_kind != ESCORT_ROUTE_OBJECTIVE_HOSTAGE))
+		return;
+	const object *target = &Objects[index];
+	const ai_static *ai = &objp->ctype.ai_info;
+	if (target->type != OBJ_HOSTAGE || (target->flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) ||
+	    ai->hide_index < 0 || ai->path_length < 2 || ai->hide_index + ai->path_length > MAX_POINT_SEGS)
+		return;
+	point_seg *last = &Point_segs[ai->hide_index + ai->path_length - 1];
+	if (last->segnum != target->segnum || !escort_valid_segment(last->segnum) || target->size <= 0 ||
+	    vm_vec_dist(&last->point, &target->pos) - ConsoleObject->size < target->size)
+		return;
+	escort_route_align_pickup_approach(objp, last, target);
+	/* A hostage can be set flush against rock. Try the near edge
+	 * of the pickup sphere without crossing the segment boundary. */
+	vms_vector direction;
+	if (vm_vec_normalized_dir(&direction, &last->point, &target->pos) - ConsoleObject->size >= target->size) {
+		object probe = { 0 };
+		probe.size = objp->size > ConsoleObject->size ? objp->size : ConsoleObject->size;
+		probe.segnum = last->segnum;
+		vm_vec_scale_add(&probe.pos, &target->pos, &direction, target->size + ConsoleObject->size / 2);
+		if (vm_vec_dist(&probe.pos, &target->pos) - ConsoleObject->size < target->size &&
+		    check_obj_seg(&probe) && !route_object_intersects_blocking_wall(&probe))
+			escort_route_finish_rescue(objp, last, allocated, &probe.pos);
+	}
+}
+
+void escort_route_align_request_endpoint(object *objp, int allocated)
 {
 	if ((Escort_special_goal != ESCORT_GOAL_ENERGYCEN && !escort_requested_object()) || !Escort_route_goal.active ||
 	    Escort_request_dirty || Escort_request_status != GUIDEBOT_ROUTE_CERTIFIER_VALID || !ConsoleObject)
@@ -3093,6 +3170,12 @@ void escort_route_align_request_endpoint(const object *objp)
 	    Escort_route_goal.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL &&
 	    !Escort_route_goal.door_requires_shot) {
 		const int n = Escort_route_goal.objective_object;
+		if (Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_HOSTAGE &&
+		    Escort_route_goal.objective_seg != last->segnum && Escort_request_search.rescue_from == last->segnum &&
+		    Escort_request_search.rescue_room == Escort_route_goal.objective_seg && escort_object_available(n)) {
+			escort_route_finish_rescue(objp, last, allocated, &Escort_objects.rescue_position);
+			return;
+		}
 		if (n < 0 || n > Highest_object_index || Objects[n].segnum != last->segnum)
 			return;
 		const object *target = &Objects[n];
@@ -3104,7 +3187,7 @@ void escort_route_align_request_endpoint(const object *objp)
 		         target->type == OBJ_POWERUP && !(target->flags & OF_SHOULD_BE_DEAD) &&
 		         !(Players[Player_num].flags & escort_route_key_flag(Escort_route_goal.objective_key_index)) &&
 		         target->id == escort_route_key_powerup_id(Escort_route_goal.objective_key_index))
-			escort_route_align_key_approach(objp, last, target);
+			escort_route_align_pickup_approach(objp, last, target);
 		return;
 	}
 	/* A narrow firing room may have a valid entrance but an obstructed
@@ -3167,13 +3250,38 @@ static int escort_missed_closing_face(int wall_num)
 	       (WallAnims[w->clip_num].flags & WCF_HIDDEN);
 }
 
+static int escort_waiting_on_blast(int room, int side)
+{
+	const int w = Segments[room].sides[side].wall_num;
+	return escort_request_wall(w) && Walls[w].type == WALL_BLASTABLE &&
+	       !(Walls[w].flags & WALL_BLASTED) && Escort_request_search.observed_wall[w];
+}
+
 /* A temporarily transparent face can hide every path to a pickup.
- * Only on a failed search, check the bounded list of active doors.
+ * Only on a failed search, check the bounded lists of moving walls.
  * Reopening or restoring the closed texture wakes this request. */
-static int escort_request_waits_for_closure(void)
+static int escort_request_waits_for_wall(void)
 {
 	if (!Escort_objects.has_loose && !Escort_objects.has_carrier)
 		return 0;
+	/* Damage can retire the action before the passage opens. The
+	 * explosion publishes a second wall event on both faces. */
+	for (int i = 0; i < MAX_EXPLODING_WALLS; ++i) {
+		const int room = expl_wall_list[i].segnum;
+		if (!escort_valid_segment(room))
+			continue;
+		const int side = expl_wall_list[i].sidenum;
+		if (side < 0 || side >= MAX_SIDES_PER_SEGMENT)
+			continue;
+		if (escort_waiting_on_blast(room, side))
+			return 1;
+		const int other = Segments[room].children[side];
+		if (escort_valid_segment(other)) {
+			const int back = find_connect_side(&Segments[room], &Segments[other]);
+			if (back >= 0 && back < MAX_SIDES_PER_SEGMENT && escort_waiting_on_blast(other, back))
+				return 1;
+		}
+	}
 	for (int i = 0; i < Num_open_doors && i < MAX_DOORS; ++i) {
 		const active_door *door = &ActiveDoors[i];
 		for (int p = 0; p < door->n_parts && p < 2; ++p)
@@ -3201,6 +3309,59 @@ static int escort_decline_requested_object(void)
 	Escort_special_goal = -1;
 	escort_route_clear_goal();
 	invalidate_escort_goal();
+	return 0;
+}
+
+/* A direct lookup runs before the indexed request owns the command. */
+static int escort_live_hostage(int index)
+{
+	return index >= 0 && index <= Highest_object_index && Objects[index].type == OBJ_HOSTAGE &&
+	       !(Objects[index].flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) &&
+	       escort_valid_segment(Objects[index].segnum) && Objects[index].segnum < LEVEL_METADATA_MAX_SEGMENTS;
+}
+
+/* Validate a pickup point from the entrance room. Neither a clear
+ * line of sight nor a radius-zero trace proves the ship can reach it. */
+static int escort_reach_hostage(int from, int side, int index)
+{
+	if (!ConsoleObject || !escort_is_companion_object(Buddy_objnum) || !escort_live_hostage(index))
+		return 0;
+	const object *target = &Objects[index];
+	if (target->segnum != Segments[from].children[side] || target->size <= 0)
+		return 0;
+	object probe = { 0 };
+	probe.size = ConsoleObject->size > Objects[Buddy_objnum].size ? ConsoleObject->size : Objects[Buddy_objnum].size;
+	probe.segnum = from;
+	vms_vector start, dir;
+	compute_segment_center(&start, &Segments[from]);
+	if (!vm_vec_normalized_dir(&dir, &start, &target->pos))
+		return 0;
+	for (int i = 1; i <= 2; ++i) {
+		vm_vec_scale_add(&probe.pos, &target->pos, &dir, target->size / i);
+		if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe) ||
+		    vm_vec_dist(&probe.pos, &target->pos) - ConsoleObject->size >= target->size)
+			continue;
+		fvi_query q = { 0 };
+		fvi_info hit = { 0 };
+		q.p0 = &start;
+		q.p1 = &probe.pos;
+		q.startseg = from;
+		q.rad = probe.size;
+		q.thisobjnum = -1;
+		q.flags = FQ_GET_SEGLIST;
+		if (find_vector_intersection(&q, &hit) != HIT_NONE || hit.hit_seg != from ||
+		    hit.n_segs != 1 || hit.seglist[0] != from)
+			continue;
+		/* The hull can contact the hostage before its center crosses the
+		 * portal. Require the player's actual first collision to agree. */
+		q.flags = FQ_CHECK_OBJS;
+		q.thisobjnum = ConsoleObject - Objects;
+		q.rad = ConsoleObject->size;
+		if (find_vector_intersection(&q, &hit) != HIT_OBJECT || hit.hit_object != index || hit.hit_seg != from)
+			continue;
+		Escort_objects.rescue_position = probe.pos;
+		return 1;
+	}
 	return 0;
 }
 
@@ -3326,6 +3487,7 @@ int escort_route_prepare_destination(void)
 	Escort_request_search.switch_door = extended ? level_metadata_current_switch_door : NULL;
 	Escort_request_search.recess_shot = extended ? level_metadata_current_recess_shot : NULL;
 	Escort_request_search.door_approach = extended ? level_metadata_current_remote_door : NULL;
+	Escort_request_search.reach_hostage = object_request && extended && Escort_objects.goal == ESCORT_GOAL_HOSTAGE ? escort_reach_hostage : NULL;
 	Escort_request_search.transits = level_metadata_request_transits();
 	view.start_segment = Escort_request_search.phase ? Escort_request_search.start : player_room;
 	guidebot_requested_route route;
@@ -3347,7 +3509,7 @@ int escort_route_prepare_destination(void)
 		return 0;
 	}
 	if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_INVALID) {
-		if (Escort_request_search.waiting_for_opening || (object_request && escort_request_waits_for_closure()))
+		if (Escort_request_search.waiting_for_opening || (object_request && escort_request_waits_for_wall()))
 			return 0;
 		if (object_request && !extended && (Escort_objects.has_loose || Escort_objects.carrier_count)) {
 			/* Reuse the index. Begin the single wider pass on a later
@@ -3420,6 +3582,8 @@ int escort_route_prepare_destination(void)
 				snprintf(goal.label, sizeof(goal.label), "marker %d", Escort_objects.goal - ESCORT_GOAL_MARKER1 + 1);
 			} else if (Escort_objects.goal == ESCORT_GOAL_HOSTAGE) {
 				goal.objective_kind = ESCORT_ROUTE_OBJECTIVE_HOSTAGE;
+				if (Escort_request_search.rescue_room == route.destination && Escort_request_search.distance[route.destination] < 0)
+					goal.target_seg = goal.guidance_seg = Escort_request_search.rescue_from;
 				snprintf(goal.label, sizeof(goal.label), "hostage");
 			} else {
 				const int energy = Escort_objects.goal == ESCORT_GOAL_ENERGY;
@@ -3519,6 +3683,31 @@ int escort_route_adopt_exit_command(void)
 	return 1;
 }
 
+/* A direct room lookup can return a hostage in a recess whose
+ * center is blocked. Ask the indexed search for a certified approach
+ * only when an adjoining room actually affords contact. */
+static int escort_hostage_needs_approach(int index)
+{
+	if (!ConsoleObject || (Game_mode & GM_MULTI) || !escort_live_hostage(index))
+		return 0;
+	const int room = Objects[index].segnum;
+	object ship = { 0 };
+	ship.segnum = room;
+	ship.size = ConsoleObject->size;
+	compute_segment_center(&ship.pos, &Segments[room]);
+	if (!route_object_intersects_blocking_wall(&ship))
+		return 0;
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		const int from = Segments[room].children[side];
+		if (from < 0 || from >= Num_segments || Segments[room].sides[side].wall_num >= 0)
+			continue;
+		const int reverse = find_connect_side(&Segments[room], &Segments[from]);
+		if (reverse >= 0 && Segments[from].sides[reverse].wall_num < 0 && escort_reach_hostage(from, reverse, index))
+			return 1;
+	}
+	return 0;
+}
+
 /* Keep ordinary escort navigation when a target is directly reachable.
  * A missing shield pickup can still leave an XL repair station. */
 int escort_route_prepare_object(object *objp)
@@ -3530,7 +3719,7 @@ int escort_route_prepare_object(object *objp)
 		const int type = marker ? OBJ_MARKER : hostage ? OBJ_HOSTAGE : OBJ_POWERUP;
 		const int id = marker ? Escort_special_goal - ESCORT_GOAL_MARKER1 : hostage ? -1 : escort_requested_powerup_id(Escort_special_goal);
 		const int direct = exists_in_mine(objp->segnum, type, id, -1);
-		if (direct >= 0 || !escort_route_has_local_authority())
+		if (!escort_route_has_local_authority() || (direct >= 0 && (!hostage || !escort_hostage_needs_approach(direct))))
 			return direct;
 		Escort_objects.has_repair = escort_has_repair_center();
 		if (direct == -1) {

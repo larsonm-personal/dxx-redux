@@ -143,7 +143,7 @@ typedef struct guidebot_goal_search {
 	const level_metadata_route_step *(*phoenix_approach)(int index, int source, int gate, unsigned char *observed, int *supply);
 	int phoenix_index, phoenix_supply, phoenix_goal;
 	int (*switch_door)(int room, int source, const int *pose, unsigned char *observed);
-	int (*recess_shot)(int wall, unsigned char *observed);
+	int (*recess_shot)(int wall, unsigned char *observed, int aim[3]);
 	unsigned int recess_trials;
 	unsigned int door_trials;
 	/* Zero when unused, -1 unavailable, positive for a specific laser level. */
@@ -161,6 +161,9 @@ typedef struct guidebot_goal_search {
 	int keys;
 	int target_special;
 	int fallback_room;
+	/* A reachable object need not make its room traversable. */
+	int (*reach_hostage)(int from, int side, int object_num);
+	int rescue_from, rescue_room, rescue_trials;
 	int num_segments;
 	int head, tail, side;
 	/* Each arrival must add at least one previously unseen exit */

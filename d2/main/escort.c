@@ -769,7 +769,7 @@ int segment_is_reachable(int curseg, int sidenum)
 //	Output:
 //		bfs_list:	array of shorts, each reachable segment.  Includes start segment.
 //		length:		number of elements in bfs_list
-void create_bfs_list(int start_seg, short bfs_list[], int *length, int max_segs)
+static void escort_build_bfs_list(int start_seg, short bfs_list[], int *length, int max_segs, int direct_object)
 {
 	int	head, tail;
 	sbyte   visited[MAX_SEGMENTS];
@@ -797,6 +797,13 @@ void create_bfs_list(int start_seg, short bfs_list[], int *length, int max_segs)
 			connected_seg = cursegp->children[i];
 
 			if (IS_CHILD(connected_seg) && (visited[connected_seg] == 0)) {
+				/* The companion can plan through a blastable wall, but
+				 * the player still needs the instruction to open it. */
+				if (direct_object) {
+					const int w = cursegp->sides[i].wall_num;
+					if (w >= 0 && w < Num_walls && Walls[w].type == WALL_BLASTABLE && !(Walls[w].flags & WALL_BLASTED))
+						continue;
+				}
 				if (segment_is_reachable(curseg, i)) {
 					bfs_list[head++] = connected_seg;
 					if (head >= max_segs)
@@ -810,6 +817,11 @@ void create_bfs_list(int start_seg, short bfs_list[], int *length, int max_segs)
 
 	*length = head;
 	
+}
+
+void create_bfs_list(int start_seg, short bfs_list[], int *length, int max_segs)
+{
+	escort_build_bfs_list(start_seg, bfs_list, length, max_segs, 0);
 }
 
 #ifdef NETWORK
@@ -1485,7 +1497,12 @@ int exists_in_mine(int start_seg, int objtype, int objid, int special)
 	short	bfs_list[MAX_SEGMENTS];
 	int	length;
 
-	create_bfs_list(start_seg, bfs_list, &length, MAX_SEGMENTS);
+	int direct_object = 0;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+	direct_object = !(Game_mode & GM_MULTI) && guidebot_routing_is_enhanced() && escort_route_is_object_request(Escort_special_goal) &&
+	                (objtype == OBJ_HOSTAGE || objtype == OBJ_MARKER || objtype == OBJ_POWERUP);
+#endif
+	escort_build_bfs_list(start_seg, bfs_list, &length, MAX_SEGMENTS, direct_object);
 
 	if (objtype == FUELCEN_CHECK) {
 		for (segindex=0; segindex<length; segindex++) {
@@ -2037,11 +2054,16 @@ void escort_create_path_to_goal(object *objp)
 			else
 #endif
 				create_path_to_segment(objp, goal_seg, Max_escort_length, 1);	//	MK!: Last parm (safety_flag) used to be 1!!
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+			const int allocated = aip->path_length;
+#endif
 			if (aip->path_length > 3)
 				aip->path_length = polish_path(objp, &Point_segs[aip->hide_index], aip->path_length);
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 			if (using_route_goal)
-				escort_route_align_request_endpoint(objp);
+				escort_route_align_request_endpoint(objp, allocated);
+			if (requested_object && Escort_special_goal == ESCORT_GOAL_HOSTAGE)
+				escort_route_align_rescue(objp, requested_index, allocated);
 #endif
 			input_demo_log_escort_path_state("escort_create_path_to_goal to_segment", objp);
 			if ((aip->path_length > 0) && (Point_segs[aip->hide_index + aip->path_length - 1].segnum != path_goal_seg)) {

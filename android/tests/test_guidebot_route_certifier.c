@@ -5380,8 +5380,9 @@ static void test_facility_collision_pass(void)
 }
 
 static int recess_room, recess_calls;
-static int test_recess_shot(int wall, unsigned char *observed)
+static int test_recess_shot(int wall, unsigned char *observed, int aim[3])
 {
+	aim[0] = 76543;
 	assert(wall == 1);
 	++recess_calls;
 	observed[3] = 1;
@@ -5419,7 +5420,7 @@ static void test_energy_center_recess_shot(void)
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
 	assert(route.has_prerequisite && route.prerequisite.wall_num == 1 && route.prerequisite.seg == 0);
 	assert(route.prerequisite.side == -1 && route.prerequisite.path_terminal_segment == 0);
-	assert(route.prerequisite.activation_pos[0] == fixture.center_x[0] && route.prerequisite.aim_pos[0] == fixture.center_x[1]);
+	assert(route.prerequisite.activation_pos[0] == fixture.center_x[0] && route.prerequisite.aim_pos[0] == 76543 && route.prerequisite.label_pos[0] == 76543);
 	assert(guidebot_goal_switch_position(&search, 1, 0)[0] == fixture.center_x[0]);
 	assert(recess_calls == 1 && !guidebot_goal_missed_face(&search, 1));
 	fixture.wall_shootable[1] = 1;
@@ -5458,6 +5459,14 @@ static void test_energy_center_recess_shot(void)
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
 	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL);
 	assert(route.prerequisite.seg == 0 && route.prerequisite.wall_num == 1 && recess_calls == 4);
+	fixture.wall_trigger[1] = 0;
+	view.trigger_type_matcen = 44;
+	fixture.trigger_type[0] = view.trigger_type_exit;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.trigger_type[0] = view.trigger_type_matcen;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL);
+	assert(route.prerequisite.trigger_num < 0 && route.prerequisite.seg == 0 && recess_calls == 5);
 }
 
 static int alcove_calls, alcove_stop;
@@ -5473,8 +5482,9 @@ static int test_alcove_shot(int room, int source, int door, int check, const int
 
 static int alcove_entry_ok;
 
-static int test_alcove_entrance(int door, unsigned char *observed)
+static int test_alcove_entrance(int door, unsigned char *observed, int aim[3])
 {
+	(void) aim;
 	assert(door == 2 && observed[door]);
 	return 0;
 }
@@ -5827,6 +5837,37 @@ static int requested_repair_room(int room)
 	return room == repair_room;
 }
 
+static int touch_hostage(int from, int side, int index)
+{
+	return from == 0 && side == 0 && index == 6;
+}
+
+static void test_hostage_at_portal(void)
+{
+	static guidebot_goal_search search;
+	static unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
+	guidebot_object_index goals = { by_room, 0, NULL, NULL };
+	guidebot_requested_route route;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	fixture.wall[0][0] = fixture.wall[1][1] = -1;
+	fixture.narrow_wall = -1;
+	fixture.narrow_clearance = 1;
+	by_room[1] = 7;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	search.reach_hostage = touch_hostage;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 1 && route.destination_object == 6 && !route.has_prerequisite);
+	assert(search.distance[1] < 0 && search.distance[2] < 0 && search.rescue_trials == 1);
+	by_room[1] = 8;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	by_room[1] = 7;
+	fixture.wall[1][1] = 0;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(search.rescue_trials == 0);
+}
+
 static void test_indexed_object_destination(void)
 {
 	static guidebot_goal_search search;
@@ -6056,6 +6097,7 @@ int main(int argc, char **argv)
 	test_energy_center_waits_for_cloak();
 	test_player_only_energy_passage();
 	test_energy_center_key_frontier();
+	test_hostage_at_portal();
 	test_indexed_object_destination();
 	test_energy_center_restricted_turns();
 	test_live_station_slice();
