@@ -43,6 +43,8 @@ typedef struct escort_route_goal {
 	int activation_kind;
 	int requires_guided_missile;
 	int requires_vulcan;
+	int requires_phoenix;
+	int wait_for_phoenix_reflector;
 	int switch_shot_unconfirmed;
 	int switch_firing_position_available;
 	int switch_player_approach;

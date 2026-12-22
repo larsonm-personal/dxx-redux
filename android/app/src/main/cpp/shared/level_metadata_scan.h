@@ -140,6 +140,8 @@ typedef struct level_metadata_route_step {
 	int activation_kind;
 	int requires_guided_missile;
 	int requires_vulcan;
+	int requires_phoenix;
+	int wait_for_phoenix_reflector;
 	int guided_missile_point_count;
 	/* level_metadata_route_recovery_kind; recovery never completes its parent */
 	int is_switch_restorer;
@@ -312,6 +314,13 @@ typedef struct level_metadata_scan_view {
 	int (*guided_route)(void *user, int wall, const int *segments, int count, guided_missile_route *result);
 	int (*guided_route_nearby_interior)(void *user, int wall, const int *segments, int count, guided_missile_route *result);
 	int guided_rounds;
+	int phoenix_powerup_id;
+	int energy_powerup_id;
+	int phoenix_needs_energy;
+	int phoenix_equipped;
+	int boss_replaces_reactor;
+	int (*phoenix_door_aim)(void *user, int wall, int room, int from[3], int aim[3]);
+	int (*phoenix_door_guidance)(void *user, int wall, int room, int from[3], int aim[3]);
 	int vulcan_ammo;
 	int (*vulcan_pickup_ammo)(void *user, int object_num);
 	int (*blastable_vulcan_ammo)(void *user, int wall_num);

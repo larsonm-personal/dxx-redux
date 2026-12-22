@@ -1004,6 +1004,10 @@ const char *escort_get_route_goal_instruction(void)
 	    escort_valid_wall(Escort_route_goal.objective_wall) &&
 	    (Walls[Escort_route_goal.objective_wall].flags & WALL_DOOR_LOCKED))
 		return escort_route_goal_label();
+	if (Escort_route_goal.wait_for_phoenix_reflector)
+		return "wait for the door to close, then fire the Phoenix through the marked grate";
+	if (Escort_route_goal.requires_phoenix)
+		return "fire the Phoenix through the marked grate";
 	if (Escort_route_goal.requires_guided_missile)
 		return "shoot using guided missile";
 	if (Escort_route_goal.switch_shot_unconfirmed)
@@ -1922,6 +1926,8 @@ static void escort_route_build_step_goal(
 	goal->activation_kind = step->activation_kind;
 	goal->requires_guided_missile = step->requires_guided_missile;
 	goal->requires_vulcan = step->requires_vulcan;
+	goal->requires_phoenix = step->requires_phoenix;
+	goal->wait_for_phoenix_reflector = step->wait_for_phoenix_reflector;
 	goal->switch_shot_unconfirmed = step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH &&
 	                               step->switch_shot_quality == LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE;
 	goal->switch_firing_position_available =
@@ -2381,6 +2387,8 @@ static int escort_route_goal_semantic_equal(
 	        (left->guidance_seg == right->guidance_seg && strcmp(left->label, right->label) == 0)) &&
 	       left->requires_guided_missile == right->requires_guided_missile &&
 	       left->requires_vulcan == right->requires_vulcan &&
+	left->requires_phoenix == right->requires_phoenix &&
+	left->wait_for_phoenix_reflector == right->wait_for_phoenix_reflector &&
 	       left->switch_shot_unconfirmed == right->switch_shot_unconfirmed &&
 	       left->switch_firing_position_available == right->switch_firing_position_available &&
 	       left->objective_seg == right->objective_seg &&

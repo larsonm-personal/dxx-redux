@@ -255,6 +255,8 @@ struct route_semantic_step {
 	int key_carrier_object = -1;
 	bool can_be_bypassed = false;
 	bool requires_vulcan = false;
+	bool requires_phoenix = false;
+	bool wait_for_phoenix_reflector = false;
 	bool uses_transparent_surface = false;
 	int switch_shot_quality = LEVEL_METADATA_SWITCH_SHOT_NONE;
 	int switch_shot_incidence_cosine = LEVEL_METADATA_SHOT_COSINE_ONE;

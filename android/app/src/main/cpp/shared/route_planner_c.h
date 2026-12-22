@@ -47,6 +47,11 @@ int route_planner_reactor_supply_access(const level_metadata_scan_view *view, do
 
 int route_planner_countdown_exit(const level_metadata_scan_view *view, level_metadata_route_step *step);
 
+int route_planner_phoenix_exit_continuation(const level_metadata_scan_view *view, level_metadata_route_step *step);
+int route_planner_phoenix_key_continuation(const level_metadata_scan_view *view, level_metadata_route_step *step);
+
+int route_planner_paid_reactor_continuation(const level_metadata_scan_view *view, level_metadata_route_step *step, int exit_segment, int exit_side);
+
 int route_planner_segment_physically_reachable_view(
     const level_metadata_scan_view *view, int target_segment);
 
