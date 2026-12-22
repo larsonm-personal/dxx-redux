@@ -2416,6 +2416,12 @@ static int secret_area_contact_master_transport_trigger(void *user, int wall, in
 	return xl_route_contact_master_transport_trigger(wall, opening, disabled, avoid, count);
 }
 
+static int secret_area_trigger_is_pending(void *user, int trigger_num)
+{
+	(void) user;
+	return xl_route_trigger_pending(trigger_num);
+}
+
 static int secret_area_master_opening_child(void *user, int root)
 {
 	(void) user;
@@ -3888,6 +3894,46 @@ static int secret_area_live_switch_center_hit(void *user, int seg, const int fro
 	return secret_area_opaque_switch_hit(query, room, side, &point, observed_wall) == 1;
 }
 
+/* In a short cell between a portal and a grate, a ship can straddle
+ * the entrance without fitting at the center. Keep both rooms live and
+ * require the same radius for the approach, the stance and the shot. */
+static int secret_area_live_switch_entry_pose(void *user, int seg, int side, int position[3], unsigned char *observed_wall)
+{
+	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) ||
+	    seg < 0 || seg >= Num_segments || side < 0 || side >= LEVEL_METADATA_MAX_SIDES)
+		return 0;
+	const int other = Segments[seg].children[side];
+	if (other < 0 || other >= Num_segments || other == seg)
+		return 0;
+	const int back = secret_area_reverse_side(user, seg, other);
+	if (back < 0 || !(WALL_IS_DOORWAY(&Segments[seg], side) & WID_FLY_FLAG) ||
+	    !(WALL_IS_DOORWAY(&Segments[other], back) & WID_FLY_FLAG))
+		return 0;
+	object ship = { 0 };
+	ship.segnum = seg;
+	ship.size = secret_area_player_radius();
+	compute_segment_center(&ship.pos, &Segments[seg]);
+	if (!route_object_intersects_blocking_wall(&ship))
+		return 0;
+	secret_area_watch_shot_room(seg, observed_wall);
+	secret_area_watch_shot_room(other, observed_wall);
+	vms_vector from, entry;
+	compute_segment_center(&from, &Segments[other]);
+	compute_center_point_on_side(&entry, &Segments[seg], side);
+	/* Stay inside this room, one quarter of the way in from the entrance. */
+	const vms_vector to = {
+		ship.pos.x + (fix) (((long long) entry.x - ship.pos.x) * 3 / 4),
+		ship.pos.y + (fix) (((long long) entry.y - ship.pos.y) * 3 / 4),
+		ship.pos.z + (fix) (((long long) entry.z - ship.pos.z) * 3 / 4)
+	};
+	if (!secret_area_open_sweep(other, from, seg, to, ship.size))
+		return 0;
+	position[0] = to.x;
+	position[1] = to.y;
+	position[2] = to.z;
+	return 1;
+}
+
 static int secret_area_opaque_switch_aim(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3])
 {
 	vms_vector from = { from_pos[0], from_pos[1], from_pos[2] };
@@ -4482,6 +4528,7 @@ static void level_metadata_initialize_scan_view(void)
 	view->recurring_door_shot = secret_area_recurring_door_shot;
 	view->chamber_departure = secret_area_chamber_departure;
 	view->contact_master_transport_trigger = secret_area_contact_master_transport_trigger;
+	view->trigger_is_pending = secret_area_trigger_is_pending;
 	view->master_opening_child = secret_area_master_opening_child;
 	view->timed_contact_opening_child = secret_area_timed_contact_opening_child;
 	view->opaque_switch_aim = secret_area_opaque_switch_aim;
@@ -4563,6 +4610,7 @@ static level_metadata_scan_view *level_metadata_refresh_scan_view(int start_objn
 	Level_metadata_game_context.start_objnum = start_objnum;
 #ifdef DXX_XL_RUNTIME
 	view->live_switch_center_hit = xl_level_extensions_active() && !(Game_mode & GM_MULTI) ? secret_area_live_switch_center_hit : NULL;
+	view->live_switch_entry_pose = view->live_switch_center_hit ? secret_area_live_switch_entry_pose : NULL;
 	view->side_entry_rule = xl_level_extensions_active() ? secret_area_side_entry_rule : NULL;
 	view->player_side_entry_rule = view->side_entry_rule ? secret_area_player_side_entry_rule : NULL;
 #endif
@@ -4574,6 +4622,7 @@ static level_metadata_scan_view *level_metadata_refresh_scan_view(int start_objn
 #if defined(DXX_BUILD_DESCENT_II)
 #ifdef DXX_XL_RUNTIME
 	view->trigger_flag_alternate = xl_level_extensions_active() ? 0x10 : 0;
+	view->one_shot_uses_disabled_flag = xl_level_extensions_active() && !(Game_mode & GM_MULTI);
 #endif
 	view->guided_rounds = Players[Player_num].secondary_ammo[GUIDED_INDEX];
 	view->phoenix_door_aim = NULL;

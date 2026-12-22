@@ -15,6 +15,7 @@ extern "C" {
  * published, since the world may change before the player performs it. */
 typedef struct guidebot_requested_route {
 	int destination;
+	int destination_object;
 	int has_prerequisite;
 	level_metadata_route_step prerequisite;
 } guidebot_requested_route;
@@ -65,11 +66,30 @@ typedef struct guidebot_switch_candidate {
 	unsigned short gate, source;
 } guidebot_switch_candidate;
 
+typedef struct guidebot_waiting_approach {
+	unsigned short room, source, next;
+} guidebot_waiting_approach;
+
+typedef struct guidebot_switch_entry {
+	unsigned short room, source;
+} guidebot_switch_entry;
+
+typedef struct guidebot_switch_stance {
+	int source, position[3];
+} guidebot_switch_stance;
+
 typedef struct guidebot_switch_search {
 	guidebot_switch_candidate candidates[GUIDEBOT_SWITCH_LINKS];
 	int count, next, head, tail;
 	unsigned short room[GUIDEBOT_SWITCH_NEIGHBORS];
 	unsigned char depth[GUIDEBOT_SWITCH_NEIGHBORS];
+	/* Sparse, one-based lists of skipped positions, grouped by room. */
+	unsigned short waiting[GUIDEBOT_SWITCH_LINKS], ready, saved;
+	guidebot_waiting_approach approaches[GUIDEBOT_SWITCH_SOURCES * GUIDEBOT_SWITCH_NEIGHBORS];
+	/* One deferred entrance per missed center. Only accepted offsets need coordinates. */
+	guidebot_switch_entry entries[GUIDEBOT_SWITCH_TRIALS];
+	guidebot_switch_stance stances[GUIDEBOT_SWITCH_SOURCES];
+	unsigned int entry_count, next_entry, stance_count;
 	unsigned int sources, trials, work;
 } guidebot_switch_search;
 
@@ -89,6 +109,7 @@ typedef struct guidebot_goal_search {
 	unsigned char observed_robot[(LEVEL_METADATA_MAX_OBJECTS + 7) / 8];
 	unsigned char observed_exploration[LEVEL_METADATA_MAX_SEGMENTS];
 	int observed_reactor, observed_keys;
+	int waiting_for_opening;
 	/* Either face of a passage can own the only wall. */
 	guidebot_deferred_door doors[2 * LEVEL_METADATA_MAX_WALLS];
 	int door_count, next_door;
@@ -123,7 +144,22 @@ int guidebot_find_facility(
     const level_metadata_scan_view *view, int target_special,
     guidebot_goal_search *search, guidebot_requested_route *route,
     const guidebot_route_certifier_budget *budget);
+/* The stable room table stores one-based loose object numbers. Only
+ * when no loose goal is reachable, consult eligible moving carriers in
+ * their current rooms using the completed graph. */
+typedef struct guidebot_object_index {
+	const unsigned short *by_room;
+	int carrier_count;
+	int (*carrier_object)(void *user, int index);
+} guidebot_object_index;
+
+int guidebot_find_indexed_object(
+    const level_metadata_scan_view *view, const guidebot_object_index *objects,
+    guidebot_goal_search *search, guidebot_requested_route *route,
+    const guidebot_route_certifier_budget *budget);
 void guidebot_cancel_goal_search(guidebot_goal_search *search);
+/* Alternate switch position, valid until cancellation or the next search. */
+const int *guidebot_goal_switch_position(const guidebot_goal_search *search, int source, int room);
 
 #ifdef __cplusplus
 }

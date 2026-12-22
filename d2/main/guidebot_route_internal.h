@@ -28,6 +28,10 @@ enum escort_route_guidance_mode {
 #define ESCORT_ROUTE_OBJECTIVE_UNEXPLORED 1000
 #define ESCORT_ROUTE_OBJECTIVE_HOSTAGE 1001
 #define ESCORT_ROUTE_OBJECTIVE_ENERGY_CENTER 1002
+#define ESCORT_ROUTE_OBJECTIVE_SHIELD        1003
+#define ESCORT_ROUTE_OBJECTIVE_ENERGY_PICKUP 1004
+#define ESCORT_ROUTE_OBJECTIVE_RESOURCE_CARRIER 1005
+#define ESCORT_OBJECT_PENDING                (-3)
 
 typedef struct escort_unexplored_route_target {
 	int active;
@@ -84,10 +88,13 @@ void escort_route_frame(object *objp, fix dist_to_player, int player_visibility)
 int escort_route_path_recalc_begin(const char *reason);
 void escort_route_reset_navigation(void);
 void escort_create_path_to_goal(object *objp);
-int escort_route_prepare_hostage(object *objp);
-int escort_route_prepare_energy_center(void);
+int escort_route_prepare_object(object *objp);
+int escort_route_is_object_request(int goal);
+int escort_route_prepare_destination(void);
+int escort_route_request_pending(void);
+void escort_route_align_switch_endpoint(const object *objp);
 unsigned int escort_route_energy_search_count(void);
-void escort_route_invalidate_energy_center(void);
+void escort_route_invalidate_request(void);
 int escort_route_follows_objective(const object *objp);
 int escort_is_companion_object(int objnum);
 void escort_unexplored_route_target_clear(escort_unexplored_route_target *target);

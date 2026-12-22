@@ -759,7 +759,7 @@ extern "C" int xl_object_trigger_restore(const xl_object_trigger_state *states, 
 			if (entry.action.type == TT_UNLOCK_DOOR &&
 			    (entry.owner != state.owner || entry.signature != state.signature || entry.action.flags != state.flags ||
 			     entry.operated != (state.operated != 0)))
-				escort_route_invalidate_energy_center();
+				escort_route_invalidate_request();
 #endif
 			entry.owner = state.owner;
 			entry.signature = state.signature;
