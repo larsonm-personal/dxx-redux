@@ -2692,6 +2692,32 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 	verify("remote_once", recheck(true));
 	verify("remote_untouched", opener.flags == TF_ONE_SHOT &&
 	                               wall_trigger_index(near_face.trigger) == Num_triggers - 1);
+
+	// A switch facing away from the path may operate a door
+	// on the return trip. Leave the door state alone.
+	far_face.trigger = near_face.trigger;
+	near_face.trigger = -1;
+	opener.type = TT_OPEN_DOOR;
+	opener.flags = 0;
+	verify("linked_wrong_wall", recheck(false));
+	auto &front = Walls[Num_walls - 4];
+	auto &back = Walls[Num_walls - 3];
+	front.type = back.type = WALL_DOOR;
+	front.flags = back.flags = WALL_DOOR_OPENED;
+	front.state = back.state = WALL_DOOR_WAITING;
+	verify("linked_reverse", recheck(true));
+	front.flags |= WALL_BUDDY_PROOF;
+	verify("linked_protected", recheck(false));
+	front.flags &= ~WALL_BUDDY_PROOF;
+	opener.num_links = 2;
+	opener.seg[1] = start + 3;
+	opener.side[1] = 0;
+	verify("linked_missing", recheck(false));
+	opener.seg[1] = start + 4;
+	opener.side[1] = 5;
+	verify("linked_faces", recheck(true));
+	verify("linked_unchanged", front.state == WALL_DOOR_WAITING && back.state == WALL_DOOR_WAITING &&
+	                               wall_trigger_index(far_face.trigger) == Num_triggers - 1 && !opener.flags);
 	Escort_route_goal = saved;
 	Segment2s[start].special = old_type;
 }

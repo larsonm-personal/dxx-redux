@@ -3385,9 +3385,9 @@ static int guidebot_waiting_face(int room, int side, int w)
 	       level_metadata_guidebot_side_passable_current(room, side);
 }
 
-/* A crossing may start a distant generator or open a wall. That
+/* A crossing may start a generator or open a remote wall or door. The
  * action never grants permission to pass its target. */
-static int guidebot_crossing_switch(int first, int second, int allow_wall)
+static int guidebot_crossing_switch(int first, int second, int allow_opener)
 {
 	if ((first < 0) == (second < 0) ||
 	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)
@@ -3396,7 +3396,8 @@ static int guidebot_crossing_switch(int first, int second, int allow_wall)
 	if (index >= Num_triggers || index == Escort_route_goal.objective_trigger)
 		return 0;
 	const trigger *action = &Triggers[index];
-	if ((action->type != TT_MATCEN && !(allow_wall && action->type == TT_OPEN_WALL)) || action->time != -1 ||
+	const int opener = action->type == TT_OPEN_WALL || action->type == TT_OPEN_DOOR;
+	if ((action->type != TT_MATCEN && !(allow_opener && opener)) || action->time != -1 ||
 	    (action->flags && action->flags != TF_ONE_SHOT && action->flags != (TF_ONE_SHOT | TF_DISABLED)) ||
 	    action->num_links < 1 || action->num_links > MAX_WALLS_PER_LINK)
 		return 0;
@@ -3414,9 +3415,16 @@ static int guidebot_crossing_switch(int first, int second, int allow_wall)
 			return 0;
 		const int w = Segments[target].sides[side].wall_num;
 		if (w < 0 || w >= Num_walls || Walls[w].segnum != target || Walls[w].sidenum != side ||
-		    w == Escort_route_goal.objective_wall || wall_trigger_index(Walls[w].trigger) >= 0 ||
-		    (Walls[w].type != WALL_OPEN && Walls[w].type != WALL_CLOSED &&
-		     !(Walls[w].type == WALL_CLOAKED && Walls[w].state == WALL_DOOR_CLOAKING)))
+		    w == Escort_route_goal.objective_wall || wall_trigger_index(Walls[w].trigger) >= 0)
+			return 0;
+		/* TT_OPEN_DOOR also destroys blastable walls. Only a
+		 * switch linked exclusively to doors qualifies here. */
+		if (action->type == TT_OPEN_DOOR) {
+			if (Walls[w].type != WALL_DOOR || (Walls[w].flags & WALL_BUDDY_PROOF) ||
+			    (Walls[w].keys && Walls[w].keys != KEY_NONE))
+				return 0;
+		} else if (Walls[w].type != WALL_OPEN && Walls[w].type != WALL_CLOSED &&
+		           !(Walls[w].type == WALL_CLOAKED && Walls[w].state == WALL_DOOR_CLOAKING))
 			return 0;
 	}
 	return 1;
