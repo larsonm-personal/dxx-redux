@@ -772,6 +772,7 @@ int segment_is_reachable(int curseg, int sidenum)
 static void escort_build_bfs_list(int start_seg, short bfs_list[], int *length, int max_segs, int direct_object)
 {
 	int	head, tail;
+	int layer_end = 1, depth = 0;
 	sbyte   visited[MAX_SEGMENTS];
 
 	for (unsigned s=0; s<sizeof(visited)/sizeof(visited[0]); s++)
@@ -788,6 +789,14 @@ static void escort_build_bfs_list(int start_seg, short bfs_list[], int *length, 
 		int		curseg;
 		segment	*cursegp;
 
+		/* The path queue stops at the first insertion at max depth.
+		 * A target in the preceding layer might not be dequeued yet.
+		 * Leave that layer and longer trips to the indexed search */
+		if (direct_object && tail == layer_end) {
+			layer_end = head;
+			if (++depth + 2 >= Max_escort_length)
+				break;
+		}
 		curseg = bfs_list[tail++];
 		cursegp = &Segments[curseg];
 
