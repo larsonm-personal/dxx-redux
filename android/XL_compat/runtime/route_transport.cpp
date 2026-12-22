@@ -760,6 +760,80 @@ extern "C" int xl_route_current_sector_objective(const level_metadata_scan_view 
 	return 0;
 }
 
+extern "C" int xl_route_open_passage_exit(const level_metadata_scan_view *view, level_metadata_route_step *step)
+{
+	if (!view || !step || !view->passage_crossing || !ConsoleObject || !xl_level_extensions_active() || (Game_mode & GM_MULTI))
+		return 0;
+	const int player = Players[Player_num].objnum;
+	bool opened = false;
+	for (int t = 0; t < Num_triggers && !opened; ++t) {
+		const auto &action = Triggers[t];
+		xl_trigger_state event{};
+		if (action.type != TT_OPEN_WALL || !xl_wall_trigger_state(t, &event) || !event.operated ||
+		    event.object != player || event.signature != ConsoleObject->signature)
+			continue;
+		for (int i = 0; i < action.num_links && i < MAX_WALLS_PER_LINK; ++i) {
+			const int room = action.seg[i], side = action.side[i];
+			if (room >= 0 && room < Num_segments && side >= 0 && side < MAX_SIDES_PER_SEGMENT &&
+			    (WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG)) {
+				opened = true;
+				break;
+			}
+		}
+	}
+	if (!opened)
+		return 0;
+	route_snapshot snapshot;
+	if (!build_route_snapshot(*view, snapshot) || snapshot.state.start_segment != ConsoleObject->segnum)
+		return 0;
+	route_query query;
+	query.progression.key_mask = snapshot.state.key_mask;
+	query.progression.can_activate_triggers = false;
+	query.progression.can_destroy_blastable_walls = false;
+	query.navigator.radius = ConsoleObject->size;
+	query.navigator.opens_hidden_doors_by_contact = true;
+	query.navigator.traverses_open_locked_doors = true;
+	auto &blocked = query.navigator.blocked_entry_sides;
+	blocked.resize(snapshot.topology.segments.size());
+	for (int room = 0; room < Num_segments; ++room)
+		for (int s = 0; s < MAX_SIDES_PER_SEGMENT; ++s) {
+			const int w = Segments[room].sides[s].wall_num;
+			if (xl_blocked_entry(player, room, s) ||
+			    (w >= 0 && w < Num_walls && snapshot.state.walls[w].contact_destination != -1))
+				blocked[room] |= 1u << s;
+		}
+	for (const auto &exit : discover_route_targets(snapshot).exits) {
+		const int seg = exit.segment, side = exit.side;
+		if (side < 0 || side >= MAX_SIDES_PER_SEGMENT || Segments[seg].children[side] < 0 ||
+		    (blocked[seg] & (1u << side)) || !(WALL_IS_DOORWAY(&Segments[seg], side) & WID_FLY_FLAG))
+			continue;
+		const auto action = xl_route_action_at(seg, side);
+		if (action.kind != xl_route_action_kind::exit)
+			continue;
+		int first_side = -1;
+		route_position departure, landing;
+		if (!find_live_passage_step(snapshot, query, *view, seg, first_side, departure, landing))
+			continue;
+		int before[3], after[3];
+		const auto &center = snapshot.topology.segments[seg].center;
+		if (!center.valid || !view->passage_crossing(seg, side, view->passage_radius, center.value.data(),
+		                                             nullptr, before, after, 0))
+			continue;
+		*step = {};
+		step->kind = LEVEL_METADATA_ROUTE_EXIT;
+		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_EXIT;
+		step->seg = step->path_terminal_segment = seg;
+		step->side = side;
+		step->wall_num = Segments[seg].sides[side].wall_num;
+		step->trigger_num = action.trigger;
+		step->trigger_type = TT_EXIT;
+		step->key_carrier_objnum = step->key_index = -1;
+		std::snprintf(step->label, sizeof(step->label), "Exit");
+		return 1;
+	}
+	return 0;
+}
+
 extern "C" int xl_route_continuation_step_current(const level_metadata_scan_view *view,
                                                   int failed_start, int counted_prefix_finished,
                                                   level_metadata_route_step *step)

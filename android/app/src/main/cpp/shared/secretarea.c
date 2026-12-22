@@ -1252,12 +1252,152 @@ static int secret_area_position_occupiable(
 	return !object_intersects_wall(&probe);
 }
 
+static int secret_area_passage_join(int seg, const int xyz[3], vms_vector *pose, int radius, int to_anchor)
+{
+	vms_vector from;
+	object probe;
+	fvi_query query;
+	fvi_info hit;
+	from.x = xyz[0];
+	from.y = xyz[1];
+	from.z = xyz[2];
+	if (find_point_seg(&from, seg) != seg || !level_metadata_analysis_consume_fvi())
+		return 0;
+	memset(&probe, 0, sizeof(probe));
+	probe.pos = from;
+	probe.segnum = seg;
+	probe.size = radius;
+	if (route_object_intersects_blocking_wall(&probe))
+		return 0;
+	memset(&query, 0, sizeof(query));
+	memset(&hit, 0, sizeof(hit));
+	query.startseg = seg;
+	query.p0 = to_anchor ? pose : &from;
+	query.p1 = to_anchor ? &from : pose;
+	query.rad = radius;
+	query.thisobjnum = -1;
+	query.flags = FQ_GET_SEGLIST;
+	return find_vector_intersection(&query, &hit) == HIT_NONE &&
+	       hit.hit_seg == seg && hit.n_segs == 1 && hit.seglist[0] == seg;
+}
+
+static int secret_area_passage_crossing(int seg, int side, int radius, const int *origin,
+                                        const int *destination, int *start_xyz, int *finish_xyz, int pickup_contact)
+{
+	int child, corners[4], u, v;
+	vms_vector from_center, to_center;
+	if (seg < 0 || seg >= Num_segments || side < 0 || side >= MAX_SIDES_PER_SEGMENT || radius <= 0)
+		return 0;
+	child = Segments[seg].children[side];
+	if (child < 0 || child >= Num_segments || !(WALL_IS_DOORWAY(&Segments[seg], side) & WID_FLY_FLAG))
+		return 0;
+	for (u = 0; u < 4; ++u)
+		corners[u] = Segments[seg].verts[Side_to_verts[side][u]];
+	compute_segment_center(&from_center, &Segments[seg]);
+	compute_segment_center(&to_center, &Segments[child]);
+	int geometry[5] = { 0 };
+	const fix depths[] = { F1_0 / 4, F1_0 / 16, F1_0 / 2, F1_0 / 64, F1_0 * 3 / 4 };
+	/* Include thin strips along shared face edges, where neighboring open
+	 * portals can jointly accommodate an off-center ship */
+	const int samples[] = { 32, 16, 48, 8, 56, 24, 40, 4, 60, 12, 20, 28, 36, 44, 52, 2, 62, 1, 63 };
+	const int count = origin ? (int) (sizeof(samples) / sizeof(samples[0])) : 15;
+	const int depths_to_try = origin ? 5 : 1;
+	for (int depth = 0; depth < depths_to_try; ++depth) {
+		for (int ui = 0; ui < count; ++ui) {
+			for (int vi = 0; vi < count; ++vi) {
+				u = origin ? samples[ui] : 4 * (ui + 1);
+				v = origin ? samples[vi] : 4 * (vi + 1);
+				const int weights[4] = { (64 - u) * (64 - v), u * (64 - v), u * v, (64 - u) * v };
+				long long x = 0, y = 0, z = 0;
+				int vertex;
+				vms_vector point, start, finish, delta;
+				object probe;
+				fvi_query query;
+				fvi_info hit;
+				for (vertex = 0; vertex < 4; ++vertex) {
+					const vms_vector *corner = &Vertices[corners[vertex]];
+					x += (long long) corner->x * weights[vertex];
+					y += (long long) corner->y * weights[vertex];
+					z += (long long) corner->z * weights[vertex];
+				}
+				point.x = (fix) (x / 4096);
+				point.y = (fix) (y / 4096);
+				point.z = (fix) (z / 4096);
+				vm_vec_sub(&delta, &from_center, &point);
+				vm_vec_scale_add(&start, &point, &delta, depths[depth]);
+				vm_vec_sub(&delta, &to_center, &point);
+				vm_vec_scale_add(&finish, &point, &delta, depths[depth]);
+				if (find_point_seg(&start, seg) != seg || find_point_seg(&finish, child) != child)
+					continue;
+				if (!level_metadata_analysis_consume_fvi())
+					return 0;
+				++geometry[0];
+				memset(&probe, 0, sizeof(probe));
+				probe.size = radius;
+				probe.segnum = seg;
+				probe.pos = start;
+				if (route_object_intersects_blocking_wall(&probe))
+					continue;
+				++geometry[1];
+				probe.segnum = child;
+				probe.pos = finish;
+				if (route_object_intersects_blocking_wall(&probe))
+					continue;
+				++geometry[2];
+				memset(&query, 0, sizeof(query));
+				memset(&hit, 0, sizeof(hit));
+				query.startseg = seg;
+				query.p0 = &start;
+				query.p1 = &finish;
+				query.rad = radius;
+				query.thisobjnum = -1;
+				query.flags = FQ_GET_SEGLIST;
+				if (find_vector_intersection(&query, &hit) != HIT_NONE || hit.hit_seg != child ||
+				    hit.n_segs != 2 || hit.seglist[0] != seg || hit.seglist[1] != child)
+					continue;
+				++geometry[3];
+				if (origin && !secret_area_passage_join(seg, origin, &start, radius, 0))
+					continue;
+				++geometry[4];
+				if (destination && pickup_contact) {
+					vms_vector key, line;
+					key.x = destination[0];
+					key.y = destination[1];
+					key.z = destination[2];
+					vm_vec_sub(&line, &key, &finish);
+					if (find_point_seg(&key, child) != child || vm_vec_mag(&line) >= min(radius, secret_area_player_radius()) ||
+					    !level_metadata_analysis_consume_fvi()) continue;
+					/* Both centers are in the same room, within the ship radius.
+					 * Confirm the item is on this side of any separating face */
+					query.p0 = &finish;
+					query.p1 = &key;
+					query.startseg = child;
+					query.rad = 0;
+					memset(&hit, 0, sizeof(hit));
+					if (find_vector_intersection(&query, &hit) != HIT_NONE || hit.hit_seg != child ||
+					    hit.n_segs != 1 || hit.seglist[0] != child) continue;
+				} else if (destination && !secret_area_passage_join(child, destination, &finish, radius, 1))
+					continue;
+				start_xyz[0] = start.x;
+				start_xyz[1] = start.y;
+				start_xyz[2] = start.z;
+				finish_xyz[0] = finish.x;
+				finish_xyz[1] = finish.y;
+				finish_xyz[2] = finish.z;
+				return 1;
+			}
+		}
+	}
+	if (origin && getenv("DXX_ROUTE_PASSAGE_TRACE")) fprintf(stderr, "GB-GRID %d %d radius=%d inside=%d departure=%d landing=%d across=%d joined=%d\n",
+		                                                     seg, side, radius, geometry[0], geometry[1], geometry[2], geometry[3], geometry[4]);
+	return 0;
+}
+
 #if defined(DXX_BUILD_DESCENT_II) && defined(DXX_XL_RUNTIME)
 static int secret_area_trigger_contact_poses(void *user, int seg, int side, int start_xyz[3], int finish_xyz[3])
 {
 	const int radius = Level_metadata_clearance_radius;
-	int child, wall, trigger, corners[4], u, v;
-	vms_vector from_center, to_center;
+	int child, wall, trigger, corners[4];
 	(void) user;
 	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) ||
 	    seg < 0 || seg >= Num_segments || side < 0 || side >= MAX_SIDES_PER_SEGMENT || radius <= 0)
@@ -1273,65 +1413,7 @@ static int secret_area_trigger_contact_poses(void *user, int seg, int side, int 
 	if (trigger < 0 || trigger >= Num_triggers || Triggers[trigger].type != TT_OPEN_WALL ||
 	    (Triggers[trigger].flags & ~TF_NO_MESSAGE) || Triggers[trigger].time > 0)
 		return 0;
-	compute_segment_center(&from_center, &Segments[seg]);
-	compute_segment_center(&to_center, &Segments[child]);
-	for (u = 1; u < 16; ++u) {
-		for (v = 1; v < 16; ++v) {
-			const int weights[4] = { (16 - u) * (16 - v), u * (16 - v), u * v, (16 - u) * v };
-			long long x = 0, y = 0, z = 0;
-			int vertex;
-			vms_vector point, start, finish, delta;
-			object probe;
-			fvi_query query;
-			fvi_info hit;
-			for (vertex = 0; vertex < 4; ++vertex) {
-				const vms_vector *corner = &Vertices[corners[vertex]];
-				x += (long long) corner->x * weights[vertex];
-				y += (long long) corner->y * weights[vertex];
-				z += (long long) corner->z * weights[vertex];
-			}
-			point.x = (fix) (x / 256);
-			point.y = (fix) (y / 256);
-			point.z = (fix) (z / 256);
-			vm_vec_sub(&delta, &from_center, &point);
-			vm_vec_scale_add(&start, &point, &delta, F1_0 / 4);
-			vm_vec_sub(&delta, &to_center, &point);
-			vm_vec_scale_add(&finish, &point, &delta, F1_0 / 4);
-			if (find_point_seg(&start, seg) != seg || find_point_seg(&finish, child) != child)
-				continue;
-			if (!level_metadata_analysis_consume_fvi())
-				return 0;
-			memset(&probe, 0, sizeof(probe));
-			probe.size = radius;
-			probe.segnum = seg;
-			probe.pos = start;
-			if (route_object_intersects_blocking_wall(&probe))
-				continue;
-			probe.segnum = child;
-			probe.pos = finish;
-			if (route_object_intersects_blocking_wall(&probe))
-				continue;
-			memset(&query, 0, sizeof(query));
-			memset(&hit, 0, sizeof(hit));
-			query.startseg = seg;
-			query.p0 = &start;
-			query.p1 = &finish;
-			query.rad = radius;
-			query.thisobjnum = -1;
-			query.flags = FQ_GET_SEGLIST;
-			if (find_vector_intersection(&query, &hit) != HIT_NONE || hit.hit_seg != child ||
-			    hit.n_segs != 2 || hit.seglist[0] != seg || hit.seglist[1] != child)
-				continue;
-			start_xyz[0] = start.x;
-			start_xyz[1] = start.y;
-			start_xyz[2] = start.z;
-			finish_xyz[0] = finish.x;
-			finish_xyz[1] = finish.y;
-			finish_xyz[2] = finish.z;
-			return 1;
-		}
-	}
-	return 0;
+	return secret_area_passage_crossing(seg, side, radius, NULL, NULL, start_xyz, finish_xyz, 0);
 }
 #endif
 
@@ -3490,6 +3572,7 @@ static void level_metadata_initialize_scan_view(void)
 	view->reverse_side = secret_area_reverse_side;
 	view->side_is_flyable = secret_area_side_is_flyable;
 	view->side_clearance_radius = secret_area_side_clearance_radius;
+	view->passage_crossing = secret_area_passage_crossing;
 	view->side_is_narrow_portal = secret_area_side_is_narrow_portal;
 #if defined(DXX_BUILD_DESCENT_II) && defined(DXX_XL_RUNTIME)
 	view->trigger_contact_poses = secret_area_trigger_contact_poses;
@@ -3611,6 +3694,7 @@ static level_metadata_scan_view *level_metadata_refresh_scan_view(int start_objn
 #endif
 	view->initial_control_center_destroyed = Control_center_destroyed != 0;
 	view->navigator_radius = secret_area_navigator_radius(start_objnum);
+	view->passage_radius = clearance_radius;
 	view->normal_player_speed = 0;
 	view->control_center_countdown_seconds = control_center_countdown_duration();
 	if (Player_ship && Player_ship->mass > 0 && Player_ship->drag > 0 && Player_ship->drag < F1_0) {
@@ -5945,6 +6029,17 @@ int level_metadata_get_exit_route_step_current(
 #ifdef DXX_XL_RUNTIME
 		const int xl_level = xl_level_extensions_active();
 #ifdef DXX_BUILD_DESCENT_II
+		if (xl_level && step->kind == LEVEL_METADATA_ROUTE_TRIGGER && ConsoleObject) {
+			const int pilot = Players[Player_num].objnum;
+			const int exit_open = xl_route_open_passage_exit(level_metadata_refresh_scan_view(pilot), step);
+			if (start_objnum != pilot)
+				level_metadata_refresh_scan_view(start_objnum);
+			if (exit_open) {
+				if (step_index) *step_index = -1;
+				if (target_segment) *target_segment = step->path_terminal_segment;
+				return 1;
+			}
+		}
 		if (!xl_level && Current_mission && !EMULATING_D1 && ConsoleObject &&
 		    level_metadata_closed_trigger_door_shot(step, target_segment)) {
 			if (step_index)
