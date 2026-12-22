@@ -1196,8 +1196,10 @@ void set_escort_special_goal(int special_key)
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
 	/* Completion callbacks can run before the new path selects its target.
 	 * An object or segment index from the previous command is no longer valid */
-	if (guidebot_routing_is_enhanced())
+	if (guidebot_routing_is_enhanced()) {
 		Escort_goal_index = -1;
+		escort_route_release_object_path();
+	}
 	escort_route_set_target_mode(ESCORT_ROUTE_TARGET_END_OF_LEVEL);
 	escort_route_clear_goal();
 	escort_route_note_replan("goal_command");
@@ -1325,6 +1327,7 @@ void escort_find_secret_goal(void)
 		return;
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+	escort_route_release_object_path();
 	escort_route_set_target_mode(ESCORT_ROUTE_TARGET_END_OF_LEVEL);
 	escort_route_clear_goal();
 	escort_route_note_replan("secret_command");
@@ -1372,6 +1375,7 @@ void escort_find_unexplored_goal(void)
 	Escort_goal_object = ESCORT_GOAL_UNSPECIFIED;
 	Escort_goal_index = -1;
 	escort_clear_secret_goal();
+	escort_route_release_object_path();
 	escort_route_set_target_mode(ESCORT_ROUTE_TARGET_UNEXPLORED);
 	escort_route_clear_goal();
 	escort_route_note_replan("unexplored_command");
