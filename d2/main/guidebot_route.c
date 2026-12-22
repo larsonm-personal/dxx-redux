@@ -87,6 +87,7 @@ static const int Escort_route_debug_log_enabled[1] = { 0 };
 #endif
 
 #include "guidebot_route_internal.h"
+#include "guidebot_goal_message.h"
 #include "guidebot_path_recovery.h"
 #include "guidebot_save_io.h"
 #include "guidebot_route_state.h"
@@ -1026,11 +1027,14 @@ const char *escort_get_route_goal_instruction(void)
 	if (Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_UNEXPLORED)
 		return "unexplored";
 	if (Escort_route_goal.guidance_mode == ESCORT_ROUTE_GUIDANCE_NEAREST_PROGRESS_POINT &&
-	    escort_route_has_player_contact())
-		return "fly through the marked opening";
-	if (Escort_route_goal.guidance_mode == ESCORT_ROUTE_GUIDANCE_NEAREST_PROGRESS_POINT &&
-	    Escort_route_goal.player_approach_available)
+	    Escort_route_goal.player_approach_available) {
+		if (escort_route_has_player_contact())
+			return "fly through the marked opening";
+		if (Escort_route_goal.switch_firing_position_available && ConsoleObject &&
+		    ConsoleObject->segnum != Escort_route_goal.target_seg)
+			return "fly to the marked firing position and shoot the switch";
 		return "shoot the marked switch";
+	}
 	if (Escort_route_goal.guidance_mode ==
 	        ESCORT_ROUTE_GUIDANCE_NEAREST_PROGRESS_POINT &&
 	    !Escort_route_goal.frontier_player_openable_door)
@@ -2220,6 +2224,14 @@ static int escort_route_goal_object_for_goal(const escort_route_goal *goal)
 	}
 }
 
+void escort_route_announce_exit_goal(void)
+{
+	if (Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_EXIT)
+		buddy_goal_message("Finding EXIT");
+	else
+		buddy_goal_message("Exit route: %s", escort_get_route_goal_instruction());
+}
+
 static void escort_route_publish_goal(const escort_route_goal *candidate)
 {
 	level_metadata_set_companion_transport_step(-1, NULL, -1);
@@ -2744,9 +2756,11 @@ void escort_route_monitor_completion(void)
 				Escort_route_path_retained_count++;
 			} else if (adoption_action ==
 			           GUIDEBOT_ROUTE_ADOPTION_REPLACE_PATH) {
-				if (candidate_goal.active)
+				if (candidate_goal.active) {
 					escort_route_publish_goal(&candidate_goal);
-				else
+					if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT && !same_guidance)
+						escort_route_announce_exit_goal();
+				} else
 					escort_route_goal_initialize(&Escort_route_goal);
 				Escort_goal_object = ESCORT_GOAL_UNSPECIFIED;
 				Escort_route_path_replaced_count++;
