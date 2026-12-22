@@ -6597,6 +6597,177 @@ int level_metadata_get_xl_continuation_current(level_metadata_route_step *step)
 }
 
 #if defined(DXX_BUILD_DESCENT_II) && defined(DXX_XL_RUNTIME)
+static int level_metadata_panel_shot_from_pose(level_metadata_route_step *step, const wall *panel,
+                                               int id, int room, const vms_vector *pose,
+                                               const vms_vector *target_point, const vms_vector *approach,
+                                               secret_area_open_walls *opening)
+{
+	object ship = *ConsoleObject;
+	ship.pos = *pose;
+	ship.segnum = room;
+	vms_vector aim, direction;
+	aim = *target_point;
+	const fix distance = vm_vec_normalized_dir(&direction, &aim, &ship.pos);
+	const int64_t range = (int64_t) Weapon_info[id].speed[Difficulty_level] * Weapon_info[id].lifetime / F1_0;
+	if (!distance || distance >= range || find_point_seg(&ship.pos, room) != room ||
+	    route_object_intersects_blocking_wall(&ship))
+		return 0;
+	fvi_query q = { 0 };
+	fvi_info hit = { 0 };
+	q.thisobjnum = Players[Player_num].objnum;
+	q.p0 = (vms_vector *) approach;
+	q.p1 = &ship.pos;
+	q.startseg = room;
+	q.rad = ship.size;
+	if (!level_metadata_analysis_consume_fvi() || find_vector_intersection(&q, &hit) != HIT_NONE || hit.hit_seg != room)
+		return 0;
+	vm_vector_2_matrix(&ship.orient, &direction, NULL, NULL);
+	vms_matrix inverse;
+	vm_copy_transpose_matrix(&inverse, &ship.orient);
+	for (int gun = 0; gun < 2; ++gun) {
+		vms_vector point = Player_ship->gun_points[gun], offset, muzzle, end;
+		xl_model_gun_point(&ship, gun, &point);
+		vm_vec_rotate(&offset, &point, &inverse);
+		vm_vec_add(&muzzle, &ship.pos, &offset);
+		q.p0 = &ship.pos;
+		q.p1 = &muzzle;
+		q.startseg = room;
+		q.rad = 0x10;
+		q.flags = FQ_CHECK_OBJS | FQ_IGNORE_POWERUPS;
+		if (opening) {
+			q.flags |= FQ_PASSABLE_WALL_CALLBACK;
+			q.wall_is_passable = secret_area_listed_wall_passable;
+			q.wall_is_passable_user = opening;
+		}
+		if (!level_metadata_analysis_consume_fvi() || find_vector_intersection(&q, &hit) != HIT_NONE || hit.hit_seg < 0)
+			continue;
+		q.startseg = hit.hit_seg;
+		q.p0 = &muzzle;
+		vm_vec_scale_add(&end, &muzzle, &direction, vm_vec_dist(&muzzle, &aim) + i2f(12));
+		q.p1 = &end;
+		q.rad = level_metadata_get_weapon_projectile_radius(id);
+		q.flags |= FQ_TRANSPOINT;
+		if (!level_metadata_analysis_consume_fvi() || find_vector_intersection(&q, &hit) != HIT_WALL ||
+		    hit.hit_side_seg != panel->segnum || hit.hit_side != panel->sidenum ||
+		    vm_vec_dist(&muzzle, &hit.hit_pnt) >= range)
+			continue;
+		const unsigned overlay = (unsigned short) Segments[panel->segnum].sides[panel->sidenum].tmap_num2;
+		fix u, v;
+		find_hitpoint_uv(&u, &v, NULL, &hit.hit_pnt, &Segments[panel->segnum], panel->sidenum, 0);
+		if (xl_texture_pixel_transparency(overlay & 0x3fff, overlay >> 14, u, v))
+			continue;
+		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
+		step->seg = step->path_terminal_segment = room;
+		step->path_segment_count = 1;
+		step->side = panel->sidenum;
+		step->switch_guidance_candidate_count = 0;
+		step->activation_pos_valid = step->aim_pos_valid = step->label_pos_valid = 1;
+		const int position[3] = { ship.pos.x, ship.pos.y, ship.pos.z };
+		const int target[3] = { aim.x, aim.y, aim.z };
+		memcpy(step->activation_pos, position, sizeof(position));
+		memcpy(step->aim_pos, target, sizeof(target));
+		memcpy(step->label_pos, target, sizeof(target));
+		step->switch_shot_quality = LEVEL_METADATA_SWITCH_SHOT_CONFIRMED;
+		snprintf(step->label, sizeof(step->label), "Shoot switch trigger %d", step->trigger_num);
+		return 1;
+	}
+	return 0;
+}
+
+/* A switch in a dead end can be visible to the planner through an
+ * unlocked automatic door while the player still needs to open that door.
+ * Check a real firing position with just that pair of doors open. */
+static int level_metadata_panel_entrance_step(level_metadata_route_step *step)
+{
+	if (!Current_mission || !ConsoleObject || !Player_ship || EMULATING_D1 || (Game_mode & GM_MULTI) ||
+	    (!Buddy_allowed_to_talk && step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER) ||
+	    step->kind != LEVEL_METADATA_ROUTE_TRIGGER || step->requires_vulcan || step->requires_guided_missile || step->requires_phoenix ||
+	    (step->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH &&
+	     step->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER) ||
+	    !secret_area_wall_is_shootable_trigger(NULL, step->wall_num))
+		return 0;
+	/* A closed door beside the switch does not block a shot from a
+	 * different room. Keep the issued stance when the hull and ray fit. */
+	if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH &&
+	    step->activation_pos_valid && step->seg >= 0 && step->seg < Num_segments &&
+	    level_metadata_player_can_approach_current(step->seg) &&
+	    secret_area_wall_shootable_from_live_pose(NULL, step->seg, step->activation_pos, step->wall_num))
+		return 0;
+	const wall *panel = &Walls[step->wall_num];
+	const int chamber = panel->segnum;
+	if (wall_trigger_index(panel->trigger) != step->trigger_num || ConsoleObject->segnum == chamber)
+		return 0;
+	int side = -1;
+	for (int n = 0; n < MAX_SIDES_PER_SEGMENT; ++n) {
+		if (Segments[chamber].children[n] < 0) continue;
+		if (side >= 0) return 0;
+		side = n;
+	}
+	if (side < 0 || side == panel->sidenum) return 0;
+	const int outer = Segments[chamber].children[side];
+	if (outer < 0 || outer >= Num_segments) return 0;
+	const int reverse = find_connect_side(&Segments[chamber], &Segments[outer]);
+	if (reverse < 0) return 0;
+	const int walls[] = { Segments[chamber].sides[side].wall_num, Segments[outer].sides[reverse].wall_num };
+	int triggered = 0;
+	for (int k = 0; k < 2; ++k) {
+		if (!secret_area_wall_index_valid(walls[k])) return 0;
+		const wall *door = &Walls[walls[k]];
+		if (door->type != WALL_DOOR || door->keys != KEY_NONE ||
+		    wall_trigger_index(door->trigger) >= 0) return 0;
+		if (door->flags & WALL_DOOR_LOCKED) {
+			if ((door->flags & WALL_DOOR_AUTO) ||
+			    (door->state != WALL_DOOR_OPENING && door->state != WALL_DOOR_OPEN))
+				return 0;
+			triggered = 1;
+		}
+	}
+	if (Difficulty_level < 0 || Difficulty_level >= NDL) return 0;
+	const int level = Players[Player_num].laser_level;
+	const int id = level <= MAX_LASER_LEVEL ? LASER_ID_L1 + level : SUPER_LASER_ID + level - MAX_LASER_LEVEL - 1;
+	if (level < 0 || level > MAX_SUPER_LASER_LEVEL || id < 0 || id >= N_weapon_types ||
+	    Players[Player_num].energy < Weapon_info[id].energy_usage)
+		return 0;
+	vms_vector center, target;
+	compute_segment_center(&center, &Segments[outer]);
+	compute_center_point_on_side(&target, &Segments[chamber], panel->sidenum);
+	const int closed = !(WALL_IS_DOORWAY(&Segments[outer], reverse) & WID_FLY_FLAG);
+	secret_area_open_walls opening = { walls, 2 };
+	level_metadata_route_step candidate = *step;
+	int confirmed = 0;
+	for (int n = -1; n < MAX_SIDES_PER_SEGMENT && !confirmed; ++n) {
+		vms_vector pose = center;
+		if (n >= 0) {
+			vms_vector edge;
+			compute_center_point_on_side(&edge, &Segments[outer], n);
+			vm_vec_avg(&pose, &center, &edge);
+		}
+		confirmed = level_metadata_panel_shot_from_pose(&candidate, panel, id, outer, &pose, &target, &center, closed ? &opening : NULL);
+	}
+	if (!confirmed && triggered && !closed &&
+	    level_metadata_player_can_approach_current(chamber)) {
+		vms_vector inside;
+		compute_segment_center(&inside, &Segments[chamber]);
+		confirmed = level_metadata_panel_shot_from_pose(&candidate, panel, id,
+		                                                chamber, &inside, &target, &inside, NULL);
+	}
+	if (!confirmed) return 0;
+	if (!level_metadata_player_can_approach_current(outer)) return 0;
+	if (closed) {
+		int aim[3];
+		if (!level_metadata_door_shot_aim_from_position(outer, candidate.activation_pos, walls[1], aim))
+			return 0;
+		candidate.activation_kind = triggered ? LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING : LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR;
+		candidate.wall_num = walls[1];
+		candidate.side = reverse;
+		memcpy(candidate.aim_pos, aim, sizeof(aim));
+		memcpy(candidate.label_pos, aim, sizeof(aim));
+		snprintf(candidate.label, sizeof(candidate.label), triggered ? "Wait for the door, then shoot switch %d" : "Open the marked door to reach switch %d", step->trigger_num);
+	}
+	*step = candidate;
+	return 1;
+}
+
 static int level_metadata_closed_trigger_door_shot(
     level_metadata_route_step *step, int *target_segment)
 {
@@ -7342,6 +7513,11 @@ int level_metadata_get_exit_route_step_current(
 				if (target_segment) *target_segment = step->path_terminal_segment;
 				return 1;
 			}
+		}
+		if (xl_level && level_metadata_panel_entrance_step(step)) {
+			if (target_segment) *target_segment = step->seg;
+			if (step_index) *step_index = index;
+			return 1;
 		}
 		if (!xl_level && Current_mission && !EMULATING_D1 && ConsoleObject &&
 		    level_metadata_closed_trigger_door_shot(step, target_segment)) {

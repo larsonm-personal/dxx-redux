@@ -998,6 +998,9 @@ int escort_route_has_player_contact(void)
 
 const char *escort_get_route_goal_instruction(void)
 {
+	if (Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_TRIGGER &&
+	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR)
+		return escort_route_goal_label();
 	if (Escort_route_goal.requires_vulcan && ConsoleObject &&
 	    ConsoleObject->segnum == Escort_route_goal.objective_seg)
 		return "shoot the blastable wall with Vulcan";
