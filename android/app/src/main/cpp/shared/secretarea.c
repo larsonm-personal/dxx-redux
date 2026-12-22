@@ -6012,12 +6012,35 @@ static int level_metadata_closed_trigger_door_shot(
 }
 #endif
 
+/* The escort's live transport continuation is already fully certified.
+ * Keep its public firing pose and guidance on that same step. */
+static int Companion_transport_actor = -1, Companion_transport_index;
+static unsigned long long Companion_transport_level;
+static level_metadata_route_step Companion_transport_step;
+
+void level_metadata_set_companion_transport_step(int actor, const level_metadata_route_step *step, int index)
+{
+	Companion_transport_actor = step ? actor : -1;
+	if (step) {
+		Companion_transport_level = Secret_area_level_identity;
+		Companion_transport_index = index;
+		Companion_transport_step = *step;
+	}
+}
+
 int level_metadata_get_exit_route_step_current(
     int start_objnum,
     level_metadata_route_step *step,
     int *step_index,
     int *target_segment)
 {
+	if (step && start_objnum >= 0 && start_objnum == Companion_transport_actor &&
+	    Companion_transport_level == Secret_area_level_identity) {
+		*step = Companion_transport_step;
+		if (step_index) *step_index = Companion_transport_index;
+		if (target_segment) *target_segment = step->path_terminal_segment >= 0 ? step->path_terminal_segment : step->seg;
+		return 1;
+	}
 	int index = -1;
 	if (!step || !level_metadata_refresh_scan_view(start_objnum))
 		return 0;

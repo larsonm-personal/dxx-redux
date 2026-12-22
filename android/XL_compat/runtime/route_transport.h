@@ -40,6 +40,7 @@ std::optional<xl_route_gate> xl_route_find_pending_access(
 extern "C" {
 #endif
 int xl_route_master_opening_child(int root);
+int xl_route_transport_opening_child(int root);
 int xl_route_timed_contact_opening_child(int root, int *pending);
 int xl_route_contact_transport_destination(int wall);
 int xl_route_door_station_mode(int root);
@@ -52,6 +53,9 @@ int xl_route_continuation_available(void);
 int xl_route_transport_has_arrived(const struct level_metadata_scan_view *view, int segment, int side, int trigger);
 int xl_route_current_sector_objective(const struct level_metadata_scan_view *view, struct level_metadata_route_step *step);
 int xl_route_open_passage_exit(const struct level_metadata_scan_view *view, struct level_metadata_route_step *step);
+void xl_route_prepare_transport_approach(const struct level_metadata_scan_view *view, int destination);
+int xl_route_player_operated_trigger(int index, int require_shot);
+int xl_route_next_transport_waypoint(int room);
 int xl_route_continuation_step_current(const struct level_metadata_scan_view *view,
                                        int failed_start, int counted_prefix_finished,
                                        struct level_metadata_route_step *step);
