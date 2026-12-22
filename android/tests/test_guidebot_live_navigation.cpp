@@ -1991,6 +1991,7 @@ static void hidden_door_stop(object *bot)
 // The selected exit route crosses a bend that admits the companion
 // but clips the ship before the approach is adjusted.
 enum class ExitBend { Single,
+	                  Closing,
 	                  Paired,
 	                  OneWay,
 	                  Steep,
@@ -2497,22 +2498,25 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 	const bool paired = kind == ExitBend::Paired;
 	const bool door = kind == ExitBend::Door || one_way || paired;
 	const bool returning = kind == ExitBend::Return;
-	const bool touch = kind == ExitBend::Touch || returning;
+	const bool closing = kind == ExitBend::Closing;
+	const bool touch = kind == ExitBend::Touch || returning || closing;
 	// Moving the corner farther out obstructs several successive
 	// waypoints. Individual and paired adjustments both fall short.
 	// Use a shallow offset to put both switches on consecutive legs.
 	// The steep bend enters a parallel passage. A midpoint
 	// between a room center and its face still clips the corner.
-	const int shift = kind == ExitBend::Steep ? 43 : kind == ExitBend::Chain ? 34
-	                                             : returning                 ? 4
-	                                                                         : 20;
+	const int shift = closing ? 7 : kind == ExitBend::Steep ? 43
+	                            : kind == ExitBend::Chain   ? 34
+	                            : returning                 ? 4
+	                                                        : 20;
 	const int end = kind == ExitBend::Steep ? shift : 0;
+	const int half = closing ? 9 : 12;
 	const int start = Num_segments;
 	const int sections[][4] = {
 		{ 14, -35, -14, -35 },
 		{ 14, -15, -14, -15 },
-		{ 12, 0, -12, 0 },
-		{ shift + 12, 20, shift - 12, 20 },
+		{ half, 0, -half, 0 },
+		{ shift + half, 20, shift - half, 20 },
 		{ end + 14, 40, end - 14, 40 },
 		{ end + 14, 60, end - 14, 60 }
 	};
@@ -2583,6 +2587,20 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 			Triggers[trigger].side[0] = 4;
 		}
 	}
+	if (closing) {
+		// The switch on the way out closes the previous opening.
+		verify("closing_capacity", Num_walls + 2 <= MAX_WALLS);
+		if (Num_walls + 2 > MAX_WALLS) return;
+		Walls[Num_walls - 2].trigger = -1;
+		add_fixture_wall(crossing + 1, 4, WALL_OPEN);
+		add_fixture_wall(crossing + 2, 5, WALL_OPEN);
+		Walls[Num_walls - 2].trigger = Num_triggers - 1;
+		auto &action = Triggers[Num_triggers - 1];
+		action.type = TT_CLOSE_WALL;
+		action.time = -1;
+		action.seg[0] = crossing;
+		Escort_route_goal.objective_wall = Escort_route_goal.objective_trigger = -1;
+	}
 	if (returning) {
 		verify("second_capacity", Num_walls < MAX_WALLS && Num_triggers < MAX_TRIGGERS);
 		if (Num_walls >= MAX_WALLS || Num_triggers >= MAX_TRIGGERS) return;
@@ -2628,6 +2646,20 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 		       Point_segs[ai.hide_index + ai.path_length - 1].segnum == start + 4 &&
 		       guidebot_route_legs_clear(bot, Point_segs + ai.hide_index, ai.path_length) == clear;
 	};
+	if (closing) {
+		auto &action = Triggers[Num_triggers - 1];
+		auto &gate = Walls[Num_walls - 4];
+		gate.type = WALL_CLOSED;
+		verify("closed", !guidebot_route_legs_clear(bot, Point_segs + ai.hide_index, ai.path_length));
+		gate.type = WALL_OPEN;
+		action.side[0] = 5;
+		verify("other_gate", recheck(false));
+		action.side[0] = 4;
+		Escort_route_goal.objective_trigger = Num_triggers - 1;
+		verify("protected", recheck(false));
+		Escort_route_goal.objective_trigger = -1;
+		return;
+	}
 	if (returning) {
 		// The second switch faces back toward the middle room.
 		auto &action = Triggers[Num_triggers - 1];
@@ -2861,6 +2893,43 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 	maker.type = TT_MATCEN;
 	maker.flags |= TF_DISABLED;
 	verify("passage_spent", recheck(true));
+
+	// Open passages can retain door flags. Keep the switch on
+	// its original face, and never treat a real lock this way.
+	near_face.type = far_face.type = WALL_OPEN;
+	near_face.flags = far_face.flags = WALL_DOOR_LOCKED;
+	near_face.trigger = far_face.trigger;
+	far_face.trigger = -1;
+	maker.flags = 0;
+	verify("marked_passage", recheck(true));
+	near_face.flags |= WALL_DOOR_AUTO;
+	verify("marked_mismatch", recheck(false));
+	far_face.flags |= WALL_DOOR_AUTO;
+	verify("marked_auto", recheck(true));
+	far_face.keys = KEY_RED;
+	verify("marked_key", recheck(false));
+	far_face.keys = KEY_NONE;
+	Escort_route_goal.objective_trigger = Num_triggers - 1;
+	verify("marked_objective", recheck(false));
+	Escort_route_goal.objective_trigger = -1;
+	far_face.type = WALL_DOOR;
+	verify("marked_lock", recheck(false));
+	far_face.type = WALL_OPEN;
+	far_face.trigger = near_face.trigger;
+	near_face.trigger = -1;
+	verify("marked_return", recheck(false));
+	const int trigger_index = far_face.trigger;
+	far_face.trigger = -1;
+	far_face.flags = WALL_DOOR_AUTO;
+	auto &slot = Segments[crossing].sides[4].wall_num;
+	const int wall_index = slot;
+	slot = -1;
+	verify("single_auto", recheck(true));
+	far_face.flags |= WALL_DOOR_LOCKED;
+	verify("single_lock", recheck(false));
+	slot = wall_index;
+	far_face.trigger = trigger_index;
+	near_face.flags = far_face.flags = 0;
 
 	// The same bend can lead past a remote wall switch. Test
 	// an open target, malformed links and a protected switch.
@@ -4399,6 +4468,7 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Steep, "exit_steep_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Touch, "exit_touch_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Return, "exit_return_");
+		exit_bend(&Objects[Buddy_objnum], ExitBend::Closing, "exit_closing_");
 		hidden_door_stop(&Objects[Buddy_objnum]);
 		narrow_passage(&Objects[Buddy_objnum]);
 		parallel_passages(&Objects[Buddy_objnum]);

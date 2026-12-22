@@ -3729,6 +3729,46 @@ static int guidebot_xl_open_entry(int room, int next)
 #endif
 }
 
+/* Some open walls keep door flags. Require the actual wall
+ * type and both live passability checks before fitting the turn.
+ * Nothing changes the flags or the door the switch controls. */
+static int guidebot_flagged_opening(int room, int next)
+{
+	if (room == next || Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)
+		return 0;
+	int flags = 0, first = -1, faces = 0;
+	for (int i = 0; i < 2; ++i) {
+		const int from = i ? next : room, to = i ? room : next;
+		const int side = find_connect_side(&Segments[to], &Segments[from]);
+		if (side < 0)
+			return 0;
+		const int w = Segments[from].sides[side].wall_num;
+		if (w < -1 || w >= Num_walls || !(WALL_IS_DOORWAY(&Segments[from], side) & WID_FLY_FLAG) ||
+		    !level_metadata_guidebot_side_passable_current(from, side))
+			return 0;
+		if (w < 0)
+			continue;
+		if (w == Escort_route_goal.objective_wall ||
+		    Walls[w].segnum != from || Walls[w].sidenum != side || Walls[w].type != WALL_OPEN ||
+		    Walls[w].state != WALL_DOOR_CLOSED || (Walls[w].keys && Walls[w].keys != KEY_NONE) ||
+		    !Walls[w].flags || (Walls[w].flags & ~(WALL_DOOR_AUTO | WALL_DOOR_LOCKED)) ||
+		    Walls[w].linked_wall != -1 || wall_trigger_index(Walls[w].controlling_trigger) >= 0)
+			return 0;
+		const int action = wall_trigger_index(Walls[w].trigger);
+		if (i && action >= 0)
+			return 0;
+		if (!i)
+			first = action;
+		if (faces && flags != Walls[w].flags)
+			return 0;
+		flags = Walls[w].flags;
+		++faces;
+	}
+	if (first < 0)
+		return faces == 1 && flags == WALL_DOOR_AUTO;
+	return faces == 2 && (flags & WALL_DOOR_LOCKED) && guidebot_crossing_switch(first, -1, 1);
+}
+
 static int guidebot_paired_entry(int room, int next);
 
 enum { GUIDEBOT_MAX_BEND_POINTS = 8 };
@@ -3758,7 +3798,7 @@ static int guidebot_fit_chain(const object *bot, point_seg *path, int count, int
 			continue;
 		if (!detailed || directional ||
 		    (!guidebot_xl_open_entry(from, to) && !guidebot_generator_turn(from, to, &opening) &&
-		     !guidebot_paired_entry(from, to)))
+		     !guidebot_paired_entry(from, to) && !guidebot_flagged_opening(from, to)))
 			return 0;
 		directional = 1;
 	}
@@ -4318,6 +4358,40 @@ static int guidebot_switch_link(int room, int next)
 
 /* Try either end of the crossing after the ordinary turns. Check
  * the actual contact in short steps before moving a waypoint. */
+static int guidebot_open_contact(int room, int side, int *index)
+{
+	int action;
+	if (!guidebot_switch_face(room, side, &action))
+		return 0;
+	const int w = Segments[room].sides[side].wall_num;
+	if (w < 0 || Walls[w].type != WALL_OPEN || Walls[w].flags ||
+	    Walls[w].state != WALL_DOOR_CLOSED || Walls[w].linked_wall != -1)
+		return 0;
+	if (!index)
+		return action < 0;
+	*index = action;
+	return action >= 0 && action < Num_triggers && action != Escort_route_goal.objective_trigger;
+}
+
+/* The next switch can close the entrance behind the player.
+ * Check the turn and both contacts while they are still open. */
+static int guidebot_close_behind(int from, int room, int to)
+{
+	if (from == room || room == to || from == to ||
+	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)
+		return 0;
+	int index;
+	if (!guidebot_open_contact(room, find_connect_side(&Segments[to], &Segments[room]), &index))
+		return 0;
+	const int entry = find_connect_side(&Segments[room], &Segments[from]);
+	const trigger *action = &Triggers[index];
+	return action->type == TT_CLOSE_WALL && !action->flags && action->time == -1 &&
+	       action->num_links == 1 && action->seg[0] == from && action->side[0] == entry &&
+	       guidebot_open_contact(from, entry, NULL) &&
+	       guidebot_open_contact(room, find_connect_side(&Segments[from], &Segments[room]), NULL) &&
+	       guidebot_open_contact(to, find_connect_side(&Segments[room], &Segments[to]), NULL);
+}
+
 static void guidebot_switch_turns(const object *bot, point_seg *path, int count, int first)
 {
 	int budget = 384;
@@ -4326,8 +4400,10 @@ static void guidebot_switch_turns(const object *bot, point_seg *path, int count,
 		if (Segment2s[room].special != SEGMENT_IS_NOTHING || room == Escort_route_goal.target_seg)
 			continue;
 		const int from = path[i - 1].segnum, to = path[i + 1].segnum;
-		const int incoming = guidebot_switch_link(from, room);
-		const int outgoing = guidebot_switch_link(room, to);
+		int incoming = guidebot_switch_link(from, room);
+		int outgoing = guidebot_switch_link(room, to);
+		if (!incoming && !outgoing && guidebot_close_behind(from, room, to))
+			incoming = outgoing = 1;
 		if ((!incoming && !outgoing) ||
 		    (!incoming && !guidebot_exit_link(room, from, 1)) || (!outgoing && !guidebot_exit_link(room, to, 1)) ||
 		    guidebot_route_legs_clear(bot, path + i - 1, 3))
