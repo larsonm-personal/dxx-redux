@@ -40,6 +40,7 @@ try {
             @{ Name = 'public_reactor'; Mission = 'd2demo'; Level = 1 },
             @{ Name = 'countdown-timer'; Mission = 'd2demo'; Level = 1 },
             @{ Name = 'countdown-finish'; Mission = 'd2demo'; Level = 1 },
+            @{ Name = 'opening-alcove'; Mission = 'd2demo'; Level = 1 },
             @{ Name = 'shallow-key'; Mission = 'd2demo'; Level = 1 },
             @{ Name = 'shallow-station'; Mission = 'd2demo'; Level = 1 },
             @{ Name = 'station-bend'; Mission = 'd2demo'; Level = 2 },

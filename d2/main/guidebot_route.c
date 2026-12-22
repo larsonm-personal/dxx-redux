@@ -3390,13 +3390,34 @@ static int escort_index_requested_objects(guidebot_route_certifier_budget *budge
 	return budget->work_limit != 0;
 }
 
-static int escort_missed_closing_face(int wall_num)
+static int escort_hidden_transition(int wall_num)
 {
-	if (wall_num >= Num_walls || !guidebot_goal_missed_face(&Escort_request_search, wall_num))
+	if (!escort_request_wall(wall_num) || !Escort_request_search.observed_wall[wall_num])
 		return 0;
 	const wall *w = &Walls[wall_num];
-	return w->state == WALL_DOOR_CLOSING && w->clip_num >= 0 && w->clip_num < Num_wall_anims &&
-	       (WallAnims[w->clip_num].flags & WCF_HIDDEN);
+	if (w->clip_num < 0 || w->clip_num >= Num_wall_anims || !(WallAnims[w->clip_num].flags & WCF_HIDDEN))
+		return 0;
+	if (w->state == WALL_DOOR_CLOSING)
+		return guidebot_goal_missed_face(&Escort_request_search, wall_num);
+	if (w->state != WALL_DOOR_OPENING || (w->flags & WALL_DOOR_OPENED) ||
+	    !escort_valid_segment(w->segnum) || w->sidenum < 0 || w->sidenum >= MAX_SIDES_PER_SEGMENT)
+		return 0;
+	const int child = Segments[w->segnum].children[w->sidenum];
+	/* The closed-door alcove check no longer applies, but the
+	 * player cannot see through the opening yet. Wait only for
+	 * the sole entrance of a room with a missed switch shot. */
+	if (!escort_valid_segment(child))
+		return 0;
+	int entrances = 0, missed = 0;
+	for (int s = 0; s < MAX_SIDES_PER_SEGMENT; ++s) {
+		const int source = Segments[child].sides[s].wall_num;
+		if (Segments[child].children[s] >= 0)
+			++entrances;
+		if (escort_request_wall(source) && Walls[source].trigger >= 0 &&
+		    guidebot_goal_missed_face(&Escort_request_search, source))
+			missed = 1;
+	}
+	return entrances == 1 && missed;
 }
 
 static int escort_waiting_on_blast(int room, int side)
@@ -3434,8 +3455,8 @@ static int escort_request_waits_for_wall(void)
 	for (int i = 0; i < Num_open_doors && i < MAX_DOORS; ++i) {
 		const active_door *door = &ActiveDoors[i];
 		for (int p = 0; p < door->n_parts && p < 2; ++p)
-			if (escort_missed_closing_face(door->front_wallnum[p]) ||
-			    escort_missed_closing_face(door->back_wallnum[p]))
+			if (escort_hidden_transition(door->front_wallnum[p]) ||
+			    escort_hidden_transition(door->back_wallnum[p]))
 				return 1;
 	}
 	return 0;
