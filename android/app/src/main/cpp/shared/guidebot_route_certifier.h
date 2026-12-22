@@ -140,6 +140,12 @@ int guidebot_route_side_progress_reachable_current(
 int guidebot_route_segment_has_player_openable_door(
     const level_metadata_scan_view *view,
     int segment);
+int guidebot_route_frontier_has_player_openable_door(
+    const level_metadata_scan_view *view,
+    int frontier,
+    int destination,
+    const guidebot_route_certifier_workspace *workspace);
+
 int guidebot_route_best_physical_frontier(
     const level_metadata_scan_view *view,
     int start_segment,
@@ -163,6 +169,19 @@ int guidebot_route_best_deferred_countdown_frontier(
 int guidebot_route_select_exit_step_current_state(
     const level_metadata_scan_view *view,
     const level_metadata_state *state,
+    const route_planner_plan_summary *live_plan,
+    level_metadata_route_step *selected_step,
+    int *selected_index,
+    int *selected_segment);
+int guidebot_route_gate_robot_available(
+    const level_metadata_scan_view *view,
+    const level_metadata_route_step *step);
+int guidebot_route_find_progress_past_hidden_door(
+    const level_metadata_scan_view *view,
+    const level_metadata_state *state,
+    int hidden_index,
+    int require_key_checkpoint,
+    guidebot_route_certifier_workspace *workspace,
     level_metadata_route_step *selected_step,
     int *selected_index,
     int *selected_segment);

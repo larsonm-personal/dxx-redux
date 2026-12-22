@@ -133,6 +133,7 @@ struct route_topology_trigger {
 	bool one_shot = false;
 	std::vector<route_topology_trigger_link> links;
 	std::vector<int> master_navigation_children;
+	bool timed_contact_opening = false;
 	bool has_action(route_trigger_kind action) const
 	{
 		return std::find(actions.begin(), actions.end(), action) != actions.end();
@@ -215,6 +216,14 @@ struct route_object_removal_opening {
 	int owner;
 	int wall;
 	route_trigger_kind action = route_trigger_kind::open_wall;
+	int countdown_seconds = 0;
+};
+
+struct route_counted_gate_opening {
+	int master;
+	int opening;
+	int timed_master;
+	std::vector<int> owners;
 };
 
 struct route_state {
@@ -227,6 +236,7 @@ struct route_state {
 	std::vector<route_state_trigger> triggers;
 	std::vector<route_state_object> objects;
 	std::vector<route_object_removal_opening> object_removal_openings;
+	std::vector<route_counted_gate_opening> counted_gate_openings;
 	bool independent_objectives = false;
 	std::vector<int> required_objectives;
 	route_state_fingerprints fingerprints;
@@ -244,6 +254,8 @@ struct route_replay_fixture {
 	int navigator_radius = 0;
 	route_state state;
 };
+
+bool link_timed_contact_openings(const level_metadata_scan_view &view, route_snapshot &snapshot);
 
 bool build_route_snapshot(const level_metadata_scan_view &view,
                           route_snapshot &snapshot,

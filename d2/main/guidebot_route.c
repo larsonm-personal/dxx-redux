@@ -923,6 +923,11 @@ void escort_route_sync_target_mode(void)
 #endif
 }
 
+static int escort_valid_wall(int wall_num)
+{
+	return wall_num >= 0 && wall_num < Num_walls;
+}
+
 static void escort_route_goal_initialize(escort_route_goal *goal)
 {
 	memset(goal, 0, sizeof(*goal));
@@ -966,20 +971,44 @@ const char *escort_route_goal_label(void)
 
 const char *escort_get_route_goal_instruction(void)
 {
-	if (Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_OBJECT_REMOVAL)
+	if (Escort_route_goal.requires_vulcan && ConsoleObject &&
+	    ConsoleObject->segnum == Escort_route_goal.objective_seg)
+		return "shoot the blastable wall with Vulcan";
+	if (Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_OBJECT_REMOVAL ||
+	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING)
 		return escort_route_goal_label();
 	if (Escort_route_goal.guidance_mode == ESCORT_ROUTE_GUIDANCE_NEAREST_PROGRESS_POINT &&
 	    Escort_route_goal.frontier_player_openable_door)
 		return "follow me, then open the door";
+	if (Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER &&
+	    ConsoleObject && Escort_route_goal.guidance_seg == ConsoleObject->segnum)
+		return "I can't find a clear approach to the marked switch";
+	if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT &&
+	    Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_EXIT &&
+	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_NONE &&
+	    escort_valid_wall(Escort_route_goal.objective_wall) &&
+	    (Walls[Escort_route_goal.objective_wall].flags & WALL_DOOR_LOCKED))
+		return escort_route_goal_label();
 	if (Escort_route_goal.requires_guided_missile)
 		return "shoot using guided missile";
+	if (Escort_route_goal.switch_shot_unconfirmed)
+		return "follow me toward the marked switch. I haven't found a clear shot.";
 	if (Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_UNEXPLORED)
 		return "unexplored";
+	if (Escort_route_goal.guidance_mode == ESCORT_ROUTE_GUIDANCE_NEAREST_PROGRESS_POINT &&
+	    Escort_route_goal.switch_player_approach)
+		return "shoot the marked switch";
 	if (Escort_route_goal.guidance_mode ==
 	        ESCORT_ROUTE_GUIDANCE_NEAREST_PROGRESS_POINT &&
 	    !Escort_route_goal.frontier_player_openable_door)
 		return "can't reach it yet; follow me as close as possible";
 	switch (Escort_route_goal.activation_kind) {
+		case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT:
+			if (Escort_route_goal.objective_trigger >= 0)
+				return "destroy the marked robot to help open the passage";
+			return "destroy the robot to open the passage";
+		case LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE:
+			return "rescue the marked hostage to help open the passage";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH:
 			return "follow me, find and shoot the marked switch";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER:
@@ -989,6 +1018,8 @@ const char *escort_get_route_goal_instruction(void)
 		case LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT:
 			return "follow me, then fly through the marked teleporter";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR:
+			if (Escort_route_goal.guidance_mode == ESCORT_ROUTE_GUIDANCE_REACH_SWITCH_AREA)
+				return "follow me, then shoot the marked door";
 			return "follow me, then open the marked hidden door";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_REACTOR:
 			return "destroy the reactor";
@@ -997,7 +1028,7 @@ const char *escort_get_route_goal_instruction(void)
 		case LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_EXIT:
 			return "enter the exit";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL:
-			return "shoot the blastable wall";
+			return Escort_route_goal.requires_vulcan ? "shoot the blastable wall with Vulcan" : "shoot the blastable wall";
 		default:
 			return escort_route_goal_label();
 	}
@@ -1625,11 +1656,6 @@ int escort_valid_segment(int segnum)
 	return segnum >= 0 && segnum <= Highest_segment_index;
 }
 
-static int escort_valid_wall(int wall_num)
-{
-	return wall_num >= 0 && wall_num < Num_walls;
-}
-
 int escort_route_key_powerup_id(int key_index)
 {
 	switch (key_index) {
@@ -1794,6 +1820,9 @@ static int escort_route_step_guidance_mode_from_activation(
 				case LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER:
 				case LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER:
 				case LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT:
+				case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT:
+				case LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE:
+				case LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING:
 					return ESCORT_ROUTE_GUIDANCE_REACH_OBJECTIVE;
 				default:
 					return ESCORT_ROUTE_GUIDANCE_REACH_SWITCH_AREA;
@@ -1807,6 +1836,7 @@ static int escort_route_step_guidance_mode_from_activation(
 		case LEVEL_METADATA_ROUTE_BOSS:
 		case LEVEL_METADATA_ROUTE_EXIT:
 		case LEVEL_METADATA_ROUTE_UNEXPLORED:
+		case LEVEL_METADATA_ROUTE_POWERUP:
 			return ESCORT_ROUTE_GUIDANCE_REACH_OBJECTIVE;
 		default:
 			return ESCORT_ROUTE_GUIDANCE_NONE;
@@ -1840,6 +1870,7 @@ int escort_route_step_is_targetable(const level_metadata_route_step *step)
 		case LEVEL_METADATA_ROUTE_BOSS:
 		case LEVEL_METADATA_ROUTE_EXIT:
 		case LEVEL_METADATA_ROUTE_UNEXPLORED:
+		case LEVEL_METADATA_ROUTE_POWERUP:
 			return escort_valid_segment(step->seg) || escort_valid_wall(step->wall_num);
 		default:
 			return 0;
@@ -1868,12 +1899,22 @@ static void escort_route_build_step_goal(
 	goal->objective_kind = step->kind;
 	goal->activation_kind = step->activation_kind;
 	goal->requires_guided_missile = step->requires_guided_missile;
+	goal->requires_vulcan = step->requires_vulcan;
+	goal->switch_shot_unconfirmed = step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH &&
+	                               step->switch_shot_quality == LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE;
+	goal->switch_firing_position_available =
+	    step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH &&
+	    step->activation_pos_valid && step->aim_pos_valid &&
+	    (step->switch_shot_quality == LEVEL_METADATA_SWITCH_SHOT_CONFIRMED ||
+	     step->switch_shot_quality == LEVEL_METADATA_SWITCH_SHOT_CONFIRMED_STEEP);
 	goal->objective_seg = step->seg;
 	goal->objective_side = step->side;
 	goal->objective_wall = step->wall_num;
 	goal->objective_trigger = step->trigger_num;
 	goal->objective_object = step->key_carrier_objnum;
 	goal->objective_key_index = step->key_index;
+	goal->door_requires_shot = step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR &&
+	                           guidance_mode == ESCORT_ROUTE_GUIDANCE_REACH_SWITCH_AREA;
 	goal->guidance_mode = guidance_mode;
 	goal->guidance_seg = target_seg;
 	if (step->kind == LEVEL_METADATA_ROUTE_UNEXPLORED) {
@@ -1922,6 +1963,36 @@ int escort_route_build_goal_for_step(
 	return escort_route_goal_object_for_step(step);
 }
 
+extern int find_exit_segment(void);
+
+static int escort_route_locked_exit_frontier(escort_route_goal *candidate)
+{
+	const int exit_seg = find_exit_segment();
+	if ((Game_mode & GM_MULTI) || !ConsoleObject || !escort_valid_segment(exit_seg) ||
+	    !escort_valid_segment(ConsoleObject->segnum))
+		return ESCORT_GOAL_UNSPECIFIED;
+	const int room = ConsoleObject->segnum;
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		if (Segments[room].children[side] != exit_seg)
+			continue;
+		const int wall = Segments[room].sides[side].wall_num;
+		if (!escort_valid_wall(wall) || Walls[wall].type != WALL_DOOR ||
+		    !(Walls[wall].flags & WALL_DOOR_LOCKED) ||
+		    WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG)
+			continue;
+		if (candidate) {
+			escort_route_build_frontier_goal(room, candidate);
+			candidate->objective_kind = LEVEL_METADATA_ROUTE_EXIT;
+			candidate->objective_seg = exit_seg;
+			candidate->objective_wall = wall;
+			candidate->objective_side = side;
+			snprintf(candidate->label, sizeof(candidate->label), "the exit door is locked");
+		}
+		return ESCORT_GOAL_EXIT;
+	}
+	return ESCORT_GOAL_UNSPECIFIED;
+}
+
 static int escort_route_continuation_goal(escort_route_goal *candidate)
 {
 	level_metadata_route_step step;
@@ -1954,11 +2025,12 @@ int escort_route_select_next_goal(
 		return ESCORT_GOAL_UNSPECIFIED;
 	}
 	if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT) {
-		if (!escort_is_companion_object(Buddy_objnum) ||
-		    !level_metadata_get_exit_route_step_current(
+		if (!escort_is_companion_object(Buddy_objnum))
+			return ESCORT_GOAL_UNSPECIFIED;
+		if (!level_metadata_get_exit_route_step_current(
 		        Buddy_objnum, &exit_step, &index, &target_segment) ||
 		    !escort_route_step_is_targetable(&exit_step)) {
-			return ESCORT_GOAL_UNSPECIFIED;
+			return escort_route_locked_exit_frontier(candidate);
 		}
 		guidance_mode = escort_route_step_guidance_mode(&exit_step);
 		if (guidance_mode == ESCORT_ROUTE_GUIDANCE_NONE) {
@@ -2123,10 +2195,15 @@ int escort_route_next_goal(void)
 	int cache_improvement = Escort_route_cache_improvement_pending;
 	int same_objective = escort_route_goal_semantic_equal(
 	    &Escort_route_goal, &candidate);
+	const int collected_exit_key =
+	    !(Game_mode & GM_MULTI) && Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT &&
+	    Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_KEY &&
+	    (Players[Player_num].flags & escort_route_key_flag(Escort_route_goal.objective_key_index));
+	const int incumbent_active = Escort_route_goal.active && !collected_exit_key;
 	int adoption_action = guidebot_route_passive_adoption_action(
-	    Escort_route_goal.active, candidate.active, same_objective);
+	    incumbent_active, candidate.active, same_objective);
 
-	if (!Escort_route_goal.active && !candidate.active &&
+	if (!incumbent_active && !candidate.active &&
 	    level_metadata_live_route_work_pending())
 		Escort_route_goal_request_pending = 1;
 	else if (candidate.active || !level_metadata_live_route_work_pending())
@@ -2278,12 +2355,41 @@ static int escort_route_goal_semantic_equal(
 	       left->objective_kind == right->objective_kind &&
 	       left->activation_kind == right->activation_kind &&
 	       left->requires_guided_missile == right->requires_guided_missile &&
+	       left->requires_vulcan == right->requires_vulcan &&
+	       left->switch_shot_unconfirmed == right->switch_shot_unconfirmed &&
+	       left->switch_firing_position_available == right->switch_firing_position_available &&
 	       left->objective_seg == right->objective_seg &&
 	       left->objective_side == right->objective_side &&
 	       left->objective_wall == right->objective_wall &&
 	       left->objective_trigger == right->objective_trigger &&
 	       left->objective_object == right->objective_object &&
-	       left->objective_key_index == right->objective_key_index;
+	       left->objective_key_index == right->objective_key_index &&
+	       left->door_requires_shot == right->door_requires_shot;
+}
+
+
+static int escort_route_refresh_vulcan_stance(void)
+{
+	if (Escort_route_target_mode != ESCORT_ROUTE_TARGET_EXIT || !ConsoleObject ||
+	    Escort_route_goal.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR ||
+	    !(Players[Player_num].primary_weapon_flags & HAS_FLAG(VULCAN_INDEX)) ||
+	    !Players[Player_num].primary_ammo[VULCAN_INDEX])
+		return 0;
+	const level_metadata_state *canonical = level_metadata_get_canonical_state();
+	if (!canonical || canonical->route_status != LEVEL_METADATA_ROUTE_OK ||
+	    canonical->route_step_count < 2 || canonical->route_step_count > LEVEL_METADATA_MAX_ROUTE_STEPS)
+		return 0;
+	const level_metadata_route_step *wall = &canonical->route_steps[canonical->route_step_count - 2];
+	if (!wall->requires_vulcan || ConsoleObject->segnum != wall->seg)
+		return 0;
+	escort_route_goal next;
+	if (escort_route_select_next_goal(&next, NULL) == ESCORT_GOAL_UNSPECIFIED ||
+	    !next.requires_vulcan || next.objective_wall != wall->wall_num)
+		return 0;
+	escort_route_publish_goal(&next);
+	Escort_goal_object = ESCORT_GOAL_UNSPECIFIED;
+	Escort_route_path_replaced_count++;
+	return 1;
 }
 
 void escort_route_monitor_completion(void)
@@ -2322,6 +2428,8 @@ void escort_route_monitor_completion(void)
 	    GameTime64 - Escort_route_completion_check_time < F1_0 / 4)
 		return;
 	Escort_route_completion_check_time = GameTime64;
+	if (!level_metadata_live_route_work_pending() && escort_route_refresh_vulcan_stance())
+		return;
 	/* The incumbent certificate is expected to be stale while its replacement
 	 * is being certified.  Rechecking it here would enqueue the same failure
 	 * every frame and reset the resumable job before it can finish.  Explicit
@@ -2497,6 +2605,7 @@ int escort_route_physical_target(object *objp, int goal_seg, int max_depth)
 	int frontier;
 
 	Escort_route_goal.frontier_player_openable_door = 0;
+	Escort_route_goal.switch_player_approach = 0;
 	if (!objp || !level_metadata_prepare_guidebot_path_view(objp - Objects))
 		return goal_seg;
 	if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT)
@@ -2520,9 +2629,14 @@ int escort_route_physical_target(object *objp, int goal_seg, int max_depth)
 		Escort_route_goal.guidance_mode =
 		    ESCORT_ROUTE_GUIDANCE_NEAREST_PROGRESS_POINT;
 		Escort_route_goal.guidance_seg = frontier;
+		if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT && ConsoleObject &&
+		    Escort_route_goal.switch_firing_position_available)
+			Escort_route_goal.switch_player_approach =
+			    level_metadata_player_can_approach_current(goal_seg);
 		Escort_route_goal.frontier_player_openable_door =
-		    level_metadata_guidebot_segment_has_player_openable_door_current(
-		        frontier);
+		    !Escort_route_goal.switch_player_approach &&
+		    level_metadata_guidebot_frontier_has_player_openable_door_current(
+		        frontier, goal_seg);
 		debug_log(
 		    DLOG_GUIDEBOT,
 		    "route_frontier start=%d objective=%d frontier=%d player_keyed_door=%d avoid=%d>%d avoid2=%d>%d",
@@ -2531,10 +2645,11 @@ int escort_route_physical_target(object *objp, int goal_seg, int max_depth)
 		    Escort_route_avoid_from_seg, Escort_route_avoid_seg,
 		    Escort_route_avoid_from_seg2, Escort_route_avoid_seg2);
 	} else {
-		Escort_route_goal.guidance_mode =
-		    escort_route_step_guidance_mode_from_activation(
-		        Escort_route_goal.objective_kind,
-		        Escort_route_goal.activation_kind);
+		Escort_route_goal.guidance_mode = Escort_route_goal.door_requires_shot
+		                                    ? ESCORT_ROUTE_GUIDANCE_REACH_SWITCH_AREA
+		                                    : escort_route_step_guidance_mode_from_activation(
+		                                          Escort_route_goal.objective_kind,
+		                                          Escort_route_goal.activation_kind);
 		Escort_route_goal.guidance_seg = goal_seg;
 	}
 	return frontier;
@@ -2548,7 +2663,6 @@ int escort_route_physical_target(object *objp, int goal_seg, int max_depth)
 
 /* Enhanced fallback also serves builds without the live metadata planner */
 extern int exists_in_mine(int start_seg, int objtype, int objid, int special);
-extern int find_exit_segment(void);
 
 static int escort_key_exists(int powerup_id)
 {

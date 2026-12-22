@@ -76,7 +76,10 @@ enum level_metadata_route_activation_kind {
 	LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER = 11,
 	LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT = 12,
 	LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_OBJECT_REMOVAL = 13,
-	LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP = 14
+	LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP = 14,
+	LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT = 15,
+	LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE = 16,
+	LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING = 17
 };
 
 enum level_metadata_switch_shot_quality {
@@ -84,6 +87,11 @@ enum level_metadata_switch_shot_quality {
 	LEVEL_METADATA_SWITCH_SHOT_CONFIRMED = 1,
 	LEVEL_METADATA_SWITCH_SHOT_CONFIRMED_STEEP = 2,
 	LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE = 3
+};
+
+enum level_metadata_conditional_shot_flag {
+	LEVEL_METADATA_CONDITIONAL_SHOT_COUNTDOWN = 1,
+	LEVEL_METADATA_CONDITIONAL_SHOT_LINKED_DOOR = 2
 };
 
 #define LEVEL_METADATA_SHOT_COSINE_ONE 65536
@@ -122,6 +130,7 @@ typedef struct level_metadata_route_step {
 	int can_be_bypassed;
 	int activation_kind;
 	int requires_guided_missile;
+	int requires_vulcan;
 	int guided_missile_point_count;
 	/* level_metadata_route_recovery_kind; recovery never completes its parent */
 	int is_switch_restorer;
@@ -158,6 +167,8 @@ typedef struct level_metadata_scan_view {
 	int initial_key_mask;
 	int initial_control_center_destroyed;
 	int navigator_radius;
+	int normal_player_speed;
+	int control_center_countdown_seconds;
 	int defer_guidebot_accessibility;
 	int segment_special_fuelcen;
 	int segment_special_robotmaker;
@@ -198,6 +209,7 @@ typedef struct level_metadata_scan_view {
 	int trigger_type_illusory_wall;
 	int trigger_flag_one_shot;
 	int trigger_flag_disabled;
+	int trigger_flag_alternate;
 	void *user;
 	int (*segment_child)(void *user, int seg, int side);
 	int (*segment_is_explored)(void *user, int seg);
@@ -206,6 +218,8 @@ typedef struct level_metadata_scan_view {
 	int (*side_clearance_radius)(void *user, int seg, int side);
 	/* Whole-portal navigation constraint, distinct from an estimated bad center */
 	int (*side_is_narrow_portal)(void *user, int seg, int side);
+	/* Full-ship start and end poses for a crossing through an authored trigger face. */
+	int (*trigger_contact_poses)(void *user, int seg, int side, int start[3], int finish[3]);
 	unsigned int (*segment_transit_mask)(void *user, int seg, int entry_side);
 	int (*side_is_hard_blocked)(void *user, int seg, int side);
 	int (*side_is_control_center_link)(void *user, int seg, int side);
@@ -236,6 +250,8 @@ typedef struct level_metadata_scan_view {
 	/* Negative means the classic single-objective rules apply. */
 	int (*visit_level_objectives)(void *user, void (*visit)(void *, int), void *context);
 	void (*visit_object_removal_openings)(void *user, void (*visit)(void *, int owner, int wall, int action), void *context);
+	int (*robot_removal_countdown_seconds)(void *user, int owner);
+	void (*visit_counted_gate_openings)(void *user, void (*visit)(void *, int master, int opening, int timed_master, const int *owners, int count), void *context);
 	int (*object_is_boss)(void *user, int objnum);
 	int (*object_is_companion)(void *user, int objnum);
 	int (*object_is_fleeing)(void *user, int objnum);
@@ -245,6 +261,7 @@ typedef struct level_metadata_scan_view {
 	int (*trigger_type)(void *user, int trigger_num);
 	int (*contact_transport_destination)(void *user, int wall);
 	int (*master_opening_child)(void *user, int trigger_num);
+	int (*timed_contact_opening_child)(void *user, int trigger_num, int *pending);
 	/* Optional ordered action list; single-action views use trigger_type */
 	int (*trigger_action_types)(void *user, int trigger_num, int types[LEVEL_METADATA_MAX_TRIGGER_ACTIONS]);
 	int (*trigger_flags)(void *user, int trigger_num);
@@ -254,12 +271,24 @@ typedef struct level_metadata_scan_view {
 	int (*trigger_link_side)(void *user, int trigger_num, int link_index);
 	int (*target_visible_from_segment)(void *user, int seg, const int from_pos[3], int target_seg, const int target_pos[3]);
 	int (*target_visible_with_open_wall)(void *user, int seg, const int from_pos[3], int target_seg, const int target_pos[3], int wall_num);
+	int (*target_visible_with_open_walls)(void *user, int seg, const int from_pos[3], int target_seg, const int target_pos[3], const int *walls, int wall_count);
 	int (*wall_shootable_from_position)(void *user, int seg, const int from_pos[3], int wall_num);
+	/* Optional physical ship and shot check for a firing pose offered in the live mine */
+	int (*wall_shootable_from_live_pose)(void *user, int seg, const int from_pos[3], int wall_num);
+	int (*opaque_switch_aim)(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3]);
 	int (*door_shot_aim_from_position)(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3]);
 	int (*guided_route)(void *user, int wall, const int *segments, int count, guided_missile_route *result);
+	int (*guided_route_nearby_interior)(void *user, int wall, const int *segments, int count, guided_missile_route *result);
+	int guided_rounds;
+	int vulcan_ammo;
+	int (*vulcan_pickup_ammo)(void *user, int object_num);
+	int (*blastable_vulcan_ammo)(void *user, int wall_num);
+	int (*blastable_vulcan_aim)(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3]);
 	int (*wall_potentially_shootable_from_position)(void *user, int seg, const int from_pos[3], int wall_num);
 	int (*wall_shootable_without_transparency_from_position)(void *user, int seg, const int from_pos[3], int wall_num);
-	int (*wall_conditionally_shootable_from_position)(void *user, int seg, const int from_pos[3], int wall_num, int control_center_destroyed);
+	int (*wall_conditionally_shootable_from_position)(void *user, int seg, const int from_pos[3], int wall_num, int flags);
+	/* Enter or leave a separate bounded native collision pass for route recovery */
+	int (*route_recovery_collision_budget)(void *user, int begin);
 	int (*wall_first_shot_blocker_from_position)(void *user, int seg, const int from_pos[3], int wall_num);
 	int (*wall_shot_incidence_cosine)(void *user, const int from_pos[3], int wall_num);
 	int (*wall_is_shootable_trigger)(void *user, int wall_num);
@@ -336,6 +365,8 @@ const char *level_metadata_route_status_name(int status);
 const char *level_metadata_route_step_kind_name(int kind);
 const char *level_metadata_route_activation_kind_name(int kind);
 const char *level_metadata_switch_shot_quality_name(int quality);
+int level_metadata_counted_gate_step_pending(
+    const level_metadata_scan_view *view, const level_metadata_route_step *step);
 int level_metadata_route_step_required_by_world_state(
     const level_metadata_scan_view *view,
     const level_metadata_route_step *step);

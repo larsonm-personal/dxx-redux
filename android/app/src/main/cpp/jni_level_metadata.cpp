@@ -61,6 +61,8 @@ extern "C" {
 #include "wall.h"
 #ifdef DXX_BUILD_DESCENT_II
 #include "d1_in_d2/d1_in_d2.h"
+#include "gamepal.h"
+#include "piggy.h"
 #include "movie.h"
 #ifdef DXX_XL_RUNTIME
 #include "preview.h"
@@ -1010,6 +1012,7 @@ static json serialize_route_steps(const level_metadata_state *metadata)
 		item["kind"] = level_metadata_route_step_kind_name(step.kind);
 		item["activation_kind"] = level_metadata_route_activation_kind_name(step.activation_kind);
 		if (step.requires_guided_missile) item["required_weapon"] = "guided_missile";
+		if (step.requires_vulcan) item["required_weapon"] = "vulcan";
 		if (step.switch_shot_quality != LEVEL_METADATA_SWITCH_SHOT_NONE &&
 		    step.switch_shot_quality != LEVEL_METADATA_SWITCH_SHOT_CONFIRMED) {
 			item["switch_shot_quality"] =
@@ -1042,6 +1045,10 @@ static json serialize_route_steps(const level_metadata_state *metadata)
 			item["pickup_objnum"] = step.key_carrier_objnum;
 		else if (step.kind == LEVEL_METADATA_ROUTE_KEY && step.key_carrier_objnum >= 0)
 			item["key_carrier_objnum"] = step.key_carrier_objnum;
+		else if (step.trigger_num >= 0 && step.key_carrier_objnum >= 0 &&
+		         (step.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT ||
+		          step.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE))
+			item["object"] = step.key_carrier_objnum;
 		if (step.trigger_num >= 0)
 			item["trigger"] = step.trigger_num;
 		if (step.trigger_type >= 0)
@@ -1349,6 +1356,44 @@ static json failed_level_row(int level_num, const char *level_file,
 	return row;
 }
 
+#ifdef DXX_BUILD_DESCENT_II
+class ClassicRouteBitmaps
+{
+	std::string previous_palette;
+	std::string previous_pig_palette;
+
+  public:
+	ClassicRouteBitmaps(char *level_file, bool classic_d2)
+	{
+		char replacement[FILENAME_LEN];
+		if (!classic_d2)
+			return;
+		change_filename_extension(replacement, level_file, ".POG");
+		if (!PHYSFSX_exists(replacement, 1))
+			return;
+		previous_palette = last_palette_loaded;
+		previous_pig_palette = last_palette_loaded_pig;
+		if (previous_pig_palette.empty())
+			previous_pig_palette = "groupa.256";
+		// Collision visibility must use the same transparent pixels as gameplay.
+		load_palette(Current_level_palette, 1, 1);
+		load_bitmap_replacements(level_file);
+	}
+
+	~ClassicRouteBitmaps()
+	{
+		if (previous_pig_palette.empty())
+			return;
+		// Put base bitmap headers back before freeing their replacement pixels.
+		last_palette_loaded_pig[0] = '\0';
+		load_palette(previous_pig_palette.data(), 1, 1);
+		free_bitmap_replacements();
+		if (!previous_palette.empty())
+			load_palette(previous_palette.data(), 0, 1);
+	}
+};
+#endif
+
 static LevelScanStatus scan_level(const json &request, json &levels,
                                   int level_num, const char *level_file,
                                   int completed, int total,
@@ -1409,7 +1454,8 @@ static LevelScanStatus scan_level(const json &request, json &levels,
 #ifdef DXX_BUILD_DESCENT_II
 	level_metadata_set_switch_projectile_radius_override(0);
 	std::string writable_level_file(level_file);
-	if (!d1_in_d2_prepare_level_assets(writable_level_file.data()))
+	const bool d1_assets = d1_in_d2_prepare_level_assets(writable_level_file.data());
+	if (!d1_assets)
 		reset_level_robots_file();
 	const int base_switch_projectile_radius =
 	    level_metadata_get_switch_projectile_radius();
@@ -1431,6 +1477,7 @@ static LevelScanStatus scan_level(const json &request, json &levels,
 #endif
 	Current_level_num = level_num;
 #ifdef DXX_BUILD_DESCENT_II
+	const ClassicRouteBitmaps route_bitmaps(writable_level_file.data(), !d1_assets && version <= maximum_level_version);
 	base_player_ship_radius = load_level_robots_file(level_file);
 	level_metadata_set_switch_projectile_radius_override(
 	    base_switch_projectile_radius);

@@ -103,6 +103,7 @@ extern int Reactor_countdown_paused;
 int reactor_countdown_is_active(void);
 int reactor_countdown_set_paused(int paused, fix remaining_time);
 void reactor_countdown_reset_pause(void);
+int control_center_countdown_duration(void);
 extern int Base_control_center_explosion_time;      // how long to blow up on insane
 extern int Reactor_strength;
 

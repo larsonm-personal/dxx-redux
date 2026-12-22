@@ -149,6 +149,11 @@ void reactor_countdown_reset_pause(void)
 
 static const int	Alan_pavlish_reactor_times[NDL] = {50, 45, 40, 35, 30};
 
+int control_center_countdown_duration(void)
+{
+	return Alan_pavlish_reactor_times[Difficulty_level];
+}
+
 //	-----------------------------------------------------------------------------
 //	Called every frame.  If control center been destroyed, then actually do something.
 void do_controlcen_dead_frame(void)
@@ -260,7 +265,7 @@ void do_controlcen_destroyed_stuff(object *objp)
 	Control_center_destroyed = 1;
 	reactor_countdown_reset_pause();
 
-	Total_countdown_time = Alan_pavlish_reactor_times[Difficulty_level];
+	Total_countdown_time = control_center_countdown_duration();
 
 	Countdown_timer = i2f(Total_countdown_time);
 

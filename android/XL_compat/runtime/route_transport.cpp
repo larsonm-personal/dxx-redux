@@ -461,10 +461,75 @@ bool find_switch_for_required_key(const route_snapshot &snapshot, const route_qu
 	}
 	return false;
 }
+
+bool follow_counted_gate_prefix(const route_snapshot &snapshot, const route_query &query,
+                                const route_target_inventory &targets, level_metadata_route_step &step)
+{
+	if (!snapshot.state.independent_objectives || snapshot.state.required_objectives.size() != 1 ||
+	    !targets.reactor_found || targets.reactor.object != snapshot.state.required_objectives.front() ||
+	    targets.reactor.segment < 0 || !targets.reactor.position.valid || snapshot.state.control_center_destroyed)
+		return false;
+	auto pilot = query;
+	pilot.progression.can_destroy_blastable_walls = false;
+	const auto can_escape = [&](const route_query &query_with_key) {
+		auto progress = initial_route_progress_state(snapshot, query_with_key);
+		progress.current_segment = targets.reactor.segment;
+		progress.current_position = targets.reactor.position;
+		progress.control_center_destroyed = true;
+		const auto escape = search_routes(snapshot, query_with_key, progress, false);
+		return std::any_of(targets.exits.begin(), targets.exits.end(), [&](const auto &exit) {
+			return exit.side >= 0 && exit.side < LEVEL_METADATA_MAX_SIDES &&
+			       escape.nodes[exit.segment].reachable &&
+			       snapshot.state.segments[exit.segment].sides[exit.side].control_center_link &&
+			       xl_route_action_at(exit.segment, exit.side).kind == xl_route_action_kind::exit;
+		});
+	};
+	const auto assign = [&](const route_target &target, int kind, int activation, int key, const char *label) {
+		step = {};
+		step.kind = kind;
+		step.activation_kind = activation;
+		step.seg = step.path_terminal_segment = target.segment;
+		step.side = step.wall_num = step.trigger_num = step.trigger_type = -1;
+		step.key_carrier_objnum = target.object;
+		step.key_index = key;
+		step.activation_pos_valid = target.position.valid;
+		std::copy(target.position.value.begin(), target.position.value.end(), step.activation_pos);
+		step.label_pos_valid = step.activation_pos_valid;
+		std::copy(target.position.value.begin(), target.position.value.end(), step.label_pos);
+		std::snprintf(step.label, sizeof(step.label), "%s", label);
+	};
+	const auto reachable = search_routes(snapshot, pilot, false);
+	if (reachable.nodes[targets.reactor.segment].reachable && can_escape(pilot)) {
+		assign(targets.reactor, LEVEL_METADATA_ROUTE_REACTOR, LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_REACTOR, -1, "Reactor");
+		return true;
+	}
+	const int missing = targets.required_key_mask & ~pilot.progression.key_mask;
+	static constexpr const char *key_names[] = { "blue key", "red key", "gold key" };
+	for (std::size_t index = 0; index < targets.keys.size(); ++index) {
+		if (!(missing & (1 << index)))
+			continue;
+		const auto selected = std::find_if(targets.keys[index].begin(), targets.keys[index].end(), [&](const auto &key) {
+			return !key.contained && key.position.valid && reachable.nodes[key.segment].reachable;
+		});
+		if (selected == targets.keys[index].end())
+			continue;
+		auto with_key = pilot;
+		with_key.progression.key_mask |= 1 << index;
+		auto from_key = initial_route_progress_state(snapshot, with_key);
+		from_key.current_segment = selected->segment;
+		from_key.current_position = selected->position;
+		if (!search_routes(snapshot, with_key, from_key, false).nodes[targets.reactor.segment].reachable || !can_escape(with_key))
+			continue;
+		assign(*selected, LEVEL_METADATA_ROUTE_KEY, LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY, static_cast<int>(index), key_names[index]);
+		return true;
+	}
+	return false;
+}
 } // namespace
 
 extern "C" int xl_route_continuation_step_current(const level_metadata_scan_view *view,
-                                                  int failed_start, level_metadata_route_step *step)
+                                                  int failed_start, int counted_prefix_finished,
+                                                  level_metadata_route_step *step)
 {
 	if (!view || !step)
 		return 0;
@@ -488,6 +553,8 @@ extern "C" int xl_route_continuation_step_current(const level_metadata_scan_view
 	const int countdown = xl_route_countdown_target(snapshot);
 	const int countdown_segment = countdown >= 0 ? Objects[countdown].segnum : -1;
 	const auto targets = discover_route_targets(snapshot);
+	if (counted_prefix_finished && follow_counted_gate_prefix(snapshot, query, targets, *step))
+		return 1;
 	bool landing_reachable = false;
 	for (const auto &exit : targets.exits) {
 		if (exit.side < 0)

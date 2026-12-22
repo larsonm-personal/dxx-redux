@@ -2373,6 +2373,24 @@ int main()
 	assert(removal_plan.steps[1].activation == dxx_route::route_activation_kind::destroy_boss);
 	assert(removal_plan.steps[2].activation == dxx_route::route_activation_kind::enter_exit);
 	assert(removal_snapshot.state.walls[2].kind == dxx_route::route_wall_kind::closed);
+	// An authored robot opens the approach to an independent boss. The opening
+	// cannot authorize the unreachable robot that would have to cause it.
+	auto robot_gate = removal_snapshot;
+	robot_gate.state.independent_objectives = true;
+	robot_gate.state.required_objectives = { 0 };
+	robot_gate.state.objects[0].segment = 2;
+	robot_gate.state.objects[0].position = robot_gate.topology.segments[2].center;
+	robot_gate.state.objects[1].segment = robot_gate.state.start_segment;
+	robot_gate.state.objects[1].position = robot_gate.state.start_position;
+	robot_gate.state.object_removal_openings = { { 1, 3 } };
+	const auto gate_plan = dxx_route::plan_route(robot_gate, removal_query, {});
+	assert(gate_plan.status == dxx_route::route_plan_status::ok && gate_plan.steps.size() == 4);
+	assert(gate_plan.steps[1].activation == dxx_route::route_activation_kind::destroy_gate_robot &&
+	       gate_plan.steps[1].key_carrier_object == 1 && gate_plan.steps[1].opened_links.size() == 1);
+	assert(gate_plan.steps[2].activation == dxx_route::route_activation_kind::destroy_boss);
+	robot_gate.state.objects[1].segment = 2;
+	robot_gate.state.objects[1].position = robot_gate.topology.segments[2].center;
+	assert(dxx_route::plan_route(robot_gate, removal_query, {}).status != dxx_route::route_plan_status::ok);
 	// The inaccessible reactor can only be reached after collecting its bound weapon.
 	auto weapon = removal_snapshot;
 	auto &item = weapon.state.objects[0];
@@ -2538,6 +2556,19 @@ int main()
 	assert(!opaque_dependency.resolved);
 	assert(opaque_dependency.problem ==
 	       "conditional shot blocker is not shoot-open");
+
+	// An ordinary locked door can expose the shot if its trigger actually opens it
+	opaque_blocker_snapshot.topology.triggers[1].actions = { dxx_route::route_trigger_kind::open_door };
+	auto linked_door_visibility = conditional_visibility;
+	linked_door_visibility.allow_linked_door_shots = true;
+	const auto opened_door_dependency = dxx_route::resolve_trigger_dependency(
+	    opaque_blocker_snapshot, conditional_query,
+	    dxx_route::initial_route_progress_state(opaque_blocker_snapshot, conditional_query),
+	    1, 1, linked_door_visibility);
+	assert(opened_door_dependency.resolved);
+	assert(opened_door_dependency.steps.size() == 2);
+	assert(opened_door_dependency.steps[0].trigger == 1);
+	assert(opened_door_dependency.steps[1].trigger == 0);
 	auto work_query = nested_query;
 	work_query.endpoint = dxx_route::route_endpoint_kind::segment;
 	work_query.target_segment = 3;
@@ -2796,10 +2827,16 @@ int main()
 	dxx_route::route_visibility_query approximate_visibility = visibility;
 	approximate_visibility.wall_shootable = wall_not_shootable;
 	approximate_visibility.wall_potentially_shootable = wall_shootable;
+	// Both visibility passes share the same two-segment approach. This budget
+	// covers both shot tests and one search, but cannot fund a second search.
+	dxx_route::route_analysis_budget approach_budget;
+	approach_budget.work_limit = 266;
+	approximate_visibility.analysis_budget = &approach_budget;
 	const auto approximate_dependency = dxx_route::resolve_trigger_dependency(
 	    reachable_visible_snapshot, planner_query, source_progress, 1, 0,
 	    approximate_visibility);
 	assert(approximate_dependency.resolved);
+	assert(!approach_budget.exhausted);
 	assert(approximate_dependency.steps.size() == 1);
 	assert(approximate_dependency.steps[0].activation ==
 	       dxx_route::route_activation_kind::shoot_switch);

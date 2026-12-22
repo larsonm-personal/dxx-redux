@@ -202,7 +202,9 @@ static unsigned int guidebot_decision_dependency_mask(
 		mask |= GUIDEBOT_ROUTE_DEPENDENCY_TRIGGERS;
 	if (decision->objective_kind == LEVEL_METADATA_ROUTE_KEY ||
 	    decision->objective_kind == LEVEL_METADATA_ROUTE_REACTOR ||
-	    decision->objective_kind == LEVEL_METADATA_ROUTE_BOSS)
+	    decision->objective_kind == LEVEL_METADATA_ROUTE_BOSS ||
+	    decision->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT ||
+	    decision->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE)
 		mask |= GUIDEBOT_ROUTE_DEPENDENCY_OBJECTS;
 	if (decision->objective_kind < 0 &&
 	    decision->status != GUIDEBOT_ROUTE_DECISION_COMPLETE)

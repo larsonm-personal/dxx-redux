@@ -66,6 +66,8 @@ typedef struct certifier_fixture {
 	int object_type;
 	int object_id;
 	int object_segment;
+	int required_countdown_objects;
+	int gate_robot_bound;
 } certifier_fixture;
 
 static guidebot_route_certifier_workspace Workspace;
@@ -231,8 +233,22 @@ static int triggered_side_opener_count(void *user, int segment, int side)
 
 static int object_count(void *user)
 {
+	const certifier_fixture *fixture = (const certifier_fixture *) user;
+	return fixture->required_countdown_objects > 1 ? fixture->required_countdown_objects : 1;
+}
+
+static int object_is_boss(void *user, int object)
+{
 	(void) user;
-	return 1;
+	return object == 0;
+}
+
+static int visit_countdown_objects(void *user, void (*visit)(void *, int), void *context)
+{
+	const certifier_fixture *fixture = (const certifier_fixture *) user;
+	for (int object = 0; object < fixture->required_countdown_objects; ++object)
+		visit(context, object);
+	return fixture->required_countdown_objects;
 }
 
 static int object_type(void *user, int object)
@@ -815,6 +831,21 @@ static void test_compiled_selector_chooses_reachable_switch_guidance(void)
 	assert(Live.route_steps[1].activation_pos[0] == 20);
 	assert(Live.route_steps[1].switch_shot_quality ==
 	       LEVEL_METADATA_SWITCH_SHOT_CONFIRMED);
+
+	view.wall_shootable_from_live_pose = wall_shootable_from_position;
+	fixture.position_sensitive_wall = step->wall_num;
+	fixture.shootable_segment[2] = 0;
+	fixture.shootable_segment[4] = 1;
+	assert(select_compiled(&view, &compiled_plan, &live_plan, &certificate, &summary));
+	assert(Live.route_steps[1].seg == 4);
+	assert(Live.route_steps[1].activation_pos[0] == 40);
+
+	fixture.shootable_segment[4] = 0;
+	assert(select_compiled(&view, &compiled_plan, &live_plan, &certificate, &summary));
+	assert(Live.route_steps[1].activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER);
+	assert(Live.route_steps[1].path_terminal_segment == view.start_segment);
+	assert(!Live.route_steps[1].activation_pos_valid);
+	assert(Prepared.route_steps[1].activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH);
 }
 
 static void test_compiled_selector_recovers_access_without_completing_objective(void)
@@ -1919,14 +1950,14 @@ static void test_exit_projection_skips_only_countdown_steps(void)
 	Prepared.route_steps[3].opened_link_wall[0] = 1;
 
 	assert(guidebot_route_select_exit_step_current_state(
-	    &view, &Prepared, &selected, &selected_index, &selected_segment));
+	    &view, &Prepared, NULL, &selected, &selected_index, &selected_segment));
 	assert(selected_index == 3);
 	assert(selected.kind == LEVEL_METADATA_ROUTE_TRIGGER);
 	assert(selected_segment == 1);
 
 	fixture.wall_open[1] = 1;
 	assert(guidebot_route_select_exit_step_current_state(
-	    &view, &Prepared, &selected, &selected_index, &selected_segment));
+	    &view, &Prepared, NULL, &selected, &selected_index, &selected_segment));
 	assert(selected_index == 4);
 	assert(selected.kind == LEVEL_METADATA_ROUTE_EXIT);
 	assert(selected_segment == 3);
@@ -1935,8 +1966,308 @@ static void test_exit_projection_skips_only_countdown_steps(void)
 	Prepared.route_steps[2].activation_kind =
 	    LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BOSS;
 	assert(guidebot_route_select_exit_step_current_state(
-	    &view, &Prepared, &selected, &selected_index, &selected_segment));
+	    &view, &Prepared, NULL, &selected, &selected_index, &selected_segment));
 	assert(selected_index == 4);
+}
+
+static void test_exit_projection_uses_certified_reactor_for_closed_exit(void)
+{
+	certifier_fixture fixture;
+	level_metadata_scan_view view;
+	route_planner_plan_summary plan;
+	level_metadata_route_step selected;
+	int selected_index;
+	int selected_segment;
+
+	initialize_fixture(&fixture);
+	initialize_plan(&plan);
+	view = make_view(&fixture);
+	fixture.wall_open[0] = 1;
+	fixture.wall[3][0] = 3;
+	fixture.control_center_link[3] = 1;
+	fixture.object_type = view.obj_type_control_center;
+	fixture.object_segment = 2;
+	Prepared.route_steps[4].side = 0;
+	plan.first_pending_step = 3;
+	plan.first_pending_path_terminal_segment = 2;
+
+	assert(guidebot_route_select_exit_step_current_state(
+	    &view, &Prepared, &plan, &selected, &selected_index, &selected_segment));
+	assert(selected_index == 2 && selected.kind == LEVEL_METADATA_ROUTE_TRIGGER);
+
+	fixture.wall_open[1] = 1;
+	assert(guidebot_route_select_exit_step_current_state(
+	    &view, &Prepared, &plan, &selected, &selected_index, &selected_segment));
+	assert(selected_index == 3 && selected.kind == LEVEL_METADATA_ROUTE_REACTOR && selected_segment == 2);
+
+	fixture.wall_open[3] = 1;
+	assert(guidebot_route_select_exit_step_current_state(
+	    &view, &Prepared, &plan, &selected, &selected_index, &selected_segment));
+	assert(selected_index == 4 && selected.kind == LEVEL_METADATA_ROUTE_EXIT);
+
+	fixture.wall_open[3] = 0;
+	view.initial_control_center_destroyed = 1;
+	assert(guidebot_route_select_exit_step_current_state(
+	    &view, &Prepared, &plan, &selected, &selected_index, &selected_segment));
+	assert(selected_index == 4 && selected.kind == LEVEL_METADATA_ROUTE_EXIT);
+}
+
+static void test_exit_projection_prefers_required_boss_to_unconfirmed_escape(void)
+{
+	certifier_fixture fixture;
+	route_planner_plan_summary plan;
+	level_metadata_route_step selected;
+	int selected_index;
+	int selected_segment;
+
+	initialize_fixture(&fixture);
+	initialize_plan(&plan);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.object_is_boss = object_is_boss;
+	view.visit_level_objectives = visit_countdown_objects;
+	fixture.object_type = view.obj_type_robot;
+	fixture.object_segment = 2;
+	fixture.required_countdown_objects = 2;
+	fixture.wall_open[0] = 1;
+	fixture.wall[3][0] = 3;
+	fixture.control_center_link[3] = 1;
+	Prepared.route_steps[4].side = 0;
+	Prepared.route_steps[3] = Prepared.route_steps[2];
+	Prepared.route_steps[2].kind = LEVEL_METADATA_ROUTE_BOSS;
+	Prepared.route_steps[2].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BOSS;
+	Prepared.route_steps[2].key_carrier_objnum = 0;
+	Prepared.route_steps[2].seg = 2;
+	Prepared.route_steps[2].path_terminal_segment = 2;
+	plan.first_pending_step = 2;
+	plan.first_pending_path_terminal_segment = 2;
+
+	Prepared.route_steps[3].switch_shot_quality = LEVEL_METADATA_SWITCH_SHOT_CONFIRMED;
+	assert(guidebot_route_select_exit_step_current_state(
+	    &view, &Prepared, &plan, &selected, &selected_index, &selected_segment));
+	assert(selected_index == 3 && selected.kind == LEVEL_METADATA_ROUTE_TRIGGER);
+
+	Prepared.route_steps[3].switch_shot_quality = LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE;
+	fixture.position_sensitive_wall = 1;
+	fixture.shootable_segment[1] = 1;
+	assert(guidebot_route_select_exit_step_current_state(
+	    &view, &Prepared, &plan, &selected, &selected_index, &selected_segment));
+	assert(selected_index == 3 && selected.switch_shot_quality != LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE);
+
+	fixture.shootable_segment[1] = 0;
+	assert(guidebot_route_select_exit_step_current_state(
+	    &view, &Prepared, &plan, &selected, &selected_index, &selected_segment));
+	assert(selected_index == 2 && selected.kind == LEVEL_METADATA_ROUTE_BOSS && selected_segment == 2);
+
+	fixture.required_countdown_objects = 1;
+	assert(guidebot_route_select_exit_step_current_state(
+	    &view, &Prepared, &plan, &selected, &selected_index, &selected_segment));
+	assert(selected_index == 3 && selected.kind == LEVEL_METADATA_ROUTE_TRIGGER);
+
+	fixture.wall_open[1] = 1;
+	assert(guidebot_route_select_exit_step_current_state(
+	    &view, &Prepared, &plan, &selected, &selected_index, &selected_segment));
+	assert(selected_index == 2 && selected.kind == LEVEL_METADATA_ROUTE_BOSS);
+
+	fixture.required_countdown_objects = 0;
+	assert(guidebot_route_select_exit_step_current_state(
+	    &view, &Prepared, &plan, &selected, &selected_index, &selected_segment));
+	assert(selected_index == 4 && selected.kind == LEVEL_METADATA_ROUTE_EXIT);
+}
+
+static void visit_gate_robot_opening(void *user, void (*visit)(void *, int, int, int), void *context)
+{
+	const certifier_fixture *fixture = (const certifier_fixture *) user;
+	if (fixture->gate_robot_bound)
+		visit(context, 0, 1, 9);
+}
+
+static void test_exit_projection_checks_live_robot_gate(void)
+{
+	certifier_fixture fixture;
+	route_planner_plan_summary plan;
+	level_metadata_route_step selected;
+	int selected_index;
+	int selected_segment;
+
+	initialize_fixture(&fixture);
+	initialize_plan(&plan);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.wall_type_closed = 5;
+	view.visit_object_removal_openings = visit_gate_robot_opening;
+	fixture.wall_open[0] = 1;
+	fixture.wall_type[1] = view.wall_type_closed;
+	fixture.gate_robot_bound = 1;
+	fixture.object_segment = 2;
+	Prepared.route_steps[2].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT;
+	Prepared.route_steps[2].trigger_num = -1;
+	Prepared.route_steps[2].trigger_type = -1;
+	Prepared.route_steps[2].wall_num = -1;
+	Prepared.route_steps[2].key_carrier_objnum = 0;
+	Prepared.route_steps[3] = Prepared.route_steps[4];
+	Prepared.route_step_count = 4;
+
+	assert(guidebot_route_select_exit_step_current_state(
+	    &view, &Prepared, &plan, &selected, &selected_index, &selected_segment));
+	assert(selected_index == 2 && selected_segment == 2);
+	assert(selected.activation_pos_valid && selected.activation_pos[0] == 20);
+	fixture.gate_robot_bound = 0;
+	assert(!guidebot_route_select_exit_step_current_state(
+	    &view, &Prepared, &plan, &selected, &selected_index, &selected_segment));
+	fixture.wall_open[1] = 1;
+	assert(guidebot_route_select_exit_step_current_state(
+	    &view, &Prepared, &plan, &selected, &selected_index, &selected_segment));
+	assert(selected.kind == LEVEL_METADATA_ROUTE_EXIT && selected_index == 3);
+
+	Prepared.route_steps[2].kind = LEVEL_METADATA_ROUTE_BOSS;
+	Prepared.route_steps[2].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BOSS;
+	Prepared.route_steps[2].seg = 2;
+	Prepared.route_steps[2].path_terminal_segment = 2;
+	plan.first_pending_step = 2;
+	plan.first_pending_path_terminal_segment = 2;
+	view.object_is_boss = object_is_boss;
+	view.visit_level_objectives = visit_countdown_objects;
+	fixture.object_type = view.obj_type_robot;
+	fixture.gate_robot_bound = 1;
+	fixture.required_countdown_objects = 1;
+	fixture.wall_open[1] = 0;
+	assert(guidebot_route_select_exit_step_current_state(
+	    &view, &Prepared, &plan, &selected, &selected_index, &selected_segment));
+	assert(selected.kind == LEVEL_METADATA_ROUTE_BOSS && selected_index == 2 && selected_segment == 2);
+	fixture.required_countdown_objects = 0;
+	assert(!level_metadata_route_step_required_by_world_state(&view, &Prepared.route_steps[2]));
+	assert(guidebot_route_select_exit_step_current_state(
+	    &view, &Prepared, &plan, &selected, &selected_index, &selected_segment));
+	assert(selected.kind == LEVEL_METADATA_ROUTE_EXIT && selected_index == 3);
+}
+
+static void visit_timed_gate(void *user, void (*visit)(void *, int, int, int, const int *, int), void *context)
+{
+	const certifier_fixture *fixture = (const certifier_fixture *) user;
+	const int owner = 0;
+	if (!fixture->wall_open[1])
+		visit(context, 0, 0, 1, &owner, fixture->gate_robot_bound);
+}
+
+static void test_timed_gate_waits_before_approaching_reactor(void)
+{
+	certifier_fixture fixture;
+	route_planner_plan_summary compiled_plan, live_plan;
+	guidebot_route_validity_certificate certificate;
+	guidebot_route_certifier_summary summary;
+	level_metadata_route_step selected;
+	int selected_index;
+
+	initialize_fixture(&fixture);
+	initialize_plan(&compiled_plan);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.wall_type_closed = 5;
+	view.visit_counted_gate_openings = visit_timed_gate;
+	fixture.wall_open[0] = 1;
+	fixture.wall_type[1] = view.wall_type_closed;
+	fixture.gate_robot_bound = 1;
+	fixture.object_segment = 1;
+	Prepared.route_steps[1].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT;
+	Prepared.route_steps[1].key_carrier_objnum = 0;
+	Prepared.route_steps[2].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING;
+	Prepared.route_steps[3].key_carrier_objnum = -1;
+	assert(certify(&view, &compiled_plan, &live_plan, &certificate, &summary) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(live_plan.first_pending_step == 1);
+	assert(!level_metadata_route_step_required_by_world_state(&view, &Prepared.route_steps[2]));
+
+	fixture.gate_robot_bound = 0;
+	assert(certify(&view, &compiled_plan, &live_plan, &certificate, &summary) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(live_plan.first_pending_step == 2 && certificate.source_wall == 1);
+
+	fixture.wall_opening[1] = 1;
+	fixture.trigger_flags[1] = view.trigger_flag_disabled;
+	assert(select_compiled(&view, &compiled_plan, &live_plan, &certificate, &summary) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(guidebot_route_select_exit_step_current_state(&view, &Live, &live_plan, &selected, &selected_index, NULL));
+	assert(selected_index == 2 && selected.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING);
+	assert(selected.seg == 1);
+
+	fixture.wall_open[1] = 1;
+	fixture.wall_opening[1] = 0;
+	assert(certify(&view, &compiled_plan, &live_plan, &certificate, &summary) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(live_plan.first_pending_step == 3 && live_plan.first_pending_path_terminal_segment == 2);
+}
+
+static void test_hidden_door_alternative_requires_live_access(void)
+{
+	certifier_fixture fixture;
+	route_planner_plan_summary plan;
+	level_metadata_route_step selected;
+	int selected_index, selected_segment;
+
+	initialize_fixture(&fixture);
+	initialize_plan(&plan);
+	level_metadata_scan_view view = make_view(&fixture);
+	level_metadata_route_step *hidden = &Prepared.route_steps[1];
+	hidden->kind = LEVEL_METADATA_ROUTE_HIDDEN_DOOR;
+	hidden->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR;
+	hidden->seg = 0;
+	hidden->wall_num = 0;
+	fixture.wall_clip[0] = view.wall_clip_hidden;
+	fixture.object_type = view.obj_type_powerup;
+	fixture.object_id = view.powerup_key_blue;
+	fixture.object_segment = 2;
+	Prepared.route_steps[2].kind = LEVEL_METADATA_ROUTE_KEY;
+	Prepared.route_steps[2].key_index = 0;
+	Prepared.route_steps[2].key_carrier_objnum = 0;
+
+	assert(!guidebot_route_find_progress_past_hidden_door(
+	    &view, &Prepared, 1, 0, &Workspace, &selected, &selected_index, &selected_segment));
+	fixture.child[0][2] = 2;
+	fixture.child[2][3] = 0;
+	assert(guidebot_route_find_progress_past_hidden_door(
+	    &view, &Prepared, 1, 0, &Workspace, &selected, &selected_index, &selected_segment));
+	assert(selected.kind == LEVEL_METADATA_ROUTE_KEY && selected_index == 2 && selected_segment == 2);
+	assert(selected.path_segment_count == 2);
+	assert(!guidebot_route_find_progress_past_hidden_door(
+	    &view, &Prepared, 1, 1, &Workspace, &selected, &selected_index, &selected_segment));
+
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	view.visit_level_objectives = visit_countdown_objects;
+	fixture.required_countdown_objects = 1;
+	fixture.object_type = view.obj_type_control_center;
+	Prepared.route_steps[4].side = 0;
+	Prepared.route_steps[4].wall_num = 3;
+	assert(!guidebot_route_find_progress_past_hidden_door(
+	    &view, &Prepared, 1, 0, &Workspace, &selected, &selected_index, &selected_segment));
+	fixture.control_center_link[3] = 1;
+	assert(guidebot_route_find_progress_past_hidden_door(
+	    &view, &Prepared, 1, 0, &Workspace, &selected, &selected_index, &selected_segment));
+	assert(selected.kind == LEVEL_METADATA_ROUTE_REACTOR && selected_index == 3 && selected_segment == 2);
+	assert(guidebot_route_find_progress_past_hidden_door(
+	    &view, &Prepared, 1, 1, &Workspace, &selected, &selected_index, &selected_segment));
+	assert(selected.kind == LEVEL_METADATA_ROUTE_REACTOR && selected_index == 3 && selected_segment == 2);
+	fixture.child[0][2] = -1;
+	assert(!guidebot_route_find_progress_past_hidden_door(
+	    &view, &Prepared, 1, 1, &Workspace, &selected, &selected_index, &selected_segment));
+	fixture.child[0][2] = 2;
+	Prepared.route_steps[5] = Prepared.route_steps[4];
+	Prepared.route_steps[4].kind = LEVEL_METADATA_ROUTE_TRIGGER;
+	Prepared.route_steps[4].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER;
+	Prepared.route_steps[4].trigger_num = 1;
+	Prepared.route_step_count = 6;
+	assert(!guidebot_route_find_progress_past_hidden_door(
+	    &view, &Prepared, 1, 0, &Workspace, &selected, &selected_index, &selected_segment));
+	Prepared.route_steps[4] = Prepared.route_steps[5];
+	Prepared.route_step_count = 5;
+
+	view.initial_control_center_destroyed = 1;
+	assert(!guidebot_route_find_progress_past_hidden_door(
+	    &view, &Prepared, 1, 0, &Workspace, &selected, &selected_index, &selected_segment));
+	fixture.wall_opening[3] = 1;
+	assert(guidebot_route_find_progress_past_hidden_door(
+	    &view, &Prepared, 1, 0, &Workspace, &selected, &selected_index, &selected_segment));
+	assert(selected.kind == LEVEL_METADATA_ROUTE_EXIT && selected_index == 4 && selected_segment == 3);
+
+	fixture.control_center_link[3] = 0;
+	fixture.wall_opening[3] = 0;
+	fixture.wall_open[3] = 1;
+	assert(guidebot_route_find_progress_past_hidden_door(
+	    &view, &Prepared, 1, 0, &Workspace, &selected, &selected_index, &selected_segment));
+	assert(selected.kind == LEVEL_METADATA_ROUTE_EXIT && selected_index == 4 && selected_segment == 3);
 }
 
 static void test_deferred_countdown_frontier_stops_before_closed_link(void)
@@ -2614,6 +2945,11 @@ int main(int argc, char **argv)
 	test_reverse_side_keyed_buddy_proof_door_is_player_reachable();
 	test_physical_frontier_follows_strategic_route();
 	test_exit_projection_skips_only_countdown_steps();
+	test_exit_projection_uses_certified_reactor_for_closed_exit();
+	test_exit_projection_prefers_required_boss_to_unconfirmed_escape();
+	test_exit_projection_checks_live_robot_gate();
+	test_timed_gate_waits_before_approaching_reactor();
+	test_hidden_door_alternative_requires_live_access();
 	test_deferred_countdown_frontier_stops_before_closed_link();
 	test_reverse_countdown_link_preserves_ordinary_door_access();
 	test_physical_frontier_can_plan_toward_triggered_link();

@@ -276,6 +276,30 @@ int guidebot_route_segment_has_player_openable_door(
 	return 0;
 }
 
+int guidebot_route_frontier_has_player_openable_door(
+    const level_metadata_scan_view *view,
+    int frontier,
+    int destination,
+    const guidebot_route_certifier_workspace *workspace)
+{
+	if (!workspace || !guidebot_valid_segment(view, frontier) ||
+	    !guidebot_valid_segment(view, destination) || !view->segment_child ||
+	    !view->wall_num || view->num_segments > LEVEL_METADATA_MAX_SEGMENTS ||
+	    workspace->strategic_distance[destination] != 0 ||
+	    workspace->strategic_distance[frontier] <= 0)
+		return 0;
+
+	const int remaining = workspace->strategic_distance[frontier];
+	for (int side = 0; side < LEVEL_METADATA_MAX_SIDES; ++side) {
+		const int child = view->segment_child(view->user, frontier, side);
+		if (guidebot_valid_segment(view, child) && workspace->strategic_distance[child] == remaining - 1 &&
+		    !guidebot_route_side_passable_current(view, frontier, side) &&
+		    guidebot_wall_is_player_openable_door(view, view->wall_num(view->user, frontier, side)))
+			return 1;
+	}
+	return 0;
+}
+
 static int guidebot_route_best_physical_frontier_internal(
     const level_metadata_scan_view *view,
     int start_segment,
@@ -450,11 +474,24 @@ static int guidebot_build_reachability(
     guidebot_route_certifier_workspace *workspace,
     guidebot_route_certifier_summary *summary,
     const guidebot_route_certifier_budget *budget,
-    unsigned int *tick_work)
+    unsigned int *tick_work,
+    int target_segment,
+    int blocked_wall)
 {
 	if (!guidebot_valid_segment(view, view->start_segment) ||
 	    !view->segment_child)
 		return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+	int blocked_segment = -1, blocked_side = -1, blocked_child = -1, blocked_reverse = -1;
+	if (blocked_wall >= 0 && blocked_wall < view->num_walls && view->wall_segment && view->wall_side) {
+		blocked_segment = view->wall_segment(view->user, blocked_wall);
+		blocked_side = view->wall_side(view->user, blocked_wall);
+		if (guidebot_valid_segment(view, blocked_segment) && blocked_side >= 0 && blocked_side < LEVEL_METADATA_MAX_SIDES) {
+			blocked_child = view->segment_child(view->user, blocked_segment, blocked_side);
+			if (view->reverse_side && guidebot_valid_segment(view, blocked_child))
+				blocked_reverse = view->reverse_side(view->user, blocked_segment, blocked_child);
+		}
+	}
+	const int stop_on_target = guidebot_valid_segment(view, target_segment);
 	if (!workspace->job_active ||
 	    workspace->job_num_segments != view->num_segments) {
 		int segment;
@@ -477,7 +514,7 @@ static int guidebot_build_reachability(
 		workspace->physical_distance[view->start_segment] = 0;
 		workspace->queue[0] = view->start_segment;
 	}
-	while (!workspace->reach_complete) {
+	while (!workspace->reach_complete && (!stop_on_target || !workspace->reachable[target_segment])) {
 		int segment;
 
 		if (workspace->reach_head >= workspace->reach_tail) {
@@ -498,6 +535,9 @@ static int guidebot_build_reachability(
 
 			workspace->job_evaluated_edges++;
 			(*tick_work)++;
+			if ((segment == blocked_segment && side == blocked_side) ||
+			    (segment == blocked_child && side == blocked_reverse))
+				continue;
 			child = view->segment_child(view->user, segment, side);
 			if (!guidebot_valid_segment(view, child) ||
 			    workspace->reachable[child] ||
@@ -508,6 +548,8 @@ static int guidebot_build_reachability(
 			workspace->physical_distance[child] =
 			    workspace->physical_distance[segment] + 1;
 			workspace->queue[workspace->reach_tail++] = child;
+			if (stop_on_target && child == target_segment)
+				break;
 			if (guidebot_certifier_budget_exhausted(
 			        budget, *tick_work))
 				return GUIDEBOT_ROUTE_CERTIFIER_PENDING;
@@ -535,7 +577,7 @@ int guidebot_route_find_unexplored_budgeted(
 	    !view->segment_child)
 		return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
 	reachability = guidebot_build_reachability(
-	    view, workspace, &summary, budget, &tick_work);
+	    view, workspace, &summary, budget, &tick_work, -1, -1);
 	if (reachability != GUIDEBOT_ROUTE_CERTIFIER_VALID)
 		return reachability;
 	if (!workspace->unexplored_active) {
@@ -782,20 +824,98 @@ static int guidebot_step_target_segment(
 	if ((step->kind == LEVEL_METADATA_ROUTE_REACTOR ||
 	     step->kind == LEVEL_METADATA_ROUTE_BOSS))
 		guidebot_resolve_primary_object(view, step);
+	if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT ||
+	    step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE) {
+		const int owner = step->key_carrier_objnum;
+		if (!view->object_segment || !view->object_count || owner < 0 ||
+		    owner >= view->object_count(view->user))
+			return -1;
+		step->seg = step->path_terminal_segment = view->object_segment(view->user, owner);
+		step->activation_pos_valid = view->object_position &&
+		                             view->object_position(view->user, owner, step->activation_pos);
+		step->label_pos_valid = step->activation_pos_valid;
+		memcpy(step->label_pos, step->activation_pos, sizeof(step->label_pos));
+		return guidebot_valid_segment(view, step->seg) ? step->seg : -1;
+	}
 	if (guidebot_valid_segment(view, step->path_terminal_segment))
 		return step->path_terminal_segment;
 	return guidebot_valid_segment(view, step->seg) ? step->seg : -1;
+}
+
+typedef struct guidebot_removal_gate {
+	const level_metadata_scan_view *view;
+	const level_metadata_route_step *step;
+	int owner;
+	int closed;
+} guidebot_removal_gate;
+
+static void guidebot_find_removal_gate(void *context, int owner, int wall, int type)
+{
+	guidebot_removal_gate *gate = (guidebot_removal_gate *) context;
+	const level_metadata_scan_view *view = gate->view;
+	if (owner != gate->owner || wall < 0 || wall >= view->num_walls)
+		return;
+	const int wall_type = view->wall_type(view->user, wall);
+	const int closed_wall = type == view->trigger_type_open_wall &&
+	                        wall_type == view->wall_type_closed;
+	const int flags = view->wall_flags ? view->wall_flags(view->user, wall) : 0;
+	const int locked_door = gate->step && type == view->trigger_type_open_door &&
+	                        wall_type == view->wall_type_door &&
+	                        (flags & view->wall_flag_door_locked) &&
+	                        !(flags & view->wall_flag_door_opened) &&
+	                        (!view->wall_is_opening || !view->wall_is_opening(view->user, wall));
+	if (!closed_wall && !locked_door)
+		return;
+	if (!gate->step) {
+		gate->closed = 1;
+		return;
+	}
+	for (int link = 0; link < gate->step->opened_link_count && link < LEVEL_METADATA_MAX_ROUTE_LINKS; ++link)
+		if (wall == gate->step->opened_link_wall[link])
+			gate->closed = 1;
+}
+
+static int guidebot_has_closed_removal_gate(
+    const level_metadata_scan_view *view,
+    int owner,
+    const level_metadata_route_step *step)
+{
+	guidebot_removal_gate gate = { view, step, owner, 0 };
+	if (owner >= 0 && view->visit_object_removal_openings && view->wall_type)
+		view->visit_object_removal_openings(view->user, guidebot_find_removal_gate, &gate);
+	return gate.closed;
+}
+
+int guidebot_route_gate_robot_available(
+    const level_metadata_scan_view *view,
+    const level_metadata_route_step *step)
+{
+	if (view && step && step->trigger_num >= 0)
+		return level_metadata_counted_gate_step_pending(view, step);
+	return view && step &&
+	       guidebot_has_closed_removal_gate(view, step->key_carrier_objnum, step);
 }
 
 static int guidebot_step_usable(
     const level_metadata_scan_view *view,
     const level_metadata_route_step *step)
 {
+	if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT)
+		return guidebot_route_gate_robot_available(view, step);
+	if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE)
+		return level_metadata_counted_gate_step_pending(view, step);
+	if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING)
+		return level_metadata_route_step_required_by_world_state(view, step);
 	if (step->kind == LEVEL_METADATA_ROUTE_TRIGGER &&
 	    (step->trigger_num < 0 || step->trigger_num >= view->num_triggers ||
 	     (view->trigger_flags &&
 	      (view->trigger_flags(view->user, step->trigger_num) &
 	       view->trigger_flag_disabled) != 0)))
+		return 0;
+	if (step->kind == LEVEL_METADATA_ROUTE_TRIGGER && step->opened_link_count > 0 &&
+	    view->trigger_flag_alternate && view->trigger_flags &&
+	    (view->trigger_flags(view->user, step->trigger_num) & view->trigger_flag_alternate) &&
+	    level_metadata_trigger_effect_type(view, step->trigger_num) != step->trigger_type)
 		return 0;
 	if (step->kind == LEVEL_METADATA_ROUTE_TRIGGER &&
 	    step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH) {
@@ -975,21 +1095,27 @@ static int guidebot_compiled_switch_fallback(
 
 	if (step->activation_pos_valid &&
 	    (!step->aim_pos_valid ||
-	     memcmp(step->activation_pos, step->aim_pos, sizeof(step->activation_pos)) != 0))
+	     memcmp(step->activation_pos, step->aim_pos, sizeof(step->activation_pos)) != 0) &&
+	    (!view->wall_shootable_from_live_pose ||
+	     view->wall_shootable_from_live_pose(view->user, step->seg, step->activation_pos, step->wall_num)))
 		return 1;
 	if (!view->segment_center || !guidebot_valid_segment(view, step->seg) ||
 	    !view->segment_center(view->user, step->seg, position) ||
 	    (step->aim_pos_valid &&
-	     memcmp(position, step->aim_pos, sizeof(position)) == 0))
+	     memcmp(position, step->aim_pos, sizeof(position)) == 0) ||
+	    (view->wall_shootable_from_live_pose &&
+	     !view->wall_shootable_from_live_pose(view->user, step->seg, position, step->wall_num)))
 		return 0;
 	step->activation_pos_valid = 1;
 	memcpy(step->activation_pos, position, sizeof(step->activation_pos));
 	step->path_terminal_segment = step->seg;
 	if (step->path_segment_count <= 0)
 		step->path_segment_count = 1;
-	step->switch_shot_quality = LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE;
+	step->switch_shot_quality = view->wall_shootable_from_live_pose
+	                                ? LEVEL_METADATA_SWITCH_SHOT_CONFIRMED
+	                                : LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE;
 	step->switch_shot_incidence_cosine = LEVEL_METADATA_SHOT_COSINE_ONE;
-	summary->approximate_firing_position = 1;
+	summary->approximate_firing_position = !view->wall_shootable_from_live_pose;
 	return 1;
 }
 
@@ -1124,7 +1250,14 @@ static int guidebot_prepare_access_action(
 		    (!shootable && (distance[segment] < 0 || !guidebot_route_side_passable_current(view, segment, side))) ||
 		    !guidebot_access_trigger_opens_frontier(view, trigger, distance))
 			continue;
-		/* Remote switches retain approximate guidance until a real shot is clear */
+		if (shootable && view->wall_shootable_from_live_pose) {
+			int position[3];
+			if (distance[segment] < 0 ||
+			    !view->segment_center(view->user, segment, position) ||
+			    !view->wall_shootable_from_live_pose(view->user, segment, position, wall))
+				continue;
+		}
+		/* Views without a live collision query retain the tentative approach */
 		if (distance[segment] < 0) {
 			int target[3], position[3], candidate;
 			long double closest = 0;
@@ -1178,7 +1311,9 @@ static int guidebot_prepare_access_action(
 	recovery.aim_pos_valid = view->side_center(view->user, view->wall_segment(view->user, best), recovery.side, recovery.aim_pos);
 	recovery.label_pos_valid = recovery.aim_pos_valid;
 	memcpy(recovery.label_pos, recovery.aim_pos, sizeof(recovery.label_pos));
-	recovery.switch_shot_quality = LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE;
+	recovery.switch_shot_quality = view->wall_shootable_from_live_pose
+	                                   ? LEVEL_METADATA_SWITCH_SHOT_CONFIRMED
+	                                   : LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE;
 	recovery.switch_shot_incidence_cosine = LEVEL_METADATA_SHOT_COSINE_ONE;
 	for (int link = 0; link < view->trigger_link_count(view->user, recovery.trigger_num) &&
 	                   link < LEVEL_METADATA_MAX_ROUTE_LINKS;
@@ -1214,6 +1349,7 @@ int guidebot_route_prepare_compiled_step_current(
 	int segment;
 	int prefer_keyed_frontier = 0;
 	int shooting;
+	const int validate_live_pose = view && view->wall_shootable_from_live_pose;
 	if (!view || !step || !summary || view->num_segments < 0 ||
 	    view->num_segments > LEVEL_METADATA_MAX_SEGMENTS)
 		return 0;
@@ -1311,20 +1447,38 @@ int guidebot_route_prepare_compiled_step_current(
 			score += 1LL << 40;
 		if (best >= 0 && score >= best_score)
 			continue;
+		if (validate_live_pose &&
+		    !view->wall_shootable_from_live_pose(view->user, candidate_segment,
+		                                         step->switch_guidance_candidate_pos[segment], step->wall_num))
+			continue;
 		best = segment;
 		best_score = score;
 	}
 	if (best < 0) {
 		/* An authored pose can remain reachable without any cached alternatives */
 		if (guidebot_valid_segment(view, step->path_terminal_segment) &&
-		    distance[step->path_terminal_segment] >= 0)
-			return guidebot_compiled_switch_fallback(view, step, summary);
-		if (!prefer_keyed_frontier && guidebot_prepare_access_action(view, step, summary, distance))
+		    (distance[step->path_terminal_segment] >= 0 ||
+		     (validate_live_pose && prefer_keyed_frontier)) &&
+		    guidebot_compiled_switch_fallback(view, step, summary))
+			return 1;
+		if ((!prefer_keyed_frontier || validate_live_pose) && guidebot_prepare_access_action(view, step, summary, distance))
 			return 1;
 		/* The player can open an owned-key door on the way to an access trigger */
-		if (!prefer_keyed_frontier && player_distance[view->start_segment] >= 0 &&
+		if ((!prefer_keyed_frontier || validate_live_pose) && player_distance[view->start_segment] >= 0 &&
 		    guidebot_prepare_access_action(view, step, summary, player_distance))
 			return 1;
+		if (validate_live_pose) {
+			/* Keep the switch pending and avoid leading the player to an unusable shot */
+			step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER;
+			step->seg = view->start_segment;
+			step->side = -1;
+			step->path_terminal_segment = view->start_segment;
+			step->path_segment_count = 1;
+			step->activation_pos_valid = 0;
+			step->switch_shot_quality = LEVEL_METADATA_SWITCH_SHOT_NONE;
+			snprintf(step->label, sizeof(step->label), "No clear approach to switch trigger %d", step->trigger_num);
+			return 1;
+		}
 		return guidebot_compiled_switch_fallback(view, step, summary);
 	}
 	step->seg = step->switch_guidance_candidate_seg[best];
@@ -2206,9 +2360,88 @@ static int guidebot_step_starts_countdown(
 	            LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BOSS);
 }
 
+typedef struct guidebot_countdown_objective {
+	int owner;
+	int required;
+} guidebot_countdown_objective;
+
+static void guidebot_find_countdown_objective(void *context, int owner)
+{
+	guidebot_countdown_objective *objective = (guidebot_countdown_objective *) context;
+	if (objective->owner == owner)
+		objective->required = 1;
+}
+
+static void guidebot_confirm_escape_switch_shot(
+    const level_metadata_scan_view *view,
+    level_metadata_route_step *step)
+{
+	if (step->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH ||
+	    step->switch_shot_quality != LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE ||
+	    !step->activation_pos_valid || !guidebot_valid_segment(view, step->seg) ||
+	    step->wall_num < 0 || step->wall_num >= view->num_walls ||
+	    !view->wall_shootable_from_position ||
+	    !view->wall_shootable_from_position(view->user, step->seg, step->activation_pos, step->wall_num))
+		return;
+	step->switch_shot_incidence_cosine = guidebot_shot_incidence_cosine(
+	    view, step->activation_pos, step->wall_num);
+	step->switch_shot_quality = step->switch_shot_incidence_cosine < GUIDEBOT_STEEP_SHOT_COSINE
+	                                ? LEVEL_METADATA_SWITCH_SHOT_CONFIRMED_STEEP
+	                                : LEVEL_METADATA_SWITCH_SHOT_CONFIRMED;
+}
+
+static int guidebot_countdown_prerequisite_for_escape(
+    const level_metadata_scan_view *view,
+    const level_metadata_state *state,
+    const route_planner_plan_summary *live_plan,
+    int escape_index,
+    const level_metadata_route_step *escape_step,
+    level_metadata_route_step *prerequisite)
+{
+	if (!live_plan || state->route_status != LEVEL_METADATA_ROUTE_OK ||
+	    live_plan->first_pending_step < 0 || live_plan->first_pending_step >= escape_index ||
+	    live_plan->first_pending_path_segment_count <= 0 ||
+	    !guidebot_valid_segment(view, live_plan->first_pending_path_terminal_segment) ||
+	    view->initial_control_center_destroyed)
+		return 0;
+	const int unconfirmed_switch = escape_step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH &&
+	                               escape_step->switch_shot_quality == LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE &&
+	                               !escape_step->requires_guided_missile;
+	const int gate_robot = escape_step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT;
+	const int exit = escape_step->kind == LEVEL_METADATA_ROUTE_EXIT;
+	const int blocked_exit = exit &&
+	                         guidebot_valid_segment(view, escape_step->seg) && escape_step->side >= 0 &&
+	                         escape_step->side < LEVEL_METADATA_MAX_SIDES && view->side_is_control_center_link &&
+	                         view->side_is_flyable &&
+	                         view->side_is_control_center_link(view->user, escape_step->seg, escape_step->side) &&
+	                         !view->side_is_flyable(view->user, escape_step->seg, escape_step->side);
+	if (!unconfirmed_switch && !exit && !gate_robot)
+		return 0;
+	*prerequisite = state->route_steps[live_plan->first_pending_step];
+	if (!guidebot_step_starts_countdown(prerequisite) ||
+	    !guidebot_resolve_primary_object(view, prerequisite) ||
+	    prerequisite->seg != state->route_steps[live_plan->first_pending_step].seg)
+		return 0;
+
+	int remaining = 0;
+	if (prerequisite->kind == LEVEL_METADATA_ROUTE_BOSS) {
+		if (!view->visit_level_objectives)
+			return 0;
+		guidebot_countdown_objective boss = { prerequisite->key_carrier_objnum, 0 };
+		remaining = view->visit_level_objectives(view->user, guidebot_find_countdown_objective, &boss);
+		if (!boss.required)
+			return 0;
+		if (exit && guidebot_has_closed_removal_gate(view, prerequisite->key_carrier_objnum, NULL))
+			return 1;
+	}
+	/* This boss cannot start the countdown while another authored objective remains. */
+	return blocked_exit || ((unconfirmed_switch || gate_robot) && remaining > 1);
+}
+
 int guidebot_route_select_exit_step_current_state(
     const level_metadata_scan_view *view,
     const level_metadata_state *state,
+    const route_planner_plan_summary *live_plan,
     level_metadata_route_step *selected_step,
     int *selected_index,
     int *selected_segment)
@@ -2224,6 +2457,7 @@ int guidebot_route_select_exit_step_current_state(
 		return 0;
 	for (step = 0; step < state->route_step_count; ++step) {
 		level_metadata_route_step candidate = state->route_steps[step];
+		int index = step;
 		int target_segment;
 
 		if (candidate.kind == LEVEL_METADATA_ROUTE_START ||
@@ -2237,11 +2471,189 @@ int guidebot_route_select_exit_step_current_state(
 		target_segment = guidebot_step_target_segment(view, &candidate);
 		if (!guidebot_valid_segment(view, target_segment))
 			return 0;
+		guidebot_confirm_escape_switch_shot(view, &candidate);
+		/* A confirmed escape action still takes precedence. */
+		if (guidebot_countdown_prerequisite_for_escape(
+		        view, state, live_plan, step, &candidate, selected_step)) {
+			candidate = *selected_step;
+			index = live_plan->first_pending_step;
+			target_segment = live_plan->first_pending_path_terminal_segment;
+		}
 		*selected_step = candidate;
 		if (selected_index)
-			*selected_index = step;
+			*selected_index = index;
 		if (selected_segment)
 			*selected_segment = target_segment;
+		return 1;
+	}
+	return 0;
+}
+
+static int guidebot_reaches_past_hidden_door(
+    const level_metadata_scan_view *view,
+    guidebot_route_certifier_workspace *workspace,
+    int target,
+    int blocked_wall)
+{
+	guidebot_route_certifier_summary summary = { 0 };
+	unsigned int work = 0;
+	if (!guidebot_valid_segment(view, target))
+		return 0;
+	guidebot_route_certifier_reset_job(workspace);
+	const int reachable = guidebot_build_reachability(view, workspace, &summary, NULL, &work, target, blocked_wall);
+	guidebot_route_certifier_reset_job(workspace);
+	return reachable == GUIDEBOT_ROUTE_CERTIFIER_VALID && workspace->reachable[target]
+	           ? workspace->physical_distance[target] + 1
+	           : 0;
+}
+
+static int guidebot_exit_face_valid(
+    const level_metadata_scan_view *view,
+    const level_metadata_route_step *step)
+{
+	return guidebot_valid_segment(view, step->seg) && step->side >= 0 &&
+	       step->side < LEVEL_METADATA_MAX_SIDES && view->side_is_flyable;
+}
+
+static int guidebot_exit_face_reactor_linked(
+    const level_metadata_scan_view *view,
+    const level_metadata_route_step *step)
+{
+	return view->side_is_control_center_link && view->side_is_control_center_link(view->user, step->seg, step->side);
+}
+
+static int guidebot_reactor_approach_preserves_exit(
+    const level_metadata_scan_view *view,
+    const level_metadata_state *state,
+    guidebot_route_certifier_workspace *workspace,
+    const level_metadata_route_step *reactor,
+    int reactor_index,
+    int blocked_wall)
+{
+	guidebot_countdown_objective owner = { reactor->key_carrier_objnum, 0 };
+	if (!view->visit_level_objectives ||
+	    view->visit_level_objectives(view->user, guidebot_find_countdown_objective, &owner) != 1 || !owner.required)
+		return 0;
+	for (int index = reactor_index + 1; index < state->route_step_count; ++index) {
+		const level_metadata_route_step *exit = &state->route_steps[index];
+		if (!level_metadata_route_step_required_by_world_state(view, exit))
+			continue;
+		if (exit->kind != LEVEL_METADATA_ROUTE_EXIT || !guidebot_exit_face_valid(view, exit) ||
+		    !guidebot_exit_face_reactor_linked(view, exit))
+			return 0;
+		level_metadata_scan_view from_reactor = *view;
+		from_reactor.start_segment = reactor->seg;
+		return guidebot_reaches_past_hidden_door(&from_reactor, workspace, exit->seg, blocked_wall) > 0;
+	}
+	return 0;
+}
+
+static int guidebot_vulcan_exit_suffix_start(
+    const level_metadata_scan_view *view,
+    const level_metadata_state *state,
+    int hidden_index)
+{
+	for (int index = hidden_index + 1; index + 1 < state->route_step_count; ++index) {
+		const level_metadata_route_step *shot = &state->route_steps[index];
+		const level_metadata_route_step *exit = &state->route_steps[index + 1];
+		if (shot->kind != LEVEL_METADATA_ROUTE_BLASTABLE_WALL || !shot->requires_vulcan ||
+		    exit->kind != LEVEL_METADATA_ROUTE_EXIT || shot->wall_num != exit->wall_num ||
+		    shot->seg != exit->seg || shot->side != exit->side ||
+		    !guidebot_exit_face_valid(view, exit) || !guidebot_exit_face_reactor_linked(view, exit))
+			continue;
+		if (view->vulcan_ammo > 0)
+			return index;
+		for (int checkpoint = index - 1; checkpoint > hidden_index; --checkpoint) {
+			const level_metadata_route_step *previous = &state->route_steps[checkpoint];
+			if (previous->kind == LEVEL_METADATA_ROUTE_KEY &&
+			    !level_metadata_route_step_required_by_world_state(view, previous))
+				return checkpoint + 1;
+		}
+	}
+	return -1;
+}
+
+int guidebot_route_find_progress_past_hidden_door(
+    const level_metadata_scan_view *view,
+    const level_metadata_state *state,
+    int hidden_index,
+    int require_key_checkpoint,
+    guidebot_route_certifier_workspace *workspace,
+    level_metadata_route_step *selected_step,
+    int *selected_index,
+    int *selected_segment)
+{
+	if (!view || !state || !workspace || !selected_step ||
+	    view->num_segments > LEVEL_METADATA_MAX_SEGMENTS ||
+	    state->route_status != LEVEL_METADATA_ROUTE_OK ||
+	    state->route_step_count > LEVEL_METADATA_MAX_ROUTE_STEPS ||
+	    hidden_index < 0 || hidden_index >= state->route_step_count)
+		return 0;
+
+	const level_metadata_route_step *hidden = &state->route_steps[hidden_index];
+	if (hidden->kind != LEVEL_METADATA_ROUTE_HIDDEN_DOOR ||
+	    hidden->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR ||
+	    hidden->requires_guided_missile || hidden->wall_num < 0 ||
+	    hidden->wall_num >= view->num_walls || !view->wall_segment)
+		return 0;
+	int start = hidden_index + 1;
+	if (require_key_checkpoint) {
+		for (int checkpoint = state->route_step_count - 1; checkpoint > hidden_index; --checkpoint) {
+			const level_metadata_route_step *step = &state->route_steps[checkpoint];
+			if (step->kind == LEVEL_METADATA_ROUTE_KEY &&
+			    !level_metadata_route_step_required_by_world_state(view, step)) {
+				start = checkpoint + 1;
+				break;
+			}
+		}
+		if (start == hidden_index + 1)
+			return 0;
+	}
+	const int vulcan_start = require_key_checkpoint ? -1 : guidebot_vulcan_exit_suffix_start(view, state, hidden_index);
+	const int door_segment = view->wall_segment(view->user, hidden->wall_num);
+	if (!guidebot_valid_segment(view, door_segment) || (vulcan_start < 0 && hidden->seg != door_segment))
+		return 0;
+
+	for (int index = vulcan_start >= 0 ? vulcan_start : start; index < state->route_step_count; ++index) {
+		level_metadata_route_step candidate = state->route_steps[index];
+		const int choice = require_key_checkpoint || vulcan_start >= 0 || (view->initial_control_center_destroyed ? candidate.kind == LEVEL_METADATA_ROUTE_EXIT : candidate.kind == LEVEL_METADATA_ROUTE_KEY || candidate.kind == LEVEL_METADATA_ROUTE_REACTOR);
+		if (!choice || !level_metadata_route_step_required_by_world_state(view, &candidate))
+			continue;
+		if (!guidebot_step_usable(view, &candidate)) {
+			if (require_key_checkpoint)
+				return 0;
+			continue;
+		}
+		if (vulcan_start >= 0 && candidate.requires_vulcan) {
+			const int needed = view->blastable_vulcan_ammo ? view->blastable_vulcan_ammo(view->user, candidate.wall_num) : 0;
+			if (needed <= 0 || view->vulcan_ammo < needed)
+				return 0;
+		}
+		guidebot_step_target_segment(view, &candidate);
+		if (!guidebot_valid_segment(view, candidate.seg))
+			return 0;
+		if (candidate.kind == LEVEL_METADATA_ROUTE_EXIT) {
+			if (!guidebot_exit_face_valid(view, &candidate))
+				return 0;
+			const int opening = guidebot_exit_face_reactor_linked(view, &candidate) &&
+			                    candidate.wall_num >= 0 && candidate.wall_num < view->num_walls &&
+			                    view->wall_is_opening && view->wall_is_opening(view->user, candidate.wall_num);
+			if (!opening && !view->side_is_flyable(view->user, candidate.seg, candidate.side))
+				return 0;
+		}
+		if (candidate.kind == LEVEL_METADATA_ROUTE_REACTOR &&
+		    !guidebot_reactor_approach_preserves_exit(view, state, workspace, &candidate, index, hidden->wall_num))
+			return 0;
+		const int distance = guidebot_reaches_past_hidden_door(view, workspace, candidate.seg, hidden->wall_num);
+		if (!distance)
+			return 0;
+		candidate.path_terminal_segment = candidate.seg;
+		candidate.path_segment_count = distance;
+		*selected_step = candidate;
+		if (selected_index)
+			*selected_index = index;
+		if (selected_segment)
+			*selected_segment = candidate.seg;
 		return 1;
 	}
 	return 0;
@@ -2310,7 +2722,7 @@ int guidebot_route_certify_current_state_budgeted(
 	}
 	{
 		const int reachability = guidebot_build_reachability(
-		    view, workspace, &local_summary, budget, &tick_work);
+		    view, workspace, &local_summary, budget, &tick_work, -1, -1);
 
 		if (reachability == GUIDEBOT_ROUTE_CERTIFIER_PENDING) {
 			local_summary.visited_segments =

@@ -178,6 +178,32 @@ int linked_trigger(const trigger &source, int link)
 	const int target = wall_trigger_index(Walls[wall].trigger);
 	return target >= 0 && target < Num_triggers ? target : -1;
 }
+
+bool route_trigger_can_be_disabled(int target);
+
+int fixed_master_contact_teleport(int root)
+{
+	const auto &master = Triggers[root];
+	if (master.type != 31 || master.value != 0 || master.num_links != 2 ||
+	    (master.flags & ~TF_NO_MESSAGE) || delayed(master))
+		return -1;
+	int teleport = linked_trigger(master, 0), spawn = linked_trigger(master, 1);
+	if (teleport < 0 || spawn < 0)
+		return -1;
+	if (Triggers[spawn].type == 14)
+		std::swap(teleport, spawn);
+	const auto &travel = Triggers[teleport];
+	const auto &respawn = Triggers[spawn];
+	if (xl_wall_teleport_target_count(&travel) != 1 || respawn.type != 28 ||
+	    (travel.flags & ~TF_NO_MESSAGE) || delayed(travel) || (respawn.flags & ~TF_NO_MESSAGE) || delayed(respawn) ||
+	    respawn.num_links <= 0 || respawn.num_links > MAX_WALLS_PER_LINK || route_trigger_can_be_disabled(root) ||
+	    route_trigger_can_be_disabled(teleport) || route_trigger_can_be_disabled(spawn))
+		return -1;
+	for (int link = 0; link < respawn.num_links; ++link)
+		if (respawn.seg[link] < 0 || respawn.seg[link] >= Num_segments || respawn.side[link] < 0 || respawn.side[link] >= 6)
+			return -1;
+	return teleport;
+}
 } // namespace
 
 #ifdef DXX_XL_DEVELOPER_PROBE
@@ -298,12 +324,16 @@ xl_route_wall_action xl_route_action_at(int segment, int side)
 		if (action.seg[0] >= 0 && action.seg[0] < Num_segments && action.side[0] >= 0 && action.side[0] < 6)
 			return { xl_route_action_kind::boost, index, action.seg[0], action.side[0], action.value };
 	}
-	const int landing_count = xl_wall_teleport_target_count(&action);
-	if (landing_count > 0 && !(Game_mode & GM_MULTI) && !(action.flags & ~supported_flags)) {
-		xl_route_wall_action result{ xl_route_action_kind::teleport, index, -1, -1, action.value };
+	const int transport = action.type == 31 ? fixed_master_contact_teleport(index) : index;
+	if (transport < 0)
+		return { xl_route_action_kind::none, index, -1, -1, action.value };
+	const auto &travel = Triggers[transport];
+	const int landing_count = xl_wall_teleport_target_count(&travel);
+	if (landing_count > 0 && !(Game_mode & GM_MULTI) && !(travel.flags & ~supported_flags)) {
+		xl_route_wall_action result{ xl_route_action_kind::teleport, index, -1, -1, travel.value };
 		result.landings.reserve(landing_count);
 		for (int i = 0; i < landing_count; ++i)
-			result.landings.push_back({ action.seg[i], action.side[i] });
+			result.landings.push_back({ travel.seg[i], travel.side[i] });
 		if (landing_count == 1) {
 			result.destination = result.landings.front().segment;
 			result.target_side = result.landings.front().side;
@@ -408,17 +438,22 @@ extern "C" int xl_route_contact_transport_destination(int wall)
 		return -1;
 	const auto &source = Walls[wall];
 	const int trigger = wall_trigger_index(source.trigger);
-	if (trigger < 0 || trigger >= Num_triggers || Triggers[trigger].type != 14 ||
+	if (trigger < 0 || trigger >= Num_triggers ||
 	    !xl_level_extensions_active() || (Game_mode & GM_MULTI) || (Triggers[trigger].flags & TF_DISABLED))
 		return -1;
+	if (Triggers[trigger].type != 14 && (Triggers[trigger].type != 31 || fixed_master_contact_teleport(trigger) < 0))
+		return -1;
 	const int segment = source.segnum, side = source.sidenum;
-	if (source.type != WALL_OPEN || segment < 0 || segment >= Num_segments || side < 0 || side >= 6 ||
+	if ((source.type != WALL_OPEN && source.type != WALL_ILLUSION) || segment < 0 || segment >= Num_segments || side < 0 || side >= 6 ||
 	    Segments[segment].sides[side].wall_num != wall || Segments[segment].children[side] < 0 ||
-	    Segments[segment].children[side] >= Num_segments || xl_blocked_segment(Segments[segment].children[side]))
+	    Segments[segment].children[side] >= Num_segments || xl_blocked_segment(Segments[segment].children[side]) ||
+	    !(WALL_IS_DOORWAY(&Segments[segment], side) & WID_FLY_FLAG))
 		return -2;
 	const auto action = xl_route_action_at(segment, side);
+	// The XL orientation flag applies to speed boosts. Teleports use the destination face.
+	constexpr int orientation_flag = 32;
 	if (action.kind != xl_route_action_kind::teleport || action.trigger != trigger || action.landings.size() != 1 ||
-	    (Triggers[trigger].flags & ~TF_NO_MESSAGE))
+	    (Triggers[trigger].flags & ~(TF_NO_MESSAGE | orientation_flag)))
 		return -2;
 	for (int other = 0; other < Num_triggers; ++other)
 		if (xl_action_can_disable_trigger(Triggers[other], trigger))
@@ -487,13 +522,147 @@ bool route_lock_overlaps_opening(const trigger &lock, const trigger &opening)
 }
 } // namespace
 
-extern "C" int xl_route_master_opening_child(int root)
+xl_counted_gate_opening xl_route_counted_master_opening(int root)
+{
+	if (root < 0 || root >= Num_triggers)
+		return {};
+	const auto &master = Triggers[root];
+	constexpr int autoplay = 128;
+	if (master.type != 31 || !(master.flags & autoplay) ||
+	    (master.flags & ~(autoplay | TF_DISABLED | TF_ONE_SHOT | TF_NO_MESSAGE)) ||
+	    master.value < 0 || delayed(master) ||
+	    master.num_links < 1 || master.num_links > MAX_WALLS_PER_LINK || route_trigger_can_be_disabled(root))
+		return {};
+	const bool awaiting_owners = master.value > 0;
+	if (awaiting_owners ? !(master.flags & TF_DISABLED) || scheduled[root].operated
+	                    : (master.flags & TF_DISABLED) && !scheduled[root].operated)
+		return {};
+	for (int index = 0; index < Num_triggers; ++index) {
+		const auto &action = Triggers[index];
+		if (action.type != 32 && !(action.type == 33 && (action.flags & 16)))
+			continue;
+		for (int link = 0; link < std::clamp(int(action.num_links), 0, MAX_WALLS_PER_LINK); ++link)
+			if (linked_trigger(action, link) == root)
+				return {};
+	}
+	std::vector<std::pair<int, bool>> children;
+	xl_counted_gate_opening result;
+	for (int link = 0; link < master.num_links; ++link) {
+		const int child = linked_trigger(master, link);
+		if (child < 0 || child >= Num_triggers)
+			return {};
+		const auto &action = Triggers[child];
+		if (action.type != 31) {
+			children.emplace_back(child, false);
+			continue;
+		}
+		const bool timer_fired = !awaiting_owners && action.time == 0 && (action.flags & TF_DISABLED) &&
+		                         scheduled[child].operated && scheduled[child].delay_ms >= 100;
+		const bool valid_timer = action.time > 0 && delayed(action) && !(action.flags & TF_DISABLED) &&
+		                         (!awaiting_owners || !scheduled[child].operated);
+		if (result.timed_master >= 0 || (!valid_timer && !timer_fired) ||
+		    (action.flags & ~(TF_NO_MESSAGE | TF_DISABLED)) || action.num_links < 1 || action.num_links > MAX_WALLS_PER_LINK ||
+		    route_trigger_can_be_disabled(child))
+			return {};
+		if (!awaiting_owners && scheduled[root].operated && !scheduled[child].operated)
+			return {};
+		result.timed_master = child;
+		for (int target = 0; target < action.num_links; ++target) {
+			const int leaf = linked_trigger(action, target);
+			if (leaf < 0 || leaf >= Num_triggers)
+				return {};
+			children.emplace_back(leaf, true);
+		}
+	}
+	if (!awaiting_owners && result.timed_master < 0)
+		return {};
+	for (const auto &[child, timed] : children) {
+		const auto &action = Triggers[child];
+		if (action.num_links < 0 || action.num_links > MAX_WALLS_PER_LINK)
+			return {};
+		switch (action.type) {
+			case TT_OPEN_WALL:
+				if (result.opening >= 0 || delayed(action) || (action.flags & ~TF_NO_MESSAGE) ||
+				    action.num_links == 0 || route_trigger_can_be_disabled(child) ||
+				    (result.timed_master >= 0 && (!timed || action.num_links != 1)))
+					return {};
+				for (int target = 0; target < action.num_links; ++target) {
+					const int segment = action.seg[target], side = action.side[target];
+					if (segment < 0 || segment >= Num_segments || side < 0 || side >= 6 ||
+					    Segments[segment].children[side] < 0)
+						return {};
+					const int wall = Segments[segment].sides[side].wall_num;
+					if (wall < 0 || wall >= Num_walls ||
+					    (Walls[wall].type != WALL_CLOSED &&
+					     (awaiting_owners || Walls[wall].state != WALL_DOOR_CLOAKING)))
+						return {};
+					if (timed && Triggers[result.timed_master].time == 0 &&
+					    (Walls[wall].state != WALL_DOOR_CLOAKING ||
+					     (WALL_IS_DOORWAY(&Segments[segment], side) & WID_FLY_FLAG)))
+						return {};
+				}
+				result.opening = child;
+				break;
+			case TT_OPEN_DOOR:
+				if (result.opening >= 0 || result.timed_master >= 0 || delayed(action) ||
+				    (action.flags & ~TF_NO_MESSAGE) || action.num_links == 0 ||
+				    route_trigger_can_be_disabled(child) || !route_door_links_valid(action))
+					return {};
+				for (int target = 0; target < action.num_links; ++target) {
+					const int segment = action.seg[target], side = action.side[target];
+					const int wall = Segments[segment].sides[side].wall_num;
+					const int reverse = route_gate_reverse_wall(segment, side);
+					// The triggered face owns the opening and any auto-close timer.
+					if (!(Walls[wall].flags & WALL_DOOR_LOCKED) ||
+					    (Walls[wall].flags & WALL_DOOR_AUTO) || Walls[wall].keys != KEY_NONE ||
+					    reverse < 0 || reverse >= Num_walls || Walls[reverse].type != WALL_DOOR ||
+					    Walls[reverse].keys != KEY_NONE)
+						return {};
+				}
+				result.opening = child;
+				break;
+			case TT_UNLOCK_DOOR:
+				if (!timed || delayed(action) || (action.flags & ~TF_NO_MESSAGE) ||
+				    action.num_links == 0 || route_trigger_can_be_disabled(child) ||
+				    !route_door_links_valid(action) ||
+				    (result.opening >= 0 && result.opening != result.timed_master))
+					return {};
+				// The timed master owns the whole set of persistent unlocks.
+				result.opening = result.timed_master;
+				break;
+			case TT_MATCEN:
+			case TT_LIGHT_ON:
+			case TT_LIGHT_OFF:
+			case 29: // Level message.
+			case 30: // Named sound.
+				break;
+			case 32:
+			case 33:
+				// Effect-object toggles cannot change a route or a trigger counter.
+				if (std::any_of(action.side, action.side + action.num_links, [](int side) { return side >= 0; }))
+					return {};
+				break;
+			default:
+				return {};
+		}
+	}
+	if (result.opening >= 0 && result.opening == result.timed_master &&
+	    scheduled[result.timed_master].operated && Triggers[result.timed_master].time == 0)
+		return {};
+	return result;
+}
+
+static int route_master_opening_child(int root, bool timed_contact, int *pending)
 {
 	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) || root < 0 || root >= Num_triggers)
 		return -1;
 	const auto &master = Triggers[root];
-	if (master.type != 31 || delayed(master) || (master.flags & ~(TF_ONE_SHOT | TF_NO_MESSAGE | xl_permanent_trigger)) ||
+	const bool scheduled_contact = timed_contact && scheduled[root].operated && scheduled[root].delay_ms >= 100;
+	const bool finished_timer = scheduled_contact && master.time == 0 && (master.flags & TF_DISABLED);
+	if (master.type != 31 || (master.flags & ~(TF_ONE_SHOT | TF_NO_MESSAGE | xl_permanent_trigger | (finished_timer ? TF_DISABLED : 0))) ||
 	    master.num_links < 1 || master.num_links > MAX_WALLS_PER_LINK)
+		return -1;
+	if (timed_contact ? (!(master.flags & TF_ONE_SHOT) || (!delayed(master) && !finished_timer)) : delayed(master))
 		return -1;
 	int opening = -1, lock_count = 0;
 	std::array<int, MAX_WALLS_PER_LINK> locks{};
@@ -533,10 +702,38 @@ extern "C" int xl_route_master_opening_child(int root)
 	}
 	if (opening < 0 || route_trigger_can_be_disabled(root) || route_trigger_can_be_disabled(opening))
 		return -1;
+	if (timed_contact) {
+		const auto &effect = Triggers[opening];
+		if (effect.type != TT_OPEN_WALL || effect.num_links == 0)
+			return -1;
+		for (int link = 0; link < effect.num_links; ++link) {
+			const int segment = effect.seg[link], side = effect.side[link];
+			if (segment < 0 || segment >= Num_segments || side < 0 || side >= 6)
+				return -1;
+			const int wall = Segments[segment].sides[side].wall_num;
+			const int reverse = route_gate_reverse_wall(segment, side);
+			if (wall < 0 || wall >= Num_walls || reverse < 0 || reverse >= Num_walls ||
+			    (Walls[wall].type != WALL_CLOSED && Walls[wall].type != WALL_CLOAKED &&
+			     Walls[wall].type != WALL_OPEN))
+				return -1;
+		}
+	}
 	for (int i = 0; i < lock_count; ++i)
 		if (route_trigger_can_be_disabled(locks[i]) || route_lock_overlaps_opening(Triggers[locks[i]], Triggers[opening]))
 			return -1;
+	if (pending)
+		*pending = scheduled_contact;
 	return opening;
+}
+
+extern "C" int xl_route_master_opening_child(int root)
+{
+	return route_master_opening_child(root, false, nullptr);
+}
+
+extern "C" int xl_route_timed_contact_opening_child(int root, int *pending)
+{
+	return route_master_opening_child(root, true, pending);
 }
 
 std::vector<xl_route_gate> xl_route_wall_gates(int segment, int side)

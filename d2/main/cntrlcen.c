@@ -53,8 +53,10 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "boss_spawn.h"
 #endif
 #include "d1_in_d2/d1_in_d2_semantics.h"
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 #include "escort.h"
+#endif
+#ifdef __ANDROID__
 #include "state_android_shared.h"
 #endif
 
@@ -177,6 +179,14 @@ void reactor_countdown_reset_pause(void)
 }
 
 static const int	Alan_pavlish_reactor_times[NDL] = {90, 60, 45, 35, 30};
+
+int control_center_countdown_duration(void)
+{
+	int seconds = Alan_pavlish_reactor_times[Difficulty_level];
+	if (Base_control_center_explosion_time != DEFAULT_CONTROL_CENTER_EXPLOSION_TIME)
+		seconds = Base_control_center_explosion_time + Base_control_center_explosion_time * (NDL - Difficulty_level - 1) / 2;
+	return d1_in_d2_reactor_countdown(seconds);
+}
 
 //	-----------------------------------------------------------------------------
 //	Called every frame.  If control center been destroyed, then actually do something.
@@ -344,12 +354,7 @@ void do_controlcen_destroyed_stuff(object *objp)
 #endif
 	}
 
-	if (Base_control_center_explosion_time != DEFAULT_CONTROL_CENTER_EXPLOSION_TIME)
-		Total_countdown_time = Base_control_center_explosion_time + Base_control_center_explosion_time * (NDL-Difficulty_level-1)/2;
-	else
-		Total_countdown_time = Alan_pavlish_reactor_times[Difficulty_level];
-
-	Total_countdown_time = d1_in_d2_reactor_countdown(Total_countdown_time);
+	Total_countdown_time = control_center_countdown_duration();
 	Countdown_timer = i2f(Total_countdown_time);
 #ifdef DXX_XL_RUNTIME
 	if (objp && objp->type == OBJ_CNTRLCEN)
