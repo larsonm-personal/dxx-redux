@@ -1501,6 +1501,26 @@ extern "C" void xl_camera_controller_bind_level(void)
 	}
 }
 
+#ifdef DXX_XL_NAVIGATION_FIXTURE
+// The isolated public fixture supplies the geometry from its loaded demo.
+// A test-only inventory enables native XL wall dispatch in that process.
+extern "C" int xl_navigation_contact_fixture(int destination)
+{
+	if (source || destination < 0 || destination >= Num_segments || Num_triggers >= MAX_TRIGGERS || Num_triggers >= 127)
+		return -1;
+	source = std::make_unique<xl_compat::Inventory>();
+	source->segments.resize(Num_segments);
+	const int index = Num_triggers++;
+	auto &contact = Triggers[index];
+	contact = {};
+	contact.type = 14;
+	contact.time = -1;
+	contact.num_links = 1;
+	contact.seg[0] = destination;
+	return index;
+}
+#endif
+
 extern "C" int xl_level_extensions_active(void)
 {
 	return source && !(Game_mode & GM_MULTI);

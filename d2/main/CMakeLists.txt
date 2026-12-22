@@ -399,7 +399,7 @@ if(NOT ANDROID)
             test_guidebot_live_navigation
             ../../android/app/src/main/cpp/headless/route_confirmation_headless_main.cpp
             GAME_SOURCES ../../android/tests/test_guidebot_live_navigation.cpp ${D2X_HEADLESS_SOURCES}
-            PRIVATE_DEFINITIONS DXX_BUILD_DESCENT_II DXX_GUIDEBOT_ROUTE_PLANNER DXX_GUIDEBOT_LIVE_ESCORT
+            PRIVATE_DEFINITIONS DXX_BUILD_DESCENT_II DXX_GUIDEBOT_ROUTE_PLANNER DXX_GUIDEBOT_LIVE_ESCORT DXX_XL_NAVIGATION_FIXTURE
             PRIVATE_LIBRARIES ${DXX_TARGET_PREFIX}libmve
             INCLUDE_GAME_DIR)
     endif()

@@ -602,12 +602,12 @@ void xl_object_trigger_load(const xl_compat::Inventory &level)
 	}
 	if (!actions.empty()) sort_actions(0, static_cast<int>(actions.size()) - 1);
 	authored = actions;
-	// Keep topology across lock changes. Only damage-time spawning (26)
-	// can accompany a single immediate unlock without another removal effect.
+	// Keep topology across lock and wall changes. Only damage-time spawning
+	// (26) can accompany this action without another removal effect.
 	for (std::size_t i = 0; i < actions.size(); ++i) {
 		const auto &entry = actions[i];
 		const auto &action = entry.action;
-		if (entry.owner < 0 || action.type != TT_UNLOCK_DOOR || (action.flags & ~TF_ONE_SHOT) ||
+		if (entry.owner < 0 || (action.type != TT_UNLOCK_DOOR && action.type != TT_OPEN_WALL) || (action.flags & ~TF_ONE_SHOT) ||
 		    Objects[entry.owner].type != OBJ_ROBOT || (i && actions[i - 1].owner == entry.owner))
 			continue;
 		// Actions are sorted by owner then type.
@@ -636,6 +636,8 @@ extern "C" int xl_route_robot_unlock_owner(void *, int wall)
 		return -1;
 	const auto &entry = actions[robot_unlock[wall] - 1];
 	if (entry.operated || (entry.action.flags & TF_DISABLED) || !bound(entry))
+		return -1;
+	if (entry.action.type == TT_OPEN_WALL ? Walls[wall].type != WALL_CLOSED : Walls[wall].type != WALL_DOOR)
 		return -1;
 	const auto &owner = Objects[entry.owner];
 	return owner.type == OBJ_ROBOT && !(owner.flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) ? entry.owner : -1;

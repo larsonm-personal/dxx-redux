@@ -54,12 +54,20 @@ void secret_area_prepare_current_level(void);
 int level_metadata_try_load_pending_cache(void);
 void level_metadata_note_background_result(int success);
 const level_metadata_route_step *level_metadata_unlock_door(int back, int source, unsigned char *observed);
+int level_metadata_grille_laser(void);
+int level_metadata_grille_shot(int room, int side, int source, int opening, int position[3], int *laser, unsigned char *observed);
+int level_metadata_outside_shot(int room, int side, int source, int position[3], int emitter, unsigned char *observed);
 int level_metadata_check_alcove_shot(int room, int source, int door, int check, const int *entry, unsigned char *observed);
 int level_metadata_current_switch_door(int room, int source, const int *pose, unsigned char *observed);
 int level_metadata_current_recess_shot(int wall, unsigned char *observed);
 const level_metadata_route_step *level_metadata_current_remote_door(int wall, unsigned char *observed, int *missed, int *laser);
 int level_metadata_prepared_pose_reachable(const level_metadata_route_step *step, unsigned char *observed);
+#ifdef DXX_XL_RUNTIME
+int level_metadata_live_panel_hit(int room, const int position[3], int source, int trial, int aim[3], unsigned char *observed);
+#endif
 int level_metadata_switch_after_open(int room, const int position[3], int source, int wall, unsigned char *observed);
+int level_metadata_phoenix_supply(int index);
+const level_metadata_route_step *level_metadata_phoenix_approach(int index, int source, int gate, unsigned char *observed, int *supply);
 int level_metadata_guided_supply(void);
 int level_metadata_door_laser(void);
 const level_metadata_route_step *level_metadata_guided_approach(int source, int gate, unsigned char *observed, int *room, int *supply);
@@ -106,6 +114,9 @@ int level_metadata_route_audit_domain(
     int start_objnum, int domain, unsigned int *work_units);
 int level_metadata_validate_live_route_certificate(
     int start_objnum, unsigned int *work_units);
+struct guidebot_transit_cache;
+void level_metadata_start_request_transits(void);
+struct guidebot_transit_cache *level_metadata_request_transits(void);
 int level_metadata_prepare_guidebot_path_view(int start_objnum);
 const level_metadata_scan_view *level_metadata_route_view_current(int start_objnum);
 int level_metadata_prepare_route_step_current(int start_objnum, level_metadata_route_step *step);
@@ -126,6 +137,8 @@ int level_metadata_guidebot_side_passable_current(int segment, int side);
 int level_metadata_guidebot_segment_has_player_openable_door_current(
     int segment);
 int level_metadata_guidebot_frontier_has_player_openable_door_current(int frontier, int destination);
+/* Latest frontier only. 0 keeps the ordinary route, 1 reaches the contact, -1 needs help. */
+int level_metadata_guidebot_transfer_current(int start, int landing, int source, int child);
 int level_metadata_guaranteed_definition_key(int objnum);
 int level_metadata_player_can_approach_current(int destination);
 int level_metadata_guidebot_route_frontier_current(

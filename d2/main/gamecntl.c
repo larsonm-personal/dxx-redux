@@ -1797,6 +1797,13 @@ int game_apply_demo_cheat(int cheat, int validate_only)
 	return 1;
 }
 
+static void grant_all_keys(void)
+{
+	const int old_flags = Players[Player_num].flags;
+	Players[Player_num].flags |= PLAYER_FLAGS_BLUE_KEY | PLAYER_FLAGS_RED_KEY | PLAYER_FLAGS_GOLD_KEY;
+	escort_note_player_key_flags(old_flags, Players[Player_num].flags);
+}
+
 static int execute_cheat(int gotcha)
 {
 	if (cheat_codes[gotcha].stateptr == &cheats.wowie) {
@@ -1820,7 +1827,7 @@ static int execute_cheat(int gotcha)
 	if (cheat_codes[gotcha].stateptr == &cheats.allkeys)
 	{
 		HUD_init_message_literal(HM_DEFAULT, TXT_ALL_KEYS);
-		Players[Player_num].flags |= PLAYER_FLAGS_BLUE_KEY | PLAYER_FLAGS_RED_KEY | PLAYER_FLAGS_GOLD_KEY;
+		grant_all_keys();
 	}
 
 	if (cheat_codes[gotcha].stateptr == &cheats.accessory)
@@ -2035,7 +2042,8 @@ void do_cheat_menu()
 		else
 			Players[Player_num].flags &= ~PLAYER_FLAGS_CLOAKED;
 
-		if (mm[2].value) Players[Player_num].flags |= PLAYER_FLAGS_BLUE_KEY | PLAYER_FLAGS_RED_KEY | PLAYER_FLAGS_GOLD_KEY;
+		if (mm[2].value)
+			grant_all_keys();
 		Players[Player_num].energy=i2f(mm[3].value);
 		Players[Player_num].shields=i2f(mm[4].value);
 		Players[Player_num].score = atoi(mm[6].text);

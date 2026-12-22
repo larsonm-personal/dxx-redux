@@ -5,6 +5,8 @@
 #include <string>
 #include <nlohmann/json.hpp>
 
+#include "guidebot_route_certifier.h"
+
 extern "C" {
 #include "inferno.h"
 #include "ai.h"
@@ -17,6 +19,7 @@ extern "C" {
 #include "guidebot_extensions.h"
 #include "guidebot_route_internal.h"
 #include "guidebot_goal_message.h"
+#include "guidebot_goal_search.h"
 #include "key.h"
 #include "maths.h"
 #include "mission.h"
@@ -27,6 +30,8 @@ extern "C" {
 #include "secretarea.h"
 #include "switch.h"
 #include "wall.h"
+#include "cntrlcen.h"
+#include "textures.h"
 extern void escort_create_path_to_goal(object *objp);
 extern fix64 Buddy_last_seen_player, Buddy_last_player_path_created;
 extern int time_to_visit_player(object *objp, ai_local *ailp, ai_static *aip);
@@ -43,6 +48,14 @@ static void check(const char *name, bool passed)
 	Results[name] = passed;
 	Passed = Passed && passed;
 	std::fprintf(stderr, "ESCORT-TEST %s %s\n", passed ? "PASS" : "FAIL", name);
+}
+
+static int write_navigation_results(const char *output)
+{
+	Results["passed"] = Passed;
+	std::ofstream file(output);
+	file << Results.dump(2) << '\n';
+	return file.good() && Passed ? 0 : 1;
 }
 
 static void place(object *objp, int segment)
@@ -715,19 +728,25 @@ static void stock_door_notifications()
 			door.back_wallnum[0] = back;
 			FrameTime = clip.play_time / clip.num_frames;
 			door.time = (clip.num_frames - clip.num_frames / 2 - 2) * FrameTime;
-			Walls[front].flags |= WALL_DOOR_AUTO | WALL_DOOR_OPENED;
+			Walls[front].flags |= WALL_DOOR_AUTO | WALL_DOOR_OPENED | WALL_BUDDY_PROOF;
 			Walls[back].flags |= WALL_DOOR_AUTO | WALL_DOOR_OPENED;
 			Walls[front].state = Walls[back].state = WALL_DOOR_CLOSING;
+			const auto companion_blocked = [&] {
+				const auto *view = level_metadata_route_view_current(Buddy_objnum);
+				return view && view->side_is_hard_blocked && view->side_is_hard_blocked(view->user, saved.segnum, saved.sidenum);
+			};
 			Escort_route_goal.active = 1;
 			Escort_route_goal.objective_wall = back;
 			const auto open = escort_get_route_wall_generation();
 			do_door_close(0);
 			verify("still_flyable", (Walls[front].flags & Walls[back].flags & WALL_DOOR_OPENED) &&
 			                            escort_get_route_wall_generation() == open);
+			if (delta) verify("buddy_proof_still_flyable", !companion_blocked());
 			do_door_close(0);
 			verify("both_faces_closed", !((Walls[front].flags | Walls[back].flags) & WALL_DOOR_OPENED) &&
 			                                escort_get_route_wall_generation() == open + 2 * delta &&
 			                                !!escort_get_route_pending_event_mask() == delta);
+			if (delta) verify("buddy_proof_needs_player_at_midpoint", companion_blocked());
 			const auto closed = escort_get_route_wall_generation();
 			do_door_close(0);
 			verify("no_animation_churn", escort_get_route_wall_generation() == closed);
@@ -747,12 +766,636 @@ static void stock_door_notifications()
 	check("stock_door_fixture_exists", false);
 }
 
+static void check_prepared_transits()
+{
+	const auto *view = level_metadata_route_view_current(Players[Player_num].objnum);
+	const auto *cache = level_metadata_request_transits();
+	bool same = view && view->num_segments > 0 && view->num_segments == cache->num_segments &&
+	            view->passage_radius == cache->radius && view->segment_transit_mask &&
+	            view->route_recovery_collision_budget && view->route_recovery_collision_budget(view->user, 1);
+	if (same) {
+		for (int seg = 0; seg < view->num_segments; ++seg)
+			for (int side = 0; side < LEVEL_METADATA_MAX_SIDES; ++side)
+				if (cache->exits[seg][side] != 1 + view->segment_transit_mask(view->user, seg, side))
+					same = false;
+		if (!view->route_recovery_collision_budget(view->user, 0))
+			same = false;
+	}
+	check("prepared_transits_match_live_hull", same);
+}
+
+// Each public fixture runs in its own process. Keep the pilot at the demo
+// spawn and isolate three connected rooms without changing their geometry.
+static void countdown_station(object *bot, bool timed)
+{
+	const int start = ConsoleObject->segnum;
+	int middle = -1, center = -1, enter = -1, leave = -1, panel = -1;
+	for (int side = 0; side < 6 && middle < 0; ++side) {
+		const int room = Segments[start].children[side];
+		if (room < 0) continue;
+		for (int s = 0; s < 6; ++s) {
+			const int child = Segments[room].children[s];
+			if (child >= 0 && child != start) {
+				center = child;
+				leave = s;
+			}
+			if (child == -1) panel = s;
+		}
+		if (center >= 0 && panel >= 0) {
+			middle = room;
+			enter = side;
+		} else center = leave = panel = -1;
+	}
+	const bool setup = middle >= 0 && Num_walls + 5 < MAX_WALLS && Num_triggers < MAX_TRIGGERS && Num_triggers < 127;
+	check("countdown_fixture", setup);
+	if (!setup) return;
+	const int back = find_connect_side(&Segments[start], &Segments[middle]);
+	const int reverse = find_connect_side(&Segments[middle], &Segments[center]);
+	check("countdown_reverse", back >= 0 && reverse >= 0);
+	if (back < 0 || reverse < 0) return;
+	for (int side = 0; side < 6; ++side) {
+		if (side != enter) Segments[start].children[side] = -1;
+		if (side != leave && side != back) Segments[middle].children[side] = -1;
+		if (side != reverse) Segments[center].children[side] = -1;
+	}
+	auto add_wall = [](int seg, int side, int flags) {
+		const int index = Num_walls++;
+		auto &w = Walls[index];
+		w = {};
+		w.segnum = seg;
+		w.sidenum = side;
+		w.linked_wall = -1;
+		w.type = WALL_DOOR;
+		w.trigger = -1;
+		w.keys = KEY_NONE;
+		w.flags = flags;
+		w.clip_num = 0;
+		Segments[seg].sides[side].wall_num = index;
+		return index;
+	};
+	Segment2s[center].special = SEGMENT_IS_FUELCEN;
+	Num_fuelcenters = 1;
+	Station[0].Type = SEGMENT_IS_FUELCEN;
+	Station[0].segnum = center;
+
+	if (timed) {
+		// Use the second door so neither actor can pin it open at spawn.
+		int clip = -1;
+		for (int i = 0; i < Num_wall_anims; ++i)
+			if (WallAnims[i].num_frames > 3 && !(WallAnims[i].flags & (WCF_HIDDEN | WCF_BLASTABLE))) {
+				clip = i;
+				break;
+			}
+
+		const bool usable = clip >= 0 && is_door_free(&Segments[middle], leave);
+		check("countdown_unobstructed", usable);
+		if (!usable) return;
+		const int door = add_wall(middle, leave, WALL_DOOR_LOCKED | WALL_DOOR_AUTO);
+		const int other = add_wall(center, reverse, WALL_DOOR_LOCKED | WALL_DOOR_AUTO);
+		Walls[door].clip_num = Walls[other].clip_num = clip;
+		ControlCenterTriggers.num_links = 1;
+		ControlCenterTriggers.seg[0] = middle;
+		ControlCenterTriggers.side[0] = leave;
+		const auto step = [](int n) {
+			for (int i = 0; i < n; ++i) {
+				GameTime64 += FrameTime;
+				escort_route_monitor_completion();
+				wall_frame_process();
+			}
+		};
+		const auto current = [&]() {
+			const auto *view = level_metadata_route_view_current(Buddy_objnum);
+			return view && guidebot_route_side_passable_current(view, middle, leave) &&
+			       guidebot_route_gate_player_accessible(view, middle, leave);
+		};
+		const auto guided = [&]() {
+			return Escort_special_goal == ESCORT_GOAL_ENERGYCEN && Escort_route_goal.active &&
+			       Escort_route_goal.target_seg == center && current();
+		};
+		set_escort_special_goal(KEY_2);
+		step(12);
+		check("locked_before_countdown", !current() && !Escort_route_goal.active && Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
+		do_controlcen_destroyed_stuff(nullptr);
+		step(1);
+		check("opening_still_usable", Walls[door].state == WALL_DOOR_OPENING && !(Walls[door].flags & WALL_DOOR_OPENED) && guided());
+		step(144);
+		check("fully_open_still_usable", (Walls[door].flags & WALL_DOOR_OPENED) && guided());
+		Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+		escort_create_path_to_goal(bot);
+		check("open_has_physical_path", escort_get_route_goal_path_endpoint_seg() == center);
+		step(580);
+		check("door_timed_out", Walls[door].state == WALL_DOOR_CLOSED && !(Walls[door].flags & WALL_DOOR_OPENED));
+		check("closed_rejects_passage", !current());
+		check("closed_keeps_command", !Escort_route_goal.active && Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
+		const auto work = escort_route_energy_search_count();
+		step(120);
+		check("blocked_result_stable", escort_route_energy_search_count() == work);
+		wall_open_door(&Segments[middle], leave);
+		step(100);
+		check("reopening_restores_guidance", guided());
+		return;
+	}
+
+	// Permanent front, automatic reverse and a second gate controlled by
+	// a switch. Exercise the XL completion notifications in isolation.
+	const int front = add_wall(start, enter, WALL_DOOR_LOCKED | WALL_DOOR_OPENED);
+	const int rear = add_wall(middle, back, WALL_DOOR_AUTO | WALL_DOOR_OPENED);
+	const int gate = add_wall(middle, leave, WALL_DOOR_LOCKED);
+	add_wall(center, reverse, WALL_DOOR_LOCKED);
+	const int source = add_wall(middle, panel, 0);
+	Walls[front].state = Walls[rear].state = WALL_DOOR_OPENING;
+	ControlCenterTriggers.num_links = 1;
+	ControlCenterTriggers.seg[0] = start;
+	ControlCenterTriggers.side[0] = enter;
+	Control_center_destroyed = 1;
+	const int trigger = Num_triggers++;
+	Triggers[trigger] = {};
+	Triggers[trigger].type = TT_OPEN_DOOR;
+	Triggers[trigger].num_links = 1;
+	Triggers[trigger].seg[0] = middle;
+	Triggers[trigger].side[0] = leave;
+	Walls[source].type = WALL_OVERLAY;
+	Walls[source].trigger = trigger;
+	auto &texture = Segments[middle].sides[panel].tmap_num2;
+	const auto *view = level_metadata_route_view_current(Buddy_objnum);
+	int pose[3], found = 0;
+	if (view && view->live_switch_center_hit && view->segment_center(view->user, middle, pose)) {
+		for (int tm = 1; tm < NumTextures && !found; ++tm) {
+			texture = tm;
+			if (view->wall_is_shootable_trigger(view->user, source) &&
+			    view->live_switch_center_hit(view->user, middle, pose, source, nullptr)) found = tm;
+		}
+	}
+	check("countdown_live_switch", found != 0);
+	Results["fixture"] = { start, middle, center, front, rear, gate, source, trigger, found };
+	auto update = []() {
+		for (int i = 0; i < 8; ++i) {
+			GameTime64 += FrameTime;
+			escort_route_monitor_completion();
+		}
+	};
+	auto selected = [&]() {
+		return Escort_route_goal.active && Escort_route_goal.objective_wall == source &&
+		       Escort_route_goal.target_seg == middle && Escort_special_goal == ESCORT_GOAL_ENERGYCEN;
+	};
+	auto path = [&]() {
+		Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+		escort_create_path_to_goal(bot);
+	};
+	auto settle = [&]() {
+		Walls[rear].state = WALL_DOOR_OPENING;
+		Walls[front].state = WALL_DOOR_OPEN;
+		escort_route_notify_door_finished_opening(front, rear);
+		Walls[rear].state = WALL_DOOR_WAITING;
+		escort_route_notify_door_finished_opening(rear, front);
+		Walls[rear].state = WALL_DOOR_OPEN;
+	};
+	set_escort_special_goal(KEY_0);
+	set_escort_special_goal(KEY_2);
+	update();
+	path();
+	Results["selection"] = { Escort_route_goal.active, Escort_route_goal.objective_wall,
+		                     Escort_route_goal.target_seg, escort_get_route_goal_path_endpoint_seg(),
+		                     Escort_special_goal, Escort_route_goal.activation_kind };
+	check("countdown_complete_switch_path", selected() && escort_get_route_goal_path_endpoint_seg() == middle);
+	const auto jobs = escort_route_energy_search_count(), events = escort_get_route_wall_generation();
+	settle();
+	update();
+	check("countdown_retains_live_switch", selected() && escort_route_energy_search_count() == jobs);
+	check("countdown_keeps_notifications", escort_get_route_wall_generation() == events + 2);
+	const auto dirty = escort_route_energy_search_count();
+	escort_route_notify_wall_changed(front);
+	update();
+	check("countdown_real_change_requeries", selected() && escort_route_energy_search_count() == dirty + 1);
+	path();
+	const auto missing = escort_route_energy_search_count();
+	texture = 0;
+	settle();
+	texture = found;
+	update();
+	check("countdown_rechecks_switch_line", selected() && escort_route_energy_search_count() == missing + 1);
+	path();
+	const auto short_path = escort_route_energy_search_count();
+	bot->ctype.ai_info.path_length = 0;
+	settle();
+	update();
+	check("countdown_rejects_partial_path", selected() && escort_route_energy_search_count() == short_path + 1);
+	path();
+	const auto multiple = escort_route_energy_search_count();
+	const auto old_middle = Segment2s[middle].special;
+	Segment2s[middle].special = SEGMENT_IS_FUELCEN;
+	Num_fuelcenters = 2;
+	Station[1].Type = SEGMENT_IS_FUELCEN;
+	Station[1].segnum = middle;
+	settle();
+	update();
+	check("countdown_prefers_nearer_center", escort_route_energy_search_count() == multiple + 1 &&
+	                                             Escort_route_goal.active && Escort_route_goal.target_seg == middle &&
+	                                             Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_ENERGY_CENTER);
+	Segment2s[middle].special = old_middle;
+	Num_fuelcenters = 1;
+	escort_route_notify_wall_changed(front);
+	update();
+	path();
+	check("countdown_restores_switch", selected() && escort_get_route_goal_path_endpoint_seg() == middle);
+	const auto changed = escort_route_energy_search_count();
+	Walls[gate].flags |= WALL_DOOR_OPENED;
+	escort_route_notify_wall_changed(gate);
+	settle();
+	update();
+	check("countdown_does_not_cancel_open_gate", escort_route_energy_search_count() == changed + 1 &&
+	                                                 Escort_route_goal.active && Escort_route_goal.target_seg == center);
+}
+
+// Use unmodified demo geometry for both the shallow destination and
+// the curved corridor. Only the selected room's station role is new.
+static void station_approach(object *bot, bool bend)
+{
+	const int entry = bend ? 0 : 41, end = bend ? 35 : 45;
+	const bool connected = Highest_segment_index >= entry && Highest_segment_index >= end &&
+	                       Segments[entry].children[bend ? 1 : 0] == end &&
+	                       find_connect_side(&Segments[entry], &Segments[end]) >= 0;
+	check("station_approach_tunnel", connected);
+	if (!connected) return;
+	Segment2s[end].special = SEGMENT_IS_FUELCEN;
+	Num_fuelcenters = 1;
+	Station[0].Type = SEGMENT_IS_FUELCEN;
+	Station[0].segnum = end;
+	place(bot, entry);
+	place(ConsoleObject, entry);
+	const vms_vector start = ConsoleObject->pos;
+	object probe{};
+	probe.segnum = end;
+	compute_segment_center(&probe.pos, &Segments[end]);
+	if (!bend) {
+		probe.size = bot->size;
+		check("shallow_station_center_fits_companion", !route_object_intersects_blocking_wall(&probe));
+		probe.size = ConsoleObject->size;
+		check("shallow_station_center_blocks_player", route_object_intersects_blocking_wall(&probe));
+	}
+	set_escort_special_goal(KEY_0);
+	set_escort_special_goal(KEY_2);
+	for (int frame = 0; frame < 16; ++frame) {
+		GameTime64 += FrameTime;
+		escort_route_monitor_completion();
+	}
+	Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+	escort_create_path_to_goal(bot);
+	const auto &ai = bot->ctype.ai_info;
+	const bool selected = Escort_special_goal == ESCORT_GOAL_ENERGYCEN && Escort_route_goal.active &&
+	                      Escort_route_goal.target_seg == end && ai.hide_index >= 0 &&
+	                      ai.path_length > 1 && ai.hide_index + ai.path_length <= MAX_POINT_SEGS;
+	check("station_approach_selected", selected);
+	if (!selected) return;
+	const auto *last = Point_segs + ai.hide_index + ai.path_length - 1;
+	if (bend) {
+		// Room centers form a shallow angle at the opening. Dropping
+		// the crossing here puts the player's hull through solid rock.
+		object midpoint{};
+		midpoint.segnum = entry;
+		midpoint.size = ConsoleObject->size;
+		vm_vec_avg(&midpoint.pos, &start, &probe.pos);
+		check("station_chord_clips_inner_wall", route_object_intersects_blocking_wall(&midpoint));
+		check("station_keeps_crossing", ai.path_length == 3);
+		if (ai.path_length == 3) {
+			const auto *crossing = last - 1;
+			check("station_crossing_owned", crossing->segnum == end &&
+			                                    find_point_seg(&crossing->point, end) == end);
+			check("station_bend_incoming", guidebot_route_waypoint_leg_clear(bot, &start, entry, &crossing->point));
+			check("station_bend_outgoing", guidebot_route_waypoint_leg_clear(bot, &crossing->point, end, &last->point));
+		}
+	}
+	probe.size = ConsoleObject->size;
+	probe.pos = last->point;
+	const int room = find_point_seg(&probe.pos, last[-1].segnum);
+	check("shallow_station_owned_point", room == end && last->segnum == end);
+	check("shallow_station_player_fits", !route_object_intersects_blocking_wall(&probe));
+	probe.size = bot->size;
+	check("shallow_station_companion_fits", !route_object_intersects_blocking_wall(&probe));
+	check("shallow_station_incoming_leg",
+	      guidebot_route_waypoint_leg_clear(bot, &last[-1].point, last[-1].segnum, &probe.pos));
+	check("shallow_station_fixed_pose",
+	      !vm_vec_dist(&start, &ConsoleObject->pos) && !vm_vec_dist(&start, &bot->pos));
+	if (room == end) {
+		fuelcen_give_fuel(&Segments[room], 0);
+		check("shallow_station_reports_arrival",
+		      Escort_special_goal == -1 && Escort_goal_index == -1 && !Escort_route_goal.active);
+	}
+}
+
+// Retain the demo's shallow chamber and put the requested station behind a
+// keyed door on the far side. Its center fits the companion but clips the pilot.
+static void shallow_key(object *bot)
+{
+	constexpr int entry = 114, room = 195, station = 196;
+	const bool connected = Highest_segment_index >= station &&
+	                       Segments[entry].children[3] == room && Segments[room].children[5] == entry &&
+	                       Segments[room].children[4] == station && Segments[station].children[5] == room;
+	check("shallow_key_tunnel", connected);
+	if (!connected) return;
+	int key = -1, door = -1;
+	for (int i = 0; i <= Highest_object_index; ++i)
+		if (Objects[i].type == OBJ_POWERUP && Objects[i].id == POW_KEY_RED && !(Objects[i].flags & OF_SHOULD_BE_DEAD))
+			key = i;
+	for (int i = 0; i < Num_walls; ++i)
+		if (Walls[i].type == WALL_DOOR && Walls[i].state == WALL_DOOR_CLOSED && Walls[i].keys == KEY_NONE)
+			door = i;
+	const int front = Segments[room].sides[4].wall_num, back = Segments[station].sides[5].wall_num;
+	const bool fixture = key >= 0 && door >= 0 && front >= 0 && front < Num_walls && back >= 0 && back < Num_walls;
+	check("shallow_key_fixture", fixture);
+	if (!fixture) return;
+	for (int w : { front, back }) {
+		Walls[w].type = WALL_DOOR;
+		Walls[w].clip_num = Walls[door].clip_num;
+		Walls[w].keys = KEY_RED;
+		Walls[w].flags = 0;
+	}
+	for (int s = 0; s <= Highest_segment_index; ++s)
+		if (Segment2s[s].special == SEGMENT_IS_FUELCEN)
+			Segment2s[s].special = SEGMENT_IS_NOTHING;
+	Segment2s[station].special = SEGMENT_IS_FUELCEN;
+	Num_fuelcenters = 1;
+	Station[0].Type = SEGMENT_IS_FUELCEN;
+	Station[0].segnum = station;
+	Players[Player_num].flags &= ~PLAYER_FLAGS_RED_KEY;
+	place(&Objects[key], room);
+	place(bot, entry);
+	place(ConsoleObject, entry);
+	const vms_vector start = ConsoleObject->pos;
+	object probe{};
+	probe.segnum = room;
+	probe.pos = Objects[key].pos;
+	probe.size = bot->size;
+	check("shallow_key_center_fits_companion", !route_object_intersects_blocking_wall(&probe));
+	probe.size = ConsoleObject->size;
+	check("shallow_key_center_blocks_player", route_object_intersects_blocking_wall(&probe));
+	set_escort_special_goal(KEY_0);
+	// Repeating the same digit selects a marker. A different digit
+	// must issue its own command, even with the marker still present.
+	const int marker = drop_marker_object(&ConsoleObject->pos, entry, &ConsoleObject->orient, 0);
+	check("marker_placed", marker >= 0);
+	input_demo_apply_recorded_guidebot_goal(KEY_1, 0);
+	input_demo_apply_recorded_guidebot_goal(KEY_1, 0);
+	check("marker_selected", escort_get_looking_for_marker() == 0 && Escort_special_goal == ESCORT_GOAL_MARKER1);
+	input_demo_apply_recorded_guidebot_goal(KEY_2, 0);
+	check("marker_replaced_by_station", escort_get_looking_for_marker() == -1 && Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
+	for (int frame = 0; frame < 16; ++frame) {
+		GameTime64 += FrameTime;
+		escort_route_monitor_completion();
+	}
+	Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+	escort_create_path_to_goal(bot);
+	const auto &ai = bot->ctype.ai_info;
+	const bool selected = Escort_special_goal == ESCORT_GOAL_ENERGYCEN && Escort_route_goal.active &&
+	                      Escort_route_goal.objective_object == key && Escort_route_goal.target_seg == room &&
+	                      ai.hide_index >= 0 && ai.path_length > 1 && ai.hide_index + ai.path_length <= MAX_POINT_SEGS;
+	check("shallow_key_selected", selected);
+	if (!selected) return;
+	const auto *last = Point_segs + ai.hide_index + ai.path_length - 1;
+	probe.pos = last->point;
+	check("shallow_key_owned_point", last->segnum == room && find_point_seg(&probe.pos, last[-1].segnum) == room);
+	check("shallow_key_player_fits", !route_object_intersects_blocking_wall(&probe));
+	probe.size = bot->size;
+	check("shallow_key_companion_fits", !route_object_intersects_blocking_wall(&probe));
+	check("shallow_key_pickup_range", vm_vec_dist(&probe.pos, &Objects[key].pos) - ConsoleObject->size < Objects[key].size);
+	check("shallow_key_incoming_leg",
+	      guidebot_route_waypoint_leg_clear(bot, &last[-1].point, last[-1].segnum, &probe.pos));
+	const auto old_flags = Players[Player_num].flags;
+	Players[Player_num].flags |= PLAYER_FLAGS_RED_KEY;
+	escort_note_player_key_flags(old_flags, Players[Player_num].flags);
+	for (int frame = 0; frame < 16; ++frame) {
+		GameTime64 += FrameTime;
+		escort_route_monitor_completion();
+	}
+	check("shallow_key_resumes_station", Escort_special_goal == ESCORT_GOAL_ENERGYCEN && Escort_route_goal.active &&
+	                                         Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_ENERGY_CENTER && Escort_route_goal.target_seg == station);
+
+	// The same locked passage now separates the player from marker 2.
+	// Keep marker 1 nearby to catch accidental completion by object type.
+	const auto held = Players[Player_num].flags;
+	Players[Player_num].flags &= ~PLAYER_FLAGS_RED_KEY;
+	escort_note_player_key_flags(held, Players[Player_num].flags);
+	vms_vector destination;
+	compute_segment_center(&destination, &Segments[station]);
+	const int remote = drop_marker_object(&destination, station, &ConsoleObject->orient, 1);
+	check("marker_blocked", remote >= 0 && exists_in_mine(entry, OBJ_MARKER, 1, -1) == -2);
+	if (remote < 0 || marker < 0) return;
+	set_escort_special_goal(KEY_0);
+	input_demo_apply_recorded_guidebot_goal(KEY_2, 0);
+	input_demo_apply_recorded_guidebot_goal(KEY_2, 0);
+	auto route_marker = [&] {
+		Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+		escort_create_path_to_goal(bot);
+		for (int frame = 0; frame < 32; ++frame) {
+			GameTime64 += FrameTime;
+			escort_route_monitor_completion();
+		}
+		escort_create_path_to_goal(bot);
+	};
+	const auto jobs = escort_route_energy_search_count();
+	route_marker();
+	check("marker_key", Escort_special_goal == ESCORT_GOAL_MARKER2 && Escort_route_goal.active &&
+	                        Escort_route_goal.objective_object == key && Escort_route_goal.target_seg == room &&
+	                        escort_route_energy_search_count() == jobs + 1);
+	detect_escort_goal_accomplished(marker);
+	detect_escort_goal_accomplished(key);
+	check("marker_kept", Escort_special_goal == ESCORT_GOAL_MARKER2 && escort_get_looking_for_marker() == 1);
+	const auto missing = Players[Player_num].flags;
+	Players[Player_num].flags |= PLAYER_FLAGS_RED_KEY;
+	escort_note_player_key_flags(missing, Players[Player_num].flags);
+	route_marker();
+	check("marker_resumed", Escort_special_goal == ESCORT_GOAL_MARKER2 && Escort_route_goal.active &&
+	                            Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_MARKER && Escort_route_goal.target_seg == station &&
+	                            Escort_route_goal.objective_object == remote && Escort_goal_index == remote &&
+	                            escort_route_energy_search_count() == jobs + 2);
+	detect_escort_goal_accomplished(remote);
+	check("marker_complete", Escort_special_goal == -1 && escort_get_looking_for_marker() == -1 && !Escort_route_goal.active);
+
+	// A door can lock after the ordinary lookup built a direct path.
+	// The reverse face alone should not interrupt this direction.
+	set_escort_special_goal(KEY_0);
+	set_escort_special_goal(KEY_2);
+	set_escort_special_goal(KEY_2);
+	route_marker();
+	check("marker_before_lock", Escort_goal_index == remote && !Escort_route_goal.active && ai.path_length > 0);
+	Walls[back].flags |= WALL_DOOR_LOCKED;
+	escort_route_notify_wall_changed(back);
+	check("marker_reverse_lock", Escort_goal_index == remote && ai.path_length > 0);
+	Walls[front].flags |= WALL_DOOR_LOCKED;
+	escort_route_notify_wall_changed(front);
+	check("marker_lock_stop", Escort_goal_index == -1 && ai.path_length == 0);
+	route_marker();
+	const auto blocked = escort_route_energy_search_count();
+	route_marker();
+	check("marker_lock_wait", Escort_special_goal == ESCORT_GOAL_MARKER2 && !Escort_route_goal.active &&
+	                              escort_route_energy_search_count() == blocked);
+	for (int w : { front, back }) {
+		Walls[w].flags &= ~WALL_DOOR_LOCKED;
+		escort_route_notify_wall_changed(w);
+	}
+	route_marker();
+	check("marker_after_unlock", Escort_goal_index == remote && Escort_route_goal.active &&
+	                                 escort_route_energy_search_count() == blocked + 1);
+
+	// Direct markers do not need a graph job. Invalidate their path
+	// before the map reuses the deleted object's slot.
+	set_escort_special_goal(KEY_0);
+	set_escort_special_goal(KEY_1);
+	set_escort_special_goal(KEY_1);
+	const auto direct = escort_route_energy_search_count();
+	route_marker();
+	check("marker_direct", Escort_goal_index == marker && !Escort_route_goal.active);
+	obj_delete(remote);
+	check("marker_other_removed", Escort_goal_index == marker && Escort_goal_object == ESCORT_GOAL_MARKER1);
+	obj_delete(marker);
+	check("marker_released", !ai.path_length && Escort_goal_index == -1 && Escort_goal_object == ESCORT_GOAL_UNSPECIFIED &&
+	                             Escort_special_goal == ESCORT_GOAL_MARKER1);
+	const int moved = drop_marker_object(&Objects[key].pos, room, &ConsoleObject->orient, 0);
+	check("marker_moved", moved >= 0);
+	if (moved < 0) return;
+	route_marker();
+	check("marker_new_path", Escort_goal_index == moved && !Escort_route_goal.active && ai.hide_index >= 0 && ai.path_length > 0 &&
+	                             Point_segs[ai.hide_index + ai.path_length - 1].segnum == room);
+	obj_delete(moved);
+	escort_create_path_to_goal(bot);
+	check("marker_gone", Escort_special_goal == -1 && escort_get_looking_for_marker() == -1 &&
+	                         escort_route_energy_search_count() == direct);
+	check("shallow_key_fixed_pose",
+	      !vm_vec_dist(&start, &ConsoleObject->pos) && !vm_vec_dist(&start, &bot->pos));
+}
+
+#ifdef DXX_XL_RUNTIME
+extern "C" int xl_navigation_contact_fixture(int destination);
+
+// Two isolated corridors use the demo's native portals and collision volumes.
+// Only the player fires the contact. The robot must receive a crossing path.
+static void station_transfer(object *bot)
+{
+	constexpr int source = 1, child = 2, landing = 41, next = 42, station = 43;
+	const bool connected = Highest_segment_index >= station && Segments[source].children[5] == child &&
+	                       Segments[child].children[4] == source && Segments[landing].children[3] == next && Segments[next].children[3] == station &&
+	                       Num_walls + 2 < MAX_WALLS;
+	check("transfer_demo_corridors", connected);
+	if (!connected) return;
+	const int trigger = xl_navigation_contact_fixture(landing);
+	check("transfer_contact_available", trigger >= 0);
+	if (trigger < 0) return;
+	for (int room : { source, child, landing, next, station })
+		for (int side = 0; side < 6; ++side) {
+			auto &neighbor = Segments[room].children[side];
+			if (neighbor < 0 || (room < landing ? neighbor == child || neighbor == source : neighbor >= landing && neighbor <= station)) continue;
+			const int reverse = find_connect_side(&Segments[room], &Segments[neighbor]);
+			if (reverse >= 0) Segments[neighbor].children[reverse] = -1;
+			neighbor = -1;
+		}
+	for (int room : { source, child }) {
+		const int side = room == source ? 5 : 4;
+		const int index = Num_walls++;
+		auto &wall = Walls[index];
+		wall = {};
+		wall.type = WALL_ILLUSION;
+		wall.keys = KEY_NONE;
+		wall.segnum = room;
+		wall.sidenum = side;
+		wall.clip_num = -1;
+		wall.linked_wall = -1;
+		wall.trigger = room == source ? trigger : -1;
+		Segments[room].sides[side].wall_num = index;
+	}
+	Segment2s[station].special = SEGMENT_IS_FUELCEN;
+	Num_fuelcenters = 1;
+	Station[0].Type = SEGMENT_IS_FUELCEN;
+	Station[0].segnum = station;
+	place(ConsoleObject, source);
+	place(bot, source);
+	auto update = [&]() {
+		for (int i = 0; i < 16; ++i) {
+			GameTime64 += FrameTime;
+			escort_route_monitor_completion();
+		}
+		Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+		escort_create_path_to_goal(bot);
+	};
+	auto endpoint = [&](int room) {
+		const auto &ai = bot->ctype.ai_info;
+		return Escort_special_goal == ESCORT_GOAL_ENERGYCEN && Escort_route_goal.active &&
+		       Escort_route_goal.target_seg == station && escort_get_route_goal_guidance_seg() == station &&
+		       ai.hide_index >= 0 && ai.path_length > 0 && Point_segs[ai.hide_index + ai.path_length - 1].segnum == room;
+	};
+	auto hint = []() { return std::strstr(escort_get_route_goal_instruction(), "Warp to Me") != nullptr; };
+	set_escort_special_goal(KEY_2);
+	update();
+	check("transfer_marked_entrance", Escort_route_goal.active && Escort_route_goal.objective_trigger == trigger &&
+	                                      Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT);
+	const auto before = escort_route_energy_search_count();
+	check_trigger(&Segments[source], 5, Players[Player_num].objnum, 0);
+	update();
+	check("transfer_player_only", ConsoleObject->segnum == landing && bot->segnum == source);
+	check("transfer_routes_via_contact", endpoint(child) && !hint() && escort_route_energy_search_count() == before + 1);
+	place(ConsoleObject, next);
+	update();
+	Buddy_last_seen_player = Buddy_last_player_path_created = 0;
+	do_escort_frame(bot, vm_vec_dist_quick(&bot->pos, &ConsoleObject->pos), 0);
+	check("transfer_keeps_approach", endpoint(child) && !hint() && escort_route_energy_search_count() == before + 1);
+	Triggers[trigger].flags |= TF_DISABLED;
+	escort_route_notify_trigger_eligibility_changed(trigger);
+	update();
+	check("transfer_disabled_offers_warp", endpoint(source) && hint());
+	Triggers[trigger].flags &= ~TF_DISABLED;
+	escort_route_notify_trigger_eligibility_changed(trigger);
+	update();
+	check("transfer_reopened", endpoint(child) && !hint());
+	set_escort_special_goal(KEY_2);
+	GameTime64 += 2 * F1_0;
+	escort_route_monitor_completion();
+	Ai_local_info[Buddy_objnum].mode = AIM_GOTO_PLAYER;
+	do_escort_frame(bot, vm_vec_dist_quick(&bot->pos, &ConsoleObject->pos), 0);
+	check("transfer_new_command_forgets_contact", endpoint(source) && hint());
+	const auto stale = escort_route_energy_search_count();
+	escort_warp_to_player();
+	update();
+	check("transfer_warp_resumes_command", endpoint(station) && !hint() && escort_route_energy_search_count() == stale);
+
+	// A numbered marker beyond the same contact must retain its object
+	// identity while the companion's path ends across the source face.
+	place(ConsoleObject, source);
+	place(bot, source);
+	vms_vector pos;
+	compute_segment_center(&pos, &Segments[station]);
+	const int marker = drop_marker_object(&pos, station, &ConsoleObject->orient, 1);
+	check("transfer_marker_placed", marker >= 0);
+	if (marker < 0) return;
+	set_escort_special_goal(KEY_0);
+	set_escort_special_goal(KEY_2);
+	set_escort_special_goal(KEY_2);
+	Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+	escort_create_path_to_goal(bot);
+	update();
+	check("transfer_marker_entrance", Escort_special_goal == ESCORT_GOAL_MARKER2 && Escort_route_goal.active &&
+	                                      Escort_route_goal.objective_trigger == trigger);
+	const auto initial = escort_route_energy_search_count();
+	check_trigger(&Segments[source], 5, Players[Player_num].objnum, 0);
+	update();
+	const auto &ai = bot->ctype.ai_info;
+	check("transfer_marker_path", Escort_special_goal == ESCORT_GOAL_MARKER2 && Escort_route_goal.active &&
+	                                  Escort_route_goal.objective_object == marker && Escort_route_goal.target_seg == station &&
+	                                  escort_get_route_goal_guidance_seg() == station && ConsoleObject->segnum == landing && bot->segnum == source &&
+	                                  ai.hide_index >= 0 && ai.path_length > 0 && Point_segs[ai.hide_index + ai.path_length - 1].segnum == child &&
+	                                  !hint() && escort_route_energy_search_count() == initial + 1);
+	escort_warp_to_player();
+	update();
+	check("transfer_marker_landing", Escort_goal_index == marker && Escort_route_goal.guidance_seg == station &&
+	                                     bot->segnum == landing && escort_route_energy_search_count() == initial + 1);
+}
+#endif
+
 int test_guidebot_live_navigation(const char *output, const char *return_target)
 {
 	const bool public_demo = !std::strcmp(Current_mission_filename, "d2demo");
+	if (public_demo && Current_level_num == 1) check_prepared_transits();
 	if (Current_level_num == 1) stock_door_firing_pose();
 	Results["scope"] = public_demo ? "controlled_public_objective_arrival" : "controlled_live_navigation";
-	if (public_demo) {
+	if (public_demo && Current_level_num == 1) {
 		check("public_authored_guidebot_exists", Buddy_objnum == 28 && Objects[28].type == OBJ_ROBOT && Objects[28].id == 33 && Objects[28].segnum == 224);
 		check("public_authored_reactor_exists", Objects[19].type == OBJ_CNTRLCEN && Objects[19].segnum == 159);
 	}
@@ -761,8 +1404,41 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 	Buddy_messages_suppressed = 1;
 	escort_spawn_at_player();
 	if (Buddy_objnum < 0 || Buddy_objnum > Highest_object_index) return 1;
+	if (public_demo && return_target && !std::strcmp(return_target, "station-transfer")) {
+		Results["scope"] = return_target;
+#ifdef DXX_XL_RUNTIME
+		station_transfer(&Objects[Buddy_objnum]);
+#else
+		Results["skipped"] = "XL runtime is not compiled";
+#endif
+		return write_navigation_results(output);
+	}
+	if (public_demo && return_target && !std::strcmp(return_target, "shallow-key")) {
+		Results["scope"] = return_target;
+		shallow_key(&Objects[Buddy_objnum]);
+		return write_navigation_results(output);
+	}
+	if (public_demo && return_target &&
+	    (!std::strcmp(return_target, "shallow-station") || !std::strcmp(return_target, "station-bend"))) {
+		Results["scope"] = return_target;
+		const bool bend = !std::strcmp(return_target, "station-bend");
+		check("station_approach_level", Current_level_num == (bend ? 2 : 1));
+		station_approach(&Objects[Buddy_objnum], bend);
+		return write_navigation_results(output);
+	}
+	if (public_demo && return_target &&
+	    (!std::strcmp(return_target, "countdown-timer") || !std::strcmp(return_target, "countdown-finish"))) {
+		Results["scope"] = return_target;
+		const auto initial = ConsoleObject->pos;
+		countdown_station(&Objects[Buddy_objnum], !std::strcmp(return_target, "countdown-timer"));
+		check("countdown_player_fixed", initial.x == ConsoleObject->pos.x &&
+		                                    initial.y == ConsoleObject->pos.y && initial.z == ConsoleObject->pos.z);
+		return write_navigation_results(output);
+	}
 	const int saved_buddy = Buddy_objnum;
 	escort_route_reset_navigation();
+	if (public_demo && Current_level_num == 1)
+		check("navigation_reset_discards_transits", !level_metadata_request_transits()->num_segments);
 	const auto rescans = escort_get_route_event_coalesced_rescan_count();
 	const auto certificates = escort_get_route_certificate_check_count();
 	Buddy_objnum = -1;
@@ -792,8 +1468,5 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		hostage_request(bot);
 	if (Current_level_num == 1)
 		stock_door_notifications();
-	Results["passed"] = Passed;
-	std::ofstream file(output);
-	file << Results.dump(2) << '\n';
-	return file.good() && Passed ? 0 : 1;
+	return write_navigation_results(output);
 }

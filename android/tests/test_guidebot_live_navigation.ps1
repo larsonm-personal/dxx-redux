@@ -35,9 +35,21 @@ try {
         @{ Name = 'counterstrike_reactor'; Mission = 'd2'; Level = 1 },
         @{ Name = 'maximum_hostages'; Mission = 'max_f'; Level = 16 }
     )
-    if ($PublicDemo) { $cases = @(@{ Name = 'public_reactor'; Mission = 'd2demo'; Level = 1 }) }
+    if ($PublicDemo) {
+        $cases = @(
+            @{ Name = 'public_reactor'; Mission = 'd2demo'; Level = 1 },
+            @{ Name = 'countdown-timer'; Mission = 'd2demo'; Level = 1 },
+            @{ Name = 'countdown-finish'; Mission = 'd2demo'; Level = 1 },
+            @{ Name = 'shallow-key'; Mission = 'd2demo'; Level = 1 },
+            @{ Name = 'shallow-station'; Mission = 'd2demo'; Level = 1 },
+            @{ Name = 'station-bend'; Mission = 'd2demo'; Level = 2 },
+            @{ Name = 'station-transfer'; Mission = 'd2demo'; Level = 1 }
+        )
+    }
     foreach ($case in $cases) {
         if ($case.Mission -eq 'max_f' -and -not $hasMaximum) { continue }
+        $namedFixture = $PublicDemo -and $case.Name -ne 'public_reactor'
+        $target = if ($namedFixture) { $case.Name } else { [string]$ReturnTargetSegment }
         $reference = $null
         for ($repeat = 1; $repeat -le 2; ++$repeat) {
             $output = Join-Path $outputRoot "$($case.Name)_$repeat.json"
@@ -46,15 +58,22 @@ try {
             New-Item -ItemType Directory -Force -Path $userDir | Out-Null
             Invoke-GuidebotNavigationProcess -Exe $exe -RepoRoot $repoRoot -LogPath $log -TimeoutSeconds $ProcessTimeoutSeconds -Arguments @(
                 '-hogdir', $dataDir, '-extra-dir', $extraDir, '-mission', $case.Mission, '-level', [string]$case.Level,
-                '-route-confirm-user-dir', $userDir, '-route-confirm-json-out', $output, '-escort-return-target', [string]$ReturnTargetSegment)
+                '-route-confirm-user-dir', $userDir, '-route-confirm-json-out', $output, '-escort-return-target', $target)
             $result = Get-Content -LiteralPath $output -Raw
             if (-not ($result | ConvertFrom-Json).passed) { throw "Escort assertions failed: $output" }
+            if ($namedFixture -and ($result | ConvertFrom-Json).scope -ne $target) {
+                throw "Wrong navigation test selected for $output"
+            }
+            if ($case.Name -eq 'station-transfer' -and ($result | ConvertFrom-Json).PSObject.Properties['skipped']) {
+                Write-Host 'RESULT: SKIP (station transfer requires the XL runtime)'
+                break
+            }
             if ($repeat -eq 1) { $reference = $result }
             elseif ($result -cne $reference) { throw "Escort results differ across repeats: $($case.Name)" }
         }
     }
     if ($PublicDemo) {
-        Write-Host 'Controlled public D2 reactor-arrival fixture passed twice; adjacent player/bot placement, keys, and shields are fixture setup'
+        Write-Host 'Public D2 reactor-arrival, countdown and station fixtures passed twice with controlled setup'
     } elseif (-not $hasMaximum) {
         Write-Host 'Counterstrike live escort cases passed twice'
         Write-Host "RESULT: SKIP (Maximum Hostages requires missing archive: $maximumArchive)"
