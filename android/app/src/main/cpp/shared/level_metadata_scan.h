@@ -313,6 +313,7 @@ typedef struct level_metadata_scan_view {
 	int (*opaque_switch_aim)(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3]);
 	int (*door_shot_aim_from_position)(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3]);
 	int (*guided_route)(void *user, int wall, const int *segments, int count, guided_missile_route *result);
+	int (*guided_route_after_door)(void *user, int wall, const int *segments, int count, guided_missile_route *result, int *door, int aim[3]);
 	int (*guided_route_nearby_interior)(void *user, int wall, const int *segments, int count, guided_missile_route *result);
 	int guided_rounds;
 	int phoenix_powerup_id;

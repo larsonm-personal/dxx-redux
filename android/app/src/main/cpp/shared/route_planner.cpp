@@ -3896,6 +3896,15 @@ class dependency_planner
 		finish_hub_route(hub, best);
 	}
 
+	route_plan_result plan_after_shooting_guided_door()
+	{
+		if (!initialize_route()) return finish_partial("route start unavailable");
+		shoot_door_before_guided_ = true;
+		const bool opened = open_gate_toward_objective(true, true);
+		shoot_door_before_guided_ = false;
+		if (!opened) return finish_partial("guided launch door unavailable");
+		return plan_end_level();
+	}
 	route_plan_result plan_after_guided_frontier()
 	{
 		if (state_.steps.empty() && !initialize_route())
@@ -5527,12 +5536,14 @@ class dependency_planner
 		return false;
 	}
 
+	bool shoot_door_before_guided_ = false;
 	bool open_guided_frontier(int room, int side, route_trigger_source source,
 	                          const route_search_result &physical)
 	{
 		if (!visibility_.guided_route_nearby_interior || physical.visit_order.empty() ||
 		    !valid_trigger(snapshot_, source.trigger) || snapshot_.state.triggers[source.trigger].disabled)
 			return false;
+		if (shoot_door_before_guided_ && !snapshot_.topology.triggers[source.trigger].has_action(route_trigger_kind::open_wall)) return false;
 		if (state_.guided_rounds < 0)
 			state_.guided_rounds = visibility_.guided_rounds;
 		if (!state_.guided_rounds) {
@@ -5575,8 +5586,11 @@ class dependency_planner
 			state_.guided_rounds = item.id == guided_pack ? 4 : 1;
 		}
 		guided_missile_route guided{};
-		if (!visibility_.guided_route_nearby_interior(visibility_.user, source.source_wall, physical.visit_order.data(),
-		                                              static_cast<int>(physical.visit_order.size()), &guided))
+		int door = -1, aim[3]{};
+		const auto *view = visibility_.native_recovery_view;
+		const int count = static_cast<int>(physical.visit_order.size());
+		const bool valid_shot = shoot_door_before_guided_ ? view && view->guided_route_after_door && view->guided_route_after_door(view->user, source.source_wall, physical.visit_order.data(), count, &guided, &door, aim) : visibility_.guided_route_nearby_interior(visibility_.user, source.source_wall, physical.visit_order.data(), count, &guided);
+		if (!valid_shot)
 			return false;
 		// Long projectile detours need separate evidence before we treat a blocked opening as a guided switch.
 		constexpr int max_guided_frontier_waypoints = 4;
@@ -5589,6 +5603,16 @@ class dependency_planner
 			return false;
 		state_.progress.current_segment = guided.launch.segment;
 		state_.progress.current_position = launch;
+		if (door >= 0) {
+			if (!valid_wall(snapshot_, door)) return false;
+			const auto &surface = snapshot_.topology.walls[door];
+			if (!append_hidden_door_step(surface.segment, surface.side, door, guided.launch.segment)) return false;
+			auto &step = state_.steps.back();
+			step.activation_position = launch;
+			step.aim_position = route_position{ { aim[0], aim[1], aim[2] }, true };
+			step.label = "Open door for guided missile";
+			// The temporary aperture is used by this projectile only.
+		}
 		if (!append_trigger_step(source, true))
 			return false;
 		annotate_guided_shot(guided);
@@ -8029,6 +8053,30 @@ route_plan_result plan_route(
 				    })) {
 					best_partial = std::move(route);
 					have_partial = true;
+				}
+			}
+		}
+		if (budget && !budget->was_cancelled && visibility.native_recovery_view && visibility.native_recovery_view->guided_route_after_door &&
+		    prefix.steps.size() > 1 && prefix.steps[1].activation == route_activation_kind::unresolved_trigger) {
+			route_native_recovery_budget native_budget(visibility.native_recovery_view);
+			if (native_budget.active()) {
+				auto attempt = *budget;
+				attempt.work_used = 0;
+				attempt.exhausted = false;
+				auto checks = visibility;
+				checks.analysis_budget = &attempt;
+				dependency_planner planner(snapshot, query, initial_route_progress_state(snapshot, query), checks, guidance, false, relevant_key_mask, default_key_order);
+				auto route = planner.plan_after_shooting_guided_door();
+				const bool finished = native_budget.finish();
+				budget->was_cancelled = attempt.was_cancelled;
+				if (finished && !attempt.exhausted && !attempt.was_cancelled && !has_unresolved_trigger(route) &&
+				    std::any_of(route.steps.begin(), route.steps.end(), [](const auto &step) { return step.guided_shot.point_count > 0; })) {
+					budget->exhausted = false;
+					if (route.status == route_plan_status::ok) {
+						route.required_key_mask = key_step_mask(route);
+						route.completing_key_mask_set = 1 << route.required_key_mask;
+					}
+					return route;
 				}
 			}
 		}

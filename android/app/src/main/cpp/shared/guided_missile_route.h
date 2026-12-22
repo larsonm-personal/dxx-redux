@@ -24,6 +24,10 @@ int guided_missile_route_find(int wall, const int *launch_segments, int launch_c
                               int player_radius, int (*consume_work)(void *), void *work_user,
                               guided_missile_route *result);
 
+/* Verify a normal shot and a guided launch from the same occupiable position. */
+int guided_missile_route_after_door(int wall, const int *rooms, int count, int player_radius,
+                                    int (*consume)(void *), void *user, guided_missile_route *shot, int *door_wall, int aim[3]);
+
 /* Restrict live recovery to the target's nearby projectile geometry */
 int guided_missile_route_find_nearby(int wall, const int *launch_segments, int launch_count,
                                      int player_radius, int (*consume_work)(void *), void *work_user,
