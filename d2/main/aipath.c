@@ -876,7 +876,11 @@ static int guidebot_route_find_blocked_segment(object *objp, point_seg *psegs,
 }
 #endif
 
-enum { GUIDEBOT_ROUTE_CHECK_SELECTED_PATH = 1, GUIDEBOT_ROUTE_AVOID_IMPOSSIBLE_ROOMS = 2 };
+enum {
+	GUIDEBOT_ROUTE_CHECK_SELECTED_PATH = 1,
+	GUIDEBOT_ROUTE_AVOID_IMPOSSIBLE_ROOMS = 2,
+	GUIDEBOT_DIRECT_RESCUE = 3
+};
 
 static int create_path_points_avoiding(object *objp, int start_seg, int end_seg, point_seg *psegs, short *num_points, int max_depth, int random_flag, int safety_flag, int avoid_seg, int avoid_seg2, int avoid_edge_from, int avoid_edge_to, int avoid_edge_from2, int avoid_edge_to2, int guidebot_route)
 {
@@ -901,6 +905,11 @@ static int create_path_points_avoiding(object *objp, int start_seg, int end_seg,
 	int		raw_num_points = 0;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 	const int requested_end_seg = end_seg;
+	const int direct_rescue = guidebot_route == GUIDEBOT_DIRECT_RESCUE;
+	/* Direct targets came from the native companion search. Keep its
+	 * doorway rules and use the larger hull only for the crossings. */
+	if (direct_rescue)
+		guidebot_route = 0;
 	/* Beyond a reclosed door, the old approach is no longer available.
 	 * Plan the replacement corridor with the player's full hull from the start. */
 	if (guidebot_route == GUIDEBOT_ROUTE_CHECK_SELECTED_PATH && Escort_route_goal.beyond_remote_door)
@@ -1122,8 +1131,9 @@ cpp_done1: ;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 	/* The player also follows a hostage order through these bends,
 	 * including the path to a prerequisite before the rescue. */
-	if (guidebot_route && Escort_route_goal.active && ConsoleObject &&
-	    (escort_fixed_destination() || Escort_special_goal == ESCORT_GOAL_HOSTAGE))
+	if (ConsoleObject &&
+	    (direct_rescue || (guidebot_route && Escort_route_goal.active &&
+	                       (escort_fixed_destination() || Escort_special_goal == ESCORT_GOAL_HOSTAGE))))
 		clearance_radius = objp->size > ConsoleObject->size ? objp->size : ConsoleObject->size;
 	/* Preserve native path selection when the chosen rooms fit. Rejecting an
 	 * unrelated branch during the randomized search changes simulation RNG. */
@@ -1520,7 +1530,7 @@ static int create_path_to_segment_internal(object *objp, int goalseg, int max_le
 		;
 	} else {
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
-		if (guidebot_route &&
+		if (guidebot_route && guidebot_route != GUIDEBOT_DIRECT_RESCUE &&
 		    !level_metadata_prepare_guidebot_path_view(objp - Objects))
 			return 0;
 #endif
@@ -1561,6 +1571,12 @@ void create_path_to_segment(object *objp, int goalseg, int max_length, int safet
 }
 
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+void create_guidebot_rescue_path(object *objp, int goalseg, int max_length)
+{
+	create_path_to_segment_internal(objp, goalseg, max_length, 1,
+	                                -1, -1, -1, -1, -1, -1, GUIDEBOT_DIRECT_RESCUE);
+}
+
 void create_guidebot_route_path_to_segment(object *objp, int goalseg, int max_length, int safety_flag)
 {
 	create_path_to_segment_internal(objp, goalseg, max_length, safety_flag,
