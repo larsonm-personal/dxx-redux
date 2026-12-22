@@ -25,7 +25,9 @@ void xl_equipment_clear(void);
 int xl_equipment_count(void);
 int xl_equipment_state_get(int index, xl_equipment_state *state);
 int xl_equipment_restore(const xl_equipment_state *states, int count, int apply);
+struct trigger;
 int xl_equipment_trigger(int segment);
+void xl_trigger_producers(const struct trigger *action, int announce);
 void xl_equipment_frame(int first_segment, int end_segment);
 #ifdef __ANDROID__
 const char *xl_equipment_pickup_probe(int generated_id);
