@@ -5573,9 +5573,10 @@ static void test_facility_collision_pass(void)
 }
 
 static int recess_room, recess_calls;
-static int test_recess_shot(int wall, int cover, unsigned char *observed, int aim[3])
+static int test_recess_shot(int wall, int cover, unsigned char *observed, int position[3], int aim[3])
 {
 	assert(cover < 0);
+	position[0] = 100;
 	aim[0] = 76543;
 	assert(wall == 1);
 	++recess_calls;
@@ -5664,9 +5665,11 @@ static void test_energy_center_recess_shot(void)
 }
 
 static int recess_hit, expected_cover;
-static int test_covered_shot(int wall, int cover, unsigned char *observed, int aim[3])
+static int test_covered_shot(int wall, int cover, unsigned char *observed, int position[3], int aim[3])
 {
 	assert(wall == 2 && observed[wall]);
+	position[0] = 126;
+	position[1] = 16;
 	aim[0] = 54321;
 	return recess_hit && cover == expected_cover ? 1 : -1;
 }
@@ -5723,6 +5726,9 @@ static void test_energy_center_covered_recess(void)
 	assert(route.has_prerequisite && route.prerequisite.wall_num == 2 && route.prerequisite.seg == 1);
 	assert(route.prerequisite.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL);
 	assert(route.prerequisite.aim_pos[0] == 54321);
+	assert(route.prerequisite.activation_pos_valid && route.prerequisite.activation_pos[0] == 126 && route.prerequisite.activation_pos[1] == 16);
+	const int *position = guidebot_goal_switch_position(&search, 2, 1);
+	assert(position && position[0] == 126 && position[1] == 16);
 }
 
 static int alcove_calls, alcove_stop;
@@ -5738,9 +5744,10 @@ static int test_alcove_shot(int room, int source, int door, int check, const int
 
 static int alcove_entry_ok;
 
-static int test_alcove_entrance(int door, int cover, unsigned char *observed, int aim[3])
+static int test_alcove_entrance(int door, int cover, unsigned char *observed, int position[3], int aim[3])
 {
 	assert(cover < 0);
+	position[0] = 100;
 	(void) aim;
 	assert(door == 2 && observed[door]);
 	return 0;

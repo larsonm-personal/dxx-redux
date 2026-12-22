@@ -532,7 +532,8 @@ static int can_shoot_local_wall(const level_metadata_scan_view *view, guidebot_g
 		if (cover >= 0 && search->contact_action[cover] != gate->first_action + 2)
 			return 0;
 	}
-	const int room = search->recess_shot(wall, cover, search->observed_wall, aim);
+	int position[3] = { 0 };
+	const int room = search->recess_shot(wall, cover, search->observed_wall, position, aim);
 	if (room < 0 || room >= view->num_segments || search->distance[room] < 0 ||
 	    search->distance[room] + 1 != search->distance[gate->from] || search->seen_exits[room] != ALL_EXITS ||
 	    (cover >= 0 ? view->wall_segment(view->user, cover) != room : search->first_action[room] != gate->first_action))
@@ -544,8 +545,7 @@ static int can_shoot_local_wall(const level_metadata_scan_view *view, guidebot_g
 	}
 	if (gate->first_action < 0) {
 		guidebot_switch_stance *stance = &search->remote.stances[search->remote.stance_count];
-		if (!view->segment_center(view->user, room, stance->position))
-			return 0;
+		memcpy(stance->position, position, sizeof(position));
 		memcpy(stance->aim, aim, sizeof(aim));
 		search->remote.aimed_stances |= 1u << search->remote.stance_count;
 		stance->source = wall;
@@ -2229,6 +2229,8 @@ static int describe_route(const level_metadata_scan_view *view, guidebot_goal_se
 		if (room != face)
 			for (int i = 0; i < search->remote.stance_count; ++i)
 				if (search->remote.stances[i].source == wall && (search->remote.aimed_stances & (1u << i))) {
+					memcpy(step->activation_pos, search->remote.stances[i].position, sizeof(step->activation_pos));
+					step->activation_pos_valid = 1;
 					memcpy(step->aim_pos, search->remote.stances[i].aim, sizeof(step->aim_pos));
 					step->aim_pos_valid = 1;
 					break;
