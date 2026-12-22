@@ -1150,8 +1150,72 @@ static void test_locked_exit_prerequisites()
 	assert(keyed.steps[2].kind == dxx_route::route_semantic_step_kind::exit);
 }
 
+static void test_finite_reactor_ammunition()
+{
+	using namespace dxx_route;
+	route_snapshot snapshot;
+	snapshot.topology.segments.resize(2);
+	snapshot.state.segments.resize(2);
+	for (int room = 0; room < 2; ++room)
+		snapshot.topology.segments[room].center = { { room * 10 * 65536, 0, 0 }, true };
+	snapshot.state.start_segment = 0;
+	snapshot.state.start_position = snapshot.topology.segments[0].center;
+	auto &exit = snapshot.state.segments[0].sides[0];
+	exit.exit_trigger = exit.control_center_link = true;
+	snapshot.topology.segments[0].sides[0].center = snapshot.state.start_position;
+	snapshot.state.objects.resize(2);
+	auto &core = snapshot.state.objects[0];
+	core.kind = route_object_kind::control_center;
+	core.segment = 1;
+	core.position = snapshot.topology.segments[1].center;
+	auto &pack = snapshot.state.objects[1];
+	pack.kind = route_object_kind::powerup;
+	pack.segment = 0;
+	pack.position = snapshot.state.start_position;
+
+	int rounds = 3;
+	level_metadata_scan_view native{};
+	native.user = &rounds;
+	native.num_segments = 2;
+	native.control_center_countdown_seconds = 30;
+	native.route_recovery_collision_budget = [](void *, int) { return 1; };
+	native.reactor_pack = [](void *user, int object, level_metadata_reactor_pack *out) {
+		*out = { 1, *static_cast<int *>(user), 4, 0, "missiles" };
+		return int(object == 1);
+	};
+	native.reactor_shot = [](void *, int owner, int room, int slot, level_metadata_reactor_shot *out) {
+		*out = { 10, 30, {}, {} };
+		return int(owner == 0 && room == 0 && slot == 1);
+	};
+	route_query query;
+	query.start = snapshot.state.start_position;
+	query.endpoint = route_endpoint_kind::end_of_level;
+	auto plan = [&] {
+		route_analysis_budget budget{};
+		budget.work_limit = 2000000;
+		route_visibility_query visibility{};
+		visibility.analysis_budget = &budget;
+		visibility.normal_player_speed = 50 * 65536;
+		visibility.native_recovery_view = &native;
+		return plan_route(snapshot, query, visibility);
+	};
+
+	// A reactor survives at zero shields
+	assert(plan().status != route_plan_status::ok);
+	rounds = 4;
+	const auto result = plan();
+	assert(result.status == route_plan_status::ok && result.steps.size() == 4);
+	assert(result.steps[1].activation == route_activation_kind::pickup_powerup);
+	assert(result.steps[2].activation == route_activation_kind::fire_reactor_missile);
+	assert(result.steps[3].activation == route_activation_kind::enter_exit);
+	pack.should_be_dead = true;
+	assert(plan().status != route_plan_status::ok);
+}
+
+
 int main()
 {
+	test_finite_reactor_ammunition();
 	test_locked_exit_prerequisites();
 	test_exit_through_contact_transport();
 	test_level level;

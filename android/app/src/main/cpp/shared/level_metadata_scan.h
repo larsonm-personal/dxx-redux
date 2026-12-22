@@ -83,7 +83,8 @@ enum level_metadata_route_activation_kind {
 	LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT = 15,
 	LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE = 16,
 	LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING = 17,
-	LEVEL_METADATA_ROUTE_ACTIVATION_CHECK_ROBOT_FIRING_LANE = 18
+	LEVEL_METADATA_ROUTE_ACTIVATION_CHECK_ROBOT_FIRING_LANE = 18,
+	LEVEL_METADATA_ROUTE_ACTIVATION_FIRE_REACTOR_MISSILE = 19
 };
 
 enum level_metadata_switch_shot_quality {
@@ -167,6 +168,16 @@ typedef struct level_metadata_route_step {
 	int opened_link_wall[LEVEL_METADATA_MAX_ROUTE_LINKS];
 } level_metadata_route_step;
 
+typedef struct level_metadata_reactor_pack {
+	int slot, rounds, capacity, blast_radius;
+	const char *name;
+} level_metadata_reactor_pack;
+
+typedef struct level_metadata_reactor_shot {
+	int damage, core_shields;
+	int stance[3], aim[3];
+} level_metadata_reactor_shot;
+
 typedef struct level_metadata_scan_view {
 	int num_segments;
 	int num_walls;
@@ -177,6 +188,8 @@ typedef struct level_metadata_scan_view {
 	int navigator_radius;
 	int normal_player_speed;
 	int control_center_countdown_seconds;
+	int (*reactor_pack)(void *user, int object, level_metadata_reactor_pack *pack);
+	int (*reactor_shot)(void *user, int owner, int room, int slot, level_metadata_reactor_shot *shot);
 	int defer_guidebot_accessibility;
 	int segment_special_fuelcen;
 	int segment_special_robotmaker;

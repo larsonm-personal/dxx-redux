@@ -1038,6 +1038,8 @@ const char *escort_get_route_goal_instruction(void)
 			if (Escort_route_goal.guidance_mode == ESCORT_ROUTE_GUIDANCE_REACH_SWITCH_AREA)
 				return "follow me, then shoot the marked door";
 			return "follow me, then open the marked hidden door";
+		case LEVEL_METADATA_ROUTE_ACTIVATION_FIRE_REACTOR_MISSILE:
+			return escort_route_goal_label();
 		case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_REACTOR:
 			return "destroy the reactor";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BOSS:
@@ -2375,6 +2377,8 @@ static int escort_route_goal_semantic_equal(
 	return left && right && left->active && right->active &&
 	       left->objective_kind == right->objective_kind &&
 	       left->activation_kind == right->activation_kind &&
+	       (left->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_FIRE_REACTOR_MISSILE ||
+	        (left->guidance_seg == right->guidance_seg && strcmp(left->label, right->label) == 0)) &&
 	       left->requires_guided_missile == right->requires_guided_missile &&
 	       left->requires_vulcan == right->requires_vulcan &&
 	       left->switch_shot_unconfirmed == right->switch_shot_unconfirmed &&

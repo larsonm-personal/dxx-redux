@@ -40,6 +40,13 @@ int route_planner_plan_view(
     char *problem,
     int problem_capacity);
 
+double route_planner_missile_return_distance(const level_metadata_scan_view *view, int pickup, int firing_room);
+
+int route_planner_reactor_supply_access(const level_metadata_scan_view *view, double *physical,
+                                       double *manual_doors, int capacity, int door_to_room);
+
+int route_planner_countdown_exit(const level_metadata_scan_view *view, level_metadata_route_step *step);
+
 int route_planner_segment_physically_reachable_view(
     const level_metadata_scan_view *view, int target_segment);
 

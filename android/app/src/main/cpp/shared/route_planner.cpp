@@ -1,3 +1,4 @@
+#include <map>
 #include "route_planner.h"
 #include "route_planner_c.h"
 #include "guidebot_route_decision.h"
@@ -3737,6 +3738,190 @@ class dependency_planner
 		if (!opened)
 			return finish_partial("no reachable guided switch on the objective frontier");
 		return plan_end_level();
+	}
+
+
+	// Use only the finite loose packs on the reachable side of a reactor
+	// grate. Each sortie consumes one original object, within its slot cap.
+	route_plan_result plan_reactor_from_stock_packs()
+	{
+		const auto *view = visibility_.native_recovery_view;
+		const auto &core = targets_.reactor;
+		if (!view || !view->reactor_pack || !view->reactor_shot || !targets_.reactor_found ||
+		    !targets_.bosses.empty() || targets_.required_key_mask || view->control_center_countdown_seconds <= 0 ||
+		    visibility_.normal_player_speed <= 0 || snapshot_.state.control_center_destroyed ||
+		    !valid_segment(snapshot_, core.segment) ||
+		    std::any_of(snapshot_.state.required_objectives.begin(), snapshot_.state.required_objectives.end(),
+		                [&](int id) { return id != core.object; }) || !initialize_route())
+			return {};
+		auto access_query = query_;
+		access_query.navigator.opens_hidden_doors_by_contact = true;
+		access_query.progression.can_destroy_blastable_walls = false;
+		const auto access = search_routes(snapshot_, access_query, state_.progress, false);
+		if (!access.problem.empty() || access.nodes[core.segment].reachable ||
+		    std::none_of(targets_.exits.begin(), targets_.exits.end(), [&](const auto &exit) {
+			    return valid_segment(snapshot_, exit.segment) && access.nodes[exit.segment].reachable &&
+			           exit.side >= 0 && exit.side < LEVEL_METADATA_MAX_SIDES &&
+			           snapshot_.state.segments[exit.segment].sides[exit.side].control_center_link;
+		    }))
+			return {};
+
+		struct firing_position {
+			int room = -1, retreat = -1;
+			level_metadata_reactor_shot shot{};
+		};
+		struct supply {
+			int object;
+			level_metadata_reactor_pack pack;
+		};
+		std::vector<supply> supplies;
+		std::map<int, firing_position> profiles;
+		int64_t threshold = 0, total = 0;
+		for (int id = 0; id < static_cast<int>(snapshot_.state.objects.size()); ++id) {
+			const auto &item = snapshot_.state.objects[id];
+			level_metadata_reactor_pack pack{};
+			if (item.kind != route_object_kind::powerup || item.should_be_dead || !item.position.valid ||
+			    !valid_segment(snapshot_, item.segment) || !access.nodes[item.segment].reachable ||
+			    !view->reactor_pack(view->user, id, &pack) || !pack.name ||
+			    pack.rounds <= 0 || pack.rounds > pack.capacity)
+				continue;
+			auto entry = profiles.emplace(pack.slot, firing_position{});
+			auto &firing = entry.first->second;
+			if (entry.second) {
+				for (int room = 0; room < view->num_segments; ++room) {
+					if (!access.nodes[room].reachable)
+						continue;
+					level_metadata_reactor_shot candidate{};
+					if (view->reactor_shot(view->user, core.object, room, pack.slot, &candidate) &&
+					    candidate.damage > firing.shot.damage) {
+						firing.shot = candidate;
+						firing.room = room;
+					}
+				}
+				if (firing.room >= 0 && pack.blast_radius > 0) {
+					const auto &from = snapshot_.topology.segments[firing.room].center;
+					const double clearance = (pack.blast_radius + 2.0 * view->navigator_radius) / 65536.0 + 12.0;
+					double nearest = std::numeric_limits<double>::max();
+					for (int room = 0; room < view->num_segments; ++room) {
+						const auto &center = snapshot_.topology.segments[room].center;
+						if (!access.nodes[room].reachable || !center.valid ||
+						    point_distance(core.position, center) <= 2 * clearance)
+							continue;
+						const double distance = point_distance(from, center);
+						if (distance < nearest) {
+							firing.retreat = room;
+							nearest = distance;
+						}
+					}
+					if (firing.retreat < 0)
+						firing.room = -1;
+				}
+			}
+			if (firing.room < 0)
+				continue;
+			threshold = firing.shot.core_shields;
+			total += static_cast<int64_t>(pack.rounds) * firing.shot.damage;
+			supplies.push_back({id, pack});
+		}
+		if (threshold <= 0 || total <= threshold)
+			return {};
+		// Consume missiles before proximity bombs, which require a retreat
+		// after every drop. Each pack is charged just once.
+		std::stable_sort(supplies.begin(), supplies.end(), [&](const supply &a, const supply &b) {
+			const bool drop_a = a.pack.blast_radius > 0, drop_b = b.pack.blast_radius > 0;
+			if (drop_a != drop_b)
+				return !drop_a;
+			const auto &objects = snapshot_.state.objects;
+			return access.nodes[objects[a.object].segment].distance < access.nodes[objects[b.object].segment].distance;
+		});
+		size_t countdown_start = 0;
+		for (const auto &supply : supplies) {
+			const auto &item = snapshot_.state.objects[supply.object];
+			const auto &firing = profiles.at(supply.pack.slot);
+			if (!move_to_target(item.segment, item.position, 0) || state_.unresolved_action)
+				return {};
+			route_semantic_step pickup;
+			pickup.kind = route_semantic_step_kind::powerup;
+			pickup.activation = route_activation_kind::pickup_powerup;
+			pickup.key_carrier_object = supply.object;
+			pickup.segment = item.segment;
+			pickup.aim_position = pickup.label_position = item.position;
+			pickup.label = std::string("Collect ") + supply.pack.name;
+			if (!append_step(std::move(pickup)))
+				return {};
+			route_position stance, aim;
+			std::copy_n(firing.shot.stance, 3, stance.value.begin());
+			std::copy_n(firing.shot.aim, 3, aim.value.begin());
+			stance.valid = aim.valid = true;
+			int remaining = supply.pack.rounds;
+			while (remaining && threshold >= 0) {
+				if (!move_to_target(firing.room, stance, 0) || state_.unresolved_action)
+					return {};
+				const int shots = firing.retreat >= 0 ? 1 : static_cast<int>(std::min<int64_t>(remaining, threshold / firing.shot.damage + 1));
+				route_semantic_step volley;
+				volley.kind = route_semantic_step_kind::reactor;
+				volley.activation = route_activation_kind::fire_reactor_missile;
+				volley.key_carrier_object = core.object;
+				volley.segment = core.segment;
+				volley.aim_position = aim;
+				volley.label_position = core.position;
+				volley.label = firing.retreat >= 0 ? "Drop a proximity bomb at the grate and withdraw" :
+				               std::string("Fire ") + std::to_string(shots) + " " + supply.pack.name + " at the reactor grate";
+				if (!append_step(std::move(volley)))
+					return {};
+				remaining -= shots;
+				threshold -= static_cast<int64_t>(shots) * firing.shot.damage;
+				if (threshold < 0) {
+					// The countdown can start as soon as the last round lands.
+					// An earlier manual opening may have closed by this point.
+					countdown_start = state_.steps.size();
+					auto &manual = state_.progress.opened_hidden_walls;
+					std::fill(manual.begin(), manual.end(), 0);
+				}
+				if (firing.retreat >= 0) {
+					const auto &safe = snapshot_.topology.segments[firing.retreat].center;
+					if (!move_to_target(firing.retreat, safe, 0) || state_.unresolved_action)
+						return {};
+					route_semantic_step retreat;
+					retreat.kind = route_semantic_step_kind::reactor;
+					retreat.activation = route_activation_kind::fire_reactor_missile;
+					retreat.segment = firing.retreat;
+					retreat.key_carrier_object = core.object;
+					retreat.label_position = retreat.aim_position = safe;
+					retreat.label = "Withdraw beyond the blast and wait for the proximity bomb";
+					if (!append_step(std::move(retreat)))
+						return {};
+				}
+			}
+			if (threshold < 0)
+				break;
+		}
+		if (threshold >= 0)
+			return {};
+		destroy_control_center();
+		const auto after_core = state_;
+		const double allowance = static_cast<double>(visibility_.normal_player_speed) * view->control_center_countdown_seconds / (2 * 65536.0);
+		for (const auto &exit : targets_.exits) {
+			state_ = after_core;
+			if (!valid_segment(snapshot_, exit.segment) || exit.side < 0 || exit.side >= LEVEL_METADATA_MAX_SIDES)
+				continue;
+			const auto &face = snapshot_.state.segments[exit.segment].sides[exit.side];
+			if (!face.exit_trigger || !face.control_center_link || !prepare_exit_access(exit) ||
+			    !move_to_target(exit.segment, exit_activation_position(snapshot_, exit), 0) || state_.unresolved_action ||
+			    !append_target_step(route_semantic_step_kind::exit, exit, "Exit"))
+				continue;
+			double distance = 0;
+			for (size_t i = countdown_start; i < state_.steps.size(); ++i) {
+				if (crosses_transport(state_.steps[i].path)) {
+					distance = allowance;
+					break;
+				}
+				distance += state_.steps[i].distance_from_previous;
+			}
+			if (distance < allowance)
+				return make_plan_result(route_plan_status::ok);
+		}
+		return {};
 	}
 
 	route_plan_result plan_reactor_from_return_side(const route_path_result &one_way_approach)
@@ -7562,6 +7747,27 @@ route_plan_result plan_route(
 		const auto &seed = !have_partial || diagnostic.steps.size() >= best_partial.steps.size()
 		                       ? diagnostic
 		                       : best_partial;
+		if (seed.steps.size() <= 1 && !relevant_key_mask && visibility.native_recovery_view &&
+		    visibility.native_recovery_view->reactor_pack && budget && !budget->was_cancelled) {
+			route_native_recovery_budget native_budget(visibility.native_recovery_view);
+			if (native_budget.active()) {
+				auto supply_budget = *budget;
+				supply_budget.work_used = 0;
+				supply_budget.exhausted = false;
+				auto supply_visibility = visibility;
+				supply_visibility.analysis_budget = &supply_budget;
+				dependency_planner planner(snapshot, query, initial_route_progress_state(snapshot, query), supply_visibility, guidance);
+				auto route = planner.plan_reactor_from_stock_packs();
+				const bool bounded = native_budget.finish();
+				budget->was_cancelled = supply_budget.was_cancelled;
+				if (bounded && !supply_budget.exhausted && !supply_budget.was_cancelled && route.status == route_plan_status::ok) {
+					budget->exhausted = false;
+					route.required_key_mask = 0;
+					route.completing_key_mask_set = 1;
+					return route;
+				}
+			}
+		}
 		if (seed.steps.size() == 2 && seed.steps.back().activation == route_activation_kind::destroy_reactor &&
 		    seed.problem == "exit unreachable" && budget && !budget->was_cancelled) {
 			// The entered reactor chamber can be one-way even when its mouth gives a clear firing stance.
@@ -8602,6 +8808,182 @@ extern "C" int route_planner_plan_view(
 		    problem, problem_capacity, "shared route planning failed");
 	}
 	return 0;
+}
+
+extern "C" double route_planner_missile_return_distance(const level_metadata_scan_view *view, int pickup, int firing_room)
+{
+	using namespace dxx_route;
+	if (!view || firing_room < 0 || firing_room >= view->num_segments || pickup < 0)
+		return -1;
+	try {
+		route_snapshot snapshot;
+		if (!build_route_snapshot(*view, snapshot) || pickup >= static_cast<int>(snapshot.state.objects.size()))
+			return -1;
+		const auto &item = snapshot.state.objects[pickup];
+		if (item.kind != route_object_kind::powerup || item.should_be_dead || !item.position.valid ||
+		    !valid_segment(snapshot, item.segment))
+			return -1;
+		route_query query;
+		query.navigator.radius = view->navigator_radius;
+		query.navigator.traverses_open_locked_doors = true;
+		query.progression.key_mask = snapshot.state.key_mask;
+		query.progression.can_destroy_blastable_walls = false;
+		auto start = initial_route_progress_state(snapshot, query);
+		start.current_segment = item.segment;
+		start.current_position = item.position;
+		const auto route = search_routes(snapshot, query, start, false);
+		return route.problem.empty() && route.nodes[firing_room].reachable ? route.nodes[firing_room].distance : -1;
+	} catch (...) {
+		return -1;
+	}
+}
+
+extern "C" int route_planner_reactor_supply_access(const level_metadata_scan_view *view, double *physical,
+                                       double *manual_doors, int capacity, int door_to_room)
+{
+	using namespace dxx_route;
+	if (!view || !physical || !manual_doors || view->num_segments <= 0 || view->num_segments > capacity)
+		return -1;
+	try {
+		route_snapshot snapshot;
+		if (!build_route_snapshot(*view, snapshot))
+			return -1;
+		const auto targets = discover_route_targets(snapshot);
+		if (!targets.reactor_found || targets.required_key_mask || !targets.bosses.empty() ||
+		    targets.exits.empty() || !valid_segment(snapshot, targets.reactor.segment) ||
+		    std::any_of(snapshot.state.required_objectives.begin(), snapshot.state.required_objectives.end(),
+		                [&](int owner) { return owner != targets.reactor.object; }))
+			return -1;
+		route_query query;
+		query.start = snapshot.state.start_position;
+		query.progression.key_mask = snapshot.state.key_mask;
+		query.navigator.radius = view->navigator_radius;
+		query.navigator.traverses_open_locked_doors = true;
+		query.progression.can_destroy_blastable_walls = false;
+		const auto reachable = search_routes(snapshot, query, false);
+		query.navigator.opens_hidden_doors_by_contact = true;
+		const auto doors = search_routes(snapshot, query, false);
+		if (!reachable.problem.empty() || !doors.problem.empty() || doors.nodes[targets.reactor.segment].reachable ||
+		    std::none_of(targets.exits.begin(), targets.exits.end(), [&](const auto &exit) {
+			    return valid_segment(snapshot, exit.segment) && doors.nodes[exit.segment].reachable;
+		    }))
+			return -1;
+		if (door_to_room >= 0) {
+			if (!valid_segment(snapshot, door_to_room) || reachable.nodes[door_to_room].reachable)
+				return -1;
+			const auto path = build_route_path(doors, door_to_room);
+			for (std::size_t i = 0; path.reached && i < path.sides.size(); ++i) {
+				const int from = path.segments[i], to = path.segments[i + 1], side = path.sides[i];
+				if (reachable.nodes[to].reachable)
+					continue;
+				if (!reachable.nodes[from].reachable || side < 0 || side >= LEVEL_METADATA_MAX_SIDES)
+					return -1;
+				return snapshot.topology.segments[from].sides[side].wall;
+			}
+			return -1;
+		}
+		for (int i = 0; i < view->num_segments; ++i) {
+			physical[i] = reachable.nodes[i].reachable ? reachable.nodes[i].distance : -1;
+			manual_doors[i] = doors.nodes[i].reachable ? doors.nodes[i].distance : -1;
+		}
+		return targets.reactor.object;
+	} catch (...) {
+		return -1;
+	}
+}
+
+extern "C" int route_planner_countdown_exit(const level_metadata_scan_view *view, level_metadata_route_step *step)
+{
+	using namespace dxx_route;
+	if (!view || !step || !view->initial_control_center_destroyed)
+		return 0;
+	try {
+		route_snapshot snapshot;
+		if (!build_route_snapshot(*view, snapshot))
+			return 0;
+		route_query query;
+		query.start = snapshot.state.start_position;
+		query.progression.key_mask = snapshot.state.key_mask;
+		query.progression.can_destroy_blastable_walls = false;
+		query.navigator.radius = view->navigator_radius;
+		query.navigator.traverses_open_locked_doors = true;
+		const auto physical = search_routes(snapshot, query, false);
+		query.navigator.opens_hidden_doors_by_contact = true;
+		const auto doors = search_routes(snapshot, query, false);
+		if (!physical.problem.empty() || !doors.problem.empty())
+			return 0;
+		const auto targets = discover_route_targets(snapshot);
+		const route_target *best = nullptr;
+		double nearest = 0;
+		for (const auto &exit : targets.exits) {
+			const auto &face = snapshot.topology.segments[exit.segment].sides[exit.side];
+			const auto &state = snapshot.state.segments[exit.segment].sides[exit.side];
+			if (!state.exit_trigger || !state.control_center_link || !valid_wall(snapshot, face.wall) ||
+			    !doors.nodes[exit.segment].reachable)
+				continue;
+			const auto &wall = snapshot.state.walls[face.wall];
+			const int trigger = wall.trigger;
+			if (trigger < 0 || trigger >= static_cast<int>(snapshot.topology.triggers.size()) ||
+			    snapshot.state.triggers[trigger].disabled ||
+			    !snapshot.topology.triggers[trigger].has_action(route_trigger_kind::exit))
+				continue;
+			if (!state.flyable && !wall.opened &&
+			    (wall.kind != route_wall_kind::door || wall.locked || wall.key != route_key_requirement::none))
+				continue;
+			const double distance = doors.nodes[exit.segment].distance;
+			if (!best || distance < nearest) {
+				best = &exit;
+				nearest = distance;
+			}
+		}
+		if (!best)
+			return 0;
+		const bool direct = physical.nodes[best->segment].reachable;
+		const auto path = build_route_path(direct ? physical : doors, best->segment);
+		if (!path.reached)
+			return 0;
+		route_semantic_step next;
+		if (!direct) {
+			for (std::size_t i = 0; i < path.sides.size(); ++i) {
+				const int from = path.segments[i], to = path.segments[i + 1], side = path.sides[i];
+				if (physical.nodes[to].reachable)
+					continue;
+				const int wall = snapshot.topology.segments[from].sides[side].wall;
+				if (!physical.nodes[from].reachable || !valid_wall(snapshot, wall))
+					return 0;
+				const auto &door = snapshot.state.walls[wall];
+				if (door.kind != route_wall_kind::door || !door.hidden || door.locked ||
+				    door.key != route_key_requirement::none)
+					return 0;
+				next.kind = route_semantic_step_kind::hidden_door;
+				next.activation = route_activation_kind::open_hidden_door;
+				next.label = "Open hidden door to the exit";
+				next.segment = from;
+				next.side = side;
+				next.wall = wall;
+				next.path = build_route_path(physical, from);
+				next.aim_position = next.label_position = snapshot.topology.walls[wall].target;
+				next.opened_links.push_back({from, side, wall});
+				return next.path.reached && project_step(next, *step);
+			}
+			return 0;
+		}
+		const auto &face = snapshot.topology.segments[best->segment].sides[best->side];
+		next.kind = route_semantic_step_kind::exit;
+		next.activation = route_activation_kind::enter_exit;
+		next.segment = best->segment;
+		next.side = best->side;
+		next.wall = face.wall;
+		next.trigger = snapshot.state.walls[face.wall].trigger;
+		next.trigger_raw_type = snapshot.topology.triggers[next.trigger].raw_type;
+		next.path = path;
+		next.activation_position = exit_activation_position(snapshot, *best);
+		next.aim_position = next.label_position = face.center;
+		next.label = "Exit";
+		return project_step(next, *step);
+	} catch (...) {
+		return 0;
+	}
 }
 
 extern "C" int route_planner_segment_physically_reachable_view(

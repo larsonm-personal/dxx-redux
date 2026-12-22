@@ -3498,6 +3498,11 @@ static int secret_area_trigger_link_side(void *user, int trigger_num, int link_i
 	return Triggers[trigger_num].side[link_index];
 }
 
+#ifdef DXX_BUILD_DESCENT_II
+static int level_metadata_native_reactor_pack(void *user, int item, level_metadata_reactor_pack *pack);
+static int level_metadata_native_reactor_shot(void *user, int owner, int room, int slot, level_metadata_reactor_shot *shot);
+#endif
+
 static void level_metadata_initialize_scan_view(void)
 {
 	level_metadata_scan_view *view = &Level_metadata_scan_view;
@@ -3646,6 +3651,8 @@ static void level_metadata_initialize_scan_view(void)
 #endif
 	view->door_shot_aim_from_position = secret_area_door_shot_aim_from_position;
 #if defined(DXX_BUILD_DESCENT_II)
+	view->reactor_pack = level_metadata_native_reactor_pack;
+	view->reactor_shot = level_metadata_native_reactor_shot;
 	view->vulcan_pickup_ammo = secret_area_vulcan_pickup_ammo;
 	view->blastable_vulcan_ammo = secret_area_blastable_vulcan_ammo;
 	view->blastable_vulcan_aim = secret_area_blastable_vulcan_aim;
@@ -6028,6 +6035,482 @@ void level_metadata_set_companion_transport_step(int actor, const level_metadata
 	}
 }
 
+#ifdef DXX_BUILD_DESCENT_II
+/* The player can sometimes damage a sealed reactor by striking a grate with a missile.
+ * Only offer a pickup if its own weapon can damage this reactor from a ship-sized stance. */
+static fix level_metadata_wall_blast(const object *ship, const object *core, int slot, const vms_vector *aim, int roll, int budgeted)
+{
+	const int weapon = Secondary_weapon_to_weapon_info[slot];
+	const weapon_info *info = &Weapon_info[weapon];
+	const fix radius = info->damage_radius, strength = info->strength[Difficulty_level];
+	vms_vector direction;
+	const fix distance = vm_vec_normalized_dir(&direction, aim, &ship->pos);
+	if (!distance || radius <= 0 || strength <= 0 ||
+	    (int64_t) distance > (int64_t) info->speed[Difficulty_level] * info->lifetime / F1_0)
+		return 0;
+	vms_matrix orient, inverse;
+	vm_vector_2_matrix(&orient, &direction, NULL, NULL);
+	for (int i = 0; i < roll; ++i) {
+		const vms_vector right = orient.rvec;
+		orient.rvec = orient.uvec;
+		orient.uvec = right;
+		vm_vec_negate(&orient.uvec);
+	}
+	vm_copy_transpose_matrix(&inverse, &orient);
+	const int first = Secondary_weapon_to_gun_num[slot];
+	fix least = strength;
+	for (int gun = first; gun <= first + (first == 4); ++gun) {
+		vms_vector offset, muzzle, end;
+		vm_vec_rotate(&offset, &Player_ship->gun_points[gun], &inverse);
+		vm_vec_add(&muzzle, &ship->pos, &offset);
+		fvi_query ray = { 0 };
+		fvi_info hit = { 0 };
+		ray.p0 = (vms_vector *)&ship->pos;
+		ray.p1 = &muzzle;
+		ray.startseg = ship->segnum;
+		ray.thisobjnum = Players[Player_num].objnum;
+		if ((budgeted && !level_metadata_analysis_consume_fvi()) ||
+		    find_vector_intersection(&ray, &hit) != HIT_NONE || hit.hit_seg < 0)
+			return 0;
+		vm_vec_scale_add(&end, &muzzle, &direction, distance + core->size);
+		ray.p0 = &muzzle;
+		ray.p1 = &end;
+		ray.startseg = hit.hit_seg;
+		ray.rad = level_metadata_get_weapon_projectile_radius(weapon);
+		ray.flags = FQ_TRANSPOINT;
+		if ((budgeted && !level_metadata_analysis_consume_fvi()) ||
+		    find_vector_intersection(&ray, &hit) != HIT_WALL || hit.hit_seg < 0)
+			return 0;
+		vms_vector center;
+		vm_vec_scale_add(&center, &hit.hit_pnt, &direction, -F1_0 / 8);
+		const fix dist = vm_vec_dist_quick(&center, &core->pos);
+		if (dist >= radius || vm_vec_dist_quick(&center, &ship->pos) <= radius)
+			return 0;
+		ray.p0 = &center;
+		ray.p1 = (vms_vector *)&core->pos;
+		ray.startseg = find_point_seg(&center, hit.hit_seg);
+		ray.rad = 0x10;
+		ray.flags = FQ_TRANSWALL;
+		if (ray.startseg < 0 || (budgeted && !level_metadata_analysis_consume_fvi()) ||
+		    find_vector_intersection(&ray, &hit) != HIT_NONE)
+			return 0;
+		const fix damage = strength - fixmuldiv(dist, strength, radius);
+		if (damage < least)
+			least = damage;
+	}
+	return least;
+}
+
+/* A stock proximity bomb stays at the rear emitter. Check the player's
+ * full hull, the emitter, and the same transparent-wall blast ray as the
+ * native explosion. Face away from the reactor so the player can withdraw. */
+static fix level_metadata_reactor_drop(int room, const object *core, vms_vector *stance, vms_vector *aim, int budgeted)
+{
+	const weapon_info *info = &Weapon_info[PROXIMITY_ID];
+	const fix radius = info->damage_radius, strength = info->strength[Difficulty_level];
+	if (!Player_ship || radius <= 0 || strength <= 0 || info->speed[Difficulty_level] != 0)
+		return 0;
+	object ship = *ConsoleObject;
+	ship.segnum = room;
+	vms_vector center;
+	compute_segment_center(&center, &Segments[room]);
+	fix best = 0;
+	for (int face = 0; face < MAX_SIDES_PER_SEGMENT; ++face) {
+		vms_vector edge, offset;
+		compute_center_point_on_side(&edge, &Segments[room], face);
+		vm_vec_sub(&offset, &edge, &center);
+		if (vm_vec_dist_quick(&edge, &core->pos) > radius + i2f(16) &&
+		    vm_vec_dist_quick(&center, &core->pos) > radius + i2f(16))
+			continue;
+		for (int fraction = 0; fraction < 20; ++fraction) {
+			vm_vec_scale_add(&ship.pos, &center, &offset, fraction * F1_0 / 20);
+			if (find_point_seg(&ship.pos, room) != room || route_object_intersects_blocking_wall(&ship))
+				continue;
+			vms_vector forward, back, drop;
+			if (!vm_vec_normalized_dir(&forward, &ship.pos, &core->pos))
+				continue;
+			vms_matrix orientation, inverse;
+			vm_vector_2_matrix(&orientation, &forward, NULL, NULL);
+			vm_copy_transpose_matrix(&inverse, &orientation);
+			vm_vec_rotate(&back, &Player_ship->gun_points[Secondary_weapon_to_gun_num[PROXIMITY_INDEX]], &inverse);
+			vm_vec_add(&drop, &ship.pos, &back);
+			const fix distance = vm_vec_dist_quick(&drop, &core->pos) + i2f(3);
+			if (distance >= radius)
+				continue;
+			fvi_query ray = { 0 };
+			fvi_info hit = { 0 };
+			ray.p0 = &ship.pos;
+			ray.p1 = &drop;
+			ray.startseg = room;
+			ray.thisobjnum = Players[Player_num].objnum;
+			ray.rad = 0x10;
+			if ((budgeted && !level_metadata_analysis_consume_fvi()) ||
+		    find_vector_intersection(&ray, &hit) != HIT_NONE || hit.hit_seg < 0)
+				continue;
+			ray.p0 = &drop;
+			ray.p1 = (vms_vector *)&core->pos;
+			ray.startseg = hit.hit_seg;
+			ray.flags = FQ_TRANSWALL;
+			if ((budgeted && !level_metadata_analysis_consume_fvi()) ||
+		    find_vector_intersection(&ray, &hit) != HIT_NONE)
+				continue;
+			const fix damage = strength - fixmuldiv(distance, strength, radius);
+			if (!stance)
+				return damage;
+			if (damage > best) {
+				best = damage;
+				*stance = ship.pos;
+				vm_vec_scale_add(aim, stance, &forward, i2f(80));
+			}
+		}
+	}
+	return best;
+}
+
+static fix level_metadata_reactor_missile_damage(int room, const object *core, int slot, vms_vector *stance, vms_vector *target_aim, int budgeted)
+{
+	if (slot == PROXIMITY_INDEX)
+		return level_metadata_reactor_drop(room, core, stance, target_aim, budgeted);
+	object ship = *ConsoleObject;
+	vms_vector center;
+	compute_segment_center(&center, &Segments[room]);
+	ship.segnum = room;
+	const int weapon = Secondary_weapon_to_weapon_info[slot];
+	const fix radius = Weapon_info[weapon].damage_radius;
+	if (vm_vec_dist_quick(&center, &core->pos) > radius + i2f(96))
+		return 0;
+	fix best = 0;
+	for (int face = -1; face < MAX_SIDES_PER_SEGMENT; ++face) {
+		ship.pos = center;
+		if (face >= 0) {
+			vms_vector target, delta;
+			compute_center_point_on_side(&target, &Segments[room], face);
+			vm_vec_sub(&delta, &target, &center);
+			vm_vec_scale_add2(&ship.pos, &delta, F1_0 / 5);
+		}
+		if (find_point_seg(&ship.pos, room) != room || route_object_intersects_blocking_wall(&ship))
+			continue;
+		for (int axis = -1; axis < 6; ++axis) {
+			vms_vector aim = core->pos;
+			const fix off = (axis & 1) ? -core->size / 2 : core->size / 2;
+			if (axis >= 0 && axis < 2) aim.x += off;
+			if (axis >= 2 && axis < 4) aim.y += off;
+			if (axis >= 4) aim.z += off;
+			const fix damage = level_metadata_wall_blast(&ship, core, slot, &aim, 0, budgeted);
+			if (damage <= best)
+				continue;
+			if (!stance)
+				return damage;
+			best = damage;
+			*stance = ship.pos;
+			*target_aim = aim;
+		}
+	}
+	return best;
+}
+
+static int level_metadata_native_reactor_pack(void *user, int index, level_metadata_reactor_pack *pack)
+{
+	(void)user;
+	if (!pack || !Current_mission || EMULATING_D1 || !ConsoleObject || !Player_ship ||
+	    (Game_mode & GM_MULTI) || index < 0 || index > Highest_object_index)
+		return 0;
+#ifdef DXX_XL_RUNTIME
+	if (xl_level_extensions_active())
+		return 0;
+#endif
+	const object *item = &Objects[index];
+	if (item->type != OBJ_POWERUP || item->flags & OF_SHOULD_BE_DEAD)
+		return 0;
+	/* These slots start empty on a new stock ship. A live plan with
+	 * previously acquired ammunition is handled by the inventory planner. */
+	const int slots[] = { SMISSILE1_INDEX, GUIDED_INDEX, SMISSILE4_INDEX, PROXIMITY_INDEX };
+	for (unsigned i = 0; i < sizeof(slots) / sizeof(slots[0]); ++i) {
+		const int slot = slots[i], single = Secondary_weapon_to_powerup[slot];
+		const int proximity = slot == PROXIMITY_INDEX;
+		if (item->id != single && (proximity || item->id != single + 1))
+			continue;
+		if (Players[Player_num].secondary_ammo[slot])
+			return 0;
+		pack->slot = slot;
+		pack->rounds = proximity || item->id != single ? 4 : 1;
+		pack->capacity = Secondary_ammo_max[slot];
+		pack->blast_radius = proximity ? Weapon_info[PROXIMITY_ID].damage_radius : 0;
+		pack->name = secret_area_powerup_name(NULL, single);
+		return pack->name && pack->rounds <= pack->capacity;
+	}
+	return 0;
+}
+
+static int level_metadata_native_reactor_shot(void *user, int owner, int room, int slot, level_metadata_reactor_shot *shot)
+{
+	(void)user;
+	if (!shot || !ConsoleObject || !Player_ship || owner < 0 || owner > Highest_object_index ||
+	    Objects[owner].type != OBJ_CNTRLCEN || Objects[owner].shields <= 0 ||
+	    room < 0 || room >= Num_segments || slot < 0 || slot >= MAX_SECONDARY_WEAPONS)
+		return 0;
+	const object *core = &Objects[owner];
+	vms_vector stance, aim;
+	fix damage = level_metadata_reactor_missile_damage(room, core, slot, &stance, &aim, 1);
+	if (damage <= 0)
+		return 0;
+	if (slot != PROXIMITY_INDEX) {
+		object ship = *ConsoleObject;
+		ship.segnum = room;
+		ship.pos = stance;
+		for (int roll = 1; roll < 4 && damage > 0; ++roll) {
+			const fix other = level_metadata_wall_blast(&ship, core, slot, &aim, roll, 1);
+			if (damage > other)
+				damage = other;
+		}
+	}
+	if (damage <= 0)
+		return 0;
+	shot->damage = damage;
+	shot->core_shields = core->shields;
+	shot->stance[0] = stance.x; shot->stance[1] = stance.y; shot->stance[2] = stance.z;
+	shot->aim[0] = aim.x; shot->aim[1] = aim.y; shot->aim[2] = aim.z;
+	return 1;
+}
+
+static int level_metadata_reactor_supply(const level_metadata_scan_view *view, level_metadata_route_step *step)
+{
+	static double physical[SECRET_AREA_MAX_SEGMENTS], manual[SECRET_AREA_MAX_SEGMENTS];
+	const int owner = route_planner_reactor_supply_access(view, physical, manual, SECRET_AREA_MAX_SEGMENTS, -1);
+	if (owner < 0 || owner > Highest_object_index || Objects[owner].type != OBJ_CNTRLCEN || Objects[owner].shields <= 0)
+		return 0;
+	const object *core = &Objects[owner];
+	const int slots[] = { CONCUSSION_INDEX, SMISSILE1_INDEX, GUIDED_INDEX, SMISSILE4_INDEX, PROXIMITY_INDEX };
+	const player *pilot = &Players[Player_num];
+	int best = -1, best_physical = 0;
+	double distance = 0;
+	int64_t carried = 0;
+	for (unsigned i = 0; i < sizeof(slots) / sizeof(slots[0]); ++i) {
+		const int slot = slots[i], single = Secondary_weapon_to_powerup[slot];
+		int closest = -1, firing_room = -1, searched_return = 0;
+		double closest_cost = 0;
+		const int cap = Secondary_ammo_max[slot] * (pilot->flags & PLAYER_FLAGS_AMMO_RACK ? 2 : 1);
+		for (int j = 0; j <= Highest_object_index && pilot->secondary_ammo[slot] < cap; ++j) {
+			const object *item = &Objects[j];
+			if (item->type != OBJ_POWERUP || item->flags & OF_SHOULD_BE_DEAD ||
+			    (item->id != single && (slot == PROXIMITY_INDEX || item->id != single + 1)) || item->segnum < 0 ||
+			    item->segnum >= Num_segments || manual[item->segnum] < 0 ||
+			    cap - pilot->secondary_ammo[slot] < (slot != PROXIMITY_INDEX && item->id == single ? 1 : 4))
+				continue;
+			const int direct = physical[item->segnum] >= 0;
+			const int previous = closest < 0 ? -1 : Objects[closest].segnum;
+			double trip = direct ? physical[item->segnum] : manual[item->segnum];
+			/* A last full pack ends this supply trip. Include the return to a
+			 * usable firing room before sending the player past other live packs. */
+			const int space = cap - pilot->secondary_ammo[slot];
+			if (direct && (slot == PROXIMITY_INDEX || item->id == single + 1) && space >= 4 && space < 8) {
+				if (!searched_return) {
+					for (int room = 0; room < Num_segments; ++room)
+						if (physical[room] >= 0 && level_metadata_reactor_missile_damage(room, core, slot, NULL, NULL, 0)) {
+							firing_room = room;
+							break;
+						}
+					searched_return = 1;
+				}
+				if (firing_room >= 0) {
+					const double back = route_planner_missile_return_distance(view, j, firing_room);
+					if (back < 0)
+						continue;
+					trip += back;
+				}
+			}
+			if (previous < 0 || direct > (physical[previous] >= 0) ||
+			    (direct == (physical[previous] >= 0) && trip < closest_cost)) {
+				closest = j;
+				closest_cost = trip;
+			}
+		}
+		if (closest < 0 && !pilot->secondary_ammo[slot])
+			continue;
+		fix damage = 0;
+		for (int room = 0; room < Num_segments && !damage; ++room)
+			if (manual[room] >= 0)
+				damage = level_metadata_reactor_missile_damage(room, core, slot, NULL, NULL, 0);
+		carried += (int64_t) damage * pilot->secondary_ammo[slot];
+		if (!damage || closest < 0)
+			continue;
+		const int direct = physical[Objects[closest].segnum] >= 0;
+		if (best < 0 || direct > best_physical ||
+		    (direct == best_physical && closest_cost < distance)) {
+			best_physical = direct;
+			best = closest;
+			distance = closest_cost;
+		}
+	}
+	{
+		int chosen_slot = -1, chosen_room = -1;
+		vms_vector stance, aim;
+		/* While standing at a firing position, keep the marker on the reactor until
+		 * those missiles are spent. Away from the reactor, first fill the useful packs. */
+		for (unsigned i = 0; i < sizeof(slots) / sizeof(slots[0]) && chosen_slot < 0; ++i) {
+			const int slot = slots[i];
+			if (!pilot->secondary_ammo[slot])
+				continue;
+			fix best_damage = 0;
+			for (int room = 0; room < Num_segments; ++room) {
+				if (physical[room] < 0 || (best >= 0 && carried < core->shields && room != ConsoleObject->segnum))
+					continue;
+				vms_vector candidate, target;
+				const fix damage = level_metadata_reactor_missile_damage(room, core, slot, &candidate, &target, 0);
+				if (damage <= best_damage)
+					continue;
+				best_damage = damage;
+				chosen_room = room;
+				chosen_slot = slot;
+				stance = candidate;
+				aim = target;
+			}
+		}
+		if (chosen_slot >= 0) {
+			memset(step, 0, sizeof(*step));
+			step->kind = LEVEL_METADATA_ROUTE_REACTOR;
+			step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_FIRE_REACTOR_MISSILE;
+			step->key_carrier_objnum = owner;
+			step->side = step->wall_num = step->trigger_num = step->key_index = -1;
+			step->seg = core->segnum;
+			step->path_terminal_segment = chosen_room;
+			step->activation_pos_valid = step->aim_pos_valid = 1;
+			step->activation_pos[0] = stance.x;
+			step->activation_pos[1] = stance.y;
+			step->activation_pos[2] = stance.z;
+			step->aim_pos[0] = aim.x;
+			step->aim_pos[1] = aim.y;
+			step->aim_pos[2] = aim.z;
+			if (chosen_slot == PROXIMITY_INDEX)
+				snprintf(step->label, sizeof(step->label), "Drop a proximity bomb at the grate and withdraw");
+			else
+				snprintf(step->label, sizeof(step->label), "Fire %s at the reactor grate",
+				         secret_area_powerup_name(NULL, Secondary_weapon_to_powerup[chosen_slot]));
+			return 1;
+		}
+	}
+	if (best < 0 || carried >= core->shields)
+		return 0;
+	const object *item = &Objects[best];
+	memset(step, 0, sizeof(*step));
+	if (!best_physical) {
+		const int wall = route_planner_reactor_supply_access(view, physical, manual, SECRET_AREA_MAX_SEGMENTS, item->segnum);
+		if (wall < 0 || wall >= Num_walls)
+			return 0;
+		const int room = Walls[wall].segnum, side = Walls[wall].sidenum;
+		if (room < 0 || room >= Num_segments || side < 0 || side >= MAX_SIDES_PER_SEGMENT ||
+		    physical[room] < 0 || Segments[room].sides[side].wall_num != wall ||
+		    Walls[wall].type != WALL_DOOR || Walls[wall].state != WALL_DOOR_CLOSED ||
+		    Walls[wall].keys != KEY_NONE || (Walls[wall].flags & WALL_DOOR_LOCKED))
+			return 0;
+		step->kind = LEVEL_METADATA_ROUTE_HIDDEN_DOOR;
+		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR;
+		step->key_carrier_objnum = step->key_index = step->trigger_num = -1;
+		step->seg = step->path_terminal_segment = room;
+		step->side = side;
+		step->wall_num = wall;
+		step->opened_link_count = 1;
+		step->opened_link_seg[0] = room;
+		step->opened_link_side[0] = side;
+		step->opened_link_wall[0] = wall;
+		vms_vector face;
+		compute_center_point_on_side(&face, &Segments[room], side);
+		step->aim_pos_valid = 1;
+		step->aim_pos[0] = face.x;
+		step->aim_pos[1] = face.y;
+		step->aim_pos[2] = face.z;
+		snprintf(step->label, sizeof(step->label), "Open door to %s", secret_area_powerup_name(NULL, item->id));
+		return 1;
+	}
+	step->kind = LEVEL_METADATA_ROUTE_POWERUP;
+	step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP;
+	step->key_carrier_objnum = best;
+	step->side = step->wall_num = step->trigger_num = step->key_index = -1;
+	step->path_terminal_segment = step->seg = item->segnum;
+	step->activation_pos_valid = step->aim_pos_valid = 1;
+	step->activation_pos[0] = item->pos.x;
+	step->activation_pos[1] = item->pos.y;
+	step->activation_pos[2] = item->pos.z;
+	memcpy(step->aim_pos, step->activation_pos, sizeof(step->aim_pos));
+	snprintf(step->label, sizeof(step->label), "Collect %s", secret_area_powerup_name(NULL, item->id));
+	return 1;
+}
+
+static int level_metadata_reactor_supply_current(int start_objnum, level_metadata_route_step *step)
+{
+	static int cached, found, room, difficulty;
+	static ushort ammo[MAX_SECONDARY_WEAPONS];
+	static unsigned long long level;
+	static route_snapshot_summary world;
+	static level_metadata_route_step pickup;
+	const player *pilot = &Players[Player_num];
+	if (!Player_ship || !ConsoleObject || !Current_mission || EMULATING_D1 ||
+	    (Game_mode & GM_MULTI) || Control_center_destroyed || !Level_metadata_live_snapshot_valid)
+		return 0;
+#ifdef DXX_XL_RUNTIME
+	if (xl_level_extensions_active())
+		return 0;
+#endif
+	const route_snapshot_summary *now = &Level_metadata_live_snapshot;
+	if (!cached || level != Secret_area_level_identity || room != ConsoleObject->segnum ||
+	    difficulty != Difficulty_level || memcmp(ammo, pilot->secondary_ammo, sizeof(ammo)) ||
+	    world.navigation_hash != now->navigation_hash || world.trigger_hash != now->trigger_hash ||
+	    world.progression_hash != now->progression_hash || world.object_hash != now->object_hash ||
+	    (found && pickup.kind == LEVEL_METADATA_ROUTE_POWERUP && (Objects[pickup.key_carrier_objnum].type != OBJ_POWERUP ||
+	               Objects[pickup.key_carrier_objnum].flags & OF_SHOULD_BE_DEAD))) {
+		const level_metadata_scan_view *view = level_metadata_refresh_scan_view(pilot->objnum);
+		found = view && level_metadata_reactor_supply(view, &pickup);
+		if (start_objnum != pilot->objnum)
+			level_metadata_refresh_scan_view(start_objnum);
+		level = Secret_area_level_identity;
+		difficulty = Difficulty_level;
+		room = ConsoleObject->segnum;
+		memcpy(ammo, pilot->secondary_ammo, sizeof(ammo));
+		world = *now;
+		cached = 1;
+	}
+	if (found)
+		*step = pickup;
+	return found;
+}
+#endif
+
+#ifdef DXX_BUILD_DESCENT_II
+static int level_metadata_countdown_exit_current(int start_objnum, level_metadata_route_step *step)
+{
+	static int cached, room, found;
+	static unsigned long long level;
+	static route_snapshot_summary world;
+	static level_metadata_route_step escape;
+	if (!Control_center_destroyed || Countdown_timer <= 0 || !ConsoleObject || !Current_mission ||
+	    EMULATING_D1 || (Game_mode & GM_MULTI) || !Level_metadata_live_snapshot_valid)
+		return 0;
+#ifdef DXX_XL_RUNTIME
+	if (xl_level_extensions_active())
+		return 0;
+#endif
+	const route_snapshot_summary *now = &Level_metadata_live_snapshot;
+	if (!cached || level != Secret_area_level_identity || room != ConsoleObject->segnum ||
+	    world.navigation_hash != now->navigation_hash || world.trigger_hash != now->trigger_hash ||
+	    world.progression_hash != now->progression_hash || world.topology_hash != now->topology_hash ||
+	    (found && escape.kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR &&
+	     Walls[escape.wall_num].state != WALL_DOOR_CLOSED)) {
+		const int pilot = Players[Player_num].objnum;
+		const level_metadata_scan_view *view = level_metadata_refresh_scan_view(pilot);
+		found = view && route_planner_countdown_exit(view, &escape);
+		if (start_objnum != pilot)
+			level_metadata_refresh_scan_view(start_objnum);
+		world = *now;
+		level = Secret_area_level_identity;
+		room = ConsoleObject->segnum;
+		cached = 1;
+	}
+	if (found)
+		*step = escape;
+	return found;
+}
+#endif
+
 int level_metadata_get_exit_route_step_current(
     int start_objnum,
     level_metadata_route_step *step,
@@ -6044,6 +6527,23 @@ int level_metadata_get_exit_route_step_current(
 	int index = -1;
 	if (!step || !level_metadata_refresh_scan_view(start_objnum))
 		return 0;
+#ifdef DXX_BUILD_DESCENT_II
+	/* The cold sequence accounts for finite supplies. In play, use actual
+	 * pickups, selection, remaining ammunition and the live reactor state. */
+	if (Level_metadata_live_route_state_valid) {
+		for (int i = 0; i < Level_metadata_live_route_state.route_step_count; ++i) {
+			if (Level_metadata_live_route_state.route_steps[i].activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_FIRE_REACTOR_MISSILE)
+				continue;
+			if (level_metadata_countdown_exit_current(start_objnum, step) ||
+			    level_metadata_reactor_supply_current(start_objnum, step)) {
+				if (step_index) *step_index = -1;
+				if (target_segment) *target_segment = step->path_terminal_segment;
+				return 1;
+			}
+			return 0;
+		}
+	}
+#endif
 	if (Level_metadata_live_route_state_valid &&
 	    guidebot_route_select_exit_step_current_state(
 	        &Level_metadata_scan_view, &Level_metadata_live_route_state,
@@ -6104,7 +6604,12 @@ int level_metadata_get_exit_route_step_current(
 		return 1;
 	}
 #endif
-	if (!level_metadata_get_xl_continuation_current(step))
+	if (!level_metadata_get_xl_continuation_current(step)
+#ifdef DXX_BUILD_DESCENT_II
+	    && !level_metadata_countdown_exit_current(start_objnum, step)
+	    && !level_metadata_reactor_supply_current(start_objnum, step)
+#endif
+	)
 		return 0;
 	if (step_index)
 		*step_index = -1;
