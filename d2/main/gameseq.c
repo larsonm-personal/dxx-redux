@@ -1422,7 +1422,11 @@ void DoEndLevelScoreGlitz(int network)
 
 	Assert(c <= N_GLITZITEMS);
 
-#ifdef DXX_XL_RUNTIME
+/* Headless level transitions award bonuses without opening the score menu. */
+#if defined(DXX_HEADLESS_CONSOLE)
+	if (GameArg.SysInputDemoNoRender)
+		return;
+#elif defined(DXX_XL_RUNTIME)
 	if (xl_preview_pilot_active() && GameArg.SysInputDemoNoRender)
 		return;
 #endif
