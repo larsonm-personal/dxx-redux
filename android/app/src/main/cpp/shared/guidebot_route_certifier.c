@@ -770,6 +770,21 @@ static int guidebot_resolve_key_object(
 	powerup = guidebot_key_powerup(view, step->key_index);
 	if (powerup < 0)
 		return 0;
+	/* Keep the reachable contact room when the loose key is assigned to
+	 * the neighboring pocket. Recheck the real object and geometry before
+	 * publishing its waypoint. */
+	object = step->key_carrier_objnum;
+	if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY &&
+	    step->activation_pos_valid && view->loose_key_contact &&
+	    guidebot_object_alive(view, object) &&
+	    view->object_type(view->user, object) == view->obj_type_powerup &&
+	    view->object_id(view->user, object) == powerup &&
+	    view->object_segment(view->user, object) != step->seg &&
+	    view->loose_key_contact(view->user, object, step->seg, step->activation_pos) > 0) {
+		memcpy(step->label_pos, step->activation_pos, sizeof(step->label_pos));
+		step->label_pos_valid = 1;
+		return 1;
+	}
 	count = view->object_count(view->user);
 	for (object = 0; object < count; ++object) {
 		if (!guidebot_object_alive(view, object))
@@ -1524,7 +1539,9 @@ int guidebot_route_prepare_compiled_step_current(
 		const int incidence =
 		    step->switch_guidance_candidate_incidence[segment];
 		long long score;
-		if (prefer_keyed_frontier && quality == LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE &&
+		/* A stale scan miss cannot rule out a shot after a door opens.
+		 * The live check below runs only for reachable, competitive poses. */
+		if (!validate_live_pose && prefer_keyed_frontier && quality == LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE &&
 		    (!view->wall_shootable_from_position ||
 		     !view->wall_shootable_from_position(view->user, candidate_segment,
 		                                         step->switch_guidance_candidate_pos[segment], step->wall_num)))

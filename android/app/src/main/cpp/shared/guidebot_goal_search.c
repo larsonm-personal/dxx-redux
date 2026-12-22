@@ -138,15 +138,30 @@ static void reach(guidebot_goal_search *search, int from, int to, int first_acti
 /* Match the planner's entry-dependent geometry. Failing the room-center
  * clearance test does not rule out traversing a bend between two faces.
  * Only the certified exits for this entrance are safe to expand. */
-static unsigned int available_exits(const level_metadata_scan_view *view, int from, int side, int to, int reverse)
+static unsigned int available_exits(const level_metadata_scan_view *view, int from, int side, int to, int reverse, guidebot_transit_cache *cache)
 {
 	if (view->side_clearance_radius) {
 		const int clearance = view->side_clearance_radius(view->user, from, side);
 		const int radius = view->passage_radius > 0 ? view->passage_radius : view->navigator_radius;
 		if (clearance > 0 && clearance < radius) {
-			if (!view->segment_transit_mask || reverse < 0 || reverse >= LEVEL_METADATA_MAX_SIDES)
+			/* A turn beyond the portal cannot help if the gate policy
+			 * rejects the entrance itself, even with a key or switch */
+			if (!view->segment_transit_mask || reverse < 0 || reverse >= LEVEL_METADATA_MAX_SIDES ||
+			    (view->side_is_narrow_portal && view->side_is_narrow_portal(view->user, from, side)))
 				return 0;
-			return view->segment_transit_mask(view->user, to, reverse) & ALL_EXITS;
+			if (!cache)
+				return view->segment_transit_mask(view->user, to, reverse) & ALL_EXITS;
+			/* One byte per entrance, with zero reserved for an unknown
+			 * result. Keep dead ends distinct from untested passages. */
+			if (cache->num_segments != view->num_segments || cache->radius != radius) {
+				memset(cache->exits, 0, view->num_segments * sizeof(cache->exits[0]));
+				cache->num_segments = view->num_segments;
+				cache->radius = radius;
+			}
+			unsigned char *entry = &cache->exits[to][reverse];
+			if (!*entry)
+				*entry = (unsigned char) (1 + (view->segment_transit_mask(view->user, to, reverse) & ALL_EXITS));
+			return *entry - 1;
 		}
 	}
 	return ALL_EXITS;
@@ -670,7 +685,7 @@ static void visit_remote_switch(const level_metadata_scan_view *view, guidebot_g
 	}
 }
 
-static void visit_side(const level_metadata_scan_view *view, guidebot_goal_search *search)
+static void visit_side(const level_metadata_scan_view *view, guidebot_goal_search *search, guidebot_transit_cache *cache)
 {
 	const guidebot_room_visit *visit = &search->queue[search->head];
 	const int from = visit->room;
@@ -693,7 +708,7 @@ static void visit_side(const level_metadata_scan_view *view, guidebot_goal_searc
 	if (!contact && search->seen_exits[to] == ALL_EXITS)
 		return;
 	const int reverse = view->reverse_side ? view->reverse_side(view->user, from, to) : -1;
-	const unsigned int exits = available_exits(view, from, side, to, reverse);
+	const unsigned int exits = available_exits(view, from, side, to, reverse, cache);
 	if (!exits || (!contact && !(exits & ~search->seen_exits[to])))
 		return;
 	watch_wall(view, search, from, side);
@@ -833,7 +848,7 @@ static int describe_route(const level_metadata_scan_view *view, const guidebot_g
 static int advance_goal_search(
     const level_metadata_scan_view *view, int target_special, const guidebot_object_index *objects,
     guidebot_goal_search *search, guidebot_requested_route *route,
-    const guidebot_route_certifier_budget *budget)
+    const guidebot_route_certifier_budget *budget, guidebot_transit_cache *cache)
 {
 	if (!search->phase || search->start != view->start_segment || search->keys != view->initial_key_mask ||
 	    search->num_segments != view->num_segments || search->target_special != target_special)
@@ -854,7 +869,7 @@ static int advance_goal_search(
 					route->destination_object = objects ? objects->by_room[room] - 1 : -1;
 					return describe_route(view, search, room, route);
 				}
-				visit_side(view, search);
+				visit_side(view, search, cache);
 				++work;
 				continue;
 			}
@@ -950,8 +965,13 @@ static int find_requested_goal(
 	 * limits still apply when the native view declines a separate pass. */
 	const int separate = view->route_recovery_collision_budget &&
 	                     view->route_recovery_collision_budget(view->user, 1);
-	const int result = advance_goal_search(view, target_special, objects, search, route, budget);
+	/* Explicit analysis limits must still run real sweeps. A cancelled
+	 * collision pass cannot certify a restricted or blocked entrance. */
+	guidebot_transit_cache *cache = separate ? search->transits : NULL;
+	const int result = advance_goal_search(view, target_special, objects, search, route, budget, cache);
 	if (separate && !view->route_recovery_collision_budget(view->user, 0)) {
+		if (cache)
+			cache->num_segments = 0;
 		guidebot_cancel_goal_search(search);
 		return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
 	}

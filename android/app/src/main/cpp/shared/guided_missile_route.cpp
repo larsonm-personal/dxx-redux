@@ -488,3 +488,22 @@ extern "C" int guided_missile_route_after_door(int target, const int *rooms, int
 	}
 	return 0;
 }
+
+extern "C" int guided_missile_route_after_open_wall(int target, const int *rooms, int count,
+                                                    int radius, int opening, int (*consume)(void *),
+                                                    void *user, guided_missile_route *result)
+{
+	if (opening < 0 || opening >= Num_walls || Walls[opening].type != WALL_CLOSED)
+		return 0;
+	const auto &wall = Walls[opening];
+	if (wall.segnum < 0 || wall.segnum >= Num_segments || wall.sidenum < 0 || wall.sidenum >= MAX_SIDES_PER_SEGMENT)
+		return 0;
+	const int child = Segments[wall.segnum].children[wall.sidenum];
+	if (child < 0 || child >= Num_segments)
+		return 0;
+	const int side = find_connect_side(&Segments[wall.segnum], &Segments[child]);
+	if (side < 0)
+		return 0;
+	return find_route(target, rooms, count, radius, consume, user, result, true, true,
+	                  { opening, Segments[child].sides[side].wall_num });
+}

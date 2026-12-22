@@ -46,6 +46,7 @@ struct route_progress_state {
 	bool control_center_destroyed = false;
 	bool wall_state_authoritative = false;
 	bool remote_door_shots = false;
+	bool guided_back_doors = false;
 	std::vector<unsigned char> fired_triggers;
 	std::vector<unsigned char> consumed_one_shot_triggers;
 	std::vector<unsigned char> trigger_in_progress;

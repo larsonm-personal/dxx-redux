@@ -33,6 +33,11 @@ int guided_missile_route_find_nearby(int wall, const int *launch_segments, int l
                                      int player_radius, int (*consume_work)(void *), void *work_user,
                                      guided_missile_route *result);
 
+/* Test the geometry after a certified permanent wall opening. */
+int guided_missile_route_after_open_wall(int wall, const int *launch_segments, int launch_count,
+                                         int player_radius, int opened_wall, int (*consume_work)(void *),
+                                         void *work_user, guided_missile_route *result);
+
 /* Recover a nearby route through a textured opening using poses on both sides. */
 int guided_missile_route_find_nearby_interior(int wall, const int *launch_segments, int launch_count,
                                               int player_radius, int (*consume_work)(void *), void *work_user,

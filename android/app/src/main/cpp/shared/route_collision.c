@@ -15,10 +15,19 @@ extern int check_sphere_to_face(vms_vector *pnt, segment *sp, side *s, int facen
 
 int route_object_intersects_blocking_wall(const object *objp)
 {
+	return route_object_blocking_face(objp, NULL, NULL);
+}
+
+int route_object_blocking_face(const object *objp, int *hit_seg, int *hit_side)
+{
 	unsigned char visited[MAX_SEGMENTS] = { 0 };
 	int pending[MAX_SEGMENTS];
 	int count = 0;
 	vms_vector point;
+	if (hit_seg)
+		*hit_seg = -1;
+	if (hit_side)
+		*hit_side = -1;
 	if (!objp || objp->segnum < 0 || objp->segnum > Highest_segment_index || objp->size < 0)
 		return 1;
 	point = objp->pos;
@@ -46,8 +55,13 @@ int route_object_intersects_blocking_wall(const object *objp)
 					continue;
 				const int child = seg->children[sidenum];
 				if (!(WALL_IS_DOORWAY(seg, sidenum) & WID_FLY_FLAG) ||
-				    child < 0 || child > Highest_segment_index)
+				    child < 0 || child > Highest_segment_index) {
+					if (hit_seg)
+						*hit_seg = segnum;
+					if (hit_side)
+						*hit_side = sidenum;
 					return 1;
+				}
 				if (!visited[child]) {
 					visited[child] = 1;
 					pending[count++] = child;

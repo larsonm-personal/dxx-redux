@@ -290,6 +290,8 @@ typedef struct level_metadata_scan_view {
 	int (*object_contains_id)(void *user, int objnum);
 	int (*object_contains_count)(void *user, int objnum);
 	int (*object_position)(void *user, int objnum, int xyz[3]);
+	/* Positive for a pickup pose, zero for a miss, negative if the sweep was interrupted. */
+	int (*loose_key_contact)(void *user, int object, int approach_room, int xyz[3]);
 	/* Negative means the classic single-objective rules apply. */
 	int (*visit_level_objectives)(void *user, void (*visit)(void *, int), void *context);
 	void (*visit_object_removal_openings)(void *user, void (*visit)(void *, int owner, int wall, int action), void *context);
@@ -326,6 +328,7 @@ typedef struct level_metadata_scan_view {
 	int (*trigger_link_count)(void *user, int trigger_num);
 	int (*trigger_link_segment)(void *user, int trigger_num, int link_index);
 	int (*trigger_link_side)(void *user, int trigger_num, int link_index);
+	int (*reactor_shot_in_room)(void *user, int room, int reactor, int stance[3], int aim[3]);
 	int (*reflected_reactor_firing_position)(void *user, int segment, int reactor, int position[3]);
 	int (*target_visible_from_segment)(void *user, int seg, const int from_pos[3], int target_seg, const int target_pos[3]);
 	int (*target_visible_with_open_wall)(void *user, int seg, const int from_pos[3], int target_seg, const int target_pos[3], int wall_num);
@@ -338,9 +341,12 @@ typedef struct level_metadata_scan_view {
 	int (*live_switch_center_hit)(void *user, int seg, const int from_pos[3], int wall_num, unsigned char *observed_wall);
 	/* Full-size crossing from the adjacent room into a narrow switch approach. */
 	int (*live_switch_entry_pose)(void *user, int seg, int side, int position[3], unsigned char *observed_wall);
+	int (*recessed_door_aim)(void *user, int room, int side, int grate, int door, int position[3], int aim[3]);
 	int (*door_shot_aim_from_position)(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3]);
 	int (*guided_route)(void *user, int wall, const int *segments, int count, guided_missile_route *result);
 	int (*guided_route_after_door)(void *user, int wall, const int *segments, int count, guided_missile_route *result, int *door, int aim[3]);
+	int (*guided_route_after_open_wall)(void *user, int wall, const int *segments, int count,
+	                                    int opening, guided_missile_route *result);
 	int (*guided_route_nearby_interior)(void *user, int wall, const int *segments, int count, guided_missile_route *result);
 	int guided_rounds;
 	int phoenix_powerup_id;

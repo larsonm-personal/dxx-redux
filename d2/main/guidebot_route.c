@@ -105,6 +105,7 @@ static int Escort_hostage_signature = -1;
 static fix64 Escort_hostage_next_plan;
 
 static guidebot_goal_search Escort_request_search;
+static guidebot_transit_cache Escort_request_transits;
 static int Escort_request_status = -1;
 static fix64 Escort_request_slice_time;
 static int Escort_request_dirty;
@@ -330,6 +331,7 @@ int escort_route_path_recalc_begin(const char *reason)
 
 void escort_route_reset_navigation(void)
 {
+	Escort_request_transits.num_segments = 0;
 	Escort_transport_stage = Escort_transport_wall = -1;
 	Escort_transport_checked = 0;
 	guidebot_route_reset_recovery_edges();
@@ -355,6 +357,7 @@ void escort_route_reset_navigation(void)
 
 void escort_route_init_level(void)
 {
+	Escort_request_transits.num_segments = 0;
 	guidebot_route_reset_recovery_edges();
 	escort_route_path_recalc_reset();
 	Escort_route_path_recalc_goal_kind = -1;
@@ -1800,6 +1803,7 @@ void escort_route_invalidate_request(void)
 
 void escort_route_notify_wall_changed(int wall_num)
 {
+	Escort_request_transits.num_segments = 0;
 	if (wall_num >= 0 && wall_num < LEVEL_METADATA_MAX_WALLS && Escort_request_search.observed_wall[wall_num])
 		escort_route_invalidate_request();
 	int matches_objective = Escort_route_goal.active && wall_num >= 0 &&
@@ -2070,6 +2074,7 @@ void escort_route_notify_object_changed(int objnum)
 
 void escort_route_notify_reactor_changed(void)
 {
+	Escort_request_transits.num_segments = 0;
 	if (Escort_request_search.observed_reactor)
 		escort_route_invalidate_request();
 	int matches_objective = Escort_route_goal.active &&
@@ -2524,13 +2529,53 @@ static unsigned long long escort_request_clock_us(void *user)
 }
 #endif
 
-/* A narrow firing room may have a valid entrance but an obstructed
- * center. Reuse only the selected stance, after checking the final leg
- * of the actual polished companion path at the larger actor radius. */
-void escort_route_align_switch_endpoint(const object *objp)
+/* A shallow tunnel can put consecutive segment centers through a solid
+ * side. Move those points toward the opposite open face only when a short
+ * approach from an unchanged waypoint fits both ships all the way. */
+static void escort_route_align_carrier_approach(const object *objp, point_seg *last, int length)
+{
+	enum { MAX_ADJUSTED_POINTS = 4 };
+	vms_vector adjusted[MAX_ADJUSTED_POINTS];
+	object probe = { 0 };
+	probe.size = objp->size > ConsoleObject->size ? objp->size : ConsoleObject->size;
+	int count = 0;
+	for (;;) {
+		if (count == length)
+			return;
+		const point_seg *pt = last - count;
+		probe.segnum = pt->segnum;
+		probe.pos = pt->point;
+		int room, side;
+		if (!route_object_blocking_face(&probe, &room, &side))
+			break;
+		if (count == MAX_ADJUSTED_POINTS || room != pt->segnum || side < 0 ||
+		    Segments[room].children[side] != -1 || Segments[room].sides[side].wall_num >= 0)
+			return;
+		const int opposite = Side_opposite[side];
+		if (!(WALL_IS_DOORWAY(&Segments[room], opposite) & WID_FLY_FLAG))
+			return;
+		vms_vector face, offset;
+		compute_center_point_on_side(&face, &Segments[room], opposite);
+		vm_vec_sub(&offset, &face, &pt->point);
+		vm_vec_scale_add(&probe.pos, &pt->point, &offset, 7 * (F1_0 / 8));
+		if (vm_vec_dist_quick(&probe.pos, &pt->point) > probe.size ||
+		    !check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe))
+			return;
+		adjusted[count++] = probe.pos;
+	}
+	const vms_vector *from = &last[-count].point;
+	for (int i = count - 1; i >= 0; --i) {
+		if (!guidebot_route_waypoint_leg_clear(objp, from, last[-i - 1].segnum, &adjusted[i]))
+			return;
+		from = &adjusted[i];
+	}
+	for (int i = 0; i < count; ++i)
+		last[-i].point = adjusted[i];
+}
+
+void escort_route_align_request_endpoint(const object *objp)
 {
 	if ((Escort_special_goal != ESCORT_GOAL_ENERGYCEN && !escort_requested_object()) || !Escort_route_goal.active ||
-	    Escort_route_goal.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH ||
 	    Escort_request_dirty || Escort_request_status != GUIDEBOT_ROUTE_CERTIFIER_VALID || !ConsoleObject)
 		return;
 	const ai_static *ai = &objp->ctype.ai_info;
@@ -2539,6 +2584,16 @@ void escort_route_align_switch_endpoint(const object *objp)
 	point_seg *last = &Point_segs[ai->hide_index + ai->path_length - 1];
 	if (last->segnum != Escort_route_goal.target_seg)
 		return;
+	if (Escort_route_goal.activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH) {
+		const int n = Escort_route_goal.objective_object;
+		if ((Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_KEY || Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_RESOURCE_CARRIER) &&
+		    n >= 0 && n <= Highest_object_index && Objects[n].type == OBJ_ROBOT && Objects[n].segnum == last->segnum)
+			escort_route_align_carrier_approach(objp, last, ai->path_length);
+		return;
+	}
+	/* A narrow firing room may have a valid entrance but an obstructed
+	 * center. Reuse only the selected stance, after checking the final leg
+	 * of the actual polished companion path at the larger actor radius. */
 	const int *position = guidebot_goal_switch_position(&Escort_request_search, Escort_route_goal.objective_wall, last->segnum);
 	if (!position)
 		return;
@@ -2659,6 +2714,7 @@ int escort_route_prepare_destination(void)
 	level_metadata_scan_view view = *current;
 	/* Do not restart a long search on every room change. Check the
 	 * resulting component before publishing it. */
+	Escort_request_search.transits = &Escort_request_transits;
 	view.start_segment = Escort_request_search.phase ? Escort_request_search.start : player_room;
 	guidebot_requested_route route;
 	guidebot_route_certifier_budget budget = { 0 };
