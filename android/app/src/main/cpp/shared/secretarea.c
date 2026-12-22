@@ -1146,6 +1146,212 @@ static int secret_area_segment_transit_passable(
 	return find_vector_intersection(&query, &hit_data) == HIT_NONE;
 }
 
+/* Two skewed cells around a solid corner can admit a bent flight while both
+ * cell centers intersect the wall. Record a directed transit only when the
+ * same ship fits the entire path between clear centers on either side. */
+static unsigned char Level_metadata_bent_transits[LEVEL_METADATA_MAX_SEGMENTS][MAX_SIDES_PER_SEGMENT];
+
+enum { SECRET_AREA_PORTAL_SUBDIVISIONS = 16,
+	   SECRET_AREA_PORTAL_SAMPLES = 225 };
+
+typedef struct secret_area_anchor {
+	int seg;
+	vms_vector pos;
+} secret_area_anchor;
+
+static vms_vector secret_area_interpolate(vms_vector a, vms_vector b, fix fraction)
+{
+	vms_vector offset;
+	vm_vec_sub(&offset, &b, &a);
+	vm_vec_scale_add2(&a, &offset, fraction);
+	return a;
+}
+
+static int secret_area_anchor_fits(secret_area_anchor point, int radius)
+{
+	object probe = { 0 };
+	probe.pos = point.pos;
+	probe.segnum = point.seg;
+	probe.size = radius;
+	return find_point_seg(&probe.pos, point.seg) == point.seg && !route_object_intersects_blocking_wall(&probe);
+}
+
+static int secret_area_confined_leg(secret_area_anchor from, secret_area_anchor to, int radius)
+{
+	fvi_query ray = { 0 };
+	fvi_info hit = { 0 };
+	if (!level_metadata_analysis_consume_fvi())
+		return 0;
+	ray.p0 = &from.pos;
+	ray.p1 = &to.pos;
+	ray.startseg = from.seg;
+	ray.rad = radius;
+	ray.thisobjnum = -1;
+	ray.flags = FQ_GET_SEGLIST;
+	if (find_vector_intersection(&ray, &hit) != HIT_NONE || hit.hit_seg != to.seg)
+		return 0;
+	for (int i = 0; i < hit.n_segs; ++i)
+		if (hit.seglist[i] != from.seg && hit.seglist[i] != to.seg)
+			return 0;
+	const int spacing = radius / 10;
+	const int count = 1 + vm_vec_dist_quick(&from.pos, &to.pos) / spacing;
+	secret_area_anchor point = from;
+	for (int i = 1; i < count; ++i) {
+		point.pos = secret_area_interpolate(from.pos, to.pos, (fix) ((int64_t) i * F1_0 / count));
+		point.seg = find_point_seg(&point.pos, point.seg);
+		if ((point.seg != from.seg && point.seg != to.seg) || !secret_area_anchor_fits(point, radius))
+			return 0;
+	}
+	return 1;
+}
+
+typedef struct secret_area_portal {
+	int from, to;
+	int vertices[4];
+} secret_area_portal;
+
+static int secret_area_read_open_portal(int from, int side, secret_area_portal *portal)
+{
+	const int to = Segments[from].children[side];
+	if (to < 0 || to >= Num_segments || to >= LEVEL_METADATA_MAX_SEGMENTS || Segments[from].sides[side].wall_num >= 0)
+		return 0;
+	const int back = find_connect_side(&Segments[from], &Segments[to]);
+	if (back < 0 || Segments[to].sides[back].wall_num >= 0)
+		return 0;
+#ifdef DXX_BUILD_DESCENT_II
+	if (get_side_verts(portal->vertices, from, side) != 4)
+		return 0;
+#else
+	get_side_verts(portal->vertices, from, side);
+#endif
+	portal->from = from;
+	portal->to = to;
+	return 1;
+}
+
+static int secret_area_sample_crossing(const secret_area_portal *portal, int u, int v, int radius,
+                                       secret_area_anchor *entry, secret_area_anchor *exit)
+{
+	const int *verts = portal->vertices;
+	const fix across = u * (F1_0 / SECRET_AREA_PORTAL_SUBDIVISIONS);
+	const vms_vector face = secret_area_interpolate(
+	    secret_area_interpolate(Vertices[verts[0]], Vertices[verts[1]], across),
+	    secret_area_interpolate(Vertices[verts[3]], Vertices[verts[2]], across),
+	    v * (F1_0 / SECRET_AREA_PORTAL_SUBDIVISIONS));
+	entry->seg = portal->from;
+	exit->seg = portal->to;
+	entry->pos = secret_area_interpolate(face, Level_metadata_segment_centers[entry->seg], F1_0 / 64);
+	exit->pos = secret_area_interpolate(face, Level_metadata_segment_centers[exit->seg], F1_0 / 64);
+	return secret_area_anchor_fits(*entry, radius) && secret_area_anchor_fits(*exit, radius) &&
+	       secret_area_confined_leg(*entry, *exit, radius);
+}
+
+static int secret_area_collect_landings(const secret_area_portal *portal, int incoming, int radius, secret_area_anchor *landings)
+{
+	const int broad = incoming ? portal->from : portal->to;
+	const secret_area_anchor center = { broad, Level_metadata_segment_centers[broad] };
+	int n = 0;
+	if (!secret_area_anchor_fits(center, radius))
+		return 0;
+	for (int u = 1; u < SECRET_AREA_PORTAL_SUBDIVISIONS; ++u)
+		for (int v = 1; v < SECRET_AREA_PORTAL_SUBDIVISIONS; ++v) {
+			secret_area_anchor entry, exit;
+			if (secret_area_sample_crossing(portal, u, v, radius, &entry, &exit) &&
+			    (incoming ? secret_area_confined_leg(center, entry, radius) : secret_area_confined_leg(exit, center, radius)))
+				landings[n++] = incoming ? exit : entry;
+		}
+	return n;
+}
+
+static int secret_area_bent_passage(const secret_area_portal *first, const secret_area_portal *middle,
+                                    const secret_area_portal *last, int radius)
+{
+	secret_area_anchor starts[SECRET_AREA_PORTAL_SAMPLES], ends[SECRET_AREA_PORTAL_SAMPLES];
+	int nstarts = -1, nends = -1;
+	for (int u = 1; u < SECRET_AREA_PORTAL_SUBDIVISIONS; ++u)
+		for (int v = 1; v < SECRET_AREA_PORTAL_SUBDIVISIONS; ++v) {
+			secret_area_anchor entry, exit;
+			if (!secret_area_sample_crossing(middle, u, v, radius, &entry, &exit))
+				continue;
+			if (nstarts < 0)
+				nstarts = secret_area_collect_landings(first, 1, radius, starts);
+			if (!nstarts)
+				return 0;
+			int i = 0;
+			while (i < nstarts && !secret_area_confined_leg(starts[i], entry, radius))
+				++i;
+			if (i == nstarts)
+				continue;
+			if (nends < 0)
+				nends = secret_area_collect_landings(last, 0, radius, ends);
+			if (!nends)
+				return 0;
+			for (i = 0; i < nends; ++i)
+				if (secret_area_confined_leg(exit, ends[i], radius))
+					return 1;
+		}
+	return 0;
+}
+
+/* A corner cell has a clear mouth opposite solid rock, with two or more
+ * lateral openings into adjacent cells whose centers also reject the ship. */
+static int secret_area_corner_mouth(int seg, int side, int radius)
+{
+	const int broad = Segments[seg].children[side];
+	if (broad < 0 || broad >= Num_segments || broad >= LEVEL_METADATA_MAX_SEGMENTS ||
+	    Level_metadata_segment_clearance[broad] < radius || Segments[seg].children[Side_opposite[side]] != -1)
+		return 0;
+	int lateral = 0;
+	for (int i = 0; i < MAX_SIDES_PER_SEGMENT; ++i) {
+		const int child = Segments[seg].children[i];
+		if (Segments[seg].sides[i].wall_num >= 0)
+			return 0;
+		if (child >= 0 && child < Num_segments && child < LEVEL_METADATA_MAX_SEGMENTS &&
+		    Level_metadata_segment_clearance[child] < radius)
+			++lateral;
+	}
+	return lateral >= 2;
+}
+
+static void secret_area_find_bent_transits(int radius)
+{
+	memset(Level_metadata_bent_transits, 0, sizeof(Level_metadata_bent_transits));
+	if (radius < 10)
+		return;
+	for (int a = 0; a < Num_segments && a < LEVEL_METADATA_MAX_SEGMENTS; ++a) {
+		if (Level_metadata_segment_clearance[a] >= radius)
+			continue;
+		for (int entry = 0; entry < MAX_SIDES_PER_SEGMENT; ++entry) {
+			if (!secret_area_corner_mouth(a, entry, radius))
+				continue;
+			const int broad = Segments[a].children[entry];
+			const int first_side = find_connect_side(&Segments[a], &Segments[broad]);
+			secret_area_portal first;
+			if (first_side < 0 || !secret_area_read_open_portal(broad, first_side, &first))
+				continue;
+			for (int bend = 0; bend < MAX_SIDES_PER_SEGMENT; ++bend) {
+				secret_area_portal middle;
+				if (!secret_area_read_open_portal(a, bend, &middle) || Level_metadata_segment_clearance[middle.to] >= radius)
+					continue;
+				const int b = middle.to;
+				const int back = find_connect_side(&Segments[a], &Segments[b]);
+				for (int exit = 0; exit < MAX_SIDES_PER_SEGMENT; ++exit) {
+					secret_area_portal last;
+					if (!secret_area_corner_mouth(b, exit, radius) || !secret_area_read_open_portal(b, exit, &last) ||
+					    last.to == broad)
+						continue;
+					if (Level_metadata_analysis_budget_exhausted || Level_metadata_analysis_cancelled)
+						return;
+					if (secret_area_bent_passage(&first, &middle, &last, radius)) {
+						Level_metadata_bent_transits[a][entry] |= 1u << bend;
+						Level_metadata_bent_transits[b][back] |= 1u << exit;
+					}
+				}
+			}
+		}
+	}
+}
+
 static unsigned int secret_area_segment_transit_mask(
     void *user, int seg, int entry_side)
 {
@@ -1158,8 +1364,9 @@ static unsigned int secret_area_segment_transit_mask(
 	    entry_side >= MAX_SIDES_PER_SEGMENT ||
 	    Segments[seg].children[entry_side] < 0)
 		return 0;
+	mask = Level_metadata_bent_transits[seg][entry_side];
 	if (Level_metadata_narrow_portal[seg][entry_side])
-		return 0;
+		return mask;
 	for (exit_side = 0; exit_side < MAX_SIDES_PER_SEGMENT; ++exit_side) {
 		if (exit_side == entry_side || Segments[seg].children[exit_side] < 0 ||
 		    Level_metadata_narrow_portal[seg][exit_side])
@@ -3286,6 +3493,7 @@ static void secret_area_rebuild_level_topology(int clearance_radius)
 				    Level_metadata_narrow_portal[seg][side] ? 1 : Level_metadata_segment_clearance[Segments[seg].children[side]];
 			}
 	}
+	secret_area_find_bent_transits(clearance_radius);
 	for (trigger_num = 0; trigger_num < Num_triggers; ++trigger_num) {
 		int link;
 
