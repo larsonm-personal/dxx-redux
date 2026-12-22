@@ -39,7 +39,7 @@ METADATA_ARRAY(opened_link_wall, LEVEL_METADATA_MAX_ROUTE_LINKS, GB_SIGNED)
 METADATA_END()
 
 METADATA_BEGIN(level_metadata_state)
-METADATA_FIELD(energy_center_segment_count, GB_SIGNED)
+METADATA_LIMIT(energy_center_segment_count, GB_SIGNED, 0, LEVEL_METADATA_MAX_SEGMENTS)
 METADATA_FIELD(energy_center_raw_count, GB_SIGNED)
 METADATA_FIELD(energy_center_count, GB_SIGNED)
 METADATA_FIELD(energy_center_group_distance, GB_SIGNED)

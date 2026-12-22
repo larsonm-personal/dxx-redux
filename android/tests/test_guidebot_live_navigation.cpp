@@ -262,6 +262,19 @@ static void energy_center_key_changes(object *bot)
 		}
 		check("center_single_face_closed", !Num_cloaking_walls && Walls[door].type == WALL_CLOSED &&
 		                                       !Escort_route_goal.active && Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
+
+		// From the open face the search can enter the cul-de-sac. Once
+		// inside, the closed return face strands the player without an event.
+		Segment2s[center].special = SEGMENT_IS_NOTHING;
+		place(ConsoleObject, center);
+		for (int i = 0; i < 32; ++i)
+			update();
+		const auto before_crossing = escort_route_energy_search_count();
+		place(ConsoleObject, start);
+		update();
+		check("center_replans_after_one_way_crossing", escort_route_energy_search_count() == before_crossing + 1 &&
+		                                                   !Escort_route_goal.active && Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
+		Segment2s[center].special = SEGMENT_IS_FUELCEN;
 		FrameTime = frame;
 		Walls[door] = saved_door;
 		escort_route_notify_wall_changed(door);
@@ -362,17 +375,40 @@ static void hostage_request(object *bot)
 	Ai_local_info[bot - Objects].mode = AIM_GOTO_OBJECT;
 	check("hostages_fixture_unreachable_with_all_keys", exists_in_mine(bot->segnum, OBJ_HOSTAGE, -1, -1) == -2);
 	escort_set_goal_message_persistent(1);
-	set_escort_special_goal(KEY_6);
-	Escort_goal_object = ESCORT_GOAL_HOSTAGE;
-	// Model an existing or restored prerequisite after the red key was collected
-	Escort_route_goal.active = 1;
-	Escort_route_goal.objective_kind = LEVEL_METADATA_ROUTE_KEY;
-	Escort_route_goal.target_seg = bot->segnum;
-	std::snprintf(Escort_route_goal.label, sizeof(Escort_route_goal.label), "red key");
+	auto request_after_key = [bot] {
+		set_escort_special_goal(KEY_6);
+		Escort_goal_object = ESCORT_GOAL_HOSTAGE;
+		// Model a restored prerequisite after the red key was collected.
+		Escort_route_goal.active = 1;
+		Escort_route_goal.objective_kind = LEVEL_METADATA_ROUTE_KEY;
+		Escort_route_goal.target_seg = bot->segnum;
+		std::snprintf(Escort_route_goal.label, sizeof(Escort_route_goal.label), "red key");
+		escort_create_path_to_goal(bot);
+		for (int frame = 0; frame < 120 && escort_route_request_pending(); ++frame) {
+			GameTime64 += FrameTime;
+			escort_route_monitor_completion();
+		}
+	};
 	level_metadata_live_work_summary before = {}, after = {};
 	level_metadata_get_live_work_summary(&before);
-	escort_create_path_to_goal(bot);
+	request_after_key();
+	if (Escort_route_goal.active) escort_create_path_to_goal(bot);
+	const auto &goal = Escort_route_goal;
+	const auto &path = bot->ctype.ai_info;
+	check("hostage_request_replaces_key_with_distant_switch", Escort_special_goal == ESCORT_GOAL_HOSTAGE &&
+	                                                              goal.active && goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH &&
+	                                                              goal.objective_trigger == 1 && goal.objective_wall == 21 &&
+	                                                              goal.objective_seg == 39 && goal.target_seg == 38 &&
+	                                                              path.path_length > 0 && path.hide_index >= 0 &&
+	                                                              Point_segs[path.hide_index + path.path_length - 1].segnum == goal.target_seg);
+	if (Num_triggers <= 1) return;
+	// With the sole opener disabled the same request really is blocked.
+	set_escort_special_goal(KEY_0);
+	const auto original_flags = Triggers[1].flags;
+	Triggers[1].flags |= TF_DISABLED;
+	request_after_key();
 	level_metadata_get_live_work_summary(&after);
+	Triggers[1].flags = original_flags;
 	check("unreachable_hostages_clears_request_and_stale_route", Escort_goal_index == -2 &&
 	                                                                 Escort_special_goal == -1 && !Escort_route_goal.active);
 	const char *message = escort_goal_message();

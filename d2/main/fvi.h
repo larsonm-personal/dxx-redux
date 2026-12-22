@@ -80,6 +80,7 @@ typedef struct fvi_query {
 //  check_obj_flag	determines whether collisions with objects are checked
 //Returns the hit_data->hit_type
 int find_vector_intersection(fvi_query *fq,fvi_info *hit_data);
+int fvi_closed_side_impact(const fvi_query *query, int room, int side, vms_vector *point);
 
 //finds the uv coords of the given point on the given seg & side
 //fills in u & v. if l is non-NULL fills it in also

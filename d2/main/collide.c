@@ -720,6 +720,47 @@ void scrape_player_on_wall(object *obj, short hitseg, short hitside, vms_vector 
 	}
 }
 
+/* Route guidance must hit the same pixel as a real switch impact.
+ * Classic effects rotate the texel after rounding and only skip color 255. */
+int collide_effect_pixel_opaque(int overlay, fix u, fix v)
+{
+	const int tm = overlay & 0x3fff;
+#ifdef DXX_XL_RUNTIME
+	if (xl_level_extensions_active())
+		return !xl_texture_pixel_transparency(tm, (overlay >> 14) & 3, u, v);
+#endif
+	if (!tm || tm >= MAX_TEXTURES || Textures[tm].index >= MAX_BITMAP_FILES)
+		return 0;
+	PIGGY_PAGE_IN(Textures[tm]);
+	grs_bitmap *bm = &GameBitmaps[Textures[tm].index];
+	if (!bm->bm_data || bm->bm_w <= 0 || bm->bm_h <= 0)
+		return 0;
+	int x = ((unsigned) f2i(u * bm->bm_w)) % bm->bm_w;
+	int y = ((unsigned) f2i(v * bm->bm_h)) % bm->bm_h;
+	int t;
+	switch (overlay & 0xc000) {
+		case 0x4000:
+			t = y;
+			y = x;
+			x = bm->bm_w - t - 1;
+			break;
+		case 0x8000:
+			y = bm->bm_h - y - 1;
+			x = bm->bm_w - x - 1;
+			break;
+		case 0xc000:
+			t = x;
+			x = y;
+			y = bm->bm_h - t - 1;
+			break;
+	}
+	if (x < 0 || x >= bm->bm_w || y < 0 || y >= bm->bm_h)
+		return 0;
+	if (bm->bm_flags & BM_FLAG_RLE)
+		bm = rle_expand_texture(bm);
+	return bm->bm_data[y * bm->bm_w + x] != TRANSPARENCY_COLOR;
+}
+
 //if an effect is hit, and it can blow up, then blow it up
 //returns true if it blew up
 int check_effect_blowup(segment *seg,int side,vms_vector *pnt, object *blower, int force_blowup_flag)
@@ -765,39 +806,11 @@ int check_effect_blowup(segment *seg,int side,vms_vector *pnt, object *blower, i
 		//check if it's an animation (monitor) or casts light
 		if ((((ec=TmapInfo[tm].eclip_num)!=-1) && ((db=Effects[ec].dest_bm_num)!=-1 && !(Effects[ec].flags&EF_ONE_SHOT))) ||	(ec==-1 && (TmapInfo[tm].destroyed!=-1))) {
 			fix u,v;
-			grs_bitmap *bm = &GameBitmaps[Textures[tm].index];
-			int x=0,y=0,t;
-
-			PIGGY_PAGE_IN(Textures[tm]);
-
-			//this can be blown up...did we hit it?
-
-			if (!force_blowup_flag) {
+			if (force_blowup_flag)
+				PIGGY_PAGE_IN(Textures[tm]);
+			else
 				find_hitpoint_uv(&u,&v,NULL,pnt,seg,side,0);	//evil: always say face zero
-
-				x = ((unsigned) f2i(u*bm->bm_w)) % bm->bm_w;
-				y = ((unsigned) f2i(v*bm->bm_h)) % bm->bm_h;
-
-				switch (tmf) {		//adjust for orientation of paste-on
-					case 0x0000:	break;
-					case 0x4000:	t=y; y=x; x=bm->bm_w-t-1; break;
-					case 0x8000:	y=bm->bm_h-y-1; x=bm->bm_w-x-1; break;
-					case 0xc000:	t=x; x=y; y=bm->bm_h-t-1; break;
-				}
-
-				if (bm->bm_flags & BM_FLAG_RLE)
-					bm = rle_expand_texture(bm);
-			}
-
-			if (force_blowup_flag ||
-#ifdef DXX_XL_RUNTIME
-			    (xl_level_extensions_active() ? !xl_texture_pixel_transparency(tm, tmf >> 14, u, v) :
-#endif
-			    (bm->bm_data[y*bm->bm_w+x] != TRANSPARENCY_COLOR)
-#ifdef DXX_XL_RUNTIME
-			    )
-#endif
-			) {		//not trans, thus on effect
+			if (force_blowup_flag || collide_effect_pixel_opaque(tm | tmf, u, v)) {
 				int vc,sound_num;
 				fix dest_size;
 

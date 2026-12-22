@@ -26,6 +26,7 @@ typedef struct guidebot_save_stream {
 	/* Zero selects the current schema; framed legacy saves carried 100 triggers */
 	unsigned trigger_capacity;
 	/* The original frame has no optional transport-departure table. */
+	int omit_guided_launch;
 	int omit_landing_departures;
 } guidebot_save_stream;
 #ifdef _MSC_VER
@@ -181,6 +182,8 @@ static inline void guidebot_save_failure(guidebot_save_stream *s, const char *fi
 int escort_save_runtime(guidebot_save_stream *s);
 void escort_route_save_runtime(guidebot_save_stream *s);
 int level_metadata_has_landing_departures(void);
+int level_metadata_has_guided_launch(void);
+size_t level_metadata_launch_payload_size(void);
 size_t level_metadata_landing_payload_size(void);
 void level_metadata_save_runtime(guidebot_save_stream *s);
 

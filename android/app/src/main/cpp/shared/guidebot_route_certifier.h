@@ -189,6 +189,9 @@ int guidebot_route_select_exit_step_current_state(
     level_metadata_route_step *selected_step,
     int *selected_index,
     int *selected_segment);
+int guidebot_route_phoenix_ready(
+    const level_metadata_scan_view *view,
+    const level_metadata_route_step *step);
 int guidebot_route_gate_robot_available(
     const level_metadata_scan_view *view,
     const level_metadata_route_step *step);
