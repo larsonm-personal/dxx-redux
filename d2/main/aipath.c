@@ -3735,7 +3735,7 @@ enum { GUIDEBOT_MAX_BEND_POINTS = 8 };
 
 /* A run of obstructed points can block every one-point change.
  * Connect a few legal positions per room to the two fixed anchors. */
-static int guidebot_try_chain(const object *bot, point_seg *path, int count, int *budget, int detailed)
+static int guidebot_fit_chain(const object *bot, point_seg *path, int count, int *budget, int detailed, int short_steps)
 {
 	/* Two rings and four connecting edges in segment vertex order. */
 	static const ubyte edge_verts[][2] = {
@@ -3843,7 +3843,7 @@ static int guidebot_try_chain(const object *bot, point_seg *path, int count, int
 					continue;
 				/* Keep the two hulls on the forward path through
 				 * each adjusted leg at a directional opening. */
-				if (directional && (!guidebot_boss_passage_clear(bot, leg, leg + 1) ||
+				if ((directional || short_steps) && (!guidebot_boss_passage_clear(bot, leg, leg + 1) ||
 				                    !guidebot_short_sweep(ConsoleObject, leg, leg + 1, opening)))
 					continue;
 				route[j][used].point = p;
@@ -3865,6 +3865,11 @@ static int guidebot_try_chain(const object *bot, point_seg *path, int count, int
 	for (int j = 1; j + 1 < count; ++j)
 		path[j] = trial[j];
 	return 1;
+}
+
+static int guidebot_try_chain(const object *bot, point_seg *path, int count, int *budget, int detailed)
+{
+	return guidebot_fit_chain(bot, path, count, budget, detailed, 0);
 }
 
 static int guidebot_exit_chain(const object *bot, point_seg *path, int count, int *budget)
@@ -4343,6 +4348,42 @@ static void guidebot_switch_turns(const object *bot, point_seg *path, int count,
 	}
 }
 
+/* A continuous sweep can miss a lip at the entrance to an
+ * open timed door. A second door can also lie beyond the
+ * first bend search. Check the actual approach in short steps. */
+static void guidebot_refine_generator_turns(const object *bot, point_seg *path, int count)
+{
+	int budget = 1260;
+	for (int j = 1; j < count && budget > 0; ++j) {
+		const int room = path[j - 1].segnum, next = path[j].segnum;
+		if (room == next)
+			continue;
+		const int side = find_connect_side(&Segments[next], &Segments[room]);
+		if (side < 0)
+			continue;
+		const int w = Segments[room].sides[side].wall_num;
+		if (w < 0 || w >= Num_walls || Walls[w].type != WALL_DOOR || wall_trigger_index(Walls[w].trigger) < 0)
+			continue;
+		wall *opening = NULL;
+		if (Walls[w].state == WALL_DOOR_WAITING) {
+			if (guidebot_door_link(room, next) < 0)
+				continue;
+		} else if (!guidebot_generator_turn(room, next, &opening))
+			continue;
+		if (guidebot_boss_passage_clear(bot, path + j - 1, path + j) &&
+		    guidebot_short_sweep(ConsoleObject, path + j - 1, path + j, opening))
+			continue;
+		if (j + 1 < count && guidebot_fit_chain(bot, path + j - 1, 3, &budget, 1, 1))
+			continue;
+		if (j > 1 && guidebot_fit_chain(bot, path + j - 2, 3, &budget, 1, 1))
+			continue;
+		if (j + 2 < count && guidebot_fit_chain(bot, path + j - 1, 4, &budget, 1, 1))
+			continue;
+		if (j > 1 && j + 1 < count)
+			guidebot_fit_chain(bot, path + j - 2, 4, &budget, 1, 1);
+	}
+}
+
 static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 {
 	int budget = 860, inset = 320, missed = -1;
@@ -4422,6 +4463,7 @@ static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 		guidebot_refine_turns(bot, path, count, missed);
 	if (missed > 0)
 		guidebot_switch_turns(bot, path, count, missed);
+	guidebot_refine_generator_turns(bot, path, count);
 }
 
 static int guidebot_stop_side(int room)

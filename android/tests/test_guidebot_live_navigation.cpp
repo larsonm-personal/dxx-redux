@@ -2430,6 +2430,67 @@ static void boost_bend(object *bot)
 }
 #endif
 
+// Each timed door leads into a bend. Later doors must still fit
+// when an earlier adjustment has already used the search budget.
+static void generator_corridor(object *bot)
+{
+	constexpr int doors = 2;
+	const int start = Num_segments;
+	const int sections[][4] = {
+		{ 14, 0, -14, 0 }, { 14, 20, -14, 20 }, { 9, 40, -9, 40 }, { 9, 60, -9, 60 }, { 14, 80, -14, 80 }, { 14, 100, -14, 100 }, { 9, 120, -9, 120 }, { 32, 140, 14, 140 }, { 14, 160, -14, 160 }, { 14, 180, -14, 180 }
+	};
+	const bool capacity = Num_walls + 2 * doors + 2 <= MAX_WALLS && Num_triggers < MAX_TRIGGERS && Num_triggers < 127;
+	check("multi_generator_capacity", capacity);
+	if (!capacity || !add_corridor(sections, 10, WALL_OPEN)) return;
+	const int action = Num_triggers++;
+	auto &maker = Triggers[action];
+	maker = {};
+	maker.type = TT_MATCEN;
+	maker.time = -1;
+	maker.num_links = 1;
+	maker.seg[0] = start;
+	Segment2s[start].special = SEGMENT_IS_ROBOTMAKER;
+	const int first = Num_walls;
+	for (int i = 0; i < doors; ++i) {
+		const int room = start + 4 * i + 1;
+		add_fixture_wall(room, 4, WALL_DOOR);
+		add_fixture_wall(room + 1, 5, WALL_DOOR);
+		auto &front = Walls[Num_walls - 2];
+		auto &back = Walls[Num_walls - 1];
+		front.flags = back.flags = WALL_DOOR_AUTO;
+		front.controlling_trigger = back.controlling_trigger = -1;
+		front.trigger = action;
+	}
+	place(bot, start);
+	place(ConsoleObject, start);
+	guidebot_routing_restore_mode(GUIDEBOT_ROUTING_ENHANCED);
+	escort_route_set_target_mode(ESCORT_ROUTE_TARGET_EXIT);
+	Escort_special_goal = ESCORT_GOAL_UNSPECIFIED;
+	Escort_route_goal.active = 1;
+	Escort_route_goal.target_seg = start + doors * 4;
+	Escort_route_goal.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_NONE;
+	Escort_route_goal.objective_wall = Escort_route_goal.objective_trigger = -1;
+	check("multi_generator_view", level_metadata_prepare_guidebot_path_view(Buddy_objnum));
+	create_guidebot_route_path_to_segment(bot, start + doors * 4, 64, 1);
+	const auto &ai = bot->ctype.ai_info;
+	const bool valid = ai.hide_index >= 0 && ai.path_length >= doors * 4 + 1 && ai.hide_index + ai.path_length <= MAX_POINT_SEGS &&
+	                   Point_segs[ai.hide_index + ai.path_length - 1].segnum == start + doors * 4;
+	check("multi_generator_target", valid);
+	if (!valid) return;
+	auto *path = Point_segs + ai.hide_index;
+	check("multi_generator_closed", !guidebot_route_legs_clear(bot, path, ai.path_length));
+	for (int w = first; w < Num_walls; ++w) {
+		Walls[w].state = WALL_DOOR_WAITING;
+		Walls[w].flags |= WALL_DOOR_OPENED;
+	}
+	check("multi_generator_open", guidebot_route_legs_clear(bot, path, ai.path_length));
+	Walls[first].flags = Walls[first + 1].flags = WALL_DOOR_AUTO;
+	Walls[first].state = Walls[first + 1].state = WALL_DOOR_CLOSED;
+	check("multi_generator_reclosed", !guidebot_route_legs_clear(bot, path, ai.path_length));
+	check("multi_generator_attached", wall_trigger_index(Walls[first].trigger) == action &&
+	                                      wall_trigger_index(Walls[first + 2].trigger) == action && !maker.flags);
+}
+
 static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 {
 	const bool one_way = kind == ExitBend::OneWay;
@@ -4333,6 +4394,7 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Pair, "exit_pair_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Door, "exit_door_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Paired, "exit_paired_");
+		generator_corridor(&Objects[Buddy_objnum]);
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Chain, "exit_chain_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Steep, "exit_steep_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Touch, "exit_touch_");
