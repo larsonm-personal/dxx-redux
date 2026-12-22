@@ -14,6 +14,7 @@ enum {
 	FIRST_GUIDED = FIRST_REMOTE_DOOR + LEVEL_METADATA_MAX_WALLS,
 	FIRST_SWITCH_DOOR = FIRST_GUIDED + LEVEL_METADATA_MAX_WALLS,
 	FIRST_PHOENIX = FIRST_SWITCH_DOOR + GUIDEBOT_SWITCH_SOURCES,
+	FIRST_REACTOR,
 	ALL_EXITS = (1u << LEVEL_METADATA_MAX_SIDES) - 1,
 	NEEDS_SWEEP = ALL_EXITS + 1
 };
@@ -22,7 +23,7 @@ enum {
  * Keep the full capacities even when a mine uses every available trigger. */
 typedef char guidebot_link_indices_fit[sizeof(((guidebot_goal_search *) 0)->links) / sizeof(guidebot_gate_link) <= USHRT_MAX ? 1 : -1];
 typedef char guidebot_gate_fields_fit[2 * LEVEL_METADATA_MAX_WALLS <= USHRT_MAX && LEVEL_METADATA_MAX_SEGMENTS <= SHRT_MAX &&
-                                              FIRST_PHOENIX <= SHRT_MAX && ALL_EXITS <= UCHAR_MAX
+                                              FIRST_REACTOR <= SHRT_MAX && ALL_EXITS <= UCHAR_MAX
                                           ? 1
                                           : -1];
 
@@ -102,6 +103,7 @@ static void begin_search(const level_metadata_scan_view *view, int special, guid
 	memset(search->observed_robot, 0, sizeof(search->observed_robot));
 	memset(search->observed_exploration, 0, view->num_segments);
 	search->observed_reactor = search->observed_keys = 0;
+	search->next_reactor_gate = 0;
 	search->waiting_for_opening = 0;
 	search->evaluated_edges = search->examined_objects = search->examined_doors = 0;
 	for (int i = 0; i < view->num_segments; ++i)
@@ -1896,6 +1898,51 @@ static int refine_local_switch(const level_metadata_scan_view *view, guidebot_go
 	return !hit && scan->local_trials < 3 && scan->trials < GUIDEBOT_SWITCH_TRIALS;
 }
 
+static const level_metadata_route_step *station_reactor(const level_metadata_scan_view *view, const guidebot_goal_search *search)
+{
+	const level_metadata_state *state = search->prepared;
+	if (!search->station_reactor || !search->observed_reactor || view->initial_control_center_destroyed ||
+	    !state || state->route_status != LEVEL_METADATA_ROUTE_OK || state->route_step_count < 3 ||
+	    state->route_step_count > LEVEL_METADATA_MAX_ROUTE_STEPS || !view->side_is_control_center_link)
+		return NULL;
+	const level_metadata_route_step *step = &state->route_steps[1];
+	const int room = step->path_terminal_segment;
+	const int owner = step->key_carrier_objnum;
+	if (step->kind != LEVEL_METADATA_ROUTE_REACTOR || step->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_REACTOR ||
+	    step->seg < 0 || step->seg >= view->num_segments || room < 0 || room >= view->num_segments ||
+	    search->distance[room] < 0 || search->first_action[room] >= 0 ||
+	    !view->object_count || !view->object_type || !view->object_segment || !view->object_flags ||
+	    owner < 0 || owner >= view->object_count(view->user) || owner >= LEVEL_METADATA_MAX_OBJECTS ||
+	    view->object_type(view->user, owner) != view->obj_type_control_center ||
+	    view->object_segment(view->user, owner) != step->seg ||
+	    (view->object_flags(view->user, owner) & view->obj_flag_should_be_dead))
+		return NULL;
+	return step;
+}
+
+/* Only project an authored closed door once ordinary station routes have
+ * failed. Keep the reactor as the first action until its real event. */
+static void visit_reactor_gate(const level_metadata_scan_view *view, guidebot_goal_search *search)
+{
+	guidebot_trigger_gate *gate = &search->gates[search->next_reactor_gate++];
+	if (gate->resolved || gate->reverse < 0 || !view->wall_flags ||
+	    (gate->first_action >= 0 && gate->first_action != FIRST_REACTOR) ||
+	    guidebot_route_entry_rule(view, gate->from, gate->side, 1) != LEVEL_METADATA_ENTRY_NORMAL)
+		return;
+	for (int back = 0; back < 2; ++back) {
+		const int room = back ? gate->to : gate->from;
+		const int side = back ? gate->reverse : gate->side;
+		const int wall = view->wall_num(view->user, room, side);
+		if (wall < 0 || wall >= view->num_walls || !view->side_is_control_center_link(view->user, room, side) ||
+		    view->wall_type(view->user, wall) != view->wall_type_door ||
+		    (view->wall_flags(view->user, wall) & (view->wall_flag_door_locked | view->wall_flag_door_opened)) != view->wall_flag_door_locked)
+			continue;
+		gate->resolved = 1;
+		reach(search, gate->from, gate->to, FIRST_REACTOR, gate->exits);
+		return;
+	}
+}
+
 static int describe_route(const level_metadata_scan_view *view, guidebot_goal_search *search,
                           int destination, guidebot_requested_route *route)
 {
@@ -1907,6 +1954,17 @@ static int describe_route(const level_metadata_scan_view *view, guidebot_goal_se
 	search->door_laser = 0;
 	if (action < 0)
 		return GUIDEBOT_ROUTE_CERTIFIER_VALID;
+	if (action == FIRST_REACTOR) {
+		const level_metadata_route_step *step = station_reactor(view, search);
+		if (!step)
+			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+		route->prerequisite = *step;
+		const int room = step->path_terminal_segment;
+		if (room != step->seg && (!search->reactor_hit || !search->reactor_hit(step, search->observed_wall)))
+			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+		route->prerequisite.path_segment_count = search->distance[room] + 1;
+		return GUIDEBOT_ROUTE_CERTIFIER_VALID;
+	}
 	if (action == FIRST_PHOENIX) {
 		const int index = search->phoenix_goal;
 		if (!search->prepared || index < 1 || index >= search->prepared->route_step_count ||
@@ -2247,6 +2305,15 @@ static int advance_goal_search(
 						search->phase = SEARCH_ROOMS;
 					++search->remote.work;
 					++work;
+					continue;
+				}
+				if (!objects && !search->waiting_for_opening && target_special == view->segment_special_fuelcen &&
+				    search->next_reactor_gate < search->gate_count &&
+				    station_reactor(view, search)) {
+					visit_reactor_gate(view, search);
+					++work;
+					if (search->head < search->tail)
+						search->phase = SEARCH_ROOMS;
 					continue;
 				}
 				if (!objects || !objects->carrier_count)

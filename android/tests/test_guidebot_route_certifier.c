@@ -3852,6 +3852,64 @@ static const level_metadata_route_step *test_prepared_shot(int source, int gate,
 	return &step;
 }
 
+static int station_reactor_hit(const level_metadata_route_step *step, unsigned char *observed)
+{
+	assert(step->seg == 3 && step->path_terminal_segment == 1);
+	observed[3] = 1;
+	return 1;
+}
+
+static void test_energy_center_reactor_link(void)
+{
+	static guidebot_goal_search search;
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.segment_special = segment_special;
+	view.segment_special_fuelcen = 7;
+	view.next_linked_trigger_wall = center_opener;
+	fixture.special[2] = view.segment_special_fuelcen;
+	fixture.wall_open[0] = 1;
+	fixture.wall_extra_flags[1] = view.wall_flag_door_locked;
+	fixture.control_center_link[1] = 1;
+	fixture.object_segment = 1;
+	memset(&Prepared, 0, sizeof(Prepared));
+	Prepared.route_status = LEVEL_METADATA_ROUTE_OK;
+	Prepared.route_step_count = 3;
+	level_metadata_route_step *step = &Prepared.route_steps[1];
+	step->kind = LEVEL_METADATA_ROUTE_REACTOR;
+	step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_REACTOR;
+	step->seg = step->path_terminal_segment = 1;
+	step->key_carrier_objnum = 0;
+	search.prepared = &Prepared;
+	guidebot_requested_route route = { 0 };
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	search.station_reactor = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 2 && route.has_prerequisite && route.prerequisite.kind == LEVEL_METADATA_ROUTE_REACTOR);
+	assert(route.prerequisite.path_terminal_segment == 1 && route.prerequisite.path_segment_count == 2);
+
+	/* A closed face between the ship and core requires a current firing pose. */
+	fixture.object_segment = step->seg = 3;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	search.reactor_hit = station_reactor_hit;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 2 && route.has_prerequisite && search.observed_wall[3]);
+	fixture.object_dead = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.object_dead = 0;
+	fixture.control_center_link[1] = 0;
+	fixture.control_center_link[3] = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	fixture.control_center_link[1] = 1;
+	step->path_terminal_segment = 2;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	step->path_terminal_segment = 1;
+	fixture.special[1] = view.segment_special_fuelcen;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 1 && !route.has_prerequisite);
+}
+
 static void test_energy_center_prepared_shot(void)
 {
 	static guidebot_goal_search search;
@@ -6106,6 +6164,7 @@ int main(int argc, char **argv)
 	test_energy_center_reversed_door();
 	test_energy_center_one_way_door();
 	test_energy_center_prepared_shot();
+	test_energy_center_reactor_link();
 	test_energy_center_switch_chain();
 	test_energy_center_keyed_switch_door();
 	test_energy_center_master_opening();
