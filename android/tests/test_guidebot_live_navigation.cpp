@@ -288,6 +288,45 @@ static void energy_center_key_changes(object *bot)
 		check("center_replans_after_one_way_crossing", escort_route_energy_search_count() == before_crossing + 1 &&
 		                                                   !Escort_route_goal.active && Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
 		Segment2s[center].special = SEGMENT_IS_FUELCEN;
+		// A blocked marker uses the same search. Approach the open face,
+		// then enter the dead end without changing either wall again.
+		int destination = -1;
+		for (int face = reverse + 1; face < MAX_SIDES_PER_SEGMENT; ++face)
+			if (Segments[center].children[face] >= 0 && Segments[center].sides[face].wall_num < 0)
+				destination = Segments[center].children[face];
+		vms_vector position;
+		if (destination >= 0) compute_segment_center(&position, &Segments[destination]);
+		const int marker = destination < 0 ? -1 : drop_marker_object(&position, destination, &ConsoleObject->orient, 1);
+		check("crossing_marker_placed", marker >= 0);
+		if (marker >= 0) {
+			set_escort_special_goal(KEY_0);
+			set_escort_special_goal(KEY_2);
+			set_escort_special_goal(KEY_2);
+			Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+			escort_create_path_to_goal(bot);
+			for (int i = 0; i < 32; ++i)
+				update();
+			check("crossing_marker_waits", Escort_special_goal == ESCORT_GOAL_MARKER2 && !Escort_route_goal.active);
+			place(ConsoleObject, center);
+			for (int i = 0; i < 32; ++i)
+				update();
+			check("crossing_marker_available", Escort_route_goal.active && Escort_route_goal.objective_object == marker);
+			place(bot, center);
+			Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+			escort_create_path_to_goal(bot);
+			const auto ready = escort_route_energy_search_count();
+			const auto &path = bot->ctype.ai_info;
+			check("crossing_marker_path_ready", path.path_length > 0 && escort_get_route_goal_path_endpoint_seg() == destination);
+			place(ConsoleObject, start);
+			check("crossing_marker_stops_old_path", !path.path_length && !path.cur_path_index);
+			place(bot, start);
+			for (int i = 0; i < 32; ++i)
+				update();
+			check("crossing_marker_rechecks_return", escort_route_energy_search_count() == ready + 1 &&
+			                                             Escort_special_goal == ESCORT_GOAL_MARKER2 && !Escort_route_goal.active);
+			obj_delete(marker);
+			set_escort_special_goal(KEY_0);
+		}
 		FrameTime = frame;
 		Walls[door] = saved_door;
 		escort_route_notify_wall_changed(door);
