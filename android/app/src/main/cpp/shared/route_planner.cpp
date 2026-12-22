@@ -4552,6 +4552,22 @@ class dependency_planner
 		 * Guide-Bot radius to fit through a projectile's line of fire */
 		if (narrow_firing_path.reached)
 			return narrow_firing_path;
+		const auto *view = visibility_.native_recovery_view;
+		if (target.kind == route_target_kind::reactor && view && view->reflected_reactor_firing_position) {
+			for (const int segment : search.visit_order) {
+				route_position stance;
+				if ((required_segment >= 0 && required_segment != segment) ||
+				    !view->reflected_reactor_firing_position(view->user, segment, target.object, stance.value.data()))
+					continue;
+				stance.valid = true;
+				auto path = build_route_path(search, segment);
+				path.distance += point_distance(snapshot_.topology.segments[segment].center, stance);
+				path.terminal_segment = segment;
+				path.terminal_position = stance;
+				return path;
+			}
+		}
+
 		/* D2 bosses can engage or teleport from a room sealed by a
 		 * buddy-proof wall.  Route the Guide-Bot to the player handoff point
 		 * instead of treating the boss, and therefore the exit, as unreachable. */
