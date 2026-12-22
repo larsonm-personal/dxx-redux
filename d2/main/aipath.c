@@ -1120,7 +1120,10 @@ cpp_done1: ;
 	raw_num_points = l_num_points;
 	fix clearance_radius = 0;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
-	if (guidebot_route && Escort_route_goal.active && escort_fixed_destination() && ConsoleObject)
+	/* The player also follows a hostage order through these bends,
+	 * including the path to a prerequisite before the rescue. */
+	if (guidebot_route && Escort_route_goal.active && ConsoleObject &&
+	    (escort_fixed_destination() || Escort_special_goal == ESCORT_GOAL_HOSTAGE))
 		clearance_radius = objp->size > ConsoleObject->size ? objp->size : ConsoleObject->size;
 	/* Preserve native path selection when the chosen rooms fit. Rejecting an
 	 * unrelated branch during the randomized search changes simulation RNG. */
