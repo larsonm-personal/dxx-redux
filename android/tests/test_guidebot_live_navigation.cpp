@@ -1390,9 +1390,7 @@ static void station_approach(object *bot, bool bend)
 		check("shallow_station_reports_arrival",
 		      Escort_special_goal == -1 && Escort_goal_index == -1 && !Escort_route_goal.active);
 	}
-	if (!bend) return;
-
-	// A directly reachable hostage uses the native room search.
+	// Reuse a pickup for a direct order in each corridor.
 	int rescue = -1;
 	for (int i = 0; i <= Highest_object_index; ++i) {
 		if (Objects[i].type == OBJ_HOSTAGE)
@@ -1400,21 +1398,54 @@ static void station_approach(object *bot, bool bend)
 		if (Objects[i].type == OBJ_POWERUP && !(Objects[i].flags & OF_SHOULD_BE_DEAD))
 			rescue = i;
 	}
-	check("direct_bend_fixture", rescue >= 0);
+	check(bend ? "direct_bend_fixture" : "direct_shallow_fixture", rescue >= 0);
 	if (rescue < 0) return;
+	if (!bend) {
+		auto &item = Objects[rescue];
+		item.id = POW_SHIELD_BOOST;
+		place(&item, end);
+		item.pos = probe.pos;
+		set_escort_special_goal(KEY_0);
+		set_escort_special_goal(KEY_3);
+		Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+		escort_create_path_to_goal(bot);
+		const bool direct = Escort_special_goal == ESCORT_GOAL_SHIELD && !Escort_route_goal.active &&
+		                    Escort_goal_index == rescue && ai.hide_index >= 0 && ai.path_length > 1 &&
+		                    ai.hide_index + ai.path_length <= MAX_POINT_SEGS;
+		check("shallow_direct_pickup", direct);
+		if (!direct) return;
+		const auto *stop = Point_segs + ai.hide_index + ai.path_length - 1;
+		probe.pos = stop->point;
+		probe.size = ConsoleObject->size;
+		check("shallow_direct_approach", stop->segnum == end && !route_object_intersects_blocking_wall(&probe) &&
+		                                     guidebot_route_waypoint_leg_clear(bot, &stop[-1].point, stop[-1].segnum, &stop->point));
+		check("shallow_direct_overlap", vm_vec_dist(&item.pos, &stop->point) < item.size + ConsoleObject->size);
+		return;
+	}
 	Objects[rescue].type = OBJ_HOSTAGE;
 	place(&Objects[rescue], end);
-	set_escort_special_goal(KEY_6);
-	Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
-	escort_create_path_to_goal(bot);
-	check("direct_bend_selected", Escort_special_goal == ESCORT_GOAL_HOSTAGE && !Escort_route_goal.active && Escort_goal_index == rescue);
-	const bool crossing = ai.hide_index >= 0 && ai.path_length == 3 && ai.hide_index + ai.path_length <= MAX_POINT_SEGS;
-	check("direct_bend_crossing", crossing);
-	if (crossing) {
+	const auto direct = [&](int key, int goal, int index, bool marker) {
+		set_escort_special_goal(KEY_0);
+		set_escort_special_goal(key);
+		if (marker) set_escort_special_goal(key);
+		Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+		escort_create_path_to_goal(bot);
+		if (Escort_special_goal != goal || Escort_route_goal.active || Escort_goal_index != index ||
+		    ai.hide_index < 0 || ai.path_length != 3 || ai.hide_index + ai.path_length > MAX_POINT_SEGS)
+			return false;
 		const auto *points = Point_segs + ai.hide_index;
-		check("direct_bend_incoming", guidebot_route_waypoint_leg_clear(bot, &start, entry, &points[1].point));
-		check("direct_bend_outgoing", points[2].segnum == end && guidebot_route_waypoint_leg_clear(bot, &points[1].point, points[1].segnum, &points[2].point));
-	}
+		return points[2].segnum == end &&
+		       guidebot_route_waypoint_leg_clear(bot, &start, entry, &points[1].point) &&
+		       guidebot_route_waypoint_leg_clear(bot, &points[1].point, points[1].segnum, &points[2].point);
+	};
+	check("direct_bend_rescue", direct(KEY_6, ESCORT_GOAL_HOSTAGE, rescue, false));
+	Objects[rescue].type = OBJ_POWERUP;
+	Objects[rescue].id = POW_ENERGY;
+	check("direct_bend_energy", direct(KEY_1, ESCORT_GOAL_ENERGY, rescue, false));
+	Objects[rescue].id = POW_SHIELD_BOOST;
+	check("direct_bend_shield", direct(KEY_3, ESCORT_GOAL_SHIELD, rescue, false));
+	const int marker = drop_marker_object(&probe.pos, end, &ConsoleObject->orient, 0);
+	check("direct_bend_marker", marker >= 0 && direct(KEY_1, ESCORT_GOAL_MARKER1, marker, true));
 }
 
 // Retain the demo's shallow chamber and put the requested station behind a

@@ -110,7 +110,7 @@ extern void init_robots_for_level(void);
 extern int ai_behavior_to_mode(int behavior);
 extern void create_path_to_segment(object *objp, int goalseg, int max_length, int safety_flag);
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
-extern void create_guidebot_rescue_path(object *objp, int goalseg, int max_length);
+extern void create_guidebot_direct_path(object *objp, int goalseg, int max_length);
 extern void create_guidebot_route_path_to_segment(object *objp, int goalseg, int max_length, int safety_flag);
 extern int create_path_to_segment_avoiding(object *objp, int goalseg, int max_length, int safety_flag, int avoid_seg, int avoid_seg2);
 extern int create_path_to_segment_avoiding_edges(object *objp, int goalseg, int max_length, int safety_flag, int avoid_from, int avoid_to, int avoid_from2, int avoid_to2);

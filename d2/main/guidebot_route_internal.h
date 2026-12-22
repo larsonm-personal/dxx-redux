@@ -99,7 +99,7 @@ int escort_fixed_destination(void);
 int escort_route_prepare_destination(void);
 int escort_route_request_pending(void);
 void escort_route_align_request_endpoint(object *objp, int allocated);
-void escort_route_align_rescue(object *objp, int index, int allocated);
+void escort_route_align_object_contact(object *objp, int index, int allocated);
 unsigned int escort_route_energy_search_count(void);
 void escort_route_invalidate_request(void);
 int escort_route_follows_objective(const object *objp);
