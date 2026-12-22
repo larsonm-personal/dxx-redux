@@ -213,6 +213,7 @@ enum class route_semantic_step_kind {
 };
 
 enum class route_activation_kind {
+	check_robot_firing_lane = LEVEL_METADATA_ROUTE_ACTIVATION_CHECK_ROBOT_FIRING_LANE,
 	none = LEVEL_METADATA_ROUTE_ACTIVATION_NONE,
 	enter_teleport = LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT,
 	pickup_powerup = LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP,
@@ -242,6 +243,7 @@ struct route_effect_link {
 };
 
 struct route_semantic_step {
+	std::vector<level_metadata_landing_departure> landing_departures;
 	route_semantic_step_kind kind = route_semantic_step_kind::start;
 	int segment = -1;
 	int side = -1;

@@ -1003,6 +1003,8 @@ const char *escort_get_route_goal_instruction(void)
 	    !Escort_route_goal.frontier_player_openable_door)
 		return "can't reach it yet; follow me as close as possible";
 	switch (Escort_route_goal.activation_kind) {
+		case LEVEL_METADATA_ROUTE_ACTIVATION_CHECK_ROBOT_FIRING_LANE:
+			return "watch the marked doorway and fire on the robot when it opens";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT:
 			if (Escort_route_goal.objective_trigger >= 0)
 				return "destroy the marked robot to help open the passage";
@@ -1821,6 +1823,7 @@ static int escort_route_step_guidance_mode_from_activation(
 				case LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER:
 				case LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT:
 				case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT:
+				case LEVEL_METADATA_ROUTE_ACTIVATION_CHECK_ROBOT_FIRING_LANE:
 				case LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE:
 				case LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING:
 					return ESCORT_ROUTE_GUIDANCE_REACH_OBJECTIVE;

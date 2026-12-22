@@ -147,6 +147,8 @@ const char *level_metadata_route_activation_kind_name(int kind)
 			return "rescue_gate_hostage";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING:
 			return "wait_for_gate_opening";
+		case LEVEL_METADATA_ROUTE_ACTIVATION_CHECK_ROBOT_FIRING_LANE:
+			return "check_robot_firing_lane";
 		default:
 			return "unknown";
 	}
@@ -278,6 +280,7 @@ int level_metadata_route_step_required_by_world_state(
 				return 1;
 			return pickup >= 0 && pickup < view->object_count(view->user) &&
 			       view->object_type(view->user, pickup) == view->obj_type_powerup &&
+			       (!view->object_segment || view->object_segment(view->user, pickup) == step->seg) &&
 			       (!view->object_flags || !(view->object_flags(view->user, pickup) & view->obj_flag_should_be_dead));
 		}
 		case LEVEL_METADATA_ROUTE_REACTOR:
@@ -292,6 +295,19 @@ int level_metadata_route_step_required_by_world_state(
 			return view->initial_control_center_destroyed == 0;
 		}
 		case LEVEL_METADATA_ROUTE_TRIGGER:
+			if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_CHECK_ROBOT_FIRING_LANE) {
+				const int owner = step->key_carrier_objnum;
+				if (owner < 0 || !view->object_count || owner >= view->object_count(view->user) ||
+				    !view->object_type || view->object_type(view->user, owner) != view->obj_type_robot ||
+				    !view->object_segment || view->object_segment(view->user, owner) != step->seg ||
+				    (view->object_flags && (view->object_flags(view->user, owner) & view->obj_flag_should_be_dead)))
+					return 0;
+				if (step->opened_link_count != 1 || !view->wall_flags)
+					return 0;
+				const int door = step->opened_link_wall[0];
+				return door >= 0 && door < view->num_walls &&
+				       (view->wall_flags(view->user, door) & view->wall_flag_door_locked) != 0;
+			}
 			if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING) {
 				if (view->timed_contact_opening_child && step->trigger_num >= 0) {
 					int pending = 0;

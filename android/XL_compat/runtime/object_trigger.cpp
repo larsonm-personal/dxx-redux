@@ -153,9 +153,93 @@ bool xl_object_actions_can_disable_trigger(int target)
 	});
 }
 
+bool xl_object_actions_affect_cycle(const int *walls, const unsigned char *timers, const unsigned char *leaves)
+{
+	for (const auto &entry : authored) {
+		const auto &effect = entry.action;
+		for (int i = 0; i < effect.num_links && i < MAX_WALLS_PER_LINK; ++i) {
+			const int room = effect.seg[i], side = effect.side[i];
+			if (room < 0 || room >= Num_segments || side < 0 || side >= 6)
+				continue;
+			const int face = Segments[room].sides[side].wall_num;
+			if (face < 0 || face >= Num_walls)
+				continue;
+			const int marker = wall_trigger_index(Walls[face].trigger);
+			if (walls[face] >= 0 || (marker >= 0 && marker < Num_triggers && (timers[marker] || leaves[marker])))
+				return true;
+		}
+	}
+	return false;
+}
+
+// Cold metadata must cover every authored placement. After autoplay the real
+// object and its signature determine which placement the pilot should visit.
+extern "C" int xl_route_robot_placements(int owner, int *segments, int capacity)
+{
+	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) || !segments ||
+	    owner < 0 || owner > Highest_object_index || Objects[owner].type != OBJ_ROBOT)
+		return 0;
+	int count = 0;
+	for (const auto &entry : actions) {
+		const auto &effect = entry.action;
+		if (entry.owner != owner || !bound(entry) || effect.type != 14)
+			continue;
+		if (count || effect.num_links < 1 || effect.num_links > MAX_WALLS_PER_LINK ||
+		    effect.num_links > capacity || effect.time > 0 || (effect.flags & ~(128 | TF_NO_MESSAGE | TF_ONE_SHOT | TF_DISABLED)) ||
+		    !(effect.flags & 128))
+			return 0;
+		if (entry.operated) {
+			if (!(effect.flags & TF_DISABLED))
+				return 0;
+			segments[count++] = Objects[owner].segnum;
+			continue;
+		}
+		if (effect.flags & TF_DISABLED)
+			return 0;
+		for (int i = 0; i < effect.num_links; ++i) {
+			const int room = effect.seg[i];
+			if (room < 0 || room >= Num_segments)
+				return 0;
+			segments[count++] = room;
+		}
+	}
+	return count;
+}
+
+// A hostage may operate its own doors as well as advance a counted master.
+// Only immediate, persistent, additive effects are safe to project together.
+static bool hostage_door_action(const trigger &action)
+{
+	if ((action.type != TT_OPEN_DOOR && action.type != TT_UNLOCK_DOOR) ||
+	    (action.flags & ~TF_ONE_SHOT) || action.time > 0 || action.num_links < 1 || action.num_links > MAX_WALLS_PER_LINK)
+		return false;
+	for (int i = 0; i < action.num_links; ++i) {
+		const int room = action.seg[i], side = action.side[i];
+		if (room < 0 || room >= Num_segments || side < 0 || side >= 6)
+			return false;
+		const int wall = Segments[room].sides[side].wall_num;
+		if (wall < 0 || wall >= Num_walls || Walls[wall].type != WALL_DOOR ||
+		    Walls[wall].linked_wall >= 0 || Walls[wall].keys != KEY_NONE ||
+		    (action.type == TT_OPEN_DOOR && (Walls[wall].flags & WALL_DOOR_AUTO)))
+			return false;
+	}
+	return true;
+}
+
+static bool hostage_counter_action(const trigger &action)
+{
+	if (action.type != 32 || (action.flags & ~TF_ONE_SHOT) || action.time > 0 || action.num_links != 1)
+		return false;
+	const int room = action.seg[0], side = action.side[0];
+	if (room < 0 || room >= Num_segments || side < 0 || side >= 6)
+		return false;
+	const int wall = Segments[room].sides[side].wall_num;
+	return wall >= 0 && wall < Num_walls && xl_route_counted_master_opening(wall_trigger_index(Walls[wall].trigger)).opening >= 0;
+}
+
 static bool accessible_removal_owner(const object &object)
 {
-	if (object.type == OBJ_ROBOT || object.type == OBJ_CNTRLCEN) return true;
+	if (object.type == OBJ_ROBOT || object.type == OBJ_CNTRLCEN || (object.type == OBJ_HOSTAGE && !(Game_mode & GM_MULTI))) return true;
 	if (object.type != OBJ_POWERUP || (Game_mode & GM_MULTI) || Player_num < 0 || Player_num >= MAX_PLAYERS || object.id == POW_LASER) return false;
 	for (int weapon = 0; weapon < MAX_PRIMARY_WEAPONS; ++weapon)
 		if (object.id == Primary_weapon_to_powerup[weapon] && !(Players[Player_num].primary_weapon_flags & (1 << weapon)))
@@ -210,6 +294,25 @@ extern "C" void xl_visit_object_removal_openings(void (*visit)(void *, int, int,
 		}
 		return true;
 	};
+	const auto cosmetic_on_removal = [](const trigger &action) {
+		if (action.type == 16 || action.type == 14 || action.type == TT_MATCEN)
+			return true; // Camera and generators leave walls alone. Robot teleport fires on damage.
+		if (action.type != 19 && action.type != TT_ILLUSION_OFF)
+			return false;
+		if ((action.flags & ~(TF_NO_MESSAGE | TF_ONE_SHOT)) || action.time > 0 || action.num_links < 1 ||
+		    action.num_links > MAX_WALLS_PER_LINK || (action.type == 19 && !xl_trigger_texture_valid(&action)))
+			return false;
+		for (int link = 0; link < action.num_links; ++link) {
+			const int room = action.seg[link], side = action.side[link];
+			if (room < 0 || room >= Num_segments || side < 0 || side >= 6)
+				return false;
+			const auto &segment = Segments[room];
+			const int wall = segment.sides[side].wall_num;
+			if (action.type == 19 ? segment.children[side] >= 0 : wall < 0 || wall >= Num_walls || (Walls[wall].type != WALL_OPEN && Walls[wall].type != WALL_ILLUSION) || !(WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG))
+				return false;
+		}
+		return true;
+	};
 	// A competing removal action can reverse a projected opening. The named
 	// sound on a weapon pickup does not alter either side of its door.
 	std::vector<unsigned char> ambiguous(Highest_object_index + 1);
@@ -217,6 +320,9 @@ extern "C" void xl_visit_object_removal_openings(void (*visit)(void *, int, int,
 		if (!bound(entry) || (entry.action.flags & TF_DISABLED)) continue;
 		const auto type = entry.action.type;
 		const auto owner_type = Objects[entry.owner].type;
+		if (owner_type == OBJ_HOSTAGE && (hostage_door_action(entry.action) || hostage_counter_action(entry.action) ||
+		                                  (type == 29 && !entry.action.num_links && !(entry.action.flags & ~TF_ONE_SHOT))))
+			continue;
 		if (type == TT_OPEN_WALL) continue;
 		if (owner_type == OBJ_ROBOT &&
 		    ((type == TT_UNLOCK_DOOR && !(entry.action.flags & ~TF_ONE_SHOT) && entry.action.time <= 0) ||
@@ -231,7 +337,7 @@ extern "C" void xl_visit_object_removal_openings(void (*visit)(void *, int, int,
 		if (owner_type == OBJ_ROBOT && type == 25 && xl_route_robot_removal_countdown(entry.owner) > 0)
 			continue;
 		// Type 26 spawns a robot on damage and does not alter the removal action's walls.
-		if (owner_type == OBJ_ROBOT && type == 26) continue;
+		if (owner_type == OBJ_ROBOT && (type == 26 || cosmetic_on_removal(entry.action))) continue;
 		// The visitor below only reports ordinary doors that stay open.
 		if (type == TT_OPEN_DOOR &&
 		    (owner_type == OBJ_POWERUP || owner_type == OBJ_CNTRLCEN || owner_type == OBJ_ROBOT))
@@ -270,7 +376,7 @@ extern "C" void xl_visit_object_removal_openings(void (*visit)(void *, int, int,
 			                 (Objects[entry.owner].type != OBJ_ROBOT && Objects[entry.owner].type != OBJ_CNTRLCEN)))
 				continue;
 			if (unlock && (target.type != WALL_DOOR || target.keys != KEY_NONE ||
-			               !(target.flags & WALL_DOOR_LOCKED) || Objects[entry.owner].type != OBJ_ROBOT))
+			               !(target.flags & WALL_DOOR_LOCKED) || (Objects[entry.owner].type != OBJ_ROBOT && Objects[entry.owner].type != OBJ_HOSTAGE)))
 				continue;
 			visit(context, entry.owner, wall, action.type);
 		}
@@ -323,6 +429,8 @@ extern "C" void xl_visit_counted_gate_openings(void (*visit)(void *, int, int, i
 				    return other.owner == entry.owner && &other != &entry && bound(other) &&
 				           !(other.action.flags & TF_DISABLED) && other.action.type != 32 &&
 				           !(eligible_robot && other.action.type == 26) &&
+				           !(object.type == OBJ_HOSTAGE && (hostage_door_action(other.action) ||
+				                                            (other.action.type == 29 && !other.action.num_links && !(other.action.flags & ~TF_ONE_SHOT)))) &&
 				           !(light_only && !(other.action.flags & ~(TF_ONE_SHOT | TF_NO_MESSAGE)));
 			    })) {
 				ambiguous = true;
@@ -404,6 +512,30 @@ std::vector<xl_route_gate> xl_route_pending_object_gates()
 		}
 	}
 	return result;
+}
+
+bool xl_route_robot_unlock_gate(int owner, int target_segment, int target_side, xl_route_gate &gate)
+{
+	if (!xl_level_extensions_active() || owner < 0 || owner > Highest_object_index || Objects[owner].type != OBJ_ROBOT ||
+	    target_segment < 0 || target_segment >= Num_segments || target_side < 0 || target_side >= MAX_SIDES_PER_SEGMENT)
+		return false;
+	const int wall = Segments[target_segment].sides[target_side].wall_num;
+	if (wall < 0 || wall >= Num_walls || Walls[wall].type != WALL_DOOR || !(Walls[wall].flags & WALL_DOOR_LOCKED))
+		return false;
+	for (int index = 0; index < static_cast<int>(actions.size()); ++index) {
+		const auto &entry = actions[index];
+		const auto &action = entry.action;
+		if (entry.owner != owner || !bound(entry) || entry.operated || action.type != TT_UNLOCK_DOOR ||
+		    (action.flags & ~TF_ONE_SHOT) || action.time > 0 || action.num_links > MAX_WALLS_PER_LINK)
+			continue;
+		for (int link = 0; link < action.num_links; ++link)
+			if (action.seg[link] == target_segment && action.side[link] == target_side) {
+				gate = { xl_route_gate_kind::shoot_gate_robot, Objects[owner].segnum, -1, owner, entry.signature,
+					     index, target_segment, target_side, true };
+				return true;
+			}
+	}
+	return false;
 }
 
 bool xl_route_object_removal_gate_operated(const xl_route_gate &gate)

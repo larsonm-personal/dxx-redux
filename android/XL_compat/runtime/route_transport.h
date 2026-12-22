@@ -28,6 +28,7 @@ dxx_route::route_search_result xl_route_search_authored_gates(
     const dxx_route::route_snapshot &snapshot,
     const dxx_route::route_query &query, bool assume_reactor_destroyed = false);
 int xl_route_countdown_target(const dxx_route::route_snapshot &snapshot);
+int xl_route_reachable_objective(const dxx_route::route_snapshot &snapshot, const dxx_route::route_search_result &search);
 xl_route_transport_frontier xl_route_find_transport(
     const dxx_route::route_snapshot &snapshot,
     const dxx_route::route_query &query,
@@ -41,7 +42,15 @@ extern "C" {
 int xl_route_master_opening_child(int root);
 int xl_route_timed_contact_opening_child(int root, int *pending);
 int xl_route_contact_transport_destination(int wall);
+int xl_route_door_station_mode(int root);
+int xl_route_temporary_wall_opening(int root, int *opening, int *duration);
+int xl_route_recurring_firing_windows(int root, int *milliseconds, int count);
+int xl_route_robot_placements(int owner, int *segments, int capacity);
+int xl_route_scan_contact_destination(int wall);
+int xl_route_contact_master_transport_trigger(int wall, int *opening, int *disabled, unsigned char *avoid, int count);
 int xl_route_continuation_available(void);
+int xl_route_transport_has_arrived(const struct level_metadata_scan_view *view, int segment, int side, int trigger);
+int xl_route_current_sector_objective(const struct level_metadata_scan_view *view, struct level_metadata_route_step *step);
 int xl_route_continuation_step_current(const struct level_metadata_scan_view *view,
                                        int failed_start, int counted_prefix_finished,
                                        struct level_metadata_route_step *step);

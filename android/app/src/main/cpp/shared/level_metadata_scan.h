@@ -8,6 +8,9 @@
 extern "C" {
 #endif
 
+/* Repeatable contact with several validated authored landing faces. */
+#define LEVEL_METADATA_ROUTE_MULTIPLE_LANDINGS (-3)
+
 #define LEVEL_METADATA_MAX_SEGMENTS                         9000
 #define LEVEL_METADATA_MAX_WALLS                            DXX_XL_MAX_WALLS
 #define LEVEL_METADATA_MAX_TRIGGERS                         DXX_XL_MAX_TRIGGERS
@@ -79,7 +82,8 @@ enum level_metadata_route_activation_kind {
 	LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP = 14,
 	LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT = 15,
 	LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE = 16,
-	LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING = 17
+	LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING = 17,
+	LEVEL_METADATA_ROUTE_ACTIVATION_CHECK_ROBOT_FIRING_LANE = 18
 };
 
 enum level_metadata_switch_shot_quality {
@@ -116,6 +120,10 @@ typedef int (*level_metadata_cancel_callback)(void *user);
 /* Engine headers can leave MSVC packing at 1 byte; this is a shared ABI. */
 #pragma pack(push, 8)
 #endif
+
+typedef struct level_metadata_landing_departure {
+	int landing, contact_side, trigger, peer, exit_side, outside;
+} level_metadata_landing_departure;
 
 typedef struct level_metadata_route_step {
 	int kind;
@@ -260,6 +268,14 @@ typedef struct level_metadata_scan_view {
 	int (*triggered_side_opener_wall_num)(void *user, int seg, int side, int index);
 	int (*trigger_type)(void *user, int trigger_num);
 	int (*contact_transport_destination)(void *user, int wall);
+	/* Active master with one immediate teleport and one spawn-point action. */
+	int (*transport_has_arrived)(const struct level_metadata_scan_view *, int segment, int side, int trigger);
+	int (*door_station_mode)(void *user, int root);
+	int (*recurring_firing_windows)(void *user, int root, int *milliseconds, int count);
+	int (*chamber_departure)(void *user, int landing, int contact_side, int exit_side);
+	int (*recurring_door_shot)(void *user, int from, int doorway, int target, const int target_pos[3], int milliseconds);
+	int (*robot_placements)(void *user, int owner, int *segments, int capacity);
+	int (*contact_master_transport_trigger)(void *user, int wall, int *opening, int *disabled, unsigned char *avoid, int count);
 	int (*master_opening_child)(void *user, int trigger_num);
 	int (*timed_contact_opening_child)(void *user, int trigger_num, int *pending);
 	/* Optional ordered action list; single-action views use trigger_type */
@@ -348,6 +364,10 @@ typedef struct level_metadata_state {
 	int unnecessary_key_mask;
 	int route_step_count;
 	level_metadata_route_step route_steps[LEVEL_METADATA_MAX_ROUTE_STEPS];
+	/* Share alternate departures across the route. Most steps have none. */
+	int landing_departure_count;
+	int landing_departure_step[LEVEL_METADATA_MAX_ROUTE_STEPS];
+	level_metadata_landing_departure landing_departures[LEVEL_METADATA_MAX_ROUTE_STEPS];
 } level_metadata_state;
 
 #ifdef _MSC_VER

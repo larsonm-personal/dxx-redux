@@ -2081,6 +2081,52 @@ static void visit_gate_robot_opening(void *user, void (*visit)(void *, int, int,
 		visit(context, 0, 1, 9);
 }
 
+static void visit_robot_unlock(void *user, void (*visit)(void *, int, int, int), void *context)
+{
+	const certifier_fixture *fixture = (const certifier_fixture *) user;
+	if (fixture->gate_robot_bound)
+		visit(context, 0, 1, 10);
+}
+
+static void test_conditional_lane_requires_live_owner_and_matching_lock(void)
+{
+	certifier_fixture fixture;
+	initialize_fixture(&fixture);
+	level_metadata_scan_view view = make_view(&fixture);
+	view.obj_type_robot = 4;
+	view.visit_object_removal_openings = visit_robot_unlock;
+	fixture.object_type = view.obj_type_robot;
+	fixture.object_segment = 2;
+	fixture.gate_robot_bound = 1;
+	fixture.wall_type[1] = view.wall_type_door;
+	fixture.wall_extra_flags[1] = view.wall_flag_door_locked;
+
+	level_metadata_route_step step = { 0 };
+	step.kind = LEVEL_METADATA_ROUTE_TRIGGER;
+	step.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_CHECK_ROBOT_FIRING_LANE;
+	step.seg = 2;
+	step.trigger_num = -1;
+	step.path_terminal_segment = 1;
+	step.opened_link_count = 1;
+	step.opened_link_wall[0] = 1;
+	assert(level_metadata_route_step_required_by_world_state(&view, &step));
+	assert(guidebot_route_gate_robot_available(&view, &step));
+	fixture.object_segment = 1;
+	assert(!level_metadata_route_step_required_by_world_state(&view, &step));
+	fixture.object_segment = 2;
+	fixture.object_type = view.obj_type_powerup;
+	assert(!guidebot_route_gate_robot_available(&view, &step));
+	fixture.object_type = view.obj_type_robot;
+	fixture.gate_robot_bound = 0;
+	assert(!guidebot_route_gate_robot_available(&view, &step));
+	fixture.gate_robot_bound = 1;
+	fixture.wall_extra_flags[1] = 0;
+	assert(!level_metadata_route_step_required_by_world_state(&view, &step));
+	fixture.wall_extra_flags[0] = view.wall_flag_door_locked;
+	step.opened_link_wall[0] = 0;
+	assert(!guidebot_route_gate_robot_available(&view, &step));
+}
+
 static void test_exit_projection_checks_live_robot_gate(void)
 {
 	certifier_fixture fixture;
@@ -2948,6 +2994,7 @@ int main(int argc, char **argv)
 	test_exit_projection_uses_certified_reactor_for_closed_exit();
 	test_exit_projection_prefers_required_boss_to_unconfirmed_escape();
 	test_exit_projection_checks_live_robot_gate();
+	test_conditional_lane_requires_live_owner_and_matching_lock();
 	test_timed_gate_waits_before_approaching_reactor();
 	test_hidden_door_alternative_requires_live_access();
 	test_deferred_countdown_frontier_stops_before_closed_link();

@@ -953,6 +953,12 @@ static nlohmann::ordered_json serialize_route_steps(const level_metadata_state *
 			item["distance"] = step.distance_from_previous;
 		if (step.kind == LEVEL_METADATA_ROUTE_KEY && step.key_index >= 0)
 			item["key"] = headless_metadata_key_name(step.key_index);
+		for (int i = 0; i < metadata->landing_departure_count; ++i) {
+			if (metadata->landing_departure_step[i] != index)
+				continue;
+			const auto &branch = metadata->landing_departures[i];
+			item["landing_departures"].push_back({ { "landing", branch.landing }, { "contact_side", branch.contact_side }, { "trigger", branch.trigger }, { "peer", branch.peer }, { "exit_side", branch.exit_side }, { "outside", branch.outside } });
+		}
 		if (step.can_be_bypassed)
 			item["can_be_bypassed"] = true;
 		if (step.kind == LEVEL_METADATA_ROUTE_POWERUP && step.key_carrier_objnum >= 0)

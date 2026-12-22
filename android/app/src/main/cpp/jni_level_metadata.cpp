@@ -1039,15 +1039,22 @@ static json serialize_route_steps(const level_metadata_state *metadata)
 			item["distance"] = step.distance_from_previous;
 		if (step.kind == LEVEL_METADATA_ROUTE_KEY && step.key_index >= 0)
 			item["key"] = levelmeta_key_name(step.key_index);
+		for (int i = 0; i < metadata->landing_departure_count; ++i) {
+			if (metadata->landing_departure_step[i] != index)
+				continue;
+			const auto &branch = metadata->landing_departures[i];
+			item["landing_departures"].push_back({ { "landing", branch.landing }, { "contact_side", branch.contact_side }, { "trigger", branch.trigger }, { "peer", branch.peer }, { "exit_side", branch.exit_side }, { "outside", branch.outside } });
+		}
 		if (step.can_be_bypassed)
 			item["can_be_bypassed"] = true;
 		if (step.kind == LEVEL_METADATA_ROUTE_POWERUP && step.key_carrier_objnum >= 0)
 			item["pickup_objnum"] = step.key_carrier_objnum;
 		else if (step.kind == LEVEL_METADATA_ROUTE_KEY && step.key_carrier_objnum >= 0)
 			item["key_carrier_objnum"] = step.key_carrier_objnum;
-		else if (step.trigger_num >= 0 && step.key_carrier_objnum >= 0 &&
-		         (step.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT ||
-		          step.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE))
+		else if (step.key_carrier_objnum >= 0 &&
+		         (step.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_CHECK_ROBOT_FIRING_LANE ||
+		          (step.trigger_num >= 0 && (step.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT ||
+		                                     step.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE))))
 			item["object"] = step.key_carrier_objnum;
 		if (step.trigger_num >= 0)
 			item["trigger"] = step.trigger_num;
@@ -1357,19 +1364,23 @@ static json failed_level_row(int level_num, const char *level_file,
 }
 
 #ifdef DXX_BUILD_DESCENT_II
-class ClassicRouteBitmaps
+class RouteBitmaps
 {
 	std::string previous_palette;
 	std::string previous_pig_palette;
+	bool prepared_xl = false;
 
   public:
-	ClassicRouteBitmaps(char *level_file, bool classic_d2)
+	RouteBitmaps(char *level_file, bool d2_assets)
 	{
 		char replacement[FILENAME_LEN];
-		if (!classic_d2)
+		if (!d2_assets)
 			return;
+#ifdef DXX_XL_RUNTIME
+		prepared_xl = xl_level_extensions_active() != 0;
+#endif
 		change_filename_extension(replacement, level_file, ".POG");
-		if (!PHYSFSX_exists(replacement, 1))
+		if (!prepared_xl && !PHYSFSX_exists(replacement, 1))
 			return;
 		previous_palette = last_palette_loaded;
 		previous_pig_palette = last_palette_loaded_pig;
@@ -1380,14 +1391,17 @@ class ClassicRouteBitmaps
 		load_bitmap_replacements(level_file);
 	}
 
-	~ClassicRouteBitmaps()
+	~RouteBitmaps()
 	{
 		if (previous_pig_palette.empty())
 			return;
-		// Put base bitmap headers back before freeing their replacement pixels.
+		// The XL owner restores the bitmap headers it replaced before a palette change.
+		if (prepared_xl)
+			free_bitmap_replacements();
 		last_palette_loaded_pig[0] = '\0';
 		load_palette(previous_pig_palette.data(), 1, 1);
-		free_bitmap_replacements();
+		if (!prepared_xl)
+			free_bitmap_replacements();
 		if (!previous_palette.empty())
 			load_palette(previous_palette.data(), 0, 1);
 	}
@@ -1477,7 +1491,7 @@ static LevelScanStatus scan_level(const json &request, json &levels,
 #endif
 	Current_level_num = level_num;
 #ifdef DXX_BUILD_DESCENT_II
-	const ClassicRouteBitmaps route_bitmaps(writable_level_file.data(), !d1_assets && version <= maximum_level_version);
+	const RouteBitmaps route_bitmaps(writable_level_file.data(), !d1_assets);
 	base_player_ship_radius = load_level_robots_file(level_file);
 	level_metadata_set_switch_projectile_radius_override(
 	    base_switch_projectile_radius);

@@ -25,6 +25,8 @@ typedef struct guidebot_save_stream {
 	size_t bytes;
 	/* Zero selects the current schema; framed legacy saves carried 100 triggers */
 	unsigned trigger_capacity;
+	/* The original frame has no optional transport-departure table. */
+	int omit_landing_departures;
 } guidebot_save_stream;
 #ifdef _MSC_VER
 #pragma pack(pop)
@@ -178,6 +180,8 @@ static inline void guidebot_save_failure(guidebot_save_stream *s, const char *fi
 
 int escort_save_runtime(guidebot_save_stream *s);
 void escort_route_save_runtime(guidebot_save_stream *s);
+int level_metadata_has_landing_departures(void);
+size_t level_metadata_landing_payload_size(void);
 void level_metadata_save_runtime(guidebot_save_stream *s);
 
 #endif

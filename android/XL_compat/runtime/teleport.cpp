@@ -2,7 +2,7 @@
 #include "geometry.h"
 #include "motion_math.h"
 #include "speed_boost.h"
-#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 #include "route_confirmation.h"
 #endif
 #include <cstdint>
@@ -22,7 +22,7 @@ extern "C" {
 #include "digi.h"
 #include "sounds.h"
 #include "hudmsg.h"
-#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 #include "guidebot_extensions.h"
 #include "level_metadata_scan.h"
 #endif
@@ -106,12 +106,12 @@ extern "C" int xl_wall_teleport_action(int trigger_index, int object_index, int 
 		object.mtype.phys_info.velocity = velocity;
 		object.pos = { geometry.segment_center[0], geometry.segment_center[1], geometry.segment_center[2] };
 		obj_relink(object_index, segment);
-#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
-		if (player && escort_get_route_goal_objective_trigger() == trigger_index &&
-		    escort_get_route_goal_activation_kind() == LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT)
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		if (player && (!shot || (escort_get_route_goal_objective_trigger() == trigger_index &&
+		                         escort_get_route_goal_activation_kind() == LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT)))
 			escort_route_notify_trigger_changed(trigger_index);
 #endif
-#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 		if (player && !shot)
 			route_confirmation_note_player_teleport(&object, trigger_index, segment, side);
 #endif
