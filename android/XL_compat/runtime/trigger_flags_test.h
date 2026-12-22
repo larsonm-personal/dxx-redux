@@ -97,6 +97,142 @@ static void write_trigger_flags_fixture(const std::filesystem::path &root)
 }
 
 #include "camera_trigger_test.h"
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+static void test_timed_transport_save_prefix()
+{
+	// Use the paired fixture walls for a master with a delayed child.
+	const auto master = Triggers[0], child = Triggers[1];
+	Triggers[0].type = 31;
+	Triggers[0].flags = Triggers[1].flags = 0;
+	Triggers[0].seg[0] = Walls[1].segnum;
+	Triggers[0].side[0] = Walls[1].sidenum;
+	Triggers[1].time = 500;
+	static level_metadata_state route, saved;
+	route = {};
+	route.route_status = LEVEL_METADATA_ROUTE_OK;
+	route.route_step_count = 8;
+	auto *steps = route.route_steps;
+	steps[1].kind = LEVEL_METADATA_ROUTE_HIDDEN_DOOR;
+	steps[1].wall_num = 3;
+	steps[2].kind = LEVEL_METADATA_ROUTE_TRIGGER;
+	steps[2].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
+	steps[2].trigger_type = TT_OPEN_DOOR;
+	steps[2].opened_link_count = 2;
+	steps[2].opened_link_wall[1] = steps[2].opened_link_seg[1] = 1;
+	steps[3].kind = LEVEL_METADATA_ROUTE_KEY;
+	steps[4].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
+	steps[5].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING;
+	steps[6].activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT;
+	steps[7].kind = LEVEL_METADATA_ROUTE_EXIT;
+	xl_route_remember_timed_transport(&route);
+	level_metadata_scan_view view{};
+	view.initial_key_mask = view.num_triggers = 1;
+	view.num_walls = 4;
+	view.num_segments = 2;
+	view.trigger_type_close_door = view.trigger_type_close_wall = view.trigger_type_illusion_on = -1;
+	view.trigger_was_activated = [](void *, int) { return 1; };
+	view.wall_type = [](void *, int) { return WALL_DOOR; };
+	view.side_is_flyable = [](void *, int, int) { return 1; };
+	const auto matches = [&] { return xl_route_timed_transport_after_key(&saved, &view, 1, 3) != nullptr; };
+	saved = route;
+	require(matches(), "current complete transport save rejected");
+	saved.route_step_count = 4;
+	saved.route_status = LEVEL_METADATA_ROUTE_PARTIAL;
+	require(matches(), "current paid key prefix rejected");
+	saved.route_step_count = 5;
+	saved.route_steps[4] = steps[3];
+	auto &door = saved.route_steps[3];
+	door = steps[2];
+	door.kind = LEVEL_METADATA_ROUTE_HIDDEN_DOOR;
+	door.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR;
+	door.trigger_num = -1;
+	require(matches(), "older duplicate opening blocked the paid prefix");
+	saved.route_steps[4].key_index = 1;
+	require(!matches(), "ignoring the old opening lost the following key check");
+	saved.route_steps[4] = steps[3];
+	saved.route_steps[2].trigger_type = TT_UNLOCK_DOOR;
+	require(!matches(), "an unlock is not an opening");
+	saved.route_steps[2] = steps[2];
+	door.opened_link_wall[1] = 2;
+	require(!matches(), "mismatched reverse face accepted");
+	door.opened_link_wall[1] = 1;
+	view.side_is_flyable = [](void *, int, int) { return 0; };
+	require(!matches(), "closed door accepted on past trigger alone");
+
+	// A saved shot from an opened wall can have a different firing room.
+	// Its recorded pose must still be a candidate for the same panel.
+	steps[2].trigger_type = TT_OPEN_WALL;
+	steps[2].seg = 1;
+	steps[2].activation_pos_valid = steps[2].aim_pos_valid = 1;
+	steps[2].switch_guidance_candidate_count = 1;
+	xl_route_remember_timed_transport(&route);
+	Triggers[0] = master;
+	Triggers[1] = child;
+	saved = route;
+	saved.route_step_count = 4;
+	saved.route_status = LEVEL_METADATA_ROUTE_PARTIAL;
+	auto &shot = saved.route_steps[2];
+	shot.seg = 0;
+	require(!matches(), "a closed effect accepted an old firing position");
+	view.side_is_flyable = [](void *, int, int) { return 1; };
+	require(matches(), "completed shot lost its old firing position");
+	shot.activation_pos[0]++;
+	require(!matches(), "unknown firing position accepted");
+	shot.activation_pos[0]--;
+	shot.aim_pos[0]++;
+	require(!matches(), "mismatched switch target accepted");
+	shot.aim_pos[0]--;
+	view.trigger_was_activated = [](void *, int) { return 0; };
+	require(!matches(), "open passage alone accepted an unfired switch");
+	xl_route_remember_timed_transport(nullptr);
+}
+#endif
+
+static void arm_companion_switch()
+{
+	const int segment = Walls[7].segnum, side = Walls[7].sidenum;
+	auto &room = Segments[segment];
+	auto &panel = room.sides[side];
+	const auto saved_panel = panel;
+	const auto saved_texture = TmapInfo[1];
+	panel.tmap_num = 0;
+	panel.tmap_num2 = 1;
+	TmapInfo[1].eclip_num = -1;
+	TmapInfo[1].destroyed = 2;
+	const int robot = 49;
+	auto &actor = Objects[robot];
+	const auto original = actor.id;
+	require(actor.type == OBJ_ROBOT && !Robot_info[original].companion, "switch control requires an ordinary robot");
+	vms_vector point;
+	compute_center_point_on_side(&point, &room, side);
+	const auto hit = [&](int signature) {
+		const int index = obj_create(OBJ_WEAPON, LASER_ID, segment, &point, &actor.orient, F1_0, CT_WEAPON, MT_NONE, RT_NONE);
+		require(index >= 0, "cannot create switch impact");
+		auto &shot = Objects[index];
+		shot.ctype.laser_info.parent_num = robot;
+		shot.ctype.laser_info.parent_type = OBJ_ROBOT;
+		shot.ctype.laser_info.parent_signature = signature;
+		shot.mtype.phys_info.velocity = actor.orient.fvec;
+		collide_object_with_wall(&shot, F1_0, segment, side, &point);
+		obj_delete(index);
+	};
+	hit(actor.signature);
+	require(panel.tmap_num2 == 1, "ordinary robot consumed the switch");
+	const auto buddy = std::find_if(Robot_info, Robot_info + N_robot_types, [](const auto &info) { return info.companion; });
+	require(buddy != Robot_info + N_robot_types, "companion data missing");
+	actor.id = ubyte(buddy - Robot_info);
+	hit(actor.signature ^ 1);
+	check_trigger(&room, side, robot, 0);
+	xl_trigger_state state{};
+	require(panel.tmap_num2 == 1 && xl_wall_trigger_state(7, &state) && !state.operated, "stale hit or companion contact operated the switch");
+	hit(actor.signature);
+	require(panel.tmap_num2 == 2, "companion missed the switch panel");
+	require(xl_wall_trigger_state(7, &state) && state.operated && state.shot && state.object == Players[Player_num].objnum && state.signature == ConsoleObject->signature, "companion consumed the switch without arming the player action");
+	actor.id = original;
+	panel = saved_panel;
+	TmapInfo[1] = saved_texture;
+}
+
 static int trigger_flags_test(int argc, char **argv)
 {
 	try {
@@ -110,6 +246,9 @@ static int trigger_flags_test(int argc, char **argv)
 		input_demo_set_skip_level_intro(1);
 		StartNewGame(1);
 		require(xl_level_extensions_active() && Num_triggers == 8 && xl_object_trigger_count() == 10, "flag source did not load");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		test_timed_transport_save_prefix();
+#endif
 		const auto fire = [&](int index) { xl_wall_trigger_reset(); return check_trigger_sub(index, Player_num, 1); };
 		const auto openers = [](int wall) {
 			const auto *view = level_metadata_route_view_current(Players[Player_num].objnum);
@@ -207,7 +346,7 @@ static int trigger_flags_test(int argc, char **argv)
 		illusion(true);
 		// Save a pending action and mutated byte flags, then restore through stock
 		xl_wall_trigger_reset();
-		require(check_trigger_sub(7, Player_num, 1) == 1, "delayed flag action did not arm");
+		arm_companion_switch();
 		GameTime64 += F1_0 / 4;
 		xl_trigger_state pending;
 		require(xl_wall_trigger_state(7, &pending) && pending.delay_ms == 500, "new bits lost selected delay");
@@ -227,6 +366,7 @@ static int trigger_flags_test(int argc, char **argv)
 		require(openers(2) == std::vector<int>{ 3, 7 }, "restore lost current opener eligibility");
 		xl_trigger_state restored;
 		require(xl_wall_trigger_state(7, &restored) && restored.elapsed == pending.elapsed && restored.delay_ms == 500 && Triggers[7].flags == 96 && Triggers[4].flags == 102 && Triggers[6].type == TT_ILLUSION_ON && Triggers[6].flags == 80, "disk lost flags, alternate or pending state");
+		require(restored.shot && restored.object == Players[Player_num].objnum && restored.signature == ConsoleObject->signature, "disk lost companion switch attribution");
 		require(check_trigger_sub(6, Player_num, 1) == 0 && Triggers[6].type == TT_ILLUSION_OFF, "restored alternate did not continue");
 		require(openers(2) == std::vector<int>{ 3, 6, 7 }, "restored illusion opener missing after reversal");
 		illusion(false);
@@ -238,6 +378,32 @@ static int trigger_flags_test(int argc, char **argv)
 		triggers_frame_process();
 		illusion(true);
 		require(xl_trigger_cue_queries(SOUND_WALL_REMOVED, 1) == cue + 1, "restored delayed cue absent");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		// Both sides can be listed even though the first link changes the pair
+		{
+			const auto saved = Triggers[0];
+			const int previous = guidebot_routing_mode();
+			guidebot_routing_set_mode(GUIDEBOT_ROUTING_ENHANCED);
+			const auto generation = escort_get_route_wall_generation();
+			Triggers[0].num_links = 2;
+			Triggers[0].seg[1] = Walls[1].segnum;
+			Triggers[0].side[1] = Walls[1].sidenum;
+			require(fire(0) == 0 && Walls[0].type == WALL_CLOSED && Walls[1].type == WALL_CLOSED &&
+			            escort_get_route_wall_generation() == generation + 2,
+			        "restored forcefield closure must notify GuideBot once per face");
+			require(fire(0) == 0 && escort_get_route_wall_generation() == generation + 2,
+			        "unchanged forcefield invalidated GuideBot");
+			Triggers[0].type = TT_ILLUSORY_WALL;
+			require(fire(0) == 0 && Walls[0].type == WALL_ILLUSION && Walls[1].type == WALL_ILLUSION &&
+			            escort_get_route_wall_generation() == generation + 4,
+			        "instant illusion creation missed a changed face");
+			Walls[0].type = WALL_OPEN;
+			require(fire(1) == 0 && Walls[1].type == WALL_OPEN && escort_get_route_wall_generation() == generation + 5,
+			        "forcefield reopening must notify only the changed back face");
+			Triggers[0] = saved;
+			guidebot_routing_set_mode(previous);
+		}
+#endif
 		// Actual robot death/removal dispatch, with the new flags on its owned action
 		require(fire(5) == 0, "object cue reset failed");
 		const int robot = 49;

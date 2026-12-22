@@ -4,6 +4,7 @@
 #include "../xl_rgba_pixels.h"
 extern "C" {
 #include "inferno.h"
+#include "mission.h"
 #include "gr.h"
 #include "piggy.h"
 #include "textures.h"
@@ -94,5 +95,5 @@ extern "C" int xl_side_texture_transparency(int segment, int side)
 		const auto cloak = Walls[surface.wall_num].cloak_value;
 		if (cloak && cloak < 31) return 1;
 	}
-	return 0;
+	return Current_mission && xl_auto_transparent_texture(surface.tmap_num, EMULATING_D1);
 }

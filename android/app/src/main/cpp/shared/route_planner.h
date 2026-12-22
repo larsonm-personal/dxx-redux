@@ -359,6 +359,15 @@ route_path_result build_route_path(
 
 route_target_inventory discover_route_targets(const route_snapshot &snapshot);
 
+// An empty mask means that no firing position may be ruled out.
+std::vector<unsigned char> possible_firing_rooms(
+    const route_snapshot &snapshot, const route_progress_state &progress,
+    const route_target_inventory &targets, const route_visibility_query &visibility = {},
+    int allowed_key_mask = -1);
+
+bool exit_rooms_outside_key_graph(
+    const route_snapshot &snapshot, const route_query &query, const route_visibility_query &visibility);
+
 std::vector<route_trigger_source> discover_trigger_sources(
     const route_snapshot &snapshot,
     const route_progress_state &progress,

@@ -319,6 +319,7 @@ typedef struct level_metadata_scan_view {
 	int (*robot_placements)(void *user, int owner, int *segments, int capacity);
 	int (*contact_master_transport_trigger)(void *user, int wall, int *opening, int *disabled, unsigned char *avoid, int count);
 	int (*master_opening_child)(void *user, int trigger_num);
+	int (*transport_opening_child)(void *user, int trigger_num);
 	int (*timed_contact_opening_child)(void *user, int trigger_num, int *pending);
 	/* Optional ordered action list; single-action views use trigger_type */
 	int (*trigger_action_types)(void *user, int trigger_num, int types[LEVEL_METADATA_MAX_TRIGGER_ACTIONS]);
@@ -336,7 +337,7 @@ typedef struct level_metadata_scan_view {
 	int (*wall_shootable_from_position)(void *user, int seg, const int from_pos[3], int wall_num);
 	/* Optional physical ship and shot check for a firing pose offered in the live mine */
 	int (*wall_shootable_from_live_pose)(void *user, int seg, const int from_pos[3], int wall_num);
-	int (*opaque_switch_aim)(void *user, int seg, const int from_pos[3], int wall_num, int aim_pos[3]);
+	int (*opaque_switch_aim)(void *user, int seg, const int from_pos[3], int wall_num, int aperture, int aim_pos[3]);
 	/* Live hull and exact center hit. Mark intervening walls for event-driven invalidation. */
 	int (*live_switch_center_hit)(void *user, int seg, const int from_pos[3], int wall_num, unsigned char *observed_wall);
 	/* Full-size crossing from the adjacent room into a narrow switch approach. */

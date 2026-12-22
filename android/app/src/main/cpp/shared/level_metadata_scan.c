@@ -330,7 +330,8 @@ int level_metadata_route_step_required_by_world_state(
 			     step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE))
 				return level_metadata_counted_gate_step_pending(view, step);
 			if (view->timed_contact_opening_child && step->trigger_num >= 0 &&
-			    (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER ||
+			    (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH ||
+			     step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER ||
 			     step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)) {
 				int pending = 0;
 				if (view->timed_contact_opening_child(view->user, step->trigger_num, &pending) >= 0 && pending)

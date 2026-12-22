@@ -2587,6 +2587,17 @@ int guidebot_route_select_exit_step_current_state(
 		target_segment = guidebot_step_target_segment(view, &candidate);
 		if (!guidebot_valid_segment(view, target_segment))
 			return 0;
+		/* A required boss may appear as a key carrier. After resolving any
+		 * dropped key, apply the same countdown check as for a partial boss. */
+		if (state->route_status == LEVEL_METADATA_ROUTE_PARTIAL && !view->initial_control_center_destroyed &&
+		    candidate.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_KEY_CARRIER &&
+		    candidate.key_carrier_objnum >= 0 && view->visit_level_objectives) {
+			guidebot_countdown_objective carrier = { candidate.key_carrier_objnum, 0 };
+			const int remaining = view->visit_level_objectives(view->user, guidebot_find_countdown_objective, &carrier);
+			if (carrier.required && (remaining <= 1 || !view->robot_removal_countdown_seconds ||
+			                         view->robot_removal_countdown_seconds(view->user, carrier.owner) > 0))
+				return 0;
+		}
 		guidebot_confirm_escape_switch_shot(view, &candidate);
 		/* A confirmed escape action still takes precedence. */
 		if (guidebot_countdown_prerequisite_for_escape(

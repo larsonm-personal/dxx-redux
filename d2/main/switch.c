@@ -255,6 +255,17 @@ void do_lock_doors(const trigger *trig)
   	}
 }
 
+// Instant transitions can target both faces in the same link list
+static void set_trigger_wall_type(int wall_num, int new_type)
+{
+	if (wall_num < 0 || wall_num >= Num_walls || Walls[wall_num].type == new_type)
+		return;
+	Walls[wall_num].type = new_type;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	escort_route_notify_wall_changed(wall_num);
+#endif
+}
+
 // Changes walls pointed to by a trigger. returns true if any walls changed
 int do_change_walls(const trigger *trig)
 {
@@ -333,11 +344,11 @@ int do_change_walls(const trigger *trig)
 						if (xl_trigger_cue_enabled(trig, SOUND_FORCEFIELD_OFF))
 						#endif
 						digi_link_sound_to_pos( SOUND_FORCEFIELD_OFF, segp-Segments, side, &pos, 0, F1_0 );
-						Walls[segp->sides[side].wall_num].type = new_wall_type;
+						set_trigger_wall_type(segp->sides[side].wall_num, new_wall_type);
 						digi_kill_sound_linked_to_segment(segp-Segments,side,SOUND_FORCEFIELD_HUM);
 						if (cside > -1 && csegp->sides[cside].wall_num > -1)
 						{
-							Walls[csegp->sides[cside].wall_num].type = new_wall_type;
+							set_trigger_wall_type(csegp->sides[cside].wall_num, new_wall_type);
 							digi_kill_sound_linked_to_segment(csegp-Segments, cside, SOUND_FORCEFIELD_HUM);
 						}
 					}
@@ -353,18 +364,18 @@ int do_change_walls(const trigger *trig)
 						vms_vector pos;
 						compute_center_point_on_side(&pos, segp, side );
 						digi_link_sound_to_pos(SOUND_FORCEFIELD_HUM,segp-Segments,side,&pos,1, F1_0/2);
-						Walls[segp->sides[side].wall_num].type = new_wall_type;
+						set_trigger_wall_type(segp->sides[side].wall_num, new_wall_type);
 						if (cside > -1 && csegp->sides[cside].wall_num > -1)
-							Walls[csegp->sides[cside].wall_num].type = new_wall_type;
+							set_trigger_wall_type(csegp->sides[cside].wall_num, new_wall_type);
 					}
 					else
 						start_wall_decloak(segp,side);
 					break;
 
 				case TT_ILLUSORY_WALL:
-					Walls[segp->sides[side].wall_num].type = new_wall_type;
+					set_trigger_wall_type(segp->sides[side].wall_num, new_wall_type);
 					if (cside > -1 && csegp->sides[cside].wall_num > -1)
-						Walls[csegp->sides[cside].wall_num].type = new_wall_type;
+						set_trigger_wall_type(csegp->sides[cside].wall_num, new_wall_type);
 					break;
 			}
 #ifdef __ANDROID__
