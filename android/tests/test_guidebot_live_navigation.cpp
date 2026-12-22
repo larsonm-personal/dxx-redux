@@ -1991,6 +1991,7 @@ static void hidden_door_stop(object *bot)
 // The selected exit route crosses a bend that admits the companion
 // but clips the ship before the approach is adjusted.
 enum class ExitBend { Single,
+	                  OneWay,
 	                  Steep,
 	                  Pair,
 	                  Door,
@@ -2430,7 +2431,8 @@ static void boost_bend(object *bot)
 
 static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 {
-	const bool door = kind == ExitBend::Door;
+	const bool one_way = kind == ExitBend::OneWay;
+	const bool door = kind == ExitBend::Door || one_way;
 	const bool returning = kind == ExitBend::Return;
 	const bool touch = kind == ExitBend::Touch || returning;
 	// Moving the corner farther out obstructs several successive
@@ -2475,7 +2477,14 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 		if (Num_walls + 2 > MAX_WALLS || Num_triggers >= MAX_TRIGGERS) return;
 		add_fixture_wall(crossing, 4, door ? WALL_DOOR : WALL_OPEN);
 		add_fixture_wall(crossing + 1, 5, door ? WALL_DOOR : WALL_OPEN);
-		if (door) {
+		if (one_way) {
+			auto &front = Walls[Num_walls - 2];
+			auto &back = Walls[Num_walls - 1];
+			front.type = WALL_OPEN;
+			back.type = WALL_CLOAKED;
+			front.controlling_trigger = back.controlling_trigger = -1;
+			Escort_route_goal.objective_wall = Escort_route_goal.objective_trigger = -1;
+		} else if (door) {
 			Walls[Num_walls - 1].flags = Walls[Num_walls - 2].flags = WALL_DOOR_AUTO;
 		} else {
 			// Only the entering face carries a trigger.
@@ -2566,6 +2575,27 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 		verify("opposite", recheck(false));
 		far_face.trigger = -1;
 		verify("matcen", recheck(true));
+		return;
+	}
+	if (one_way) {
+		// Steering through the open face must leave the return side solid.
+		verify("direction", (WALL_IS_DOORWAY(&Segments[crossing], 4) & WID_FLY_FLAG) &&
+		                        !(WALL_IS_DOORWAY(&Segments[crossing + 1], 5) & WID_FLY_FLAG));
+		far_face.state = WALL_DOOR_CLOAKING;
+		verify("fade", recheck(false));
+		far_face.state = WALL_DOOR_CLOSED;
+		near_face.keys = KEY_RED;
+		verify("key", recheck(false));
+		near_face.keys = KEY_NONE;
+		Escort_route_goal.objective_wall = Num_walls - 1;
+		verify("objective", recheck(false));
+		Escort_route_goal.objective_wall = -1;
+		far_face.trigger = Num_triggers - 1;
+		verify("switch", recheck(false));
+		far_face.trigger = -1;
+		verify("restored", recheck(true));
+		far_face.type = WALL_OPEN;
+		verify("opened", recheck(true));
 		return;
 	}
 	verify("closed", near_face.flags == WALL_DOOR_AUTO && far_face.flags == WALL_DOOR_AUTO);
@@ -4204,6 +4234,7 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		narrow_passage(&Objects[Buddy_objnum]);
 		parallel_passages(&Objects[Buddy_objnum]);
 #ifdef DXX_XL_RUNTIME
+		exit_bend(&Objects[Buddy_objnum], ExitBend::OneWay, "exit_one_way_");
 		boost_bend(&Objects[Buddy_objnum]);
 #endif
 		return write_navigation_results(output);
