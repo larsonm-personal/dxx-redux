@@ -43,6 +43,11 @@ int guided_missile_route_find_nearby_interior(int wall, const int *launch_segmen
                                               int player_radius, int (*consume_work)(void *), void *work_user,
                                               guided_missile_route *result);
 
+/* Prepare a nearby optional switch route with live object clearance. */
+int guided_missile_route_find_optional(int wall, const int *launch_segments, int launch_count,
+                                       int player_radius, int (*consume_work)(void *), void *work_user,
+                                       guided_missile_route *result);
+
 #ifdef __cplusplus
 }
 #endif

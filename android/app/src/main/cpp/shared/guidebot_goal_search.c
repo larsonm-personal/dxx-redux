@@ -80,6 +80,8 @@ static void begin_search(const level_metadata_scan_view *view, int special, guid
 	memset(search->master_effect, 0, sizeof(search->master_effect));
 	search->link_count = search->ready = 0;
 	search->guided_supply = 0;
+	search->guided_gate = -1;
+	search->guided_selected = 0;
 	search->phoenix_index = search->phoenix_supply = search->phoenix_goal = 0;
 	search->recess_trials = 0;
 	search->door_trials = 0;
@@ -616,7 +618,7 @@ static void try_opener(const level_metadata_scan_view *view, guidebot_goal_searc
 		first = search->contact_action[source] - 2;
 	}
 	if (first < 0)
-		first = FIRST_SWITCH + source;
+		first = (search->guided_gate >= 0 && search->guided_source == source && search->remote_approach[source] > 0 ? FIRST_GUIDED : FIRST_SWITCH) + source;
 	if (gate->first_action >= 0)
 		first = gate->first_action;
 	gate->resolved = 1;
@@ -705,6 +707,7 @@ static void try_guided_opener(const level_metadata_scan_view *view, guidebot_goa
 		return;
 	const int wall = view->wall_num(view->user, gate->from, gate->side);
 	int room = -1;
+	search->guided_source = source;
 	const level_metadata_route_step *step = search->guided_approach(source, wall, search->observed_wall, &room, &search->guided_supply);
 	if (!step || room < 0 || room >= view->num_segments || search->distance[room] < 0 || search->first_action[room] >= 0 ||
 	    step->seg < 0 || step->seg >= view->num_segments || search->distance[step->seg] < 0 || search->first_action[step->seg] >= 0)
@@ -1980,6 +1983,7 @@ static int describe_route(const level_metadata_scan_view *view, guidebot_goal_se
 			if (!pose || memcmp(pose, step->activation_pos, sizeof(step->activation_pos)))
 				return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
 		}
+		search->guided_selected = 1;
 		route->prerequisite = *step;
 		route->prerequisite.path_terminal_segment = step->seg;
 		route->prerequisite.path_segment_count = search->distance[step->seg] + 1;
