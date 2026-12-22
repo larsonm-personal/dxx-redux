@@ -354,7 +354,7 @@ static int admit_door(const level_metadata_scan_view *view, guidebot_goal_search
 static void defer_gate(const level_metadata_scan_view *view, guidebot_goal_search *search,
                        int from, int side, int to, int reverse, int first, unsigned int exits)
 {
-	if ((!view->next_linked_trigger_wall && !view->wall_can_be_damaged && !view->robot_unlock_owner && !view->wall_clip_flags) || !view->wall_num ||
+	if ((!view->next_linked_trigger_wall && !view->wall_can_be_damaged && !view->robot_unlock_owners && !view->wall_clip_flags) || !view->wall_num ||
 	    !view->wall_type || !view->wall_segment || !view->wall_side ||
 	    !view->segment_center || !view->side_center ||
 	    reverse < 0 || reverse >= LEVEL_METADATA_MAX_SIDES || view->segment_child(view->user, to, reverse) != from ||
@@ -520,48 +520,63 @@ static void try_local_wall(const level_metadata_scan_view *view, guidebot_goal_s
 	reach(search, gate->from, gate->to, first, gate->exits);
 }
 
-static int robot_unlock_owner(const level_metadata_scan_view *view, int wall)
+static int robot_unlock_owners(const level_metadata_scan_view *view, int wall, int *owners)
 {
-	if (!view->robot_unlock_owner || wall < 0 || wall >= view->num_walls ||
+	if (!view->robot_unlock_owners || wall < 0 || wall >= view->num_walls ||
 	    !view->wall_flags ||
 	    !view->wall_keys || !view->object_count || !view->object_type || !view->object_segment)
-		return -1;
+		return 0;
 	const int type = view->wall_type(view->user, wall);
 	if (type != view->wall_type_closed &&
 	    (type != view->wall_type_door || !(view->wall_flags(view->user, wall) & view->wall_flag_door_locked)))
-		return -1;
+		return 0;
 	const int key = view->wall_keys(view->user, wall);
 	if (key && key != view->wall_key_none)
+		return 0;
+	const int count = view->robot_unlock_owners(view->user, wall, owners, LEVEL_METADATA_MAX_ROUTE_LINKS);
+	if (count == -1)
 		return -1;
-	const int owner = view->robot_unlock_owner(view->user, wall);
-	if (owner < 0 || owner >= LEVEL_METADATA_MAX_OBJECTS || owner >= view->object_count(view->user) ||
-	    view->object_type(view->user, owner) != view->obj_type_robot ||
-	    (view->object_is_companion && view->object_is_companion(view->user, owner)) ||
-	    (view->object_flags && (view->object_flags(view->user, owner) & view->obj_flag_should_be_dead)))
-		return -1;
-	return owner;
+	if (count < 1 || count > LEVEL_METADATA_MAX_ROUTE_LINKS)
+		return 0;
+	for (int i = 0; i < count; ++i) {
+		const int owner = owners[i];
+		if (owner < 0 || owner >= LEVEL_METADATA_MAX_OBJECTS || owner >= view->object_count(view->user) ||
+		    view->object_type(view->user, owner) != view->obj_type_robot ||
+		    (view->object_is_companion && view->object_is_companion(view->user, owner)) ||
+		    (view->object_flags && (view->object_flags(view->user, owner) & view->obj_flag_should_be_dead)))
+			return 0;
+	}
+	return count;
 }
 
 static void try_robot_unlock(const level_metadata_scan_view *view, guidebot_goal_search *search, int index, int link)
 {
 	guidebot_trigger_gate *gate = &search->gates[index];
-	if (gate->resolved || !view->robot_unlock_owner)
+	if (gate->resolved || !view->robot_unlock_owners)
 		return;
 	const int wall = view->wall_num(view->user, gate->from, gate->side);
-	const int owner = robot_unlock_owner(view, wall);
-	if (owner < 0)
+	int owners[LEVEL_METADATA_MAX_ROUTE_LINKS];
+	const int count = robot_unlock_owners(view, wall, owners);
+	if (count < 0)
+		search->waiting_for_opening = 1;
+	if (count <= 0)
 		return;
-	search->observed_robot[owner / 8] |= 1u << (owner % 8);
-	const int room = view->object_segment(view->user, owner);
-	if (room < 0 || room >= view->num_segments)
-		return;
-	if (search->distance[room] < 0) {
-		wait_for(search, room, index, LEVEL_METADATA_MAX_WALLS, link);
-		return;
-	}
+	/* Every remaining owner must be reachable without using this gate.
+	 * Wake on the first missing room and recheck the entire set. */
 	int first = gate->first_action;
-	if (first < 0)
-		first = search->first_action[room];
+	for (int i = 0; i < count; ++i) {
+		const int owner = owners[i];
+		search->observed_robot[owner / 8] |= 1u << (owner % 8);
+		const int room = view->object_segment(view->user, owner);
+		if (room < 0 || room >= view->num_segments)
+			return;
+		if (search->distance[room] < 0) {
+			wait_for(search, room, index, LEVEL_METADATA_MAX_WALLS, link);
+			return;
+		}
+		if (!i && first < 0)
+			first = search->first_action[room];
+	}
 	if (first < 0)
 		first = FIRST_ROBOT + wall;
 	gate->resolved = 1;
@@ -2059,11 +2074,20 @@ static int describe_route(const level_metadata_scan_view *view, guidebot_goal_se
 	}
 	if (action >= FIRST_ROBOT) {
 		const int wall = action - FIRST_ROBOT;
-		const int owner = robot_unlock_owner(view, wall);
-		if (owner < 0)
+		int owners[LEVEL_METADATA_MAX_ROUTE_LINKS];
+		const int count = robot_unlock_owners(view, wall, owners);
+		if (count <= 0)
 			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+		for (int i = 0; i < count; ++i) {
+			const int robot = owners[i];
+			const int segment = view->object_segment(view->user, robot);
+			if (!(search->observed_robot[robot / 8] & (1u << (robot % 8))) ||
+			    segment < 0 || segment >= view->num_segments || search->distance[segment] < 0)
+				return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+		}
+		const int owner = owners[0];
 		const int room = view->object_segment(view->user, owner);
-		if (room < 0 || room >= view->num_segments || search->distance[room] < 0 || search->first_action[room] >= 0)
+		if (search->first_action[room] >= 0)
 			return GUIDEBOT_ROUTE_CERTIFIER_INVALID;
 		level_metadata_route_step *step = &route->prerequisite;
 		memset(step, 0, sizeof(*step));

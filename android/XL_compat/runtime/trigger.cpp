@@ -1190,6 +1190,12 @@ static int route_master_opening_child(int root, bool timed_contact, int *pending
 	return opening;
 }
 
+bool xl_route_autoplay_queued(int index)
+{
+	return xl_level_extensions_active() && index >= 0 && index < Num_triggers && index < MAX_TRIGGERS &&
+	       !scheduled[index].operated && (Triggers[index].flags & (128 | TF_DISABLED | 8)) == 128 && !delayed(Triggers[index]);
+}
+
 extern "C" int xl_route_trigger_pending(int index)
 {
 	return xl_level_extensions_active() && index >= 0 && index < Num_triggers && index < MAX_TRIGGERS &&

@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 #include <nlohmann/json.hpp>
 extern "C" {
@@ -52,7 +53,13 @@ struct ObjectAction {
 	bool operated = false;
 };
 std::vector<ObjectAction> actions, authored;
-// One-based action indexes. Ambiguous owners have no live shortcut.
+// Positive entries are one-based direct actions. Values below -1
+// identify groups. Zero is absent and -1 is ambiguous.
+struct CountedUnlock {
+	int master, opening;
+	std::vector<int> bindings;
+};
+std::vector<CountedUnlock> counted_unlocks;
 short robot_unlock[DXX_XL_MAX_WALLS]{};
 constexpr int flags_mask = xl_compat::trigger_flags_mask;
 
@@ -628,23 +635,87 @@ void xl_object_trigger_load(const xl_compat::Inventory &level)
 			}
 		}
 	}
+	// Resolve stable reverse links once. Leave timed and mixed-owner
+	// sequences to the full planner.
+	xl_visit_counted_gate_openings([](void *, int master, int opening, int timer, const int *owners, int count) {
+		if (timer >= 0 || count <= 0 || count > MAX_WALLS_PER_LINK || Triggers[master].num_links != 1)
+			return;
+		CountedUnlock group{ master, opening, {} };
+		for (int i = 0; i < count; ++i) {
+			if (Objects[owners[i]].type != OBJ_ROBOT)
+				return;
+			auto it = std::find_if(actions.begin(), actions.end(), [&](const ObjectAction &entry) {
+				return entry.owner == owners[i] && entry.action.type == 32 && !(entry.action.flags & TF_DISABLED);
+			});
+			if (it == actions.end() || it->action.num_links != 1)
+				return;
+			const int seg = it->action.seg[0], side = it->action.side[0];
+			if (seg < 0 || seg >= Num_segments || side < 0 || side >= MAX_SIDES_PER_SEGMENT)
+				return;
+			const int wall = Segments[seg].sides[side].wall_num;
+			if (wall < 0 || wall >= Num_walls || wall_trigger_index(Walls[wall].trigger) != master)
+				return;
+			group.bindings.push_back(static_cast<int>(it - actions.begin()));
+		}
+		const auto &action = Triggers[opening];
+		const auto link = static_cast<short>(-2 - static_cast<int>(counted_unlocks.size()));
+		counted_unlocks.push_back(std::move(group));
+		for (int i = 0; i < action.num_links; ++i) {
+			const int wall = Segments[action.seg[i]].sides[action.side[i]].wall_num;
+			if (wall >= 0 && wall < DXX_XL_MAX_WALLS && robot_unlock[wall] != link)
+				robot_unlock[wall] = robot_unlock[wall] ? -1 : link;
+		}
+	},
+	                               nullptr);
 }
 
-extern "C" int xl_route_robot_unlock_owner(void *, int wall)
+extern "C" int xl_route_robot_unlock_owners(void *, int wall, int *owners, int capacity)
 {
-	if (!xl_level_extensions_active() || wall < 0 || wall >= Num_walls || wall >= DXX_XL_MAX_WALLS || robot_unlock[wall] <= 0)
-		return -1;
-	const auto &entry = actions[robot_unlock[wall] - 1];
+	if (!xl_level_extensions_active() || wall < 0 || wall >= Num_walls || wall >= DXX_XL_MAX_WALLS || capacity < 1 || !owners)
+		return 0;
+	const int index = robot_unlock[wall];
+	if (!index || index == -1)
+		return 0;
+	if (index < -1) {
+		const auto &group = counted_unlocks[-index - 2];
+		const auto &master = Triggers[group.master];
+		if (Walls[wall].type != WALL_CLOSED || (Triggers[group.opening].flags & TF_DISABLED))
+			return 0;
+		// The last removal enables the master. Its child runs on the
+		// next scheduler update, before the wall begins fading.
+		if (!master.value && xl_route_autoplay_queued(group.master))
+			return -1;
+		if (!(master.flags & TF_DISABLED) || master.value <= 0 || master.value > capacity)
+			return 0;
+		int count = 0;
+		for (int binding : group.bindings) {
+			const auto &entry = actions[binding];
+			if (entry.owner < 0)
+				continue;
+			if (entry.operated || (entry.action.flags & TF_DISABLED) || !bound(entry) || count >= capacity)
+				return 0;
+			const auto &owner = Objects[entry.owner];
+			if (owner.type != OBJ_ROBOT || (owner.flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED | OF_EXPLODING)))
+				return 0;
+			owners[count++] = entry.owner;
+		}
+		return count == master.value ? count : 0;
+	}
+	const auto &entry = actions[index - 1];
 	if (entry.operated || (entry.action.flags & TF_DISABLED) || !bound(entry))
-		return -1;
+		return 0;
 	if (entry.action.type == TT_OPEN_WALL ? Walls[wall].type != WALL_CLOSED : Walls[wall].type != WALL_DOOR)
-		return -1;
+		return 0;
 	const auto &owner = Objects[entry.owner];
-	return owner.type == OBJ_ROBOT && !(owner.flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)) ? entry.owner : -1;
+	if (owner.type != OBJ_ROBOT || (owner.flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED)))
+		return 0;
+	owners[0] = entry.owner;
+	return 1;
 }
 
 extern "C" void xl_object_trigger_clear(void)
 {
+	counted_unlocks.clear();
 	std::fill_n(robot_unlock, DXX_XL_MAX_WALLS, short{});
 	actions.clear();
 	authored.clear();
@@ -758,7 +829,7 @@ extern "C" int xl_object_trigger_restore(const xl_object_trigger_state *states, 
 			const auto &state = states[i];
 			auto &entry = actions[i];
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
-			if (entry.action.type == TT_UNLOCK_DOOR &&
+			if ((entry.action.type == TT_UNLOCK_DOOR || entry.action.type == TT_OPEN_WALL || entry.action.type == 32) &&
 			    (entry.owner != state.owner || entry.signature != state.signature || entry.action.flags != state.flags ||
 			     entry.operated != (state.operated != 0)))
 				escort_route_invalidate_request();
