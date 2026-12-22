@@ -2664,6 +2664,34 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 	maker.type = TT_MATCEN;
 	maker.flags |= TF_DISABLED;
 	verify("passage_spent", recheck(true));
+
+	// The same bend can lead past a remote wall switch. Test
+	// an open target, malformed links and a protected switch.
+	near_face.type = far_face.type = WALL_OPEN;
+	auto &opener = Triggers[far_face.trigger];
+	opener.type = TT_OPEN_WALL;
+	opener.flags = 0;
+	opener.seg[0] = start + 3;
+	opener.side[0] = 4;
+	verify("remote_reverse", recheck(true));
+	near_face.trigger = far_face.trigger;
+	far_face.trigger = -1;
+	verify("remote_forward", recheck(true));
+	opener.side[0] = MAX_SIDES_PER_SEGMENT;
+	verify("remote_bad_side", recheck(false));
+	opener.side[0] = 0;
+	verify("remote_absent", recheck(false));
+	opener.side[0] = 4;
+	Escort_route_goal.objective_trigger = Num_triggers - 1;
+	verify("remote_protected", recheck(false));
+	Escort_route_goal.objective_trigger = -1;
+	opener.type = TT_CLOSE_WALL;
+	verify("remote_close", recheck(false));
+	opener.type = TT_OPEN_WALL;
+	opener.flags = TF_ONE_SHOT;
+	verify("remote_once", recheck(true));
+	verify("remote_untouched", opener.flags == TF_ONE_SHOT &&
+	                               wall_trigger_index(near_face.trigger) == Num_triggers - 1);
 	Escort_route_goal = saved;
 	Segment2s[start].special = old_type;
 }
