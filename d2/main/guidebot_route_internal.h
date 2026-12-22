@@ -46,6 +46,7 @@ typedef struct escort_route_goal {
 	int requires_phoenix;
 	int wait_for_phoenix_reflector;
 	int switch_shot_unconfirmed;
+	int beyond_remote_door;
 	int switch_firing_position_available;
 	int player_approach_available;
 	int objective_seg;
