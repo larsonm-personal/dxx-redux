@@ -202,6 +202,7 @@ typedef struct level_metadata_scan_view {
 	int wall_type_closed;
 	int wall_type_overlay;
 	int wall_flag_door_locked;
+	int wall_flag_door_auto;
 	int wall_flag_door_opened;
 	int wall_flag_buddy_proof;
 	int wall_clip_hidden;

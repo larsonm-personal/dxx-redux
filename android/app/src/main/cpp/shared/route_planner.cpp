@@ -2800,6 +2800,60 @@ class dependency_planner
 		return false;
 	}
 
+	route_plan_result plan_player_operated_exit()
+	{
+		if (snapshot_.state.independent_objectives || state_.progress.control_center_destroyed || !initialize_route())
+			return {};
+		const auto initial = state_;
+		for (const auto &exit : targets_.exits) {
+			if (!valid_segment(snapshot_, exit.segment) || exit.side < 0 || exit.side >= LEVEL_METADATA_MAX_SIDES)
+				continue;
+			const auto &face = snapshot_.topology.segments[exit.segment].sides[exit.side];
+			if (!valid_wall(snapshot_, face.wall) || !valid_segment(snapshot_, face.child) ||
+			    face.reverse_side < 0 || face.reverse_side >= LEVEL_METADATA_MAX_SIDES)
+				continue;
+			const auto &back = snapshot_.topology.segments[face.child].sides[face.reverse_side];
+			const auto &wall = snapshot_.state.walls[face.wall];
+			const int trigger = wall.trigger;
+			if (!valid_trigger(snapshot_, trigger) || snapshot_.state.triggers[trigger].disabled ||
+			    !snapshot_.topology.triggers[trigger].has_action(route_trigger_kind::exit) ||
+			    std::min(face.clearance_radius, back.clearance_radius) < query_.navigator.radius)
+				continue;
+			// A control-center link can also point to an ordinary player-operated door.
+			// Test its authored entrance and the player's actual dependencies before granting passage.
+			state_ = initial;
+			const auto point = exit_activation_position(snapshot_, exit);
+			if (!point.valid || !move_to_target(exit.segment, point, 0) || state_.unresolved_action ||
+			    !prepare_exit_access(exit) || state_.unresolved_action)
+				continue;
+			const auto kind = route_progress_wall_kind(snapshot_, state_.progress, face.wall);
+			const bool locked = route_progress_wall_locked(snapshot_, state_.progress, face.wall);
+			const bool automatic = (wall.flags & visibility_.native_recovery_view->wall_flag_door_auto) != 0;
+			const bool paid_open = route_progress_wall_opened(snapshot_, state_.progress, face.wall) &&
+			                       (!locked || !automatic);
+			const bool passable = paid_open || kind == route_wall_kind::open || kind == route_wall_kind::illusion;
+			if (!passable) {
+				const int key = key_index(wall.key);
+				if (kind != route_wall_kind::door || route_progress_wall_locked(snapshot_, state_.progress, face.wall) ||
+				    (key >= 0 && !(state_.progress.key_mask & (1 << key))) ||
+				    !move_to_target(exit.segment, point, 0) || state_.unresolved_action ||
+				    !append_hidden_door_step(exit.segment, exit.side, face.wall, exit.segment) ||
+				    !route_progress_open_hidden_wall(snapshot_, state_.progress, face.wall))
+					continue;
+				state_.steps.back().label = "Open the exit door";
+			}
+			if (!move_to_target(exit.segment, point, 0) || state_.unresolved_action ||
+			    std::any_of(state_.steps.begin(), state_.steps.end(), [](const auto &step) {
+				    return step.activation == route_activation_kind::destroy_boss ||
+				           step.activation == route_activation_kind::destroy_reactor;
+			    }))
+				continue;
+			if (append_target_step(route_semantic_step_kind::exit, exit, "Exit"))
+				return make_plan_result(route_plan_status::ok);
+		}
+		return {};
+	}
+
 	route_plan_result plan_blastable_exit_after_key(const route_plan_result &prefix)
 	{
 		const auto *view = visibility_.native_recovery_view;
@@ -7543,6 +7597,34 @@ route_plan_result plan_route(
 		const auto &prefix = !have_partial || diagnostic.steps.size() >= best_partial.steps.size()
 		                         ? diagnostic
 		                         : best_partial;
+		if (!snapshot.state.independent_objectives && budget && !budget->was_cancelled &&
+		    visibility.native_recovery_view && !targets.exits.empty()) {
+			route_native_recovery_budget native_budget(visibility.native_recovery_view);
+			if (native_budget.active()) {
+				auto recovery = *budget;
+				recovery.work_used = 0;
+				recovery.exhausted = false;
+				auto recovery_visibility = visibility;
+				recovery_visibility.analysis_budget = &recovery;
+				dependency_planner planner(snapshot, query, initial_route_progress_state(snapshot, query),
+				                           recovery_visibility, guidance, false, relevant_key_mask, default_key_order);
+				auto complete = planner.plan_player_operated_exit();
+				const bool confirmed = std::all_of(complete.steps.begin(), complete.steps.end(), [](const auto &step) {
+					return step.activation != route_activation_kind::shoot_switch ||
+					       step.switch_shot_quality == LEVEL_METADATA_SWITCH_SHOT_CONFIRMED ||
+					       step.switch_shot_quality == LEVEL_METADATA_SWITCH_SHOT_CONFIRMED_STEEP;
+				});
+				const bool native_complete = native_budget.finish();
+				budget->was_cancelled = recovery.was_cancelled;
+				if (confirmed && native_complete && !recovery.exhausted && !budget->was_cancelled &&
+				    complete.status == route_plan_status::ok && !has_unresolved_trigger(complete)) {
+					budget->exhausted = false;
+					complete.required_key_mask = key_step_mask(complete);
+					complete.completing_key_mask_set = 1 << complete.required_key_mask;
+					return complete;
+				}
+			}
+		}
 		const bool needs_contact_continuation =
 		    snapshot.state.independent_objectives && prefix.steps.size() > 1 &&
 		    prefix.steps.back().activation == route_activation_kind::pickup_key &&
