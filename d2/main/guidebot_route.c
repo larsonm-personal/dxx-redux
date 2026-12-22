@@ -2346,7 +2346,9 @@ static int escort_live_carrier(void *user, int index)
 	(void) user;
 	const int n = Escort_objects.carriers[index];
 	Escort_objects.last_carrier = n;
-	if (n <= Highest_object_index && escort_request_room_known(Objects[n].segnum) && !escort_below_drop_limit())
+	if (n <= Highest_object_index && escort_request_room_known(Objects[n].segnum) &&
+	    !escort_below_drop_limit() && !(Objects[n].flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED | OF_EXPLODING)) &&
+	    escort_resource_carrier(&Objects[n]))
 		Escort_objects.watch_amount = 1;
 	if (!escort_object_available(n) || Objects[n].type != OBJ_ROBOT)
 		return -1;
@@ -3657,6 +3659,13 @@ int escort_route_prepare_destination(void)
 		 * on a later door or key event. Removal still ends the command. */
 		if (object_request && escort_route_is_marker_request(Escort_objects.goal) && Escort_objects.has_loose) {
 			buddy_goal_message("Can't reach marker %d yet.", Escort_objects.goal - ESCORT_GOAL_MARKER1 + 1);
+			return 0;
+		}
+		/* A known carrier can become eligible without moving. Keep the
+		 * failed search dormant until its drop is reliable or the request
+		 * changes. Never direct the player to a possible drop as a pickup. */
+		if (object_request && Escort_objects.watch_amount && !escort_below_drop_limit()) {
+			buddy_goal_message("Waiting for %s below 100.", Escort_objects.goal == ESCORT_GOAL_ENERGY ? "energy" : "shields");
 			return 0;
 		}
 		if (object_request)

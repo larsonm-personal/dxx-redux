@@ -1768,6 +1768,12 @@ int ai_door_is_openable(object *objp, segment *segp, int sidenum)
 			     (companion < 0 || Ai_local_info[companion].mode != AIM_GOTO_PLAYER)))
 				return 0;
 		}
+		/* A visible connection can still be solid. Neither the initial
+		 * object lookup nor the companion can open these faces by touch. */
+		if ((wallp->type == WALL_NORMAL || wallp->type == WALL_CLOAKED) &&
+		    !(Game_mode & GM_MULTI) && guidebot_routing_is_enhanced() &&
+		    !(WALL_IS_DOORWAY(segp, sidenum) & WID_FLY_FLAG))
+			return 0;
 		/* A controlling switch does not make a solid grate an openable door
 		 * The strategic planner can guide to that switch before rebuilding */
 		if (guidebot_routing_is_enhanced() && (wallp->type == WALL_CLOSED ||
