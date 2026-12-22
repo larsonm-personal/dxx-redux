@@ -2755,6 +2755,23 @@ void escort_route_monitor_completion(void)
 	}
 }
 
+int escort_route_publish_reachable_pickup(int goal_seg)
+{
+	const int pickup = Escort_route_goal.objective_object;
+	if (Escort_route_target_mode != ESCORT_ROUTE_TARGET_EXIT ||
+	    Escort_route_goal.objective_kind != LEVEL_METADATA_ROUTE_POWERUP ||
+	    Escort_route_goal.frontier_player_openable_door ||
+	    !ConsoleObject || pickup < 0 || pickup > Highest_object_index ||
+	    Objects[pickup].type != OBJ_POWERUP || (Objects[pickup].flags & OF_SHOULD_BE_DEAD) ||
+	    Objects[pickup].segnum != goal_seg || !level_metadata_player_can_approach_current(goal_seg))
+		return 0;
+
+	/* The companion keeps its partial path. The pilot can collect the marked pickup */
+	Escort_route_goal.guidance_mode = ESCORT_ROUTE_GUIDANCE_REACH_OBJECTIVE;
+	Escort_route_goal.guidance_seg = goal_seg;
+	return 1;
+}
+
 int escort_route_physical_target(object *objp, int goal_seg, int max_depth)
 {
 	int frontier;
