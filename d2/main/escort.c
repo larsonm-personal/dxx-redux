@@ -811,8 +811,7 @@ static void escort_build_bfs_list(int start_seg, short bfs_list[], int *length, 
 				if (direct_object) {
 					const int w = cursegp->sides[i].wall_num;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
-					if (w >= 0 && w < Num_walls && Walls[w].type == WALL_DOOR &&
-					    Walls[w].keys == KEY_NONE && !level_metadata_guidebot_side_open_current(curseg, i))
+					if (escort_route_direct_door_blocked(curseg, i))
 						continue;
 #endif
 					if (w >= 0 && w < Num_walls && Walls[w].type == WALL_BLASTABLE && !(Walls[w].flags & WALL_BLASTED))

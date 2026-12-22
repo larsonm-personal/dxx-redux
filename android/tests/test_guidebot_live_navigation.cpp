@@ -212,6 +212,33 @@ static void energy_center_key_changes(object *bot)
 	update();
 	check("center_after_key_pickup", Escort_route_goal.active && Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_ENERGY_CENTER &&
 	                                     Escort_route_goal.target_seg == center);
+	// Owning the key lets the player open the door. The companion
+	// still needs an approach until the door starts opening.
+	Objects[key].id = POW_ENERGY;
+	place(&Objects[key], center);
+	const auto order_pickup = [&]() {
+		set_escort_special_goal(KEY_0);
+		set_escort_special_goal(KEY_1);
+		Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+		escort_create_path_to_goal(bot);
+		for (int i = 0; i < 32; ++i)
+			update();
+	};
+	order_pickup();
+	check("keyed_pickup_stops_before_closed_door", Escort_route_goal.active &&
+	                                                   Escort_route_goal.objective_object == key &&
+	                                                   escort_get_route_goal_guidance_seg() == start);
+	Walls[door].flags |= WALL_DOOR_OPENED;
+	escort_route_notify_wall_changed(door);
+	order_pickup();
+	check("keyed_pickup_open_direct", !Escort_route_goal.active && Escort_goal_index == key && bot->ctype.ai_info.path_length > 0);
+	set_escort_special_goal(KEY_0);
+	Objects[key].id = POW_KEY_BLUE;
+	place(&Objects[key], start);
+	Walls[door].flags &= ~WALL_DOOR_OPENED;
+	escort_route_notify_wall_changed(door);
+	set_escort_special_goal(KEY_2);
+	update();
 	Players[Player_num].flags = old_flags;
 	escort_note_player_key_flags(old_flags | PLAYER_FLAGS_BLUE_KEY, old_flags);
 	update();
