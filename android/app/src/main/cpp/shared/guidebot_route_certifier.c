@@ -166,6 +166,14 @@ static int guidebot_route_side_passable(
 		return 0;
 	key = view->wall_keys ? view->wall_keys(view->user, wall)
 	                      : view->wall_key_none;
+	/* wall_hit_process checks only explicit colors. Some levels encode no
+	 * key as zero, but companion collisions still require the KEY_NONE bit
+	 * to open a door. Keep this passage on the player side of the frontier. */
+	if (type == view->wall_type_door && key == 0 && key != view->wall_key_none) {
+		if (!allow_player_assisted_door)
+			return 0;
+		key = view->wall_key_none;
+	}
 	if (hard_blocked && !guidebot_key_allowed(view, key))
 		return 0;
 	/* Buddy-proof blocks companion access, but an unlocked door can still
@@ -243,7 +251,7 @@ static int guidebot_wall_is_player_openable_door(
 	    !view->wall_type)
 		return 0;
 	key = view->wall_keys(view->user, wall);
-	if (!guidebot_key_allowed(view, key) ||
+	if ((key != 0 && !guidebot_key_allowed(view, key)) ||
 	    view->wall_type(view->user, wall) != view->wall_type_door)
 		return 0;
 	flags = view->wall_flags ? view->wall_flags(view->user, wall) : 0;
