@@ -1094,6 +1094,13 @@ static int secret_area_geometry_portal_passable(void *user, int seg, int side)
 	       side < MAX_SIDES_PER_SEGMENT && Segments[seg].children[side] >= 0;
 }
 
+/* These tests require a specific cell. A point outside it cannot become a
+ * valid endpoint by finding it in a neighbor or scanning the whole mine. */
+static int secret_area_point_in_segment(const vms_vector *point, int seg)
+{
+	return get_seg_masks(point, seg, 0, __FILE__, __LINE__).centermask == 0;
+}
+
 static int secret_area_segment_transit_passable(
     void *user, int seg, int entry_side, int exit_side)
 {
@@ -1134,7 +1141,7 @@ static int secret_area_segment_transit_passable(
 	exit_offset.z /= 16;
 	vm_vec_add2(&entry, &entry_offset);
 	vm_vec_add2(&exit, &exit_offset);
-	if (find_point_seg(&entry, seg) != seg || find_point_seg(&exit, seg) != seg)
+	if (!secret_area_point_in_segment(&entry, seg) || !secret_area_point_in_segment(&exit, seg))
 		return 0;
 	memset(&query, 0, sizeof(query));
 	memset(&hit_data, 0, sizeof(hit_data));
@@ -1364,7 +1371,7 @@ static int secret_area_wall_free_portal(int seg, int side)
 static int secret_area_open_sweep(int source, vms_vector from, int target, vms_vector to, int radius)
 {
 	object probe = { 0 };
-	if (find_point_seg(&from, source) != source || find_point_seg(&to, target) != target)
+	if (!secret_area_point_in_segment(&from, source) || !secret_area_point_in_segment(&to, target))
 		return 0;
 	probe.size = radius;
 	probe.segnum = source;
@@ -1456,6 +1463,34 @@ static int secret_area_open_shaft_landing(int seg, int narrow_side, int open_sid
 	return secret_area_open_sweep(seg, landing, target, end, radius);
 }
 
+/* A broad-face sweep ignores doors and objects. Its two directions are
+ * combined, so one test of the pair serves both entries. The snapshot
+ * normally fills these rows at level load. Also support views used before
+ * a snapshot, without doing extra sweeps for unused sides. */
+static unsigned char Level_metadata_broad_transits[LEVEL_METADATA_MAX_SEGMENTS][MAX_SIDES_PER_SEGMENT];
+
+static unsigned int secret_area_broad_transits(int seg, int entry)
+{
+	enum { ROW_READY = 1u << MAX_SIDES_PER_SEGMENT };
+	unsigned char *rows = Level_metadata_broad_transits[seg];
+	if (!(rows[entry] & ROW_READY)) {
+		if (!Level_metadata_narrow_portal[seg][entry]) {
+			for (int exit = 0; exit < MAX_SIDES_PER_SEGMENT; ++exit) {
+				if (entry == exit || Segments[seg].children[exit] < 0 ||
+				    Level_metadata_narrow_portal[seg][exit] || (rows[exit] & ROW_READY))
+					continue;
+				if (secret_area_segment_transit_passable(NULL, seg, entry, exit) ||
+				    secret_area_segment_transit_passable(NULL, seg, exit, entry)) {
+					rows[entry] |= 1u << exit;
+					rows[exit] |= 1u << entry;
+				}
+			}
+		}
+		rows[entry] |= ROW_READY;
+	}
+	return rows[entry] & (ROW_READY - 1);
+}
+
 static unsigned int secret_area_segment_transit_mask(
     void *user, int seg, int entry_side)
 {
@@ -1470,18 +1505,19 @@ static unsigned int secret_area_segment_transit_mask(
 		return 0;
 	if (Level_metadata_no_hull_position[seg])
 		return 0;
+	const int tight = Level_metadata_segment_clearance[seg] < Level_metadata_clearance_radius;
+	const unsigned int broad = tight ? secret_area_broad_transits(seg, entry_side) : 0;
 	mask = Level_metadata_bent_transits[seg][entry_side];
 	for (exit_side = 0; exit_side < MAX_SIDES_PER_SEGMENT; ++exit_side) {
 		if (exit_side == entry_side || Segments[seg].children[exit_side] < 0)
 			continue;
-		const int broad = !Level_metadata_narrow_portal[seg][entry_side] && !Level_metadata_narrow_portal[seg][exit_side];
-		if ((broad && (Level_metadata_segment_clearance[seg] >= Level_metadata_clearance_radius ||
-		               secret_area_segment_transit_passable(NULL, seg, entry_side, exit_side) ||
-		               secret_area_segment_transit_passable(NULL, seg, exit_side, entry_side))) ||
-		    (Level_metadata_segment_clearance[seg] < Level_metadata_clearance_radius &&
-		     secret_area_open_edge_transit(seg, entry_side, exit_side, Level_metadata_clearance_radius, NULL)) ||
-		    (Level_metadata_segment_clearance[seg] >= Level_metadata_clearance_radius &&
-		     secret_area_open_shaft_landing(seg, entry_side, exit_side, Level_metadata_clearance_radius)))
+		/* Edge and shaft sweeps use live walls and the current analysis budget. */
+		if (tight) {
+			if ((broad & (1u << exit_side)) ||
+			    secret_area_open_edge_transit(seg, entry_side, exit_side, Level_metadata_clearance_radius, NULL))
+				mask |= 1u << exit_side;
+		} else if ((!Level_metadata_narrow_portal[seg][entry_side] && !Level_metadata_narrow_portal[seg][exit_side]) ||
+		           secret_area_open_shaft_landing(seg, entry_side, exit_side, Level_metadata_clearance_radius))
 			mask |= 1u << exit_side;
 	}
 	return mask;
@@ -1915,6 +1951,12 @@ static int secret_area_side_entry_rule(void *user, int seg, int side)
 	const int actor = context->start_objnum;
 	return xl_route_entry_rule(actor < 0 ? Players[Player_num].objnum : actor, seg, side);
 }
+
+static int secret_area_player_side_entry_rule(void *user, int seg, int side)
+{
+	(void) user;
+	return xl_route_entry_rule(Players[Player_num].objnum, seg, side);
+}
 #endif
 
 static int secret_area_side_is_hard_blocked(void *user, int seg, int side)
@@ -2006,6 +2048,14 @@ static int secret_area_wall_flags(void *user, int wall_num)
 	if (!secret_area_wall_index_valid(wall_num))
 		return 0;
 	return Walls[wall_num].flags;
+}
+
+static int secret_area_wall_can_be_damaged(void *user, int wall_num)
+{
+	(void) user;
+	/* Damage ends before the opening animation makes a wall flyable. */
+	return secret_area_wall_index_valid(wall_num) && Walls[wall_num].type == WALL_BLASTABLE &&
+	       !(Walls[wall_num].flags & WALL_BLASTED) && Walls[wall_num].hps >= 0;
 }
 
 static int secret_area_wall_is_opening(void *user, int wall_num)
@@ -3958,6 +4008,7 @@ static void secret_area_rebuild_level_topology(int clearance_radius)
 	memset(Level_metadata_side_clearance, 0,
 	       sizeof(Level_metadata_side_clearance));
 	memset(Level_metadata_narrow_portal, 0, sizeof(Level_metadata_narrow_portal));
+	memset(Level_metadata_broad_transits, 0, sizeof(Level_metadata_broad_transits));
 	memset(
 	    Level_metadata_segment_clearance, 0,
 	    sizeof(Level_metadata_segment_clearance));
@@ -4075,6 +4126,22 @@ static void secret_area_ensure_level_topology(void)
 	    Level_metadata_topology_num_walls != Num_walls ||
 	    Level_metadata_topology_num_triggers != Num_triggers)
 		secret_area_rebuild_level_topology(max(Level_metadata_clearance_radius, secret_area_player_radius()));
+}
+
+/* Enumerate the static links once so live searches can observe a source
+ * even while it is a closer. The scan view already owns the topology. */
+static int secret_area_next_linked_trigger_wall(void *user, int seg, int side, int *cursor)
+{
+	(void) user;
+	if (!Level_metadata_opener_index_valid || seg < 0 || seg >= Num_segments || side < 0 ||
+	    side >= MAX_SIDES_PER_SEGMENT || !cursor || *cursor < 0)
+		return -1;
+	const int entry = *cursor ? *cursor - 1 : Level_metadata_opener_first[seg][side];
+	if (entry < 0 || entry >= Level_metadata_opener_entry_count)
+		return -1;
+	const level_metadata_opener_entry *link = &Level_metadata_opener_entries[entry];
+	*cursor = link->next < 0 ? -1 : link->next + 1;
+	return link->source_wall;
 }
 
 static int secret_area_side_opener_source_wall_at(int seg, int side, int wanted_index, int allow_keyed_target)
@@ -4329,6 +4396,7 @@ static void level_metadata_initialize_scan_view(void)
 	view->wall_type = secret_area_wall_type;
 	view->wall_flags = secret_area_wall_flags;
 	view->wall_is_opening = secret_area_wall_is_opening;
+	view->wall_can_be_damaged = secret_area_wall_can_be_damaged;
 	view->wall_keys = secret_area_wall_keys;
 	view->wall_clip_flags = secret_area_wall_clip_flags;
 	view->wall_trigger = secret_area_wall_trigger;
@@ -4371,6 +4439,7 @@ static void level_metadata_initialize_scan_view(void)
 	view->side_has_exit_trigger = secret_area_side_has_exit_trigger;
 	view->triggered_side_opener_count = secret_area_metadata_triggered_side_opener_count;
 	view->triggered_side_opener_wall_num = secret_area_metadata_triggered_side_opener_wall_num;
+	view->next_linked_trigger_wall = secret_area_next_linked_trigger_wall;
 	view->trigger_type = secret_area_trigger_type;
 	view->trigger_action_types = secret_area_trigger_action_types;
 	view->trigger_flags = secret_area_trigger_flags;
@@ -4433,6 +4502,7 @@ static level_metadata_scan_view *level_metadata_refresh_scan_view(int start_objn
 	Level_metadata_game_context.start_objnum = start_objnum;
 #ifdef DXX_XL_RUNTIME
 	view->side_entry_rule = xl_level_extensions_active() ? secret_area_side_entry_rule : NULL;
+	view->player_side_entry_rule = view->side_entry_rule ? secret_area_player_side_entry_rule : NULL;
 #endif
 	view->num_segments = Num_segments;
 	view->num_walls = secret_area_safe_wall_count();

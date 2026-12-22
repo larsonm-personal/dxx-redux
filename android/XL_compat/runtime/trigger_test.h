@@ -1,5 +1,10 @@
 #include "../admission.h"
 #include "trigger_state.h"
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+extern "C" {
+#include "guidebot_extensions.h"
+}
+#endif
 static void write_trigger_chain_fixture(const std::filesystem::path &root)
 {
 	std::ifstream original(root / "neptunxl.hog", std::ios::binary);
@@ -113,13 +118,39 @@ static int trigger_chain_test(int argc, char **argv)
 		require(bool(samples), "counter reference samples not written");
 		Triggers[4].value = 2;
 		Triggers[4].flags = TF_DISABLED;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		guidebot_routing_set_mode(GUIDEBOT_ROUTING_ORIGINAL);
+		escort_route_reset_activated_triggers();
+		const auto before_classic = escort_get_route_trigger_generation();
+		require(fire(2) == 0 && !(Triggers[1].flags & TF_DISABLED) && fire(3) == 0 && (Triggers[1].flags & TF_DISABLED),
+		        "classic mode changed XL chain semantics");
+		require(escort_get_route_trigger_generation() == before_classic && !escort_route_trigger_was_activated(1),
+		        "classic routing recorded an XL eligibility event");
+		guidebot_routing_set_mode(GUIDEBOT_ROUTING_ENHANCED);
+		escort_route_reset_activated_triggers();
+		const auto before_enable = escort_get_route_trigger_generation();
+#endif
 		require(fire(6) == 0 && Triggers[4].value == 1 && (Triggers[4].flags & TF_DISABLED), "master enabled before count reached zero");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		require(escort_get_route_trigger_generation() == before_enable, "changing only the master count woke GuideBot");
+#endif
 		require(fire(6) == 0 && Triggers[4].value == 0 && !(Triggers[4].flags & TF_DISABLED), "master did not enable at zero");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		require(escort_get_route_trigger_generation() == before_enable + 1 && !escort_route_trigger_was_activated(4),
+		        "enabling a master must wake GuideBot once without firing it");
+#endif
 		require(fire(7) == 0 && Triggers[4].value == 1 && (Triggers[4].flags & TF_DISABLED), "master disable did not increment raw count");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		require(escort_get_route_trigger_generation() == before_enable + 2 && !escort_route_trigger_was_activated(4),
+		        "disabling a master must wake GuideBot once without firing it");
+#endif
 		// Top-level debounce does not apply to recursive child calls
 		timer_update();
 		xl_wall_trigger_reset();
 		require(check_trigger_sub(7, Player_num, 0) == 0 && check_trigger_sub(7, Player_num, 0) == 1 && Triggers[4].value == 2, "top-level chain debounce differs");
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+		require(escort_get_route_trigger_generation() == before_enable + 2, "repeated disable or rejected activation woke GuideBot");
+#endif
 		timer_delay(F1_0 * 4 / 5);
 		timer_update();
 		require(check_trigger_sub(7, Player_num, 0) == 0 && Triggers[4].value == 3, "chain debounce did not expire");

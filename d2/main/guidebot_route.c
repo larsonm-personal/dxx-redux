@@ -61,6 +61,7 @@
 #ifdef __ANDROID__
 #include <android/log.h>
 #include "android_log.h"
+#include "android_profile.h"
 #include "android_menu_scale.h"
 #include "coop/coop_powerup_duplication.h"
 #include "endlevel.h"
@@ -88,6 +89,7 @@ static const int Escort_route_debug_log_enabled[1] = { 0 };
 
 #include "guidebot_route_internal.h"
 #include "guidebot_goal_message.h"
+#include "guidebot_goal_search.h"
 #include "guidebot_path_recovery.h"
 #include "guidebot_save_io.h"
 #include "guidebot_route_state.h"
@@ -100,6 +102,12 @@ escort_unexplored_route_target Escort_unexplored_route_target;
 static int Escort_hostage_object = -1;
 static int Escort_hostage_signature = -1;
 static fix64 Escort_hostage_next_plan;
+
+static guidebot_goal_search Escort_center_search;
+static int Escort_center_status = -1;
+static fix64 Escort_center_slice_time;
+static int Escort_center_dirty;
+static unsigned int Escort_center_search_count;
 
 int Escort_route_target_mode = ESCORT_ROUTE_TARGET_END_OF_LEVEL;
 int Escort_route_target_mode_restore_pending;
@@ -975,6 +983,9 @@ void escort_route_clear_goal(void)
 	Escort_hostage_object = -1;
 	Escort_hostage_signature = -1;
 	Escort_hostage_next_plan = 0;
+	guidebot_cancel_goal_search(&Escort_center_search);
+	Escort_center_status = -1;
+	Escort_center_dirty = 0;
 	escort_route_consume_cache_improvement();
 	Escort_route_goal_request_pending = 0;
 	escort_route_goal_initialize(&Escort_route_goal);
@@ -1736,8 +1747,21 @@ int escort_route_key_flag(int key_index)
 	}
 }
 
+void escort_route_invalidate_energy_center(void)
+{
+	if (Escort_center_status < 0 || Escort_special_goal != ESCORT_GOAL_ENERGYCEN || !escort_route_has_local_authority())
+		return;
+#ifdef INTROSPECT_ON
+	if (Escort_route_notifications_suppressed)
+		return;
+#endif
+	Escort_center_dirty = 1;
+}
+
 void escort_route_notify_wall_changed(int wall_num)
 {
+	if (wall_num >= 0 && wall_num < LEVEL_METADATA_MAX_WALLS && Escort_center_search.observed_wall[wall_num])
+		escort_route_invalidate_energy_center();
 	int matches_objective = Escort_route_goal.active && wall_num >= 0 &&
 	                        wall_num == Escort_route_goal.objective_wall;
 	escort_route_record_event(
@@ -1746,10 +1770,26 @@ void escort_route_notify_wall_changed(int wall_num)
 	    matches_objective);
 }
 
+static void escort_route_record_trigger_change(int trigger_num)
+{
+	if (trigger_num >= 0 && trigger_num < LEVEL_METADATA_MAX_TRIGGERS && Escort_center_search.observed_trigger[trigger_num])
+		escort_route_invalidate_energy_center();
+	escort_route_record_event(
+	    ESCORT_ROUTE_EVENT_TRIGGER,
+	    &Escort_route_trigger_generation,
+	    Escort_route_goal.active && trigger_num >= 0 && trigger_num == Escort_route_goal.objective_trigger);
+}
+
+/* A switch can become usable or change action without being activated */
+void escort_route_notify_trigger_eligibility_changed(int trigger_num)
+{
+	if (!guidebot_routing_is_enhanced() || trigger_num < 0 || trigger_num >= Num_triggers)
+		return;
+	escort_route_record_trigger_change(trigger_num);
+}
+
 void escort_route_notify_trigger_changed(int trigger_num)
 {
-	int matches_objective;
-
 #ifdef INTROSPECT_ON
 	if (Escort_route_notifications_suppressed)
 		return;
@@ -1760,12 +1800,7 @@ void escort_route_notify_trigger_changed(int trigger_num)
 		debug_log(DLOG_GUIDEBOT,
 		          "route_trigger_latched trigger=%d", trigger_num);
 	}
-	matches_objective = Escort_route_goal.active && trigger_num >= 0 &&
-	                    trigger_num == Escort_route_goal.objective_trigger;
-	escort_route_record_event(
-	    ESCORT_ROUTE_EVENT_TRIGGER,
-	    &Escort_route_trigger_generation,
-	    matches_objective);
+	escort_route_record_trigger_change(trigger_num);
 }
 
 int escort_route_trigger_was_activated(int trigger_num)
@@ -1780,6 +1815,31 @@ void escort_route_reset_activated_triggers(void)
 	Escort_transport_checked = 0;
 	memset(Escort_route_activated_triggers, 0,
 	       sizeof(Escort_route_activated_triggers));
+}
+
+/* Linked, moved, released and removed keys can all change which side of a
+ * barrier holds the prerequisite. Ordinary object motion is irrelevant. */
+void escort_route_note_key_source(int objnum)
+{
+	if (Escort_center_status < 0 || !Escort_center_search.observed_keys || objnum < 0 || objnum > Highest_object_index)
+		return;
+	const object *objp = &Objects[objnum];
+	int id = -1;
+	if (objp->type == OBJ_POWERUP)
+		id = objp->id;
+	else if (objp->type == OBJ_ROBOT) {
+		if (objp->contains_count > 0 && objp->contains_type == OBJ_POWERUP)
+			id = objp->contains_id;
+		else
+			id = level_metadata_guaranteed_definition_key(objnum);
+	}
+	if (Escort_route_goal.active && objnum == Escort_route_goal.objective_object) {
+		escort_route_invalidate_energy_center();
+		return;
+	}
+	for (int i = 0; i < 3; ++i)
+		if ((Escort_center_search.observed_keys & (1 << i)) && id == escort_route_key_powerup_id(i))
+			escort_route_invalidate_energy_center();
 }
 
 void escort_route_notify_object_changed(int objnum)
@@ -1804,6 +1864,7 @@ void escort_route_notify_object_changed(int objnum)
 		else if (Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_REACTOR)
 			matches_objective = objp->type == OBJ_CNTRLCEN;
 	}
+	escort_route_note_key_source(objnum);
 	escort_route_record_event(
 	    ESCORT_ROUTE_EVENT_OBJECT,
 	    &Escort_route_object_generation,
@@ -1812,6 +1873,8 @@ void escort_route_notify_object_changed(int objnum)
 
 void escort_route_notify_reactor_changed(void)
 {
+	if (Escort_center_search.observed_reactor)
+		escort_route_invalidate_energy_center();
 	int matches_objective = Escort_route_goal.active &&
 	                        (Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_REACTOR ||
 	                         Escort_route_goal.objective_kind == LEVEL_METADATA_ROUTE_BOSS ||
@@ -1824,7 +1887,8 @@ void escort_route_notify_reactor_changed(void)
 
 void escort_route_notify_automap_changed(int segnum)
 {
-	(void) segnum;
+	if (segnum < 0 || (segnum < Escort_center_search.num_segments && Escort_center_search.observed_exploration[segnum]))
+		escort_route_invalidate_energy_center();
 	escort_route_record_event(
 	    ESCORT_ROUTE_EVENT_AUTOMAP,
 	    &Escort_route_automap_generation,
@@ -1891,6 +1955,7 @@ static int escort_route_step_guidance_mode_from_activation(
 		case LEVEL_METADATA_ROUTE_EXIT:
 		case LEVEL_METADATA_ROUTE_UNEXPLORED:
 		case LEVEL_METADATA_ROUTE_POWERUP:
+		case ESCORT_ROUTE_OBJECTIVE_ENERGY_CENTER:
 			return ESCORT_ROUTE_GUIDANCE_REACH_OBJECTIVE;
 		default:
 			return ESCORT_ROUTE_GUIDANCE_NONE;
@@ -2252,6 +2317,108 @@ static void escort_route_publish_goal(const escort_route_goal *candidate)
 		Escort_route_avoid_wall = -1;
 	}
 	Escort_route_goal = *candidate;
+}
+
+#ifdef __ANDROID__
+static unsigned long long escort_center_clock_us(void *user)
+{
+	(void) user;
+	return (unsigned long long)android_profile_monotonic_us();
+}
+#endif
+
+unsigned int escort_route_energy_search_count(void)
+{
+	return Escort_center_search_count;
+}
+
+/* Keep the command across intermediate actions. A completed or blocked
+ * search costs no graph work until a relevant world notification arrives. */
+int escort_route_prepare_energy_center(void)
+{
+	if (!escort_route_has_local_authority() || !ConsoleObject || !escort_valid_segment(ConsoleObject->segnum) ||
+	    ConsoleObject->segnum >= LEVEL_METADATA_MAX_SEGMENTS)
+		return 0;
+	const int player_room = ConsoleObject->segnum;
+	/* Crossing an unobserved barrier (including a teleport) can change
+	 * components with no door or inventory event. Ordinary movement inside
+	 * the accessible region leaves a finished decision intact. */
+	if (Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_VALID || Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_INVALID) {
+		if (player_room >= Escort_center_search.num_segments || Escort_center_search.distance[player_room] < 0 ||
+		    Escort_center_search.first_action[player_room] >= 0)
+			Escort_center_dirty = 1;
+	}
+	if (Escort_center_dirty) {
+		if (Escort_center_slice_time == GameTime64)
+			return 0;
+		guidebot_cancel_goal_search(&Escort_center_search);
+		Escort_center_status = -1;
+		Escort_center_dirty = 0;
+		escort_route_goal_initialize(&Escort_route_goal);
+		Escort_goal_index = -1;
+		invalidate_escort_goal();
+	}
+	if (Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_VALID)
+		return Escort_route_goal.active;
+	if (Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_INVALID ||
+	    (Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_PENDING && Escort_center_slice_time == GameTime64))
+		return 0;
+	const level_metadata_scan_view *current = level_metadata_route_view_current(Buddy_objnum);
+	if (!current)
+		return 0;
+	/* Use the player's component for the decision, then project the
+	 * objective onto the companion's physically reachable frontier. */
+	level_metadata_scan_view view = *current;
+	/* Do not restart a long search on every room change. Check the
+	 * resulting component before publishing it. */
+	view.start_segment = Escort_center_search.phase ? Escort_center_search.start : player_room;
+	guidebot_requested_route route;
+	guidebot_route_certifier_budget budget = { 0 };
+	budget.work_limit = 512;
+#ifdef __ANDROID__
+	budget.clock_us = escort_center_clock_us;
+	budget.deadline_us = escort_center_clock_us(NULL) + 2000;
+#endif
+	if (!Escort_center_search.phase)
+		++Escort_center_search_count;
+	Escort_center_slice_time = GameTime64;
+	Escort_center_status = guidebot_find_facility(&view, view.segment_special_fuelcen, &Escort_center_search, &route, &budget);
+	if (Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_PENDING)
+		return 0;
+	if (player_room >= Escort_center_search.num_segments || Escort_center_search.distance[player_room] < 0 ||
+	    Escort_center_search.first_action[player_room] >= 0) {
+		Escort_center_dirty = 1;
+		return 0;
+	}
+	if (Escort_center_status == GUIDEBOT_ROUTE_CERTIFIER_INVALID) {
+		for (int i = 0; i < Num_fuelcenters; ++i)
+			if (Station[i].Type == SEGMENT_IS_FUELCEN) {
+				buddy_goal_message("Can't reach ENERGY CENTER yet.");
+				return 0;
+			}
+		buddy_goal_message("No ENERGY CENTER in mine.");
+		Escort_special_goal = -1;
+		escort_route_clear_goal();
+		invalidate_escort_goal();
+		return 0;
+	}
+	escort_route_goal goal;
+	if (route.has_prerequisite) {
+		if (escort_route_build_goal_for_step(&route.prerequisite, &goal) == ESCORT_GOAL_UNSPECIFIED) {
+			Escort_center_status = GUIDEBOT_ROUTE_CERTIFIER_INVALID;
+			return 0;
+		}
+	} else {
+		escort_route_goal_initialize(&goal);
+		goal.active = 1;
+		goal.objective_kind = ESCORT_ROUTE_OBJECTIVE_ENERGY_CENTER;
+		goal.guidance_mode = ESCORT_ROUTE_GUIDANCE_REACH_OBJECTIVE;
+		goal.target_seg = goal.objective_seg = goal.guidance_seg = route.destination;
+		snprintf(goal.label, sizeof(goal.label), "energy center");
+	}
+	escort_route_publish_goal(&goal);
+	invalidate_escort_goal();
+	return 1;
 }
 
 int escort_route_next_goal(void)
@@ -2620,6 +2787,12 @@ void escort_route_monitor_completion(void)
 	escort_route_poll_pending_cache();
 	if (!escort_route_has_local_authority())
 		return;
+	if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN) {
+		const int had_path = Escort_route_goal.active;
+		if (!escort_route_prepare_energy_center() && had_path)
+			escort_route_stop_invalid_path();
+		return;
+	}
 	has_active_goal = Escort_route_goal.active &&
 	                  Escort_route_goal.objective_kind >= 0;
 	previous_goal = Escort_route_goal;
@@ -2956,8 +3129,8 @@ int escort_enhanced_goal_object(int key_flags)
 
 	if (Escort_special_goal != -1) {
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
-		if (Escort_special_goal == ESCORT_GOAL_HOSTAGE)
-			return ESCORT_GOAL_HOSTAGE;
+		if (Escort_special_goal == ESCORT_GOAL_HOSTAGE || Escort_special_goal == ESCORT_GOAL_ENERGYCEN)
+			return Escort_special_goal;
 		escort_route_clear_goal();
 #endif
 		return ESCORT_GOAL_UNSPECIFIED;
