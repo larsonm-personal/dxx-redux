@@ -984,6 +984,17 @@ const char *escort_route_goal_label(void)
 	return Escort_route_goal.label[0] ? Escort_route_goal.label : "route objective";
 }
 
+static int escort_route_goal_is_contact(void)
+{
+	return Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_FLY_THROUGH_TRIGGER ||
+		   Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER;
+}
+
+int escort_route_has_player_contact(void)
+{
+	return Escort_route_goal.active && Escort_route_goal.player_approach_available && escort_route_goal_is_contact();
+}
+
 const char *escort_get_route_goal_instruction(void)
 {
 	if (Escort_route_goal.requires_vulcan && ConsoleObject &&
@@ -1015,7 +1026,10 @@ const char *escort_get_route_goal_instruction(void)
 	if (Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_UNEXPLORED)
 		return "unexplored";
 	if (Escort_route_goal.guidance_mode == ESCORT_ROUTE_GUIDANCE_NEAREST_PROGRESS_POINT &&
-	    Escort_route_goal.switch_player_approach)
+	    escort_route_has_player_contact())
+		return "fly through the marked opening";
+	if (Escort_route_goal.guidance_mode == ESCORT_ROUTE_GUIDANCE_NEAREST_PROGRESS_POINT &&
+	    Escort_route_goal.player_approach_available)
 		return "shoot the marked switch";
 	if (Escort_route_goal.guidance_mode ==
 	        ESCORT_ROUTE_GUIDANCE_NEAREST_PROGRESS_POINT &&
@@ -1140,11 +1154,15 @@ int escort_get_route_goal_guidance_mode(void)
 
 int escort_get_route_goal_guidance_seg(void)
 {
+	if (escort_route_has_player_contact())
+		return Escort_route_goal.target_seg;
 	return Escort_route_goal.active ? Escort_route_goal.guidance_seg : -1;
 }
 
 int escort_get_route_goal_guidance_side(void)
 {
+	if (escort_route_has_player_contact())
+		return Escort_route_goal.objective_side;
 	if (!Escort_route_goal.active ||
 	    Escort_route_goal.guidance_seg != Escort_route_goal.objective_seg)
 		return -1;
@@ -2784,12 +2802,39 @@ int escort_route_publish_reachable_pickup(int goal_seg)
 	return 1;
 }
 
+/* Publish a contact beyond the companion's own path only when the player
+ * can approach its source and cross the actual trigger face at ship radius. */
+static int escort_route_player_contact_open(int seg)
+{
+	const int side = Escort_route_goal.objective_side;
+	const int wall = Escort_route_goal.objective_wall;
+	if (!escort_route_goal_is_contact() || seg != Escort_route_goal.objective_seg ||
+		!escort_valid_segment(seg) || side < 0 || side >= MAX_SIDES_PER_SEGMENT ||
+		!escort_valid_wall(wall) || Segments[seg].sides[side].wall_num != wall ||
+		Walls[wall].trigger != Escort_route_goal.objective_trigger ||
+		!(WALL_IS_DOORWAY(&Segments[seg], side) & WID_FLY_FLAG))
+		return 0;
+	const int child = Segments[seg].children[side];
+	if (!escort_valid_segment(child))
+		return 0;
+	vms_vector face, from, to, offset;
+	compute_center_point_on_side(&face, &Segments[seg], side);
+	compute_segment_center(&from, &Segments[seg]);
+	compute_segment_center(&to, &Segments[child]);
+	vm_vec_sub(&offset, &from, &face);
+	vm_vec_scale_add(&from, &face, &offset, F1_0 / 8);
+	vm_vec_sub(&offset, &to, &face);
+	vm_vec_scale_add(&to, &face, &offset, F1_0 / 8);
+	return find_point_seg(&from, seg) == seg && find_point_seg(&to, child) == child &&
+		   guidebot_route_waypoint_leg_clear(ConsoleObject, &from, seg, &to);
+}
+
 int escort_route_physical_target(object *objp, int goal_seg, int max_depth)
 {
 	int frontier;
 
 	Escort_route_goal.frontier_player_openable_door = 0;
-	Escort_route_goal.switch_player_approach = 0;
+	Escort_route_goal.player_approach_available = 0;
 	if (!objp || !level_metadata_prepare_guidebot_path_view(objp - Objects))
 		return goal_seg;
 	if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT)
@@ -2814,11 +2859,11 @@ int escort_route_physical_target(object *objp, int goal_seg, int max_depth)
 		    ESCORT_ROUTE_GUIDANCE_NEAREST_PROGRESS_POINT;
 		Escort_route_goal.guidance_seg = frontier;
 		if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT && ConsoleObject &&
-		    Escort_route_goal.switch_firing_position_available)
-			Escort_route_goal.switch_player_approach =
+		    (Escort_route_goal.switch_firing_position_available || escort_route_player_contact_open(goal_seg)))
+			Escort_route_goal.player_approach_available =
 			    level_metadata_player_can_approach_current(goal_seg);
 		Escort_route_goal.frontier_player_openable_door =
-		    !Escort_route_goal.switch_player_approach &&
+		    !Escort_route_goal.player_approach_available &&
 		    level_metadata_guidebot_frontier_has_player_openable_door_current(
 		        frontier, goal_seg);
 		debug_log(

@@ -1352,6 +1352,108 @@ static void secret_area_find_bent_transits(int radius)
 	}
 }
 
+static int secret_area_wall_free_portal(int seg, int side)
+{
+	secret_area_portal portal;
+	return secret_area_read_open_portal(seg, side, &portal);
+}
+
+/* Require a real, unblocked sweep with the requested endpoint ownership. */
+static int secret_area_open_sweep(int source, vms_vector from, int target, vms_vector to, int radius)
+{
+	object probe = { 0 };
+	if (find_point_seg(&from, source) != source || find_point_seg(&to, target) != target)
+		return 0;
+	probe.size = radius;
+	probe.segnum = source;
+	probe.pos = from;
+	if (route_object_intersects_blocking_wall(&probe))
+		return 0;
+	probe.segnum = target;
+	probe.pos = to;
+	if (route_object_intersects_blocking_wall(&probe) || !level_metadata_analysis_consume_fvi())
+		return 0;
+	fvi_query ray = { 0 };
+	fvi_info hit = { 0 };
+	ray.p0 = &from;
+	ray.p1 = &to;
+	ray.rad = radius;
+	ray.startseg = source;
+	ray.thisobjnum = -1;
+	return find_vector_intersection(&ray, &hit) == HIT_NONE && hit.hit_seg == target;
+}
+
+/* Subdivisions of an open shaft can put its usable center on a common
+ * longitudinal edge. Check a continuous full-radius crossing between the
+ * neighboring cells before allowing this entry-to-exit pair. */
+static int secret_area_open_edge_transit(int seg, int entry, int exit, int radius, vms_vector *landing)
+{
+	if (Side_opposite[entry] != exit || radius < 16 || !secret_area_wall_free_portal(seg, entry) ||
+	    !secret_area_wall_free_portal(seg, exit))
+		return 0;
+	int first[4], last[4];
+	get_side_verts(first, seg, entry);
+	get_side_verts(last, seg, exit);
+	vms_vector first_center, last_center;
+	compute_center_point_on_side(&first_center, &Segments[seg], entry);
+	compute_center_point_on_side(&last_center, &Segments[seg], exit);
+	const int source = Segments[seg].children[entry], target = Segments[seg].children[exit];
+	for (int i = 0; i < 4; ++i) {
+		for (int j = 0; j < 4; ++j) {
+			int open_sides = 0;
+			for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+				if (side == entry || side == exit || !secret_area_wall_free_portal(seg, side))
+					continue;
+				int has_first = 0, has_last = 0;
+				for (int v = 0; v < 4; ++v) {
+					const int vertex = Segments[seg].verts[Side_to_verts[side][v]];
+					has_first |= vertex == first[i];
+					has_last |= vertex == last[j];
+				}
+				open_sides += has_first && has_last;
+			}
+			if (open_sides != 2) continue;
+			vms_vector a, b, offset, dir;
+			vm_vec_sub(&offset, &first_center, &Vertices[first[i]]);
+			vm_vec_scale_add(&a, &Vertices[first[i]], &offset, F1_0 / 64);
+			vm_vec_sub(&offset, &last_center, &Vertices[last[j]]);
+			vm_vec_scale_add(&b, &Vertices[last[j]], &offset, F1_0 / 64);
+			if (!vm_vec_normalized_dir(&dir, &b, &a)) continue;
+			vms_vector from, to;
+			vm_vec_scale_add(&from, &a, &dir, -radius / 16);
+			vm_vec_scale_add(&to, &b, &dir, radius / 16);
+			if (secret_area_open_sweep(source, from, target, to, radius)) {
+				if (landing)
+					*landing = to;
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+/* A neighboring narrow cell may deliver the ship near a shared corner.
+ * Continue from that exact landing to the far side of a normal open portal. */
+static int secret_area_open_shaft_landing(int seg, int narrow_side, int open_side, int radius)
+{
+	if (!Level_metadata_narrow_portal[seg][narrow_side] || Level_metadata_narrow_portal[seg][open_side] ||
+	    !secret_area_wall_free_portal(seg, narrow_side) || !secret_area_wall_free_portal(seg, open_side))
+		return 0;
+	const int shaft = Segments[seg].children[narrow_side];
+	if (Level_metadata_segment_clearance[shaft] >= radius)
+		return 0;
+	const int shaft_exit = find_connect_side(&Segments[seg], &Segments[shaft]);
+	vms_vector landing;
+	if (shaft_exit < 0 || !secret_area_open_edge_transit(shaft, Side_opposite[shaft_exit], shaft_exit, radius, &landing))
+		return 0;
+	const int target = Segments[seg].children[open_side];
+	vms_vector face, offset, end;
+	compute_center_point_on_side(&face, &Segments[seg], open_side);
+	vm_vec_sub(&offset, &Level_metadata_segment_centers[target], &face);
+	vm_vec_scale_add(&end, &face, &offset, F1_0 / 16);
+	return secret_area_open_sweep(seg, landing, target, end, radius);
+}
+
 static unsigned int secret_area_segment_transit_mask(
     void *user, int seg, int entry_side)
 {
@@ -1365,18 +1467,17 @@ static unsigned int secret_area_segment_transit_mask(
 	    Segments[seg].children[entry_side] < 0)
 		return 0;
 	mask = Level_metadata_bent_transits[seg][entry_side];
-	if (Level_metadata_narrow_portal[seg][entry_side])
-		return mask;
 	for (exit_side = 0; exit_side < MAX_SIDES_PER_SEGMENT; ++exit_side) {
-		if (exit_side == entry_side || Segments[seg].children[exit_side] < 0 ||
-		    Level_metadata_narrow_portal[seg][exit_side])
+		if (exit_side == entry_side || Segments[seg].children[exit_side] < 0)
 			continue;
-		if (Level_metadata_segment_clearance[seg] >=
-		        Level_metadata_clearance_radius ||
-		    secret_area_segment_transit_passable(
-		        NULL, seg, entry_side, exit_side) ||
-		    secret_area_segment_transit_passable(
-		        NULL, seg, exit_side, entry_side))
+		const int broad = !Level_metadata_narrow_portal[seg][entry_side] && !Level_metadata_narrow_portal[seg][exit_side];
+		if ((broad && (Level_metadata_segment_clearance[seg] >= Level_metadata_clearance_radius ||
+		               secret_area_segment_transit_passable(NULL, seg, entry_side, exit_side) ||
+		               secret_area_segment_transit_passable(NULL, seg, exit_side, entry_side))) ||
+		    (Level_metadata_segment_clearance[seg] < Level_metadata_clearance_radius &&
+		     secret_area_open_edge_transit(seg, entry_side, exit_side, Level_metadata_clearance_radius, NULL)) ||
+		    (Level_metadata_segment_clearance[seg] >= Level_metadata_clearance_radius &&
+		     secret_area_open_shaft_landing(seg, entry_side, exit_side, Level_metadata_clearance_radius)))
 			mask |= 1u << exit_side;
 	}
 	return mask;
