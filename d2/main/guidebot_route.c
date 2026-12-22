@@ -3733,14 +3733,14 @@ int escort_route_prepare_destination(void)
 			buddy_goal_message("Can't reach marker %d yet.", Escort_objects.goal - ESCORT_GOAL_MARKER1 + 1);
 			return 0;
 		}
-		/* A known carrier can become eligible without moving. Keep the
-		 * failed search dormant until its drop is reliable or the request
-		 * changes. Never direct the player to a possible drop as a pickup. */
 		/* Preserve a proven reactor dependency when the player is
 		 * temporarily unable to fire. Resume on a capability change */
 		if (object_request && Escort_objects.reactor_selected && Escort_objects.has_loose &&
 		    Escort_request_search.observed_reactor && !station_reactor && !Control_center_destroyed)
 			return 0;
+		/* A known carrier can become eligible without moving. Keep the
+		 * failed search dormant until its drop is reliable or the request
+		 * changes. Never direct the player to a possible drop as a pickup. */
 		if (object_request && Escort_objects.watch_amount && !escort_below_drop_limit()) {
 			buddy_goal_message("Waiting for %s below 100.", Escort_objects.goal == ESCORT_GOAL_ENERGY ? "energy" : "shields");
 			return 0;

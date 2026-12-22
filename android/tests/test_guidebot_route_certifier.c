@@ -3817,6 +3817,42 @@ static void test_energy_center_reversed_door(void)
 	assert(remote_door_calls == 2 && !guidebot_goal_missed_face(&search, 3));
 	remote_door_moved = 0;
 
+	/* A shared key comes first. Recheck the launch after picking it
+	 * up, and never offer the door while its approach is blocked. */
+	fixture.wall_open[0] = 0;
+	fixture.wall_key[0] = view.wall_key_blue;
+	fixture.object_type = view.obj_type_powerup;
+	fixture.object_id = view.powerup_key_blue;
+	fixture.object_segment = 0;
+	remote_door_calls = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 3 && route.has_prerequisite && route.prerequisite.kind == LEVEL_METADATA_ROUTE_KEY);
+	assert(route.prerequisite.key_index == 0 && remote_door_calls == 1 && !search.remote_approach[3]);
+	assert((search.observed_keys & LEVEL_METADATA_KEY_MASK_BLUE) && search.observed_wall[3]);
+	remote_door_calls = 0;
+	remote_door_available = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(remote_door_calls == 1 && guidebot_goal_missed_face(&search, 3));
+	remote_door_available = 2;
+	fixture.object_segment = 3;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	remote_door_calls = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.has_prerequisite && route.prerequisite.wall_num == 3 && remote_door_calls == 2);
+	view.initial_key_mask = 0;
+	fixture.object_segment = 0;
+	remote_door_room = 3;
+	remote_door_calls = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(remote_door_calls == 1);
+	remote_door_room = 1;
+	remote_door_calls = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.prerequisite.kind == LEVEL_METADATA_ROUTE_KEY && route.prerequisite.key_index == 0);
+	fixture.wall_open[0] = 1;
+	fixture.wall_key[0] = view.wall_key_none;
+
 	/* The firing room cannot bootstrap itself through the locked door */
 	remote_door_room = 3;
 	remote_door_calls = 0;
