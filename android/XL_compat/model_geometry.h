@@ -30,7 +30,6 @@ class ModelGeometry
 	};
 	const uint8_t *data;
 	std::size_t length, budget;
-	unsigned submodel_count;
 	bool reverse_sort;
 	std::vector<Box> boxes{ 1 };
 	std::set<std::size_t> active;
@@ -100,7 +99,9 @@ class ModelGeometry
 					break;
 				case 6: {
 					need(at, 20);
-					if (word(at + 2) >= submodel_count) throw std::runtime_error("HXM model animation references missing submodel");
+					// OP_SUBCALL names a slot in the object's fixed angle array.
+					// The child geometry follows its own relative offset below.
+					if (word(at + 2) >= animation_slots) throw std::runtime_error("HXM model animation slot exceeds native capacity");
 					if (boxes.size() >= 10) throw std::runtime_error("HXM model geometry exceeds submodel capacity");
 					Box child;
 					for (unsigned axis = 0; axis < 3; ++axis) {
@@ -126,8 +127,10 @@ class ModelGeometry
 	}
 
   public:
-	// Capacity matches the native MAX_SUBMODELS; the production caller passes its header count
-	ModelGeometry(const uint8_t *bytes, std::size_t size, unsigned count = 10, bool reversed_sort = false) : data(bytes), length(size), budget(size * 32), submodel_count(count), reverse_sort(reversed_sort)
+	// Model headers, angle slots and the traversed geometry each have
+	// their own bounds. A single declared root can draw several children.
+	static constexpr unsigned animation_slots = 10;
+	ModelGeometry(const uint8_t *bytes, std::size_t size, unsigned count = 10, bool reversed_sort = false) : data(bytes), length(size), budget(size * 32), reverse_sort(reversed_sort)
 	{
 		if (!bytes || size > 64 * 1024 * 1024 || !count || count > 10) throw std::runtime_error("HXM model geometry size/count is invalid");
 		walk(0, 0, 0);

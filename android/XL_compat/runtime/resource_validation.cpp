@@ -420,6 +420,7 @@ DecodedHxm validate_hxm_dependencies(PHYSFS_file *file, MissionDefinitions &defi
 		if (PHYSFS_read(file, payload.data(), 1, static_cast<PHYSFS_uint32>(payload.size())) != static_cast<PHYSFS_sint64>(payload.size()))
 			throw std::runtime_error("HXM model payload read failed");
 		model.model_data = payload.data();
+		static_assert(xl_compat::ModelGeometry::animation_slots == MAX_SUBMODELS, "POF animation slots must match the native object");
 		definitions.custom_radii.at(id) = xl_compat::ModelGeometry(payload.data(), payload.size(), model.n_models).custom_radius();
 		// XL keeps the base radius across replacements; projectiles request slot 1
 		model.rad = base_radius ? base_radius : definitions.custom_radii.at(id);
