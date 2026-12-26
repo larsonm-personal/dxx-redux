@@ -215,9 +215,30 @@ static GameplayProbe prepare_probe(const Bytes &original, bool water_segments, i
 	};
 	rebase(27); // Legacy unused player block
 	for (std::size_t i = 0; i < 9; ++i) rebase(35 + i * 12);
+	// Format 31 separates the target columns by 50 shorts. Build the native
+	// ten-link records from checked actions, leaving object actions XL-owned.
+	const bool wide_targets = v.level_version == 31;
+	if (wide_targets && !v.triggers.empty()) {
+		require(out.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()), "trigger table offset overflow");
+		patch(out, new_game_offset + 71, static_cast<int>(out.size()));
+		patch(out, new_game_offset + 79, 52);
+		for (const auto &action : v.triggers) {
+			require(action.targets.size() <= 10, "too many native trigger links");
+			put(out, action.type, 1);
+			put(out, action.flags, 1);
+			put(out, static_cast<int>(action.targets.size()), 1);
+			put(out, 0, 1);
+			put(out, action.value, 4);
+			put(out, action.time, 4);
+			for (int column : { 0, 1 })
+				for (std::size_t i = 0; i < 10; ++i)
+					put(out, i < action.targets.size() ? action.targets[i][column] : -1, 2);
+		}
+	}
 	// The classic reader does not apply XL CTriggerTargets::Check. Compact the
 	// inspected wall links into its fixed slots, retaining the original input.
-	if (modern_layout && v.reactor_authored_count != static_cast<int>(v.reactor_targets.size())) {
+	if (modern_layout && ((wide_targets && v.sections.at(5).count) || v.reactor_authored_count != static_cast<int>(v.reactor_targets.size()))) {
+		if (wide_targets) patch(out, new_game_offset + 35 + 5 * 12 + 8, 42);
 		const auto reactor_offset = read_offset(out, new_game_offset + 35 + 5 * 12);
 		patch(out, reactor_offset, static_cast<int>(v.reactor_targets.size()), 2);
 		for (std::size_t i = 0; i < v.reactor_targets.size(); ++i) {
@@ -303,11 +324,14 @@ static GameplayProbe prepare_probe(const Bytes &original, bool water_segments, i
 		patch(out, new_game_offset + 47, static_cast<int>(out.size()));
 		patch(out, new_game_offset + 55, 24);
 		for (std::size_t i = 0; i < v.walls.size(); ++i) {
-			const auto start = static_cast<std::size_t>(v.sections.at(1).offset) + i * 25;
-			require(v.walls[i].flags >= 0 && v.walls[i].flags <= 65535 && start + 25 <= source.size(), "invalid wall translation span");
+			const std::size_t stride = wide_targets ? 26 : 25;
+			const auto start = static_cast<std::size_t>(v.sections.at(1).offset) + i * stride;
+			require(v.walls[i].flags >= 0 && v.walls[i].flags <= 65535 && start + stride <= source.size(), "invalid wall translation span");
 			// Native mutable flags retain the low byte; high authored flags remain XL-owned
 			out.insert(out.end(), source.begin() + start, source.begin() + start + 18);
-			out.insert(out.end(), source.begin() + start + 19, source.begin() + start + 25);
+			put(out, v.walls[i].state, 1);
+			put(out, v.walls[i].trigger, 1);
+			out.insert(out.end(), source.begin() + start + stride - 4, source.begin() + start + stride);
 		}
 	}
 	if (source_runtime) {

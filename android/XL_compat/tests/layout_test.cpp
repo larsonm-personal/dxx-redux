@@ -31,8 +31,144 @@ bool issue(const std::vector<xl_compat::Issue> &issues, const char *feature)
 {
 	return std::any_of(issues.begin(), issues.end(), [&](const auto &value) { return value.feature == feature; });
 }
+void wide_trigger_contract()
+{
+	using xl_test::layout_patch;
+	auto fixture = xl_test::layout_fixture(31);
+	auto &bytes = fixture.bytes;
+	const auto game = fixture.game;
+	const auto wall = fixture.walls;
+	const auto original = xl_compat::inspect_level(bytes);
+	check(original.walls.front().trigger == 255 && original.walls.front().clip == -1 &&
+	          original.segments.front().ambient_light[0] == 37,
+	      "Wide wall sentinel or room extension changed");
+	check(issue(xl_compat::runtime_blockers(original), "format_31_gameplay"), "Unqualified wide room admitted");
+
+	// Neutral room, an illusion wall with a boost action, an exit and a reactor link.
+	bytes[fixture.extras] = 0;
+	std::fill_n(bytes.begin() + fixture.extras + 6, 5, 0);
+	bytes[fixture.colors - 4] = 0;
+	bytes[wall + 16] = 3;
+	layout_patch(bytes, wall + 20, 0, 2);
+	const auto triggers = wall + 26;
+	layout_patch(bytes, game + 75, 2);
+	layout_patch(bytes, game + 79, 212);
+	bytes.resize(triggers);
+	auto put = [&](std::uint32_t value, int width) { xl_test::layout_put(bytes, value, width); };
+	auto links = [&](int side) {
+		// Poison unused slots so reading sides at the classic offset fails.
+		for (int i = 0; i < 50; ++i) put(i ? 0xffff : 0, 2);
+		for (int i = 0; i < 50; ++i) put(i ? 0xffff : side, 2);
+	};
+	for (int type : { 15, 3 }) {
+		put(type, 1);
+		put(0, 1);
+		put(type == 15, 2);
+		put(10, 4);
+		put(0xffffffff, 4);
+		links(0);
+	}
+	const auto attached = bytes.size();
+	put(0, 4);
+	const auto reactor = bytes.size();
+	layout_patch(bytes, game + 95, static_cast<std::uint32_t>(reactor));
+	layout_patch(bytes, game + 99, 1);
+	layout_patch(bytes, game + 103, 202);
+	put(1, 2);
+	links(0);
+	const auto probe = xl_compat::prepare_source_runtime_probe(bytes, false, true);
+	const auto &native = probe.stock_level;
+	auto word = [&](std::size_t at) {
+		return unsigned(native.at(at)) | (unsigned(native.at(at + 1)) << 8);
+	};
+	auto offset = [&](std::size_t at) { return word(at) | (word(at + 2) << 16); };
+	const auto header = offset(12);
+	const auto walls = offset(header + 47);
+	const auto actions = offset(header + 71);
+	const auto end = offset(header + 95);
+	check(offset(header + 55) == 24 && native.at(walls + 19) == 0 && native.at(walls + 20) == 255 && native.at(walls + 21) == 1,
+	      "Wide wall translation shifted clip or keys");
+	check(offset(header + 79) == 52 && native.at(actions) == 15 && native.at(actions + 2) == 1 && offset(actions + 4) == 10 &&
+	          word(actions + 12) == 0 && word(actions + 32) == 0 && native.at(actions + 52) == 3,
+	      "Native action stride or target columns changed");
+	check(offset(header + 103) == 42 && word(end) == 1 && word(end + 22) == 0, "Wide reactor side was not translated");
+
+	for (const int version : { 30, 31 }) {
+		auto scripted = probe.source;
+		scripted.level_version = version;
+		scripted.objects.resize(1);
+		auto &robot = scripted.objects.front();
+		robot.type = 2;
+		robot.control = robot.movement = robot.render = 1;
+		scripted.object_triggers = 1;
+		scripted.object_trigger_records.push_back({ { 9, 0, 0, -1, { { 0, 0 } } }, 0 });
+		const auto feature = version == 31 ? "format_31_gameplay" : "format_30_gameplay";
+		check(!issue(xl_compat::runtime_blockers(scripted), feature), "Wide robot action rejected");
+		auto rejects_profile = [&](auto change) {
+			auto altered = scripted;
+			change(altered);
+			check(issue(xl_compat::runtime_blockers(altered), feature), "Unsupported wide action profile admitted");
+		};
+		rejects_profile([](auto &v) { v.object_trigger_records.front().object = 1; });
+		rejects_profile([](auto &v) { v.object_trigger_records.front().action.type = 16; });
+		rejects_profile([](auto &v) { v.object_trigger_records.front().action.flags = 1; });
+		rejects_profile([](auto &v) { v.triggers.front().time = 500; });
+		rejects_profile([](auto &v) { v.triggers.front().flags = 1; });
+		rejects_profile([](auto &v) { v.segments.front().ambient_light[0] = 1; });
+		rejects_profile([](auto &v) { v.segments.front().damage[0] = 1; });
+		rejects_profile([](auto &v) { v.objects.front().flags = 1; });
+	}
+	auto full = bytes;
+	full[triggers + 2] = 10;
+	for (unsigned i = 0; i < 10; ++i) {
+		layout_patch(full, triggers + 12 + i * 2, 0, 2);
+		layout_patch(full, triggers + 112 + i * 2, i % 6, 2);
+	}
+	const auto ten = xl_compat::inspect_level(full);
+	check(ten.triggers.front().targets.size() == 10 && ten.triggers.front().targets.back()[1] == 3,
+	      "Tenth wide trigger target did not survive");
+
+	auto bad = [&](std::size_t at, unsigned value, int width, const char *reason) {
+		auto changed = bytes;
+		layout_patch(changed, at, value, width);
+		rejects(changed, reason);
+	};
+	bad(4, 32, 4, "unsupported level version");
+	bad(game + 2, 39, 2, "unsupported level/game");
+	bad(wall + 20, 255, 2, "wide wall trigger");
+	bad(wall + 20, 256, 2, "wide wall trigger");
+	bad(wall + 20, 2, 2, "invalid wall trigger");
+	bad(triggers + 2, 11, 1, "invalid trigger target count");
+	bad(triggers + 112, 6, 2, "invalid trigger target");
+	bad(reactor, 11, 2, "invalid reactor trigger count");
+	bad(attached, 1, 4, "object trigger count exceeds");
+	auto short_record = bytes;
+	short_record.pop_back();
+	rejects(short_record, "reactor: count exceeds");
+
+	// The attached action has two flag bytes and its owner follows all targets.
+	bytes.resize(attached);
+	layout_patch(bytes, game + 95, 0xffffffff);
+	layout_patch(bytes, game + 99, 0);
+	put(1, 4);
+	put(9, 1);
+	put(0, 2);
+	put(1, 2);
+	put(0, 4);
+	put(0xffffffff, 4);
+	links(4);
+	put(0xffff, 2);
+	const auto parsed = xl_compat::inspect_level(bytes);
+	check(parsed.object_trigger_records.size() == 1 && parsed.object_trigger_records.front().object == -1 &&
+	          parsed.object_trigger_records.front().action.targets.at(0)[1] == 4,
+	      "Wide attached trigger consumed the wrong column or owner");
+	bytes.pop_back();
+	rejects(bytes, "object trigger count exceeds");
+}
+
 void contract()
 {
+	wide_trigger_contract();
 	{
 		xl_compat::Inventory arena{};
 		arena.level_version = 23;

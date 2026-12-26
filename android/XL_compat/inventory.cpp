@@ -1,5 +1,6 @@
 #include "inventory.h"
 #include "hog.h"
+#include "capacity.h"
 #include "trigger_flags.h"
 
 #include <algorithm>
@@ -223,6 +224,19 @@ void issues_json(std::ostream &s, const std::vector<Issue> &issues)
 	s << (issues.empty() ? "]" : "\n  ]");
 }
 
+// PLVL 31/40 stores 50 segment IDs followed by 50 side IDs. Native
+// actions still have ten links. Never drop an active link to fit the table.
+struct TargetTable {
+	std::array<int, 10> segments{}, sides{};
+	TargetTable(Reader &r, bool wide)
+	{
+		for (auto *column : { &segments, &sides }) {
+			for (auto &v : *column) v = r.s16();
+			if (wide) r.skip(40 * 2);
+		}
+	}
+};
+
 Trigger read_trigger(Reader &r, Inventory &out, int index, int segment_count, bool attached)
 {
 	Trigger t{};
@@ -234,9 +248,7 @@ Trigger read_trigger(Reader &r, Inventory &out, int index, int segment_count, bo
 	require(t.type != 28 || count > 0, "spawn-point action requires a destination at trigger " + std::to_string(index));
 	t.value = r.s32();
 	t.time = r.s32();
-	std::array<int, 10> segments{}, sides{};
-	for (auto &v : segments) v = r.s16();
-	for (auto &v : sides) v = r.s16();
+	const auto [segments, sides] = TargetTable(r, out.level_version == 31);
 	const std::string prefix = attached ? "object_" : "";
 	for (int j = 0; j < count; ++j) {
 		// D2X-XL's target reader drops invalid wall links before an open-wall
@@ -322,11 +334,11 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 	Reader mine(bytes, out.mine_offset, out.game_offset);
 	const int compiled_version = mine.u8();
 	if (compiled_version != 0) issue(out.unknown, "compiled_mine_version", -1, std::to_string(compiled_version));
-	const bool wide_vertices = out.level_version == 30;
+	const bool wide_vertices = out.level_version >= 30;
 	const int vertex_count = wide_vertices ? mine.s32() : mine.s16();
 	const int segment_count = wide_vertices ? mine.u16() : mine.s16();
 	// The native mine and its translated vertex and child tables use signed shorts
-	if (wide_vertices) require(vertex_count <= 32767 && segment_count <= 32767, "format 30 geometry exceeds native signed index capacity");
+	if (wide_vertices) require(vertex_count <= 32767 && segment_count <= 32767, "wide geometry exceeds native signed index capacity");
 	require(vertex_count > 0 && segment_count > 0, "invalid geometry counts");
 	require(out.secret_return_segment >= 0 && out.secret_return_segment < segment_count, "invalid secret return segment");
 	for (const auto &f : out.flicker_lights) require(f[0] >= 0 && f[0] < segment_count && f[1] >= 0 && f[1] < 6, "invalid flicker target");
@@ -412,7 +424,7 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 			if (seg.damage[0] || seg.damage[1]) issue(out.unsupported, "segment_damage", i, std::to_string(seg.damage[0]) + "/" + std::to_string(seg.damage[1]));
 		}
 		seg.light = mine.s32();
-		if (out.level_version == 30)
+		if (out.level_version >= 30)
 			for (auto &component : seg.ambient_light) component = mine.u8();
 		if (seg.function == 2 || seg.function > 6) issue(out.unsupported, out.level_version >= 21 ? "segment_function_v21" : "segment_function", i, std::to_string(seg.function));
 		if (seg.flags & ~3) {
@@ -433,11 +445,16 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 	}
 	if (mine.position() != static_cast<std::size_t>(out.game_offset)) issue(out.unknown, "mine_trailing_bytes", -1, std::to_string(out.game_offset - mine.position()));
 
+	const bool wide_targets = out.level_version == 31;
 	const auto &walls = section(out, "walls");
 	if (walls.count) {
-		auto r = section_reader(bytes, out, walls, out.game_version == 40 ? 25 : 24);
+		auto r = section_reader(bytes, out, walls, wide_targets ? 26 : out.game_version == 40 ? 25 : 24);
 		for (int i = 0; i < walls.count; ++i) {
-			Wall w{ r.s32(), r.s32(), r.s32(), r.s32(), r.u8(), out.game_version == 40 ? r.u16() : r.u8(), r.u8(), r.u8(), r.s8(), r.u8(), r.s8(), r.u8() };
+			Wall w{ r.s32(), r.s32(), r.s32(), r.s32(), r.u8(), out.game_version == 40 ? r.u16() : r.u8(), r.u8(), wide_targets ? r.u16() : r.u8(), r.s8(), r.u8(), r.s8(), r.u8() };
+			if (wide_targets) {
+				if (w.trigger == 0xffff) w.trigger = 255;
+				else require(w.trigger < DXX_XL_MAX_TRIGGERS, "wide wall trigger exceeds native capacity");
+			}
 			require(w.segment >= 0 && w.segment < segment_count && w.side >= 0 && w.side < 6, "invalid wall location " + std::to_string(i));
 			require(w.linked_wall >= -1 && w.linked_wall < walls.count, "invalid linked wall " + std::to_string(i));
 			require(w.trigger == 255 || w.trigger < section(out, "triggers").count, "invalid wall trigger " + std::to_string(i));
@@ -454,14 +471,14 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 	// XL ReadTriggerInfo clears object-trigger ownership before the offset test.
 	// An absent section therefore has no wall or object triggers
 	if (triggers.offset >= 0) {
-		auto r = section_reader(bytes, out, triggers, 52);
+		auto r = section_reader(bytes, out, triggers, wide_targets ? 212 : 52);
 		for (int i = 0; i < triggers.count; ++i) out.triggers.push_back(read_trigger(r, out, i, segment_count, false));
 		out.object_triggers = out.game_version >= 33 ? r.s32() : 0;
 		require(out.object_triggers >= 0, "negative object trigger count");
 		const auto end = section_end(out, triggers, bytes.size());
 		const auto remaining = end - r.position();
 		if (out.object_triggers) {
-			const auto width = out.game_version >= 40 ? 55u : 59u;
+			const auto width = wide_targets ? 215u : out.game_version >= 40 ? 55u : 59u;
 			require(static_cast<std::size_t>(out.object_triggers) <= remaining / width, "object trigger count exceeds section extent");
 			issue(out.unsupported, "object_triggers", -1, std::to_string(out.object_triggers) + " decoded records; runtime admission checks action and owner requirements");
 			for (int i = 0; i < out.object_triggers; ++i) out.object_trigger_records.push_back({ read_trigger(r, out, i, segment_count, true) });
@@ -625,7 +642,7 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 					for (int j = 0; j < 40; ++j) o.render_data.push_back(r.u8());
 					o.render_data.push_back(r.s32()); // Serialized volume, before float scaling
 					o.render_data.push_back(out.level_version < 19 ? 1 : r.u8());
-					if (out.level_version == 30) o.sound_interval = { r.s8(), r.s32(), r.s32() };
+					if (out.level_version >= 30) o.sound_interval = { r.s8(), r.s32(), r.s32() };
 					o.reader_id = 2;
 					++effect_renders[o.render];
 					break;
@@ -645,14 +662,12 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 	const auto &reactor = section(out, "reactor");
 	require(reactor.count <= 1, "multiple reactor trigger records");
 	if (reactor.count) {
-		auto r = section_reader(bytes, out, reactor, 42);
+		auto r = section_reader(bytes, out, reactor, wide_targets ? 202 : 42);
 		const auto authored_count = out.reactor_authored_count = r.s16();
-		require(modern_runtime_layout(out) || (authored_count >= 0 && authored_count <= 10), "invalid reactor trigger count");
+		require((modern_runtime_layout(out) && !wide_targets) || (authored_count >= 0 && authored_count <= 10), "invalid reactor trigger count");
 		// CTriggerTargets::Check visits up to ten slots and visits none for a negative count
 		const auto count = std::clamp(authored_count, 0, 10);
-		std::array<int, 10> segments{}, sides{};
-		for (auto &v : segments) v = r.s16();
-		for (auto &v : sides) v = r.s16();
+		const auto [segments, sides] = TargetTable(r, wide_targets);
 		for (int i = 0; i < count; ++i) {
 			if (segments[i] < 0 || segments[i] >= segment_count || sides[i] < 0 || sides[i] >= 6) {
 				require(modern_runtime_layout(out), "invalid reactor target");
@@ -819,7 +834,7 @@ std::string inventory_json(const Inventory &v)
 			s << ", \"properties\": " << x.properties << ", \"damage\": ";
 			array_json(s, x.damage);
 		}
-		if (v.level_version == 30) {
+		if (v.level_version >= 30) {
 			s << ", \"ambient_light\": ";
 			array_json(s, x.ambient_light);
 		}
@@ -919,7 +934,7 @@ std::string inventory_json(const Inventory &v)
 				}
 				if (ascii) s << ", \"sound_filename_ascii\": " << json_string(filename);
 				s << ", \"sound_volume_raw\": " << o.render_data[40] << ", \"effect_enabled\": " << o.render_data[41];
-				if (v.level_version == 30) {
+				if (v.level_version >= 30) {
 					s << ", \"sound_interval\": ";
 					array_json(s, o.sound_interval);
 				}
