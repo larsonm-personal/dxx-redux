@@ -4483,7 +4483,7 @@ int escort_route_prepare_destination(void)
 		if (Escort_request_slice_time == GameTime64)
 			return 0;
 		Escort_request_slice_time = GameTime64;
-		const int status = guidebot_recess_path_step(&Objects[Buddy_objnum], 16);
+		const int status = guidebot_recess_path_step(&Objects[Buddy_objnum], Escort_recess.optional ? 16 : 8);
 		if (!status)
 			return 0;
 		if (status < 0 && !Escort_recess.optional)
