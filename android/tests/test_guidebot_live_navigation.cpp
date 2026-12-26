@@ -2197,6 +2197,19 @@ static void station_panel_detour_fixture(object *bot, bool narrow)
 	place(&Objects[pickup], start);
 	energy();
 	check("refill_pickup_first", Escort_special_goal == ESCORT_GOAL_ENERGY && Escort_goal_index == pickup);
+	// A real pickup beyond a permanent barrier must get both
+	// search passes before a station can take over.
+	place(&Objects[pickup], goal);
+	const auto blocked_jobs = escort_route_energy_search_count();
+	energy();
+	check("refill_after_closed_panel", Escort_special_goal == ESCORT_GOAL_ENERGYCEN &&
+	      Escort_route_goal.active && Escort_route_goal.target_seg == join &&
+	      escort_route_energy_search_count() == blocked_jobs + 3 &&
+	      Objects[pickup].type == OBJ_POWERUP && Objects[pickup].segnum == goal);
+	Players[Player_num].energy = INITIAL_ENERGY;
+	energy();
+	check("refill_closed_panel_at_cap", Escort_special_goal == -1 && !Escort_route_goal.active);
+	Players[Player_num].energy -= F1_0;
 	obj_delete(pickup);
 	const auto jobs = escort_route_energy_search_count();
 	const auto calls = d_rand_get_call_count();
