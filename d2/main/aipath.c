@@ -3660,23 +3660,39 @@ static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 	}
 }
 
-/* A shallow room can put the stop inside the hidden door the player
- * still has to open. Back up toward the bare entrance, staying in the
- * marked room. Never move a firing position or a trigger approach. */
-static void guidebot_hidden_door_stop(const object *bot, point_seg *path, int count)
+static int guidebot_stop_side(int room)
 {
 	const escort_route_goal *goal = &Escort_route_goal;
-	const int room = path[count - 1].segnum, side = goal->objective_side;
-	const int w = goal->objective_wall;
+	if (goal->guidance_seg != room)
+		return -1;
+	if (goal->frontier_player_openable_door) {
+		const int w = escort_route_frontier_door();
+		if (w < 0 || Walls[w].state != WALL_DOOR_CLOSED || (Walls[w].flags & WALL_DOOR_OPENED))
+			return -1;
+		return Walls[w].sidenum;
+	}
+	const int side = goal->objective_side, w = goal->objective_wall;
 	if (goal->objective_kind != LEVEL_METADATA_ROUTE_HIDDEN_DOOR ||
 	    goal->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR ||
 	    goal->guidance_mode != ESCORT_ROUTE_GUIDANCE_REACH_HIDDEN_DOOR || goal->door_requires_shot ||
-	    goal->target_seg != room || goal->objective_seg != room || goal->guidance_seg != room ||
+	    goal->target_seg != room || goal->objective_seg != room ||
 	    side < 0 || side >= MAX_SIDES_PER_SEGMENT || w < 0 || w >= Num_walls ||
 	    Segments[room].sides[side].wall_num != w || Walls[w].segnum != room || Walls[w].sidenum != side ||
 	    Walls[w].type != WALL_DOOR || Walls[w].keys != KEY_NONE ||
 	    (Walls[w].state != WALL_DOOR_CLOSED && Walls[w].state != WALL_DOOR_CLOSING) ||
 	    (Walls[w].flags & (WALL_DOOR_LOCKED | WALL_DOOR_OPENED)) || wall_trigger_index(Walls[w].trigger) >= 0)
+		return -1;
+	return side;
+}
+
+/* A shallow room can put the stop inside the door the player
+ * still has to open. Back up toward the entrance, staying in the
+ * marked room. Never move a firing position or a trigger approach. */
+static void guidebot_door_stop(const object *bot, point_seg *path, int count)
+{
+	const int room = path[count - 1].segnum;
+	const int side = guidebot_stop_side(room);
+	if (side < 0)
 		return;
 	const int entry = guidebot_open_link(room, path[count - 2].segnum);
 	if (entry < 0)
@@ -3730,7 +3746,7 @@ static void guidebot_finish_bends(const object *bot, point_seg *path, int count,
 	if (!ConsoleObject || count < 2 || (Game_mode & GM_MULTI))
 		return;
 	if (find_exit)
-		guidebot_hidden_door_stop(bot, path, count);
+		guidebot_door_stop(bot, path, count);
 	if (count < 3)
 		return;
 	/* Leave a prepared contact approach intact. Keep both anchors fixed during bend repair. */

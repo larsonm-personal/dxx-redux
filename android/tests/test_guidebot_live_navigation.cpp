@@ -1823,6 +1823,75 @@ static void hidden_door_stop(object *bot)
 	goal.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_NONE;
 	check("hidden_stop_other", unchanged());
 
+	// An unkeyed door with a zero key field needs the player.
+	// The actual objective is in a different room.
+	const auto original = goal;
+	goal.guidance_mode = ESCORT_ROUTE_GUIDANCE_NEAREST_PROGRESS_POINT;
+	goal.frontier_player_openable_door = 1;
+	goal.target_seg = goal.objective_seg = room + 1;
+	goal.objective_kind = LEVEL_METADATA_ROUTE_REACTOR;
+	goal.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_REACTOR;
+	goal.objective_wall = goal.objective_side = -1;
+	Walls[front].keys = Walls[front + 1].keys = 0;
+	check("frontier_stop_timed", unchanged());
+	Walls[front].flags = Walls[front + 1].flags = 0;
+	auto *frontier = path();
+	check("frontier_stop_fit", frontier && vm_vec_equal(&frontier[1].point, &stop) &&
+	                               guidebot_route_legs_clear(bot, frontier, 2));
+	check("frontier_stop_goal", goal.target_seg == room + 1 && goal.guidance_seg == room &&
+	                                goal.frontier_player_openable_door && Walls[front].state == WALL_DOOR_CLOSED);
+	goal.frontier_player_openable_door = 0;
+	check("frontier_stop_unconfirmed", unchanged());
+	goal.frontier_player_openable_door = 1;
+	Walls[front + 1].keys = KEY_BLUE;
+	check("frontier_stop_reverse_key", unchanged());
+	Walls[front + 1].keys = 0;
+	Walls[front].flags |= WALL_DOOR_LOCKED;
+	check("frontier_stop_locked", unchanged());
+	Walls[front].flags &= ~WALL_DOOR_LOCKED;
+	if (Num_triggers > 0) {
+		Walls[front + 1].trigger = Num_triggers - 1;
+		check("frontier_stop_trigger", unchanged());
+		Walls[front + 1].trigger = -1;
+	}
+	// Once the player opens the door, the same order should
+	// guide the player to the reactor without another request.
+	const auto before = path();
+	check("frontier_stop_before", before != nullptr);
+	if (!before) return;
+	auto &local = Ai_local_info[Buddy_objnum];
+	local.mode = AIM_GOTO_OBJECT;
+	Escort_goal_object = ESCORT_GOAL_CONTROLCEN;
+	const auto tick = [&](int w) {
+		escort_route_note_door_opened(w);
+		escort_route_frame(bot, 0, 1);
+		return goal.guidance_seg;
+	};
+	check("frontier_stop_closed", tick(front) == room);
+	Walls[front + 1].state = WALL_DOOR_OPENING;
+	Walls[front + 1].flags |= WALL_DOOR_OPENED;
+	check("frontier_stop_opposite", tick(front + 1) == room);
+	Walls[front].state = WALL_DOOR_OPENING;
+	Walls[front].flags |= WALL_DOOR_OPENED;
+	local.mode = AIM_GOTO_PLAYER;
+	escort_route_note_door_opened(front);
+	local.mode = AIM_GOTO_OBJECT;
+	escort_route_frame(bot, 0, 1);
+	check("frontier_stop_return", goal.guidance_seg == room);
+	escort_route_set_target_mode(ESCORT_ROUTE_TARGET_END_OF_LEVEL);
+	escort_route_note_door_opened(front);
+	escort_route_set_target_mode(ESCORT_ROUTE_TARGET_EXIT);
+	escort_route_frame(bot, 0, 1);
+	check("frontier_stop_mode", goal.guidance_seg == room);
+	check("frontier_stop_advanced", tick(front) == room + 1 && !goal.frontier_player_openable_door);
+	const auto &next = bot->ctype.ai_info;
+	check("frontier_stop_extended", next.hide_index >= 0 && next.path_length >= 3 &&
+	                                    next.hide_index + next.path_length <= MAX_POINT_SEGS &&
+	                                    Point_segs[next.hide_index + next.path_length - 1].segnum == room + 1 &&
+	                                    guidebot_route_legs_clear(bot, Point_segs + next.hide_index, next.path_length));
+	Walls[front].keys = Walls[front + 1].keys = KEY_NONE;
+	goal = original;
+
 	// Build the next order through the open door, then let the
 	// same face stop admitting ships while that order is retained.
 	auto &ai = bot->ctype.ai_info;

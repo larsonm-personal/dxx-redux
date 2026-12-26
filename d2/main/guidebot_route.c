@@ -1975,12 +1975,75 @@ void escort_route_invalidate_request(void)
 		Escort_request_dirty = 1;
 }
 
+/* The player may open an unkeyed door that the companion cannot.
+ * A persistent, untriggered pair can safely extend the current order.
+ * A timed crossing can close again and needs its own recovery. */
+int escort_route_frontier_door(void)
+{
+	const int room = Escort_route_goal.guidance_seg;
+	if (!Escort_route_goal.active || !Escort_route_goal.frontier_player_openable_door ||
+	    Escort_route_goal.guidance_mode != ESCORT_ROUTE_GUIDANCE_NEAREST_PROGRESS_POINT ||
+	    Escort_route_goal.target_seg == room || Escort_route_goal.player_approach_available ||
+	    !escort_valid_segment(room))
+		return -1;
+	int front = -1;
+	for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side) {
+		const int w = Segments[room].sides[side].wall_num;
+		if (!escort_valid_wall(w) || Walls[w].type != WALL_DOOR)
+			continue;
+		if (front >= 0 || Walls[w].segnum != room || Walls[w].sidenum != side)
+			return -1;
+		front = w;
+	}
+	if (front < 0)
+		return -1;
+	const int child = Segments[room].children[Walls[front].sidenum];
+	if (!escort_valid_segment(child))
+		return -1;
+	const int side = find_connect_side(&Segments[room], &Segments[child]);
+	if (side < 0)
+		return -1;
+	const int back = Segments[child].sides[side].wall_num;
+	if (!escort_valid_wall(back) || Walls[back].segnum != child || Walls[back].sidenum != side ||
+	    Walls[back].type != WALL_DOOR)
+		return -1;
+	for (int i = 0; i < 2; ++i) {
+		const wall *w = &Walls[i ? back : front];
+		if ((w->keys && w->keys != KEY_NONE) || (w->flags & (WALL_DOOR_LOCKED | WALL_DOOR_AUTO)) ||
+		    wall_trigger_index(w->trigger) >= 0)
+			return -1;
+	}
+	return front;
+}
+
+/* The objective is unchanged. Queue the physical path through the
+ * existing limiter after the wall callback has updated both faces. */
+static void escort_continue_from_frontier(int wall_num)
+{
+#ifdef INTROSPECT_ON
+	if (Escort_route_notifications_suppressed)
+		return;
+#endif
+	if (!Escort_route_goal.frontier_player_openable_door || (Game_mode & GM_MULTI) ||
+	    Escort_route_target_mode != ESCORT_ROUTE_TARGET_EXIT || Escort_special_goal != ESCORT_GOAL_UNSPECIFIED ||
+	    !guidebot_routing_is_enhanced() || !escort_is_companion_object(Buddy_objnum) ||
+	    Ai_local_info[Buddy_objnum].mode != AIM_GOTO_OBJECT || !escort_valid_wall(wall_num) ||
+	    !(Walls[wall_num].flags & WALL_DOOR_OPENED) || wall_num != escort_route_frontier_door())
+		return;
+	escort_route_path_recalc_sync_goal();
+	if (Escort_route_path_recalc_pending)
+		return;
+	Escort_route_path_recalc_pending = 1;
+	Escort_route_path_recalc_requested_time = Escort_route_path_recalc_due_time = GameTime64;
+}
+
 /* An opening door can hide a switch until it admits passage. The
  * opening event already handled existing guidance. Wake an unfinished
  * request only if it encountered this door before the midpoint. */
 void escort_route_note_door_opened(int wall_num)
 {
 	level_metadata_request_transits()->num_segments = 0;
+	escort_continue_from_frontier(wall_num);
 	if (Escort_request_status != GUIDEBOT_ROUTE_CERTIFIER_VALID && wall_num >= 0 && wall_num < Num_walls &&
 	    wall_num < LEVEL_METADATA_MAX_WALLS && Escort_request_search.observed_wall[wall_num])
 		escort_route_invalidate_request();
