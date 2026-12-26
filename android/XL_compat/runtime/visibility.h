@@ -59,6 +59,19 @@ std::vector<int> classic_camera_visible_segments(int start, const ClassicVisibil
 // Six outward center views, symmetric OR union as in the reference SegVis table
 // This is not the source-view VERTVIS table used by nearest-vertex lights
 std::vector<std::vector<bool>> classic_segment_visibility(const ClassicVisibilityCamera &optics);
+// Audio uses the initial portal state even after routing observes a door change.
+// Each requested origin contributes six views to the symmetric visibility test.
+class ClassicAudioVisibility
+{
+  public:
+	ClassicAudioVisibility();
+	bool visible(int from, int to);
+
+  private:
+	std::vector<std::uint8_t> portals;
+	std::vector<std::vector<bool>> rows;
+	bool directed(int from, int to);
+};
 struct ClassicLightViewCandidates {
 	std::array<std::vector<int>, 5> views;
 	std::vector<int> segments;

@@ -50,8 +50,15 @@ std::int16_t audio_ear_angle(const FixedLightPoint &right, const FixedLightPoint
 }
 int audio_geometry_distance(const ClassicRouteGraph &graph, const std::vector<std::vector<bool>> &visibility, const std::vector<GeometryRouteNode> &routes, int listener, int sound, const FixedLightPoint &listener_position, const FixedLightPoint &sound_position, int max_distance, int decay)
 {
+	if (visibility.size() != graph.centers.size()) throw std::runtime_error("Invalid XL sound visibility size");
+	const auto visible = [&](int a, int b) { return bool(visibility.at(unsigned(a)).at(unsigned(b))); };
+	return audio_geometry_distance(graph, visible, routes, listener, sound, listener_position, sound_position, max_distance, decay);
+}
+
+int audio_geometry_distance(const ClassicRouteGraph &graph, const std::function<bool(int, int)> &visible, const std::vector<GeometryRouteNode> &routes, int listener, int sound, const FixedLightPoint &listener_position, const FixedLightPoint &sound_position, int max_distance, int decay)
+{
 	const auto count = graph.centers.size();
-	if (listener < 0 || sound < 0 || unsigned(listener) >= count || unsigned(sound) >= count || graph.edges.size() != count || visibility.size() != count || routes.size() != count || max_distance <= 0)
+	if (listener < 0 || sound < 0 || unsigned(listener) >= count || unsigned(sound) >= count || graph.edges.size() != count || !visible || routes.size() != count || max_distance <= 0)
 		throw std::runtime_error("Invalid XL sound routing context");
 	const int limit = audio_extended_range(max_distance, decay);
 	int distance = point_distance(listener_position, sound_position);
@@ -60,7 +67,6 @@ int audio_geometry_distance(const ClassicRouteGraph &graph, const std::vector<st
 	const auto path = geometry_route_path(routes, sound);
 	if (path.empty()) return -1;
 	if (path.front() != listener) throw std::runtime_error("XL sound route belongs to another listener");
-	const auto visible = [&](int a, int b) { return bool(visibility.at(unsigned(a)).at(unsigned(b))); };
 	const auto interior = geometry_shorten_route(path, visible, [&](int a, int b) { return point_distance(graph.centers.at(unsigned(a)), graph.centers.at(unsigned(b))); });
 	if (visible(listener, sound)) {
 		const float adjustment = distance * 0.6f * float(distance) / float(limit);

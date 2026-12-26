@@ -4,6 +4,10 @@ static void classic_audio_geometry_controls(const std::filesystem::path &root)
 	using namespace xl_compat;
 	const auto graph = classic_light_route_graph();
 	const auto visibility = classic_segment_visibility(classic_default_lighting_camera());
+	ClassicAudioVisibility lazy;
+	for (int a = int(visibility.size()) - 1; a >= 0; --a)
+		for (int b = 0; b < int(visibility.size()); ++b)
+			require(lazy.visible(a, b) == visibility[a][b], "On-demand audio visibility disagrees with the complete table");
 	ClassicAudioSpatial scene;
 	std::ostringstream text;
 	text << "XL_AUDIO_GEOMETRY 1 " << graph.centers.size() << '\n';

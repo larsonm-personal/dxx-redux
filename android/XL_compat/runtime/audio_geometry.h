@@ -20,7 +20,7 @@ class ClassicAudioSpatial
 
   private:
 	ClassicRouteGraph graph;
-	std::vector<std::vector<bool>> visibility;
+	ClassicAudioVisibility visibility;
 	std::vector<GeometryRouteNode> routes;
 	int route_listener = -1;
 };

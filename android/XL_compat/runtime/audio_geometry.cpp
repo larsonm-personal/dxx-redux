@@ -7,7 +7,6 @@ ClassicAudioSpatial::ClassicAudioSpatial()
 {
 	if (!xl_level_extensions_active()) throw std::runtime_error("XL spatial audio requires an active XL level");
 	graph = classic_light_route_graph();
-	visibility = classic_segment_visibility(classic_default_lighting_camera());
 	routes.resize(graph.centers.size());
 }
 AudioSpatialOutput ClassicAudioSpatial::output(int listener_segment, int sound_segment, const FixedLightPoint &listener, const FixedLightPoint &sound, const FixedLightPoint &right, const FixedLightPoint &up, int volume, int range, int decay, bool reverse, int hires)
@@ -29,7 +28,8 @@ AudioSpatialOutput ClassicAudioSpatial::output(int listener_segment, int sound_s
 		routes = std::move(updated);
 		route_listener = listener_segment;
 	}
-	const auto distance = audio_geometry_distance(graph, visibility, routes, listener_segment, sound_segment, listener, sound, range, decay);
+	const auto visible = [&](int from, int to) { return visibility.visible(from, to); };
+	const auto distance = audio_geometry_distance(graph, visible, routes, listener_segment, sound_segment, listener, sound, range, decay);
 	const auto angle = distance < 0 ? std::int16_t(0) : audio_ear_angle(right, up, listener, sound);
 	return audio_spatial_output(distance, volume, range, decay, angle, reverse, hires);
 }
