@@ -4,6 +4,8 @@
 namespace xl_compat
 {
 bool classic_effect_layout(const Inventory &level);
+// Native D2 consumes the original records directly in classic mines.
+std::vector<Issue> classic_native_blockers(const Inventory &level, bool multiplayer);
 bool default_legacy_water_profile(const Inventory &level);
 bool legacy_water_has_actors(const Inventory &level);
 bool triggerless_robot_free_arena(const Inventory &level);
