@@ -10683,6 +10683,21 @@ int level_metadata_get_timed_transport_current(int hidden, int wall, level_metad
 #endif
 }
 
+#if defined(DXX_XL_RUNTIME) && defined(LEVEL_METADATA_REQUEST_TRANSITS)
+/* Companion requests invalidate this table on changes to passage state.
+ * Zero is unknown. One is a checked entrance with no usable exits. */
+static unsigned int secret_area_request_exits(void *user, int segment, int entry)
+{
+	const guidebot_transit_cache *cache = &Level_metadata_request_transits;
+	if (segment >= 0 && segment < cache->num_segments && entry >= 0 && entry < MAX_SIDES_PER_SEGMENT) {
+		const unsigned int saved = cache->exits[segment][entry];
+		if (saved)
+			return saved - 1;
+	}
+	return secret_area_segment_transit_mask(user, segment, entry);
+}
+#endif
+
 int level_metadata_get_xl_continuation_current(level_metadata_route_step *step)
 {
 #ifdef DXX_XL_RUNTIME
@@ -10710,6 +10725,16 @@ int level_metadata_get_xl_continuation_current(level_metadata_route_step *step)
 				counted_prefix = 1;
 		}
 	}
+#ifdef LEVEL_METADATA_REQUEST_TRANSITS
+	level_metadata_scan_view request;
+	if (view && view->segment_transit_mask == secret_area_segment_transit_mask &&
+	    view->num_segments > 0 && view->num_segments == Level_metadata_request_transits.num_segments &&
+	    view->passage_radius > 0 && view->passage_radius == Level_metadata_request_transits.radius) {
+		request = *view;
+		request.segment_transit_mask = secret_area_request_exits;
+		view = &request;
+	}
+#endif
 	const int selected = xl_route_continuation_step_current(view, failed_start, counted_prefix, step);
 	if (previous_start != pilot)
 		level_metadata_refresh_scan_view(previous_start);

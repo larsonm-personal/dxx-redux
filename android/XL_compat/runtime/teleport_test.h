@@ -2,6 +2,30 @@
 #include "route_wall_action.h"
 #include "route_transport.h"
 
+static void check_continuation_inputs()
+{
+	require(Num_walls > 0 && Num_triggers > 0, "Continuation fixture needs a wall and trigger");
+	const int wall_count = Num_walls, trigger_count = Num_triggers;
+	const auto type = Triggers[0].type;
+	const auto key = Walls[0].keys;
+	Num_triggers = Num_walls = 1;
+	Triggers[0].type = 14;
+	Walls[0].keys = KEY_NONE;
+	const bool isolated = xl_route_continuation_available();
+	Walls[0].keys = KEY_RED;
+	const bool keyed = xl_route_continuation_available();
+	Walls[0].keys = KEY_NONE;
+	Triggers[0].type = TT_EXIT;
+	const bool ordinary = xl_route_continuation_available();
+	Triggers[0].type = TT_SECRET_EXIT;
+	const bool secret = xl_route_continuation_available();
+	Triggers[0].type = type;
+	Walls[0].keys = key;
+	Num_walls = wall_count;
+	Num_triggers = trigger_count;
+	require(!isolated && keyed && ordinary && secret, "XL continuation prerequisite mismatch");
+}
+
 static void check_compound_transport_source(int wall)
 {
 	const int root = Num_triggers;
@@ -294,6 +318,7 @@ static int teleport_test(int argc, char **argv)
 		trigger.time = 100;
 		require(xl_route_action_at(segment, side).kind == xl_route_action_kind::none, "delayed teleport surfaced as immediate");
 		trigger.time = -1;
+		check_continuation_inputs();
 		teleport_route_controls(trigger, segment, side);
 		teleport_chain_controls(trigger, segment, side);
 		int destinations = 0;
