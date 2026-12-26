@@ -1719,14 +1719,23 @@ static void split_shaft(object *bot, int width, int mouth)
 
 // The selected exit route crosses a bend that admits the companion
 // but clips the ship before the approach is adjusted.
-static void exit_bend(object *bot, bool paired, bool door = false)
+enum class ExitBend { Single,
+	                  Pair,
+	                  Door,
+	                  Chain };
+
+static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 {
+	const bool door = kind == ExitBend::Door;
+	// Moving the corner farther out obstructs several successive
+	// waypoints. Individual and paired adjustments both fall short.
+	const int shift = kind == ExitBend::Chain ? 34 : 20;
 	const int start = Num_segments;
 	const int sections[][4] = {
 		{ 14, -35, -14, -35 },
 		{ 14, -15, -14, -15 },
 		{ 12, 0, -12, 0 },
-		{ 32, 20, 8, 20 },
+		{ shift + 12, 20, shift - 12, 20 },
 		{ 14, 40, -14, 40 },
 		{ 14, 60, -14, 60 }
 	};
@@ -1740,9 +1749,7 @@ static void exit_bend(object *bot, bool paired, bool door = false)
 		{ 36, 40, 8, 40 },
 		{ 36, 60, 8, 60 }
 	};
-	if (!add_corridor(paired ? offset : sections, 6, WALL_OPEN)) return;
-	const std::string prefix = door ? "exit_door_" : paired ? "exit_pair_"
-	                                                        : "exit_bend_";
+	if (!add_corridor(kind == ExitBend::Pair ? offset : sections, 6, WALL_OPEN)) return;
 	const auto verify = [&](const char *name, bool ok) { check((prefix + name).c_str(), ok); };
 	// Keep the same obstructed bend and put an ordinary door before it.
 	if (door) {
@@ -3271,9 +3278,10 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 	if (public_demo && return_target && !std::strcmp(return_target, "pickup-bend")) {
 		Results["scope"] = return_target;
 		pickup_bend(&Objects[Buddy_objnum]);
-		exit_bend(&Objects[Buddy_objnum], false);
-		exit_bend(&Objects[Buddy_objnum], true);
-		exit_bend(&Objects[Buddy_objnum], false, true);
+		exit_bend(&Objects[Buddy_objnum], ExitBend::Single, "exit_bend_");
+		exit_bend(&Objects[Buddy_objnum], ExitBend::Pair, "exit_pair_");
+		exit_bend(&Objects[Buddy_objnum], ExitBend::Door, "exit_door_");
+		exit_bend(&Objects[Buddy_objnum], ExitBend::Chain, "exit_chain_");
 		return write_navigation_results(output);
 	}
 	if (public_demo && return_target && !std::strcmp(return_target, "shallow-frontier")) {
