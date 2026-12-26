@@ -773,6 +773,9 @@ static void escort_build_bfs_list(int start_seg, short bfs_list[], int *length, 
 {
 	int	head, tail;
 	int layer_end = 1, depth = 0;
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
+	guidebot_shaft_list passages = { 0 };
+#endif
 	sbyte   visited[MAX_SEGMENTS];
 
 	for (unsigned s=0; s<sizeof(visited)/sizeof(visited[0]); s++)
@@ -811,7 +814,7 @@ static void escort_build_bfs_list(int start_seg, short bfs_list[], int *length, 
 				if (direct_object) {
 					const int w = cursegp->sides[i].wall_num;
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
-					if (escort_route_direct_side_blocked(curseg, i))
+					if (escort_route_direct_side_blocked(&passages, curseg, i))
 						continue;
 #endif
 					if (w >= 0 && w < Num_walls && Walls[w].type == WALL_BLASTABLE && !(Walls[w].flags & WALL_BLASTED))
@@ -1274,6 +1277,9 @@ void set_escort_special_goal(int special_key)
 			case KEY_0:
 				Escort_special_goal = -1;
 				if (guidebot_routing_is_enhanced()) {
+					/* Cancel the old status even when the default route is
+					 * still pending. Keep the owner's message sequence. */
+					escort_goal_message_store("");
 					Escort_goal_index = -1;
 					Escort_last_path_created = 0;
 				}
@@ -2084,7 +2090,7 @@ void escort_create_path_to_goal(object *objp)
 			if (aip->path_length > 3)
 				aip->path_length = polish_path(objp, &Point_segs[aip->hide_index], aip->path_length);
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
-			if (using_route_goal)
+			if (using_route_goal && !escort_uses_recess_path(objp, path_goal_seg))
 				escort_route_align_request_endpoint(objp, allocated);
 			if (requested_object)
 				escort_route_align_object_contact(objp, requested_index, allocated);
@@ -2442,6 +2448,9 @@ void escort_rebuild_runtime_state_after_restore(int preserve_runtime)
 #endif
 #ifdef NETWORK
 		escort_restore_companion_robot_control();
+#endif
+#if defined(__ANDROID__) || defined(DXX_GUIDEBOT_LIVE_ESCORT)
+		escort_route_restore_object_request();
 #endif
 		return;
 	}

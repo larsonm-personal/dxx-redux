@@ -1349,6 +1349,28 @@ extern "C" void xl_resource_commit_mission(void)
 	mission_requires_xl = mounted_mission_requires_xl(true);
 }
 
+extern "C" unsigned long long xl_route_resource_identity(void)
+{
+	if (!xl_resource_texture_scope_enabled())
+		return 0;
+
+	// A replacement overlay can change shot visibility without changing level geometry.
+	// Use installed texture sources even when no mission model set was published.
+	unsigned long long hash = 14695981039346656037ULL;
+	const auto *textures = prepared_resources ? prepared_resources->scoped_textures() : nullptr;
+	if (!textures)
+		return hash;
+	hash = (hash ^ textures->texture_target) * 1099511628211ULL;
+	for (const auto &image : textures->images) {
+		for (const auto *field : { &image.path, &image.hash }) {
+			for (const unsigned char byte : *field)
+				hash = (hash ^ byte) * 1099511628211ULL;
+			hash *= 1099511628211ULL;
+		}
+	}
+	return hash ? hash : 1;
+}
+
 extern "C" int xl_resource_texture_scope_enabled(void)
 {
 	return mission_requires_xl;

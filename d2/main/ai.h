@@ -115,6 +115,14 @@ extern void create_guidebot_route_path_to_segment(object *objp, int goalseg, int
 extern int create_path_to_segment_avoiding(object *objp, int goalseg, int max_length, int safety_flag, int avoid_seg, int avoid_seg2);
 extern int create_path_to_segment_avoiding_edges(object *objp, int goalseg, int max_length, int safety_flag, int avoid_from, int avoid_to, int avoid_from2, int avoid_to2);
 extern int create_guidebot_route_path_points(object *objp, int start_seg, int end_seg, point_seg *psegs, short *num_points, int max_depth, int random_flag, int safety_flag);
+extern int guidebot_recess_path_begin(const object *buddy, const point_seg *path, int count, int closing_wall);
+/* Pending work returns zero. A positive result is the full verified length. */
+extern int guidebot_recess_path_step(const object *buddy, unsigned int work);
+extern int guidebot_recess_path_copy(point_seg *path, int capacity);
+extern int guidebot_recess_path_copy_current(const object *buddy, point_seg *path, int capacity);
+extern void guidebot_recess_path_cancel(void);
+extern int escort_uses_recess_path(const object *buddy, int goal);
+extern int escort_copy_recess_path(const object *buddy, int goal, point_seg *path, int capacity);
 #endif
 extern int ready_to_fire(robot_info *robptr, ai_local *ailp);
 extern int polish_path(object *objp, point_seg *psegs, int num_points);

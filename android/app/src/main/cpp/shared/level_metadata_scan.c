@@ -139,6 +139,7 @@ const char *level_metadata_route_activation_kind_name(int kind)
 		case LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER:
 			return "unresolved_trigger";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_POWERUP: return "pickup_powerup";
+		case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_POWERUP_CARRIER: return "destroy_powerup_carrier";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_FIRE_REACTOR_MISSILE: return "fire_reactor_missile";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_TELEPORT:
 			return "enter_teleport";
@@ -310,6 +311,16 @@ int level_metadata_route_step_required_by_world_state(
 				       (view->wall_flags(view->user, door) & view->wall_flag_door_locked) != 0;
 			}
 			if (step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING) {
+				if (effect_type == view->trigger_type_open_wall && step->opened_link_count == 1 &&
+				    step->opened_link_seg[0] >= 0 && step->opened_link_seg[0] < view->num_segments &&
+				    step->opened_link_side[0] >= 0 && step->opened_link_side[0] < LEVEL_METADATA_MAX_SIDES &&
+				    step->opened_link_wall[0] >= 0 && step->opened_link_wall[0] < view->num_walls &&
+				    step->trigger_num >= 0 && step->trigger_num < view->num_triggers &&
+				    view->trigger_is_pending && view->side_is_flyable)
+					return !view->side_is_flyable(view->user, step->opened_link_seg[0], step->opened_link_side[0]) &&
+					       (view->trigger_is_pending(view->user, step->trigger_num) ||
+					        (view->trigger_was_activated && view->trigger_was_activated(view->user, step->trigger_num) &&
+					         view->wall_is_opening && view->wall_is_opening(view->user, step->opened_link_wall[0])));
 				if (view->timed_contact_opening_child && step->trigger_num >= 0) {
 					int pending = 0;
 					if (view->timed_contact_opening_child(view->user, step->trigger_num, &pending) >= 0) {

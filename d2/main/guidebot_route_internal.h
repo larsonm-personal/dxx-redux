@@ -52,6 +52,7 @@ typedef struct escort_route_goal {
 	int requires_guided_missile;
 	int requires_vulcan;
 	int requires_phoenix;
+	int requires_smart_missile;
 	int wait_for_phoenix_reflector;
 	int switch_shot_unconfirmed;
 	int beyond_remote_door;
@@ -94,7 +95,16 @@ void escort_create_path_to_goal(object *objp);
 int escort_route_prepare_object(object *objp);
 int escort_route_is_object_request(int goal);
 int escort_route_is_marker_request(int goal);
-int escort_route_direct_side_blocked(int room, int side);
+/* A shaft crossing is usable only in the direction just checked.
+ * Keep this evidence local to one breadth-first traversal. */
+enum { GUIDEBOT_MAX_SHAFTS = 8 };
+typedef struct guidebot_shaft_list {
+	int count, attempts;
+	short room[GUIDEBOT_MAX_SHAFTS];
+	short exit[GUIDEBOT_MAX_SHAFTS];
+} guidebot_shaft_list;
+int guidebot_route_shaft_side(guidebot_shaft_list *passages, int room, int side);
+int escort_route_direct_side_blocked(guidebot_shaft_list *passages, int room, int side);
 void escort_decline_marker(void);
 int escort_fixed_destination(void);
 int escort_route_prepare_destination(void);
@@ -121,6 +131,7 @@ void escort_route_record_event(unsigned int event_mask,
 void escort_route_sync_target_mode(void);
 void escort_route_release_object_path(void);
 void escort_route_clear_goal(void);
+void escort_route_restore_object_request(void);
 const char *escort_route_goal_label(void);
 int escort_valid_segment(int segnum);
 int escort_route_key_flag(int key_index);
@@ -136,6 +147,8 @@ int escort_route_has_player_contact(void);
 int escort_route_rejoining(void);
 int escort_route_physical_target(object *objp, int goal_seg, int max_depth);
 int guidebot_route_adjust_waypoint(const object *objp, int segnum, vms_vector *point);
+void guidebot_route_adjust_pickup(const object *objp, const object *target);
+int guidebot_route_legs_clear(const object *objp, point_seg *turn, int count);
 int guidebot_route_waypoint_leg_clear(const object *objp, const vms_vector *from,
                                      int segnum, const vms_vector *to);
 void escort_route_refresh_metadata(void);

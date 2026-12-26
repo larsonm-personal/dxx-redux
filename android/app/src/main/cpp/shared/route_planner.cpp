@@ -4458,7 +4458,6 @@ class dependency_planner
 		return plan_end_level();
 	}
 
-
 	// Use only the finite loose packs on the reachable side of a reactor
 	// grate. Each sortie consumes one original object, within its slot cap.
 	route_plan_result plan_reactor_from_stock_packs()
@@ -4470,7 +4469,8 @@ class dependency_planner
 		    visibility_.normal_player_speed <= 0 || snapshot_.state.control_center_destroyed ||
 		    !valid_segment(snapshot_, core.segment) ||
 		    std::any_of(snapshot_.state.required_objectives.begin(), snapshot_.state.required_objectives.end(),
-		                [&](int id) { return id != core.object; }) || !initialize_route())
+		                [&](int id) { return id != core.object; }) ||
+		    !initialize_route())
 			return {};
 		auto access_query = query_;
 		access_query.navigator.opens_hidden_doors_by_contact = true;
@@ -4539,7 +4539,7 @@ class dependency_planner
 				continue;
 			threshold = firing.shot.core_shields;
 			total += static_cast<int64_t>(pack.rounds) * firing.shot.damage;
-			supplies.push_back({id, pack});
+			supplies.push_back({ id, pack });
 		}
 		if (threshold <= 0 || total <= threshold)
 			return {};
@@ -4583,8 +4583,7 @@ class dependency_planner
 				volley.segment = core.segment;
 				volley.aim_position = aim;
 				volley.label_position = core.position;
-				volley.label = firing.retreat >= 0 ? "Drop a proximity bomb at the grate and withdraw" :
-				               std::string("Fire ") + std::to_string(shots) + " " + supply.pack.name + " at the reactor grate";
+				volley.label = firing.retreat >= 0 ? "Drop a proximity bomb at the grate and withdraw" : std::string("Fire ") + std::to_string(shots) + " " + supply.pack.name + " at the reactor grate";
 				if (!append_step(std::move(volley)))
 					return {};
 				remaining -= shots;
@@ -5014,6 +5013,41 @@ class dependency_planner
 		    !snapshot_.topology.segments[segment].center.valid) {
 			set_problem("unexplored target missing center");
 			return finish_partial("unexplored route incomplete");
+		}
+		// A queued opener is not a crossing. Keep the pilot on this side
+		// while the adjacent target's actual wall is still solid.
+		const auto *view = visibility_.native_recovery_view;
+		const int from = state_.progress.current_segment;
+		if (view && view->trigger_is_pending && view->side_is_flyable && valid_segment(snapshot_, from)) {
+			for (int side = 0; side < LEVEL_METADATA_MAX_SIDES; ++side) {
+				const auto &face = snapshot_.topology.segments[from].sides[side];
+				if (face.child != segment || !valid_wall(snapshot_, face.wall) ||
+				    view->side_is_flyable(view->user, from, side))
+					continue;
+				for (const int source : face.opener_walls) {
+					if (!valid_wall(snapshot_, source)) continue;
+					const int root = snapshot_.state.walls[source].trigger;
+					if (!valid_trigger(snapshot_, root) || snapshot_.state.triggers[root].disabled ||
+					    level_metadata_trigger_effect_type(view, root) != view->trigger_type_open_wall)
+						continue;
+					if (!view->trigger_is_pending(view->user, root) &&
+					    !(view->trigger_was_activated && view->trigger_was_activated(view->user, root) &&
+					      view->wall_is_opening && view->wall_is_opening(view->user, face.wall)))
+						continue;
+					route_semantic_step wait;
+					wait.kind = route_semantic_step_kind::trigger;
+					wait.activation = route_activation_kind::wait_for_gate_opening;
+					wait.segment = from;
+					wait.trigger = root;
+					wait.trigger_raw_type = snapshot_.topology.triggers[root].raw_type;
+					wait.trigger_type_name = "open_wall";
+					wait.label = "Wait for the marked passage to open";
+					wait.label_position = state_.progress.current_position;
+					wait.opened_links.push_back({ from, side, face.wall });
+					if (append_step(std::move(wait)))
+						return finish_partial("waiting for passage");
+				}
+			}
 		}
 		route_target target;
 		target.segment = segment;
@@ -5830,11 +5864,10 @@ class dependency_planner
 			if (energy < 0)
 				return false;
 		}
-		for (int source : {energy, armed ? -1 : pickup}) {
+		for (int source : { energy, armed ? -1 : pickup }) {
 			if (source < 0)
 				continue;
-			if (!collect_phoenix_supply(source, source == energy ? "Collect energy for the Phoenix cannon" :
-			                                                      "Collect the Phoenix cannon", depth + 1)) {
+			if (!collect_phoenix_supply(source, source == energy ? "Collect energy for the Phoenix cannon" : "Collect the Phoenix cannon", depth + 1)) {
 				state_ = before;
 				return false;
 			}
@@ -10658,7 +10691,7 @@ extern "C" double route_planner_missile_return_distance(const level_metadata_sca
 }
 
 extern "C" int route_planner_reactor_supply_access(const level_metadata_scan_view *view, double *physical,
-                                       double *manual_doors, int capacity, int door_to_room)
+                                                   double *manual_doors, int capacity, int door_to_room)
 {
 	using namespace dxx_route;
 	if (!view || !physical || !manual_doors || view->num_segments <= 0 || view->num_segments > capacity)
@@ -10782,7 +10815,7 @@ extern "C" int route_planner_countdown_exit(const level_metadata_scan_view *view
 				next.wall = wall;
 				next.path = build_route_path(physical, from);
 				next.aim_position = next.label_position = snapshot.topology.walls[wall].target;
-				next.opened_links.push_back({from, side, wall});
+				next.opened_links.push_back({ from, side, wall });
 				return next.path.reached && project_step(next, *step);
 			}
 			return 0;
@@ -10806,7 +10839,7 @@ extern "C" int route_planner_countdown_exit(const level_metadata_scan_view *view
 }
 
 static bool select_phoenix_supply(const level_metadata_scan_view &view, const dxx_route::route_snapshot &snapshot,
-                                 const dxx_route::route_search_result &physical, dxx_route::route_semantic_step &next)
+                                  const dxx_route::route_search_result &physical, dxx_route::route_semantic_step &next)
 {
 	using namespace dxx_route;
 	const int wanted = view.phoenix_needs_energy ? view.energy_powerup_id : view.phoenix_powerup_id;
@@ -10922,7 +10955,7 @@ extern "C" int route_planner_phoenix_exit_continuation(const level_metadata_scan
 					next.label = next.wait_for_phoenix_reflector ? "Wait for the reflecting door to close" : "Fire the Phoenix through the grate";
 					next.activation_position = stance;
 					next.aim_position = next.label_position = aim;
-					next.opened_links = {{face.child, face.reverse_side, far_wall}, {gate.segment, gate.side, near_wall}};
+					next.opened_links = { { face.child, face.reverse_side, far_wall }, { gate.segment, gate.side, near_wall } };
 					if ((!view->phoenix_equipped || view->phoenix_needs_energy) &&
 					    !select_phoenix_supply(*view, snapshot, physical, next))
 						continue;
@@ -10990,7 +11023,7 @@ extern "C" int route_planner_phoenix_key_continuation(const level_metadata_scan_
 						if (!next.path.reached) {
 							if (!opening || snapshot.state.start_segment != face.child)
 								continue;
-							next.path.segments = {face.child, target.segment};
+							next.path.segments = { face.child, target.segment };
 							next.path.terminal_segment = target.segment;
 						}
 						return project_step(next, *step);
@@ -11010,7 +11043,7 @@ extern "C" int route_planner_phoenix_key_continuation(const level_metadata_scan_
 					next.label = "Fire the Phoenix through the grate";
 					next.activation_position = stance;
 					next.aim_position = next.label_position = aim;
-					next.opened_links = {{target.segment, side, face.wall}, {face.child, face.reverse_side, locked}};
+					next.opened_links = { { target.segment, side, face.wall }, { face.child, face.reverse_side, locked } };
 					if ((!view->phoenix_equipped || view->phoenix_needs_energy) &&
 					    !select_phoenix_supply(*view, snapshot, physical, next))
 						continue;
@@ -11070,7 +11103,7 @@ extern "C" int route_planner_paid_reactor_continuation(const level_metadata_scan
 		const auto initial = initial_route_progress_state(snapshot, query);
 		const auto ship = search_routes(snapshot, query, initial, false);
 		if (!ship.problem.empty() || (!destroyed && (!valid_segment(snapshot, targets.reactor.segment) ||
-		    !ship.nodes[targets.reactor.segment].reachable)))
+		                                             !ship.nodes[targets.reactor.segment].reachable)))
 			return 0;
 		auto after = initial;
 		if (!destroyed) {
