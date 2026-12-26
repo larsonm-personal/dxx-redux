@@ -1421,6 +1421,36 @@ static int secret_area_wall_free_portal(int seg, int side)
 }
 
 /* Require a real, unblocked sweep with the requested endpoint ownership. */
+#if defined(DXX_BUILD_DESCENT_II) && (defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER))
+#define LEVEL_METADATA_REQUEST_TRANSITS
+#endif
+
+#if defined(LEVEL_METADATA_REQUEST_TRANSITS) && defined(DXX_XL_RUNTIME)
+static unsigned char Level_metadata_watched_faces[LEVEL_METADATA_MAX_SEGMENTS];
+static int Level_metadata_record_sweeps;
+
+/* A passability callback runs only where the ordinary test blocked
+ * a crossing. Observe that dependency without granting passage. */
+static int secret_area_observe_barrier(void *user, int seg, int side)
+{
+	(void) user;
+	if (seg >= 0 && seg < LEVEL_METADATA_MAX_SEGMENTS && side >= 0 && side < MAX_SIDES_PER_SEGMENT)
+		Level_metadata_watched_faces[seg] |= 1u << side;
+	return 0;
+}
+#endif
+
+/* The object test and ray use different doorway rules. A saved turn
+ * depends on both tests, including their failed attempts at other edges. */
+static int secret_area_sweep_blocked(const object *probe)
+{
+#if defined(LEVEL_METADATA_REQUEST_TRANSITS) && defined(DXX_XL_RUNTIME)
+	if (Level_metadata_record_sweeps)
+		return route_object_intersects_projected_wall(probe, secret_area_observe_barrier, NULL);
+#endif
+	return route_object_intersects_blocking_wall(probe);
+}
+
 static int secret_area_open_sweep(int source, vms_vector from, int target, vms_vector to, int radius)
 {
 	object probe = { 0 };
@@ -1429,11 +1459,11 @@ static int secret_area_open_sweep(int source, vms_vector from, int target, vms_v
 	probe.size = radius;
 	probe.segnum = source;
 	probe.pos = from;
-	if (route_object_intersects_blocking_wall(&probe))
+	if (secret_area_sweep_blocked(&probe))
 		return 0;
 	probe.segnum = target;
 	probe.pos = to;
-	if (route_object_intersects_blocking_wall(&probe) || !level_metadata_analysis_consume_fvi())
+	if (secret_area_sweep_blocked(&probe) || !level_metadata_analysis_consume_fvi())
 		return 0;
 	fvi_query ray = { 0 };
 	fvi_info hit = { 0 };
@@ -1442,6 +1472,12 @@ static int secret_area_open_sweep(int source, vms_vector from, int target, vms_v
 	ray.rad = radius;
 	ray.startseg = source;
 	ray.thisobjnum = -1;
+#if defined(LEVEL_METADATA_REQUEST_TRANSITS) && defined(DXX_XL_RUNTIME)
+	if (Level_metadata_record_sweeps) {
+		ray.flags = FQ_PASSABLE_WALL_CALLBACK;
+		ray.wall_is_passable = secret_area_observe_barrier;
+	}
+#endif
 	return find_vector_intersection(&ray, &hit) == HIT_NONE && hit.hit_seg == target;
 }
 
@@ -1740,8 +1776,7 @@ static unsigned int secret_area_broad_transits(int seg, int entry)
 	return rows[entry] & (ROW_READY - 1);
 }
 
-#if defined(DXX_BUILD_DESCENT_II) && (defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER))
-#define LEVEL_METADATA_REQUEST_TRANSITS
+#ifdef LEVEL_METADATA_REQUEST_TRANSITS
 static guidebot_transit_cache Level_metadata_request_transits;
 static int Level_metadata_transits_prepared;
 
@@ -1750,6 +1785,9 @@ static int Level_metadata_transits_prepared;
  * no moving object and use no transparency or object flags. Compare the
  * bare portals and both doorway decisions used by the hull and the ray. */
 static guidebot_transit_cache Level_metadata_snapshot_turns;
+#ifdef DXX_XL_NAVIGATION_FIXTURE
+int xl_navigation_reused_turns;
+#endif
 static unsigned char Level_metadata_snapshot_faces[LEVEL_METADATA_MAX_SEGMENTS][MAX_SIDES_PER_SEGMENT];
 
 /* A negative result disables both lookup and publication for this scan. */
@@ -1769,10 +1807,24 @@ static int secret_area_same_sweep_faces(int count, int radius)
 				        (((ray < 0 ? hull : ray) & WID_FLY_FLAG) ? 4 : 0);
 			}
 			if (Level_metadata_snapshot_faces[room][side] != flags) {
+				const unsigned char before = Level_metadata_snapshot_faces[room][side];
 				Level_metadata_snapshot_faces[room][side] = flags;
-				same = 0;
+				/* Adding or removing a wall changes bare portal geometry.
+				 * Otherwise only a previously consulted barrier can change
+				 * an answer. Any new sweep rebuilds the dependencies. */
+				if (!flags || !before || (Level_metadata_watched_faces[room] & (1u << side)))
+					same = 0;
 			}
 		}
+	}
+	if (!same) {
+		/* An open face never calls the barrier callback. Track every such
+		 * face for closure, even when only one collision test can pass. */
+		memset(Level_metadata_watched_faces, 0, count);
+		for (int room = 0; room < count; ++room)
+			for (int side = 0; side < MAX_SIDES_PER_SEGMENT; ++side)
+				if (Level_metadata_snapshot_faces[room][side] & 6)
+					Level_metadata_watched_faces[room] |= 1u << side;
 	}
 	return same;
 }
@@ -9241,6 +9293,10 @@ static int level_metadata_build_snapshot(level_metadata_scan_view *view, route_s
 	const int track = eligible && xl_level && !Level_metadata_cancel_callback &&
 	                  !Level_metadata_analysis_cancelled && !Level_metadata_analysis_budget_exhausted;
 	const int reuse = track ? secret_area_same_sweep_faces(view->num_segments, view->passage_radius) : -1;
+#ifdef DXX_XL_NAVIGATION_FIXTURE
+	xl_navigation_reused_turns = reuse > 0;
+#endif
+	Level_metadata_record_sweeps = reuse == 0;
 	if (reuse > 0) {
 		memcpy(cache->exits, Level_metadata_snapshot_turns.exits, view->num_segments * sizeof(cache->exits[0]));
 		view->segment_transit_mask = secret_area_request_exits;
@@ -9260,6 +9316,7 @@ static int level_metadata_build_snapshot(level_metadata_scan_view *view, route_s
 	if (!valid || Level_metadata_analysis_budget_exhausted || Level_metadata_analysis_cancelled)
 		cache->num_segments = 0;
 #ifdef DXX_XL_RUNTIME
+	Level_metadata_record_sweeps = 0;
 	if (reuse < 0 || !cache->num_segments)
 		Level_metadata_snapshot_turns.num_segments = 0;
 	else if (!reuse) {
