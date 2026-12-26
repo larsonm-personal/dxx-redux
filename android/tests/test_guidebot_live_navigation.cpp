@@ -1828,6 +1828,34 @@ static void hidden_door_stop(object *bot)
 	goal.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_NONE;
 	check("hidden_stop_other", unchanged());
 
+	const auto saved = goal;
+	const auto door = Walls[front];
+	goal.objective_kind = LEVEL_METADATA_ROUTE_BLASTABLE_WALL;
+	goal.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL;
+	goal.guidance_mode = ESCORT_ROUTE_GUIDANCE_REACH_SWITCH_AREA;
+	Walls[front].type = WALL_BLASTABLE;
+	Walls[front].hps = WALL_HPS;
+	auto *wall = path();
+	check("blast_stop_fit", wall && guidebot_route_legs_clear(bot, wall, 2));
+	if (wall) {
+		const auto &point = wall[1].point;
+		const int pose[3] = { point.x, point.y, point.z };
+		const auto *view = level_metadata_route_view_current(Buddy_objnum);
+		check("blast_stop_aim", view && view->wall_shootable_from_live_pose &&
+		                            view->wall_shootable_from_live_pose(view->user, room, pose, front) &&
+		                            goal.objective_wall == front && Walls[front].hps == WALL_HPS);
+	}
+	goal.switch_firing_position_available = 1;
+	check("blast_stop_prepared", unchanged());
+	goal.switch_firing_position_available = 0;
+	goal.requires_phoenix = 1;
+	check("blast_stop_special", unchanged());
+	goal.requires_phoenix = 0;
+	Walls[front].keys = KEY_RED;
+	check("blast_stop_keyed", unchanged());
+	Walls[front] = door;
+	goal = saved;
+
 	// An unkeyed door with a zero key field needs the player.
 	// The actual objective is in a different room.
 	const auto original = goal;
@@ -2253,6 +2281,26 @@ static void parallel_passages(object *bot)
 	check("return_delayed", !recheck());
 	opener.time = -1;
 	check("return_available", recheck());
+
+	// Zero hit points can precede the clearance change by many ticks.
+	const auto saved_face = face, saved_back = inbound;
+	inbound.trigger = -1;
+	face.type = inbound.type = WALL_BLASTABLE;
+	face.hps = inbound.hps = -1;
+	check("blast_pending", !recheck());
+	face.flags = WALL_BLASTED;
+	check("blast_reverse_pending", !recheck());
+	inbound.flags = WALL_BLASTED;
+	check("blast_open", recheck());
+	face.flags |= WALL_DOOR_AUTO;
+	check("blast_auto", recheck());
+	inbound.flags |= WALL_DOOR_LOCKED;
+	check("blast_locked", !recheck());
+	inbound.flags = WALL_BLASTED;
+	inbound.trigger = action;
+	check("blast_trigger", !recheck());
+	face = saved_face;
+	inbound = saved_back;
 #ifdef DXX_XL_RUNTIME
 	// A native spawn contact changes the next respawn, never the
 	// player's position or the requested destination.
