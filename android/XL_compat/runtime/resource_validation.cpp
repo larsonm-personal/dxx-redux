@@ -794,6 +794,31 @@ std::string owned_mod_file(const char *extension, const std::string &relative = 
 	return path;
 }
 
+// LoadModData tries the mission's typed extension after HXM only when
+// there is no explicit V-HAM. Never reuse the installation's base tables.
+std::string mission_extension_name(mission_preparation *target)
+{
+	const auto *mission = target ? mission_prepared_descriptor(target) : Current_mission;
+	if (!mission || mission->enhanced != MISSION_ENHANCED_XL || !mission->filename || !*mission->filename) return {};
+	const auto path = resource_key(std::string(mission->filename) + ".ham");
+	if (path == retail_ham_name || path == "d2x.ham" || path.find_first_of(":/\\") != std::string::npos) return {};
+	return path;
+}
+
+std::string selected_extension()
+{
+	auto path = owned_mod_file(".vham");
+	if (!path.empty()) return path;
+	path = mission_extension_name(nullptr);
+	if (path.empty() || PHYSFSEXT_locateCorrectCase(path.data()) != 0) return {};
+	if (mission_owns_resource_archive(PHYSFS_getRealDir(path.c_str()))) return path;
+	// Ignore unrelated loose files, but don't silently substitute or skip a
+	// masked archive member that an incoming transition would have loaded.
+	xl_compat::TargetSources target(startup_origin);
+	if (target.archive_contains(path)) throw std::runtime_error("XL mission extension shadowed outside its archive: " + path);
+	return {};
+}
+
 bool install_mission_hxm(PHYSFS_file *file)
 {
 	if (!bm_validate_level_hxm(file)) throw std::runtime_error("Malformed XL mission HXM");
@@ -1124,7 +1149,7 @@ extern "C" int xl_resource_load_mod_data(void)
 		std::map<std::string, std::string> sources;
 		if (!owned_base_ham_hash.empty()) sources.emplace(retail_ham_name, owned_base_ham_hash);
 		const auto ham = owned_base_ham_hash.empty() ? owned_mod_file(".ham") : std::string{};
-		const auto hxm = owned_mod_file(".hxm"), vham = owned_mod_file(".vham");
+		const auto hxm = owned_mod_file(".hxm"), vham = selected_extension();
 		for (const auto &path : { vham }) {
 			if (!ham.empty() || path.empty()) continue;
 			File file(PHYSFSX_openReadBuffered(path.c_str()), PHYSFS_close);
@@ -1671,10 +1696,17 @@ std::unique_ptr<XlPreparedResources> XlPreparedResources::prepare_mission(missio
 		auto replacement = incoming_owned_file(mission, hxm);
 		result->state->definition_sources[hxm] = result->prepare_hxm(replacement.get(), &result->state->mission_hxm_robots);
 	}
-	const auto vham = owned_mod_file(".vham", {}, mission);
+	const auto vham = mission ? owned_mod_file(".vham", {}, mission) : selected_extension();
 	if (!vham.empty()) {
 		auto extension = incoming_owned_file(mission, vham);
 		result->state->definition_sources[vham] = result->prepare_vham(extension.get());
+	} else if (mission) {
+		const auto name = mission_extension_name(mission);
+		if (!name.empty()) {
+			xl_compat::TargetSources target(mission, startup_origin);
+			if (auto bytes = target.archive_bytes(name, 64 * 1024 * 1024))
+				result->state->definition_sources[name] = result->prepare_vham(std::move(*bytes));
+		}
 	}
 	result->state->prepare_models(0, mission);
 	return result;
