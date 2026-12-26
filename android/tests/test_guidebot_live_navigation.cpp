@@ -2205,6 +2205,52 @@ static void parallel_passages(object *bot)
 	check_trigger(&Segments[edge], 4, player, 0);
 	check("release_native", !xl_speed_boost_active(player) && !xl_speed_boost_player_locked());
 #endif
+
+	// The outbound side has no action. Only the return direction
+	// opens the door at the fixed starting point.
+	if (Num_walls + 3 > MAX_WALLS) {
+		check("return_passage_capacity", false);
+		return;
+	}
+	if (Segments[edge + 1].sides[5].wall_num < 0)
+		add_fixture_wall(edge + 1, 5, WALL_OPEN);
+	auto &inbound = Walls[Segments[edge + 1].sides[5].wall_num];
+	face.trigger = -1;
+	inbound.trigger = action;
+	add_fixture_wall(start, 2, WALL_DOOR);
+	add_fixture_wall(start + length, 0, WALL_DOOR);
+	auto &opener = Triggers[action];
+	opener = {};
+	opener.type = TT_OPEN_DOOR;
+	opener.num_links = 1;
+	opener.seg[0] = start;
+	opener.side[0] = 2;
+	check("return_passage", recheck());
+	check("return_still_closed", Walls[Num_walls - 1].state == WALL_DOOR_CLOSED &&
+	                                 Walls[Num_walls - 2].state == WALL_DOOR_CLOSED);
+	opener.type = TT_CLOSE_DOOR;
+	check("return_closer", !recheck());
+	opener.type = TT_OPEN_DOOR;
+	opener.seg[0] = target;
+	check("return_ahead", !recheck());
+	opener.seg[0] = start;
+	opener.flags = TF_DISABLED;
+	check("return_disabled", !recheck());
+	opener.flags = 0;
+	Walls[Num_walls - 1].flags |= WALL_DOOR_LOCKED;
+	check("return_locked", !recheck());
+	Walls[Num_walls - 1].flags &= ~WALL_DOOR_LOCKED;
+	const auto saved = Escort_route_goal;
+	Escort_route_goal.objective_wall = Num_walls - 1;
+	check("return_objective_wall", !recheck());
+	Escort_route_goal = saved;
+	Escort_route_goal.objective_trigger = action;
+	check("return_objective_trigger", !recheck());
+	Escort_route_goal = saved;
+	opener.time = 500;
+	check("return_delayed", !recheck());
+	opener.time = -1;
+	check("return_available", recheck());
 }
 
 static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)

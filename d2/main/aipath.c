@@ -3679,14 +3679,43 @@ static int guidebot_release_link(int room, int next)
 #endif
 }
 
-static int guidebot_corridor_allowed(const point_seg *path, int count, int *release)
+/* A return switch can face away from the route. Only accept a
+ * single opener for an ordinary door at the fixed near anchor.
+ * The outgoing face must have no action of its own. */
+static int guidebot_reverse_door(const point_seg *path, int i)
+{
+	if (i < 2)
+		return 0;
+	const int room = path[i - 1].segnum, next = path[i].segnum;
+	const int back = guidebot_open_trigger(next, room);
+	if (back < 0 || !guidebot_passive_face(room, next))
+		return 0;
+	const int wall = Segments[next].sides[back].wall_num;
+	const int trigger_num = wall_trigger_index(Walls[wall].trigger);
+	const trigger *action = &Triggers[trigger_num];
+	const int anchor = path[0].segnum, side = action->side[0];
+	if (wall == Escort_route_goal.objective_wall || trigger_num == Escort_route_goal.objective_trigger ||
+	    action->type != TT_OPEN_DOOR || action->num_links != 1 || action->seg[0] != anchor ||
+	    (action->time && action->time != -1) || side < 0 || side >= MAX_SIDES_PER_SEGMENT)
+		return 0;
+	const int other = Segments[anchor].children[side];
+	if (other < 0 || other > Highest_segment_index || other == path[1].segnum ||
+	    guidebot_door_link(anchor, other) != side)
+		return 0;
+	const int far = find_connect_side(&Segments[anchor], &Segments[other]);
+	return Segments[anchor].sides[side].wall_num != Escort_route_goal.objective_wall &&
+	       Segments[other].sides[far].wall_num != Escort_route_goal.objective_wall;
+}
+
+static int guidebot_corridor_allowed(const point_seg *path, int count, int *contact)
 {
 	for (int i = 1; i < count; ++i) {
 		const int room = path[i].segnum;
 		if (!guidebot_corridor_link(path[i - 1].segnum, room)) {
-			if (!release || *release >= 0 || !guidebot_release_link(path[i - 1].segnum, room))
+			if (!contact || *contact >= 0 ||
+			    (!guidebot_release_link(path[i - 1].segnum, room) && !guidebot_reverse_door(path, i)))
 				return 0;
-			*release = i;
+			*contact = i;
 		}
 		/* Fuel is granted by room. In Find Exit, keep the same
 		 * crossing and never move the actual objective. */
@@ -3704,8 +3733,8 @@ static int guidebot_corridor_allowed(const point_seg *path, int count, int *rele
 static int guidebot_inset_corridor(const object *bot, point_seg *path, int count, int *budget)
 {
 	enum { limit = 24, scales = 6 };
-	int release = -1;
-	if (count < 3 || count > limit || !guidebot_corridor_allowed(path, count, &release))
+	int contact = -1;
+	if (count < 3 || count > limit || !guidebot_corridor_allowed(path, count, &contact))
 		return 0;
 	point_seg trial[limit];
 	memcpy(trial, path, count * sizeof(*trial));
@@ -3740,9 +3769,9 @@ static int guidebot_inset_corridor(const object *bot, point_seg *path, int count
 				break;
 		if (i + 1 == count) {
 			/* Preserve the directed contact even in short steps. */
-			if (release > 0 &&
-			    (!guidebot_boss_passage_clear(bot, trial + release - 1, trial + release) ||
-			     !guidebot_boss_passage_clear(ConsoleObject, trial + release - 1, trial + release)))
+			if (contact > 0 &&
+			    (!guidebot_boss_passage_clear(bot, trial + contact - 1, trial + contact) ||
+			     !guidebot_boss_passage_clear(ConsoleObject, trial + contact - 1, trial + contact)))
 				continue;
 			memcpy(path + 1, trial + 1, (count - 2) * sizeof(*path));
 			return 1;
@@ -3913,6 +3942,11 @@ static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 		if (immediate != left && guidebot_inset_corridor(bot, path + immediate, right - immediate + 1, &inset))
 			continue;
 		if (right + 1 < count && guidebot_inset_corridor(bot, path + left, right - left + 2, &inset))
+			continue;
+		/* A single failed approach can end just before the
+		 * return switch. Keep the linked door as the near anchor. */
+		if (immediate != left && right + 1 < count && guidebot_reverse_door(path + immediate, right - immediate + 1) &&
+		    guidebot_inset_corridor(bot, path + immediate, right - immediate + 2, &inset))
 			continue;
 		if (missed < 0)
 			missed = immediate + 1;
