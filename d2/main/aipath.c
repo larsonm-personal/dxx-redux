@@ -3349,11 +3349,28 @@ static int guidebot_bend_link(int room, int neighbor)
 	       (guidebot_illusion_face(room, neighbor) && guidebot_illusion_face(neighbor, room));
 }
 
+/* Some paired doors store zero for the key on one face. The
+ * companion cannot initiate that crossing. An opening already
+ * started by the player can participate in a two-hull bend check. */
+static int guidebot_opening_face(int room, int side, int w)
+{
+	return Walls[w].type == WALL_DOOR &&
+	       (Walls[w].keys == KEY_NONE || !Walls[w].keys) &&
+	       !(Walls[w].flags & (WALL_DOOR_LOCKED | WALL_BUDDY_PROOF)) &&
+	       wall_trigger_index(Walls[w].trigger) < 0 &&
+	       (Walls[w].state == WALL_DOOR_OPENING || (WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG));
+}
+
 static int guidebot_door_link(int room, int neighbor)
 {
 	const int side = find_connect_side(&Segments[neighbor], &Segments[room]);
 	const int back = find_connect_side(&Segments[room], &Segments[neighbor]);
-	return side >= 0 && back >= 0 && guidebot_plain_door(room, side) && guidebot_plain_door(neighbor, back) ? side : -1;
+	if (side < 0 || back < 0) return -1;
+	if (guidebot_plain_door(room, side) && guidebot_plain_door(neighbor, back)) return side;
+	const int a = Segments[room].sides[side].wall_num, b = Segments[neighbor].sides[back].wall_num;
+	if (a < 0 || a >= Num_walls || b < 0 || b >= Num_walls || (Walls[a].keys && Walls[b].keys))
+		return -1;
+	return guidebot_opening_face(room, side, a) && guidebot_opening_face(neighbor, back, b) ? side : -1;
 }
 
 static int guidebot_exit_link(int room, int neighbor, int allow_door)
@@ -3694,8 +3711,9 @@ static void guidebot_door_stop(const object *bot, point_seg *path, int count)
 	const int side = guidebot_stop_side(room);
 	if (side < 0)
 		return;
-	const int entry = guidebot_open_link(room, path[count - 2].segnum);
-	if (entry < 0)
+	const int previous = path[count - 2].segnum;
+	const int entry = find_connect_side(&Segments[previous], &Segments[room]);
+	if (entry < 0 || !guidebot_bend_link(room, previous))
 		return;
 	point_seg *last = path + count - 1;
 	object probe = *bot;
