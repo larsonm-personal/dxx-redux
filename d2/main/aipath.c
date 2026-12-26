@@ -3386,6 +3386,17 @@ static int guidebot_waiting_face(int room, int side, int w)
 	       level_metadata_guidebot_side_passable_current(room, side);
 }
 
+static int guidebot_switch_target(int room, int side)
+{
+	if (room < 0 || room >= Num_segments || side < 0 || side >= MAX_SIDES_PER_SEGMENT)
+		return -1;
+	const int w = Segments[room].sides[side].wall_num;
+	if (w < 0 || w >= Num_walls || Walls[w].segnum != room || Walls[w].sidenum != side ||
+	    w == Escort_route_goal.objective_wall || wall_trigger_index(Walls[w].trigger) >= 0)
+		return -1;
+	return w;
+}
+
 /* A crossing may start a generator or open a remote wall or door. The
  * action never grants permission to pass its target. */
 static int guidebot_crossing_switch(int first, int second, int allow_opener)
@@ -3404,19 +3415,13 @@ static int guidebot_crossing_switch(int first, int second, int allow_opener)
 		return 0;
 	for (int i = 0; i < action->num_links; ++i) {
 		const int target = action->seg[i];
-		if (target < 0 || target >= Num_segments)
-			return 0;
 		if (action->type == TT_MATCEN) {
-			if (Segment2s[target].special != SEGMENT_IS_ROBOTMAKER)
+			if (target < 0 || target >= Num_segments || Segment2s[target].special != SEGMENT_IS_ROBOTMAKER)
 				return 0;
 			continue;
 		}
-		const int side = action->side[i];
-		if (side < 0 || side >= MAX_SIDES_PER_SEGMENT)
-			return 0;
-		const int w = Segments[target].sides[side].wall_num;
-		if (w < 0 || w >= Num_walls || Walls[w].segnum != target || Walls[w].sidenum != side ||
-		    w == Escort_route_goal.objective_wall || wall_trigger_index(Walls[w].trigger) >= 0)
+		const int w = guidebot_switch_target(target, action->side[i]);
+		if (w < 0)
 			return 0;
 		/* TT_OPEN_DOOR also destroys blastable walls. Only a
 		 * switch linked exclusively to doors qualifies here. */
@@ -3680,6 +3685,8 @@ static int guidebot_xl_open_entry(int room, int next)
 #endif
 }
 
+static int guidebot_paired_entry(int room, int next);
+
 enum { GUIDEBOT_MAX_BEND_POINTS = 8 };
 
 /* A run of obstructed points can block every one-point change.
@@ -3705,7 +3712,8 @@ static int guidebot_try_chain(const object *bot, point_seg *path, int count, int
 		if (guidebot_exit_link(from, to, 1))
 			continue;
 		if (!detailed || directional ||
-		    (!guidebot_xl_open_entry(from, to) && !guidebot_return_generator(from, to)))
+		    (!guidebot_xl_open_entry(from, to) && !guidebot_return_generator(from, to) &&
+		     !guidebot_paired_entry(from, to)))
 			return 0;
 		directional = 1;
 	}
@@ -4209,6 +4217,44 @@ static int guidebot_switch_face(int room, int side, int *action)
 	*action = w < 0 ? -1 : wall_trigger_index(Walls[w].trigger);
 	return (WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG) &&
 	       level_metadata_guidebot_side_passable_current(room, side);
+}
+
+/* Two independent contacts on the same open passage. Preserve
+ * the order of the faces and never apply either action here. */
+static int guidebot_paired_entry(int room, int next)
+{
+	if (room == next)
+		return 0;
+	const int side = find_connect_side(&Segments[next], &Segments[room]);
+	const int back = find_connect_side(&Segments[room], &Segments[next]);
+	int first, second;
+	if (!guidebot_switch_face(room, side, &first) || !guidebot_switch_face(next, back, &second) ||
+	    first < 0 || second < 0 || first == second || second >= Num_triggers ||
+	    second == Escort_route_goal.objective_trigger || !guidebot_crossing_switch(first, -1, 1))
+		return 0;
+	const int a = Segments[room].sides[side].wall_num, b = Segments[next].sides[back].wall_num;
+	if (Walls[a].type != WALL_OPEN || Walls[b].type != WALL_OPEN ||
+	    Walls[a].state != WALL_DOOR_CLOSED || Walls[b].state != WALL_DOOR_CLOSED ||
+	    wall_trigger_index(Walls[a].controlling_trigger) >= 0 || wall_trigger_index(Walls[b].controlling_trigger) >= 0)
+		return 0;
+	const trigger *enter = &Triggers[first], *leave = &Triggers[second];
+	if (enter->type == TT_MATCEN)
+		return !enter->flags && !leave->flags && enter->num_links == 1 && leave->num_links == 1 &&
+		       enter->seg[0] == leave->seg[0] && guidebot_crossing_switch(-1, second, 0);
+	/* An entry can open walls while the return switch operates
+	 * remote doors. No reverse contact is made on this leg. */
+	if (enter->type != TT_OPEN_WALL || enter->flags || leave->type != TT_OPEN_DOOR ||
+	    (leave->flags & ~TF_NO_MESSAGE) || leave->time != -1 ||
+	    leave->num_links < 1 || leave->num_links > MAX_WALLS_PER_LINK)
+		return 0;
+	for (int i = 0; i < leave->num_links; ++i) {
+		const int target = leave->seg[i];
+		const int w = guidebot_switch_target(target, leave->side[i]);
+		if (target == room || target == next || w < 0 || Walls[w].type != WALL_DOOR ||
+		    (Walls[w].keys && Walls[w].keys != KEY_NONE))
+			return 0;
+	}
+	return 1;
 }
 
 static int guidebot_switch_link(int room, int next)

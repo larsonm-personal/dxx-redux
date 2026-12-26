@@ -1991,6 +1991,7 @@ static void hidden_door_stop(object *bot)
 // The selected exit route crosses a bend that admits the companion
 // but clips the ship before the approach is adjusted.
 enum class ExitBend { Single,
+	                  Paired,
 	                  OneWay,
 	                  Steep,
 	                  Pair,
@@ -2432,7 +2433,8 @@ static void boost_bend(object *bot)
 static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 {
 	const bool one_way = kind == ExitBend::OneWay;
-	const bool door = kind == ExitBend::Door || one_way;
+	const bool paired = kind == ExitBend::Paired;
+	const bool door = kind == ExitBend::Door || one_way || paired;
 	const bool returning = kind == ExitBend::Return;
 	const bool touch = kind == ExitBend::Touch || returning;
 	// Moving the corner farther out obstructs several successive
@@ -2471,13 +2473,36 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 			Walls[wall_num].flags = WALL_DOOR_OPENED;
 		}
 	}
+	const int remote = Num_segments;
+	if (paired) {
+		const int gates[][4] = { { 150, 0, 120, 0 }, { 150, 25, 120, 25 }, { 150, 50, 120, 50 } };
+		if (!add_corridor(gates, 3, WALL_DOOR)) return;
+	}
 	const int crossing = start + 1;
 	if (door || touch) {
 		verify("capacity", Num_walls + 2 <= MAX_WALLS && Num_triggers < MAX_TRIGGERS);
 		if (Num_walls + 2 > MAX_WALLS || Num_triggers >= MAX_TRIGGERS) return;
 		add_fixture_wall(crossing, 4, door ? WALL_DOOR : WALL_OPEN);
 		add_fixture_wall(crossing + 1, 5, door ? WALL_DOOR : WALL_OPEN);
-		if (one_way) {
+		if (paired) {
+			const bool capacity = Num_triggers + 2 < 127 && Num_triggers + 2 <= MAX_TRIGGERS;
+			verify("pair_capacity", capacity);
+			if (!capacity) return;
+			Segment2s[start].special = SEGMENT_IS_ROBOTMAKER;
+			for (int i = 0; i < 2; ++i) {
+				auto &face = Walls[Num_walls - 2 + i];
+				face.type = WALL_OPEN;
+				face.controlling_trigger = -1;
+				face.trigger = Num_triggers++;
+				auto &t = Triggers[face.trigger];
+				t = {};
+				t.type = TT_MATCEN;
+				t.num_links = 1;
+				t.time = -1;
+				t.seg[0] = start;
+			}
+			Escort_route_goal.objective_wall = Escort_route_goal.objective_trigger = -1;
+		} else if (one_way) {
 			auto &front = Walls[Num_walls - 2];
 			auto &back = Walls[Num_walls - 1];
 			front.type = WALL_OPEN;
@@ -2575,6 +2600,35 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 		verify("opposite", recheck(false));
 		far_face.trigger = -1;
 		verify("matcen", recheck(true));
+		return;
+	}
+	if (paired) {
+		auto &enter = Triggers[Num_triggers - 2];
+		auto &leave = Triggers[Num_triggers - 1];
+		leave.seg[0] = start + 1;
+		verify("different", recheck(false));
+		leave.seg[0] = start;
+		leave.flags = TF_ONE_SHOT;
+		verify("single_use", recheck(false));
+		Segment2s[start].special = SEGMENT_IS_NOTHING;
+		enter.type = TT_OPEN_WALL;
+		enter.seg[0] = start + 3;
+		enter.side[0] = 4;
+		leave.type = TT_OPEN_DOOR;
+		leave.flags = TF_NO_MESSAGE;
+		leave.seg[0] = remote;
+		leave.side[0] = 4;
+		verify("return_door", recheck(true));
+		Escort_route_goal.objective_trigger = Num_triggers - 1;
+		verify("protected", recheck(false));
+		Escort_route_goal.objective_trigger = -1;
+		leave.type = TT_CLOSE_DOOR;
+		verify("close", recheck(false));
+		leave.type = TT_OPEN_DOOR;
+		leave.side[0] = 0;
+		verify("missing", recheck(false));
+		verify("directions", wall_trigger_index(near_face.trigger) == Num_triggers - 2 &&
+		                         wall_trigger_index(far_face.trigger) == Num_triggers - 1);
 		return;
 	}
 	if (one_way) {
@@ -4249,6 +4303,7 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Single, "exit_bend_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Pair, "exit_pair_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Door, "exit_door_");
+		exit_bend(&Objects[Buddy_objnum], ExitBend::Paired, "exit_paired_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Chain, "exit_chain_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Steep, "exit_steep_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Touch, "exit_touch_");
