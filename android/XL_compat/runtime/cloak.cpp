@@ -2,8 +2,10 @@
 #include "linked_audio.h"
 #include "preview.h"
 #include <cstring>
+#include <initializer_list>
 extern "C" {
 #include "inferno.h"
+#include "game.h"
 #include "wall.h"
 #include "segment.h"
 #include "gameseg.h"
@@ -72,6 +74,33 @@ void erase_entry(int index)
 		std::memmove(&CloakingWalls[index], &CloakingWalls[index + 1], (Num_cloaking_walls - index) * sizeof(cloaking_wall));
 }
 } // namespace
+
+// An authored opening can have a solid cloaked face on the return
+// side. Check each direction separately, including after a fade.
+extern "C" int xl_route_open_entry(int room, int side, int next, int objective_wall)
+{
+	if (!xl_level_extensions_active() || (Game_mode & GM_MULTI) ||
+	    room < 0 || room >= Num_segments || next < 0 || next >= Num_segments || room == next ||
+	    side < 0 || side >= 6 || Segments[room].children[side] != next)
+		return 0;
+	const int front = Segments[room].sides[side].wall_num;
+	const int back = connected_wall(room, side);
+	if (!valid_wall(front) || back < 0 || front == objective_wall || back == objective_wall)
+		return 0;
+	const auto &a = Walls[front];
+	const auto &b = Walls[back];
+	if (a.segnum != room || a.sidenum != side || b.segnum != next || Segments[next].children[b.sidenum] != room ||
+	    a.type != WALL_OPEN || (b.type != WALL_CLOAKED && b.type != WALL_OPEN))
+		return 0;
+	for (const auto *face : { &a, &b }) {
+		if (face->state != WALL_DOOR_CLOSED || face->flags || (face->keys && face->keys != KEY_NONE) ||
+		    face->linked_wall != -1 || wall_trigger_index(face->trigger) >= 0 ||
+		    wall_trigger_index(face->controlling_trigger) >= 0)
+			return 0;
+	}
+	return (WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG) &&
+	       !!(WALL_IS_DOORWAY(&Segments[next], b.sidenum) & WID_FLY_FLAG) == (b.type == WALL_OPEN);
+}
 
 extern "C" int xl_start_wall_cloak(int segment_index, int side, int opening)
 {

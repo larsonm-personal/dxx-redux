@@ -54,6 +54,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "guidebot_path_recovery.h"
 #include "route_collision.h"
 #ifdef DXX_XL_RUNTIME
+#include "cloak.h"
 #include "route_transport.h"
 #endif
 #include "route_confirmation.h"
@@ -3641,6 +3642,21 @@ static void guidebot_adjust_bends(const object *bot, point_seg *path, int count,
 			guidebot_adjust_exit_pair(bot, path + j - 1, &pairs, allow_door);
 }
 
+static int guidebot_xl_open_entry(int room, int next)
+{
+#ifdef DXX_XL_RUNTIME
+	if (room == next || Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)
+		return 0;
+	const int side = find_connect_side(&Segments[next], &Segments[room]);
+	return xl_route_open_entry(room, side, next, Escort_route_goal.objective_wall) &&
+	       level_metadata_guidebot_side_passable_current(room, side);
+#else
+	(void)room;
+	(void)next;
+	return 0;
+#endif
+}
+
 enum { GUIDEBOT_MAX_BEND_POINTS = 8 };
 
 /* A run of obstructed points can block every one-point change.
@@ -3660,9 +3676,15 @@ static int guidebot_try_chain(const object *bot, point_seg *path, int count, int
 		choices = edges + 2 * (sizeof(edge_verts) / sizeof(edge_verts[0]))
 	};
 	if (count < 3 || count > GUIDEBOT_MAX_BEND_POINTS) return 0;
-	for (int j = 1; j < count; ++j)
-		if (!guidebot_exit_link(path[j - 1].segnum, path[j].segnum, 1))
+	int directional = 0;
+	for (int j = 1; j < count; ++j) {
+		const int from = path[j - 1].segnum, to = path[j].segnum;
+		if (guidebot_exit_link(from, to, 1))
+			continue;
+		if (!detailed || directional || !guidebot_xl_open_entry(from, to))
 			return 0;
+		directional = 1;
+	}
 	for (int j = 1; j + 1 < count; ++j) {
 		const int room = path[j].segnum;
 		/* The last approach may already be in the reactor room.
@@ -3741,6 +3763,11 @@ static int guidebot_try_chain(const object *bot, point_seg *path, int count, int
 				if (!guidebot_route_legs_clear(bot, leg, 2))
 					continue;
 				if (detailed && !guidebot_split_leg_clear(bot, leg))
+					continue;
+				/* Keep the two hulls on the forward path through
+				 * each adjusted leg after an open entrance. */
+				if (directional && (!guidebot_boss_passage_clear(bot, leg, leg + 1) ||
+				                    !guidebot_boss_passage_clear(ConsoleObject, leg, leg + 1)))
 					continue;
 				route[j][used].point = p;
 				route[j][used++].previous = q;
@@ -4075,11 +4102,13 @@ static void guidebot_refine_turns(const object *bot, point_seg *path, int count,
 		if (width == 2 && left > 0 && right + 1 < count &&
 		    guidebot_try_chain(bot, path + left - 1, width + 2, &budget, 1))
 			continue;
-		if (width > 4)
+		/* A low tunnel can need one more landing point.
+		 * Keep its entrance fixed and spend the remaining budget. */
+		if (width > 4 && !guidebot_xl_open_entry(path[left].segnum, path[left + 1].segnum))
 			continue;
 		if (right + 1 < count && guidebot_try_chain(bot, path + left, width + 1, &budget, 1))
 			continue;
-		if (left > 0)
+		if (left > 0 && width <= 4)
 			guidebot_try_chain(bot, path + left - 1, width + 1, &budget, 1);
 	}
 }
