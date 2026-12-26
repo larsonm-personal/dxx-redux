@@ -88,17 +88,17 @@ static void teleport_route_controls(trigger &action, int source, int side)
 {
 	using namespace dxx_route;
 	const auto original = action;
-	int rooms[4];
-	for (int room = 0, found = 0; found < 4; ++room)
+	int rooms[5];
+	for (int room = 0, found = 0; found < 5; ++room)
 		if (room != source)
 			rooms[found++] = room;
-	const int child = rooms[0], first = rooms[1], second = rooms[2], exit = rooms[3];
+	const int child = rooms[0], first = rooms[1], second = rooms[2], exit = rooms[3], countdown = rooms[4];
 
 	route_snapshot snapshot;
 	snapshot.state.start_segment = source;
 	snapshot.topology.segments.resize(Num_segments);
 	snapshot.state.segments.resize(Num_segments);
-	for (int room : { source, child, first, second, exit })
+	for (int room : { source, child, first, second, exit, countdown })
 		snapshot.topology.segments[room].center = { { room << 16, 0, 0 }, true };
 	snapshot.state.start_position = snapshot.topology.segments[source].center;
 	const auto connect = [&](int from, int out, int to, int in) {
@@ -136,6 +136,20 @@ static void teleport_route_controls(trigger &action, int source, int side)
 	snapshot.topology.segments[second].sides[0] = {};
 	require(xl_route_find_transport(snapshot, query, search, exit, -1).transport.segment < 0,
 	        "route ignored a native landing without an onward path");
+
+	snapshot.topology.segments[first].sides[0] = {};
+	// A countdown reachable from only one landing is no safer than an
+	// exit reachable from only one. Keep the two search origins distinct
+	connect(first, 1, countdown, 0);
+	connect(countdown, 0, first, 1);
+	require(xl_route_find_transport(snapshot, query, search, exit, countdown).transport.segment < 0,
+	        "route reused the first landing's countdown at the second");
+	connect(second, 1, countdown, 1);
+	connect(countdown, 1, second, 1);
+	const auto toward = xl_route_find_transport(snapshot, query, search, exit, countdown);
+	require(toward.transport.segment == source && toward.transport.toward_countdown &&
+	            snapshot.state.start_segment == source && !snapshot.state.control_center_destroyed,
+	        "countdown approach changed the live start or reactor");
 	action = original;
 }
 
