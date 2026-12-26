@@ -2636,6 +2636,34 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 	verify("generator_once", recheck(true));
 	maker.flags |= TF_DISABLED;
 	verify("generator_spent", recheck(true));
+
+	// There is no door to wait for on an open passage. The
+	// switch can also face back into the approach.
+	near_face.state = far_face.state = WALL_DOOR_CLOSED;
+	near_face.type = far_face.type = WALL_OPEN;
+	near_face.flags = far_face.flags = 0;
+	maker.flags = TF_ONE_SHOT;
+	verify("passage_once", recheck(true));
+	far_face.trigger = near_face.trigger;
+	near_face.trigger = -1;
+	verify("passage_reverse", recheck(true));
+	near_face.type = far_face.type = WALL_ILLUSION;
+	verify("passage_illusion", recheck(true));
+	verify("passage_attached", maker.flags == TF_ONE_SHOT && wall_trigger_index(far_face.trigger) == Num_triggers - 1);
+	near_face.keys = KEY_BLUE;
+	verify("passage_key", recheck(false));
+	near_face.keys = KEY_NONE;
+	near_face.trigger = far_face.trigger;
+	verify("passage_opposite", recheck(false));
+	near_face.trigger = -1;
+	Escort_route_goal.objective_wall = Num_walls - 1;
+	verify("passage_objective", recheck(false));
+	Escort_route_goal.objective_wall = -1;
+	maker.type = TT_CLOSE_DOOR;
+	verify("passage_close", recheck(false));
+	maker.type = TT_MATCEN;
+	maker.flags |= TF_DISABLED;
+	verify("passage_spent", recheck(true));
 	Escort_route_goal = saved;
 	Segment2s[start].special = old_type;
 }

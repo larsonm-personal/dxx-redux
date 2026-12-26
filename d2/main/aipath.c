@@ -3385,14 +3385,9 @@ static int guidebot_waiting_face(int room, int side, int w)
 	       level_metadata_guidebot_side_passable_current(room, side);
 }
 
-static int guidebot_generator_door(int a, int b)
+static int guidebot_generator_trigger(int index)
 {
-	const int first = wall_trigger_index(Walls[a].trigger), second = wall_trigger_index(Walls[b].trigger);
-	if ((first < 0) == (second < 0) ||
-	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)
-		return 0;
-	const int index = first >= 0 ? first : second;
-	if (index >= Num_triggers || index == Escort_route_goal.objective_trigger)
+	if (index < 0 || index >= Num_triggers || index == Escort_route_goal.objective_trigger)
 		return 0;
 	const trigger *action = &Triggers[index];
 	if (action->type != TT_MATCEN || action->time != -1 ||
@@ -3407,6 +3402,14 @@ static int guidebot_generator_door(int a, int b)
 	return 1;
 }
 
+static int guidebot_generator_pair(int first, int second)
+{
+	if ((first < 0) == (second < 0) ||
+	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)
+		return 0;
+	return guidebot_generator_trigger(first >= 0 ? first : second);
+}
+
 static int guidebot_door_link(int room, int neighbor)
 {
 	const int side = find_connect_side(&Segments[neighbor], &Segments[room]);
@@ -3418,7 +3421,7 @@ static int guidebot_door_link(int room, int neighbor)
 		return -1;
 	if (Walls[a].keys && Walls[b].keys) {
 		if (guidebot_waiting_face(room, side, a) && guidebot_waiting_face(neighbor, back, b) &&
-		    guidebot_generator_door(a, b))
+		    guidebot_generator_pair(wall_trigger_index(Walls[a].trigger), wall_trigger_index(Walls[b].trigger)))
 			return side;
 		return -1;
 	}
@@ -3430,14 +3433,9 @@ static int guidebot_exit_link(int room, int neighbor, int allow_door)
 	return guidebot_bend_link(room, neighbor) || (allow_door && room != neighbor && guidebot_door_link(room, neighbor) >= 0);
 }
 
-static int guidebot_adjust_inner_point(const object *bot, point_seg *p, int *budget, int allow_door)
+static int guidebot_refit_point(const object *bot, point_seg *p, int *budget)
 {
 	const int room = p->segnum;
-	if (Segment2s[room].special != SEGMENT_IS_NOTHING ||
-	    (Escort_route_goal.active && room == Escort_route_goal.target_seg) ||
-	    !guidebot_exit_link(room, p[-1].segnum, allow_door) || !guidebot_exit_link(room, p[1].segnum, allow_door))
-		return 0;
-
 	point_seg trial[] = { p[-1], p[0], p[1] };
 	for (int side = -2; side < MAX_SIDES_PER_SEGMENT; ++side) {
 		vms_vector pivot, offset;
@@ -3460,6 +3458,17 @@ static int guidebot_adjust_inner_point(const object *bot, point_seg *p, int *bud
 		}
 	}
 	return 0;
+}
+
+static int guidebot_adjust_inner_point(const object *bot, point_seg *p, int *budget, int allow_door)
+{
+	const int room = p->segnum;
+	if (Segment2s[room].special != SEGMENT_IS_NOTHING ||
+	    (Escort_route_goal.active && room == Escort_route_goal.target_seg) ||
+	    !guidebot_exit_link(room, p[-1].segnum, allow_door) || !guidebot_exit_link(room, p[1].segnum, allow_door))
+		return 0;
+
+	return guidebot_refit_point(bot, p, budget);
 }
 
 /* An open portal can carry a directional touch trigger. Keep that
@@ -4112,6 +4121,64 @@ static int guidebot_boost_turn(const object *bot, point_seg *path, int *budget)
 }
 #endif
 
+/* Open portals and illusions can start a generator in just one
+ * direction. Keep that contact on its original face. */
+static int guidebot_generator_face(int room, int side, int *action)
+{
+	if (side < 0)
+		return 0;
+	const int w = Segments[room].sides[side].wall_num;
+	if (w >= 0 && (w >= Num_walls || Walls[w].segnum != room || Walls[w].sidenum != side ||
+	               w == Escort_route_goal.objective_wall ||
+	               (Walls[w].type != WALL_OPEN && Walls[w].type != WALL_ILLUSION) ||
+	               (Walls[w].flags & ~WALL_DOOR_AUTO) || (Walls[w].keys && Walls[w].keys != KEY_NONE)))
+		return 0;
+	*action = w < 0 ? -1 : wall_trigger_index(Walls[w].trigger);
+	return (WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG) &&
+	       level_metadata_guidebot_side_passable_current(room, side);
+}
+
+static int guidebot_generator_link(int room, int next)
+{
+	int first, second;
+	return room != next &&
+	       guidebot_generator_face(room, find_connect_side(&Segments[next], &Segments[room]), &first) &&
+	       guidebot_generator_face(next, find_connect_side(&Segments[room], &Segments[next]), &second) &&
+	       guidebot_generator_pair(first, second);
+}
+
+/* Try either end of the crossing after the ordinary turns. Check
+ * the actual contact in short steps before moving a waypoint. */
+static void guidebot_generator_turns(const object *bot, point_seg *path, int count, int first)
+{
+	int budget = 384;
+	for (int i = max(1, first - 1); i + 1 < count && budget > 0; ++i) {
+		const int room = path[i].segnum;
+		if (Segment2s[room].special != SEGMENT_IS_NOTHING || room == Escort_route_goal.target_seg)
+			continue;
+		const int from = path[i - 1].segnum, to = path[i + 1].segnum;
+		const int incoming = guidebot_generator_link(from, room);
+		const int outgoing = guidebot_generator_link(room, to);
+		if ((!incoming && !outgoing) ||
+		    (!incoming && !guidebot_exit_link(room, from, 1)) || (!outgoing && !guidebot_exit_link(room, to, 1)) ||
+		    guidebot_route_legs_clear(bot, path + i - 1, 3))
+			continue;
+		point_seg trial[] = { path[i - 1], path[i], path[i + 1] };
+		if (!guidebot_refit_point(bot, trial + 1, &budget))
+			continue;
+		if (incoming && (!guidebot_boss_passage_clear(bot, trial, trial + 1) ||
+		                 !guidebot_boss_passage_clear(ConsoleObject, trial, trial + 1)))
+			continue;
+		if (outgoing && (!guidebot_boss_passage_clear(bot, trial + 1, trial + 2) ||
+		                 !guidebot_boss_passage_clear(ConsoleObject, trial + 1, trial + 2)))
+			continue;
+		path[i].point = trial[1].point;
+		/* Moving the stop may unblock a preceding ordinary bend. */
+		if (!incoming && i > 1 && !guidebot_route_legs_clear(bot, path + i - 2, 2))
+			guidebot_adjust_inner_point(bot, path + i - 1, &budget, 1);
+	}
+}
+
 static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 {
 	int budget = 860, inset = 320, missed = -1;
@@ -4189,6 +4256,8 @@ static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 	}
 	if (missed > 0 && !guidebot_recenter_corridors(bot, path, count, missed, 3))
 		guidebot_refine_turns(bot, path, count, missed);
+	if (missed > 0)
+		guidebot_generator_turns(bot, path, count, missed);
 }
 
 static int guidebot_stop_side(int room)
