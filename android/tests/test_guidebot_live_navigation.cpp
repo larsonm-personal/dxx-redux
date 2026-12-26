@@ -1719,7 +1719,7 @@ static void split_shaft(object *bot, int width, int mouth)
 
 // The selected exit route crosses a bend that admits the companion
 // but clips the ship before the approach is adjusted.
-static void exit_bend(object *bot, bool paired)
+static void exit_bend(object *bot, bool paired, bool door = false)
 {
 	const int start = Num_segments;
 	const int sections[][4] = {
@@ -1741,6 +1741,17 @@ static void exit_bend(object *bot, bool paired)
 		{ 36, 60, 8, 60 }
 	};
 	if (!add_corridor(paired ? offset : sections, 6, WALL_OPEN)) return;
+	const std::string prefix = door ? "exit_door_" : paired ? "exit_pair_"
+	                                                        : "exit_bend_";
+	const auto verify = [&](const char *name, bool ok) { check((prefix + name).c_str(), ok); };
+	// Keep the same obstructed bend and put an ordinary door before it.
+	if (door) {
+		verify("capacity", Num_walls + 2 <= MAX_WALLS && Num_triggers < MAX_TRIGGERS);
+		if (Num_walls + 2 > MAX_WALLS || Num_triggers >= MAX_TRIGGERS) return;
+		add_fixture_wall(start + 1, 4, WALL_DOOR);
+		add_fixture_wall(start + 2, 5, WALL_DOOR);
+		Walls[Num_walls - 1].flags = Walls[Num_walls - 2].flags = WALL_DOOR_AUTO;
+	}
 	place(bot, start);
 	place(ConsoleObject, start);
 	guidebot_routing_restore_mode(GUIDEBOT_ROUTING_ENHANCED);
@@ -1749,18 +1760,43 @@ static void exit_bend(object *bot, bool paired)
 	Escort_route_goal.active = 1;
 	Escort_route_goal.target_seg = start + 4;
 	Escort_route_goal.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_NONE;
-	check(paired ? "exit_pair_view" : "exit_bend_view", level_metadata_prepare_guidebot_path_view(Buddy_objnum));
+	verify("view", level_metadata_prepare_guidebot_path_view(Buddy_objnum));
 	create_guidebot_route_path_to_segment(bot, start + 4, 16, 1);
 	const auto &ai = bot->ctype.ai_info;
 	const bool exit_valid = ai.hide_index >= 0 && ai.path_length >= 5 && ai.hide_index + ai.path_length <= MAX_POINT_SEGS;
-	check(paired ? "exit_pair_path" : "exit_bend_path", exit_valid);
+	verify("path", exit_valid);
 	if (!exit_valid) return;
 	const auto *exit_path = Point_segs + ai.hide_index;
 	bool in_order = exit_path[0].segnum == start && exit_path[ai.path_length - 1].segnum == start + 4;
 	for (int j = 1; j < ai.path_length; ++j)
 		in_order &= exit_path[j].segnum == exit_path[j - 1].segnum || exit_path[j].segnum == exit_path[j - 1].segnum + 1;
-	check(paired ? "exit_pair_target" : "exit_bend_target", in_order && Escort_route_goal.active && Escort_route_goal.target_seg == start + 4);
-	check(paired ? "exit_pair_both_hulls" : "exit_bend_both_hulls", guidebot_route_legs_clear(bot, Point_segs + ai.hide_index, ai.path_length));
+	verify("target", in_order && Escort_route_goal.active && Escort_route_goal.target_seg == start + 4);
+	verify("both_hulls", guidebot_route_legs_clear(bot, Point_segs + ai.hide_index, ai.path_length));
+
+	if (!door) return;
+	auto &near_face = Walls[Num_walls - 2];
+	auto &far_face = Walls[Num_walls - 1];
+	verify("closed", near_face.flags == WALL_DOOR_AUTO && far_face.flags == WALL_DOOR_AUTO);
+	// Keep the passage flyable. Each restriction on the opposite face
+	// must still exclude the door from bend adjustment.
+	near_face.flags |= WALL_DOOR_OPENED;
+	far_face.flags |= WALL_DOOR_OPENED;
+	const auto protected_turn = [&]() {
+		if (!level_metadata_prepare_guidebot_path_view(Buddy_objnum)) return false;
+		create_guidebot_route_path_to_segment(bot, start + 4, 16, 1);
+		return ai.hide_index >= 0 && ai.path_length >= 5 && ai.hide_index + ai.path_length <= MAX_POINT_SEGS &&
+		       Point_segs[ai.hide_index + ai.path_length - 1].segnum == start + 4 &&
+		       !guidebot_route_legs_clear(bot, Point_segs + ai.hide_index, ai.path_length);
+	};
+	far_face.flags |= WALL_DOOR_LOCKED;
+	verify("locked", protected_turn());
+	far_face.flags &= ~WALL_DOOR_LOCKED;
+	far_face.keys = KEY_BLUE;
+	verify("key", protected_turn());
+	far_face.keys = KEY_NONE;
+	far_face.trigger = Num_triggers++;
+	Triggers[far_face.trigger] = {};
+	verify("trigger", protected_turn());
 }
 
 // A short offset between two straight sections can put the player's
@@ -3237,6 +3273,7 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		pickup_bend(&Objects[Buddy_objnum]);
 		exit_bend(&Objects[Buddy_objnum], false);
 		exit_bend(&Objects[Buddy_objnum], true);
+		exit_bend(&Objects[Buddy_objnum], false, true);
 		return write_navigation_results(output);
 	}
 	if (public_demo && return_target && !std::strcmp(return_target, "shallow-frontier")) {
