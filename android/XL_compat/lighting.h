@@ -189,6 +189,8 @@ struct ShadedVertex {
 // Source basis: XL renderlib SetVertexColor/SetVertexLight/AdjustVertexColor
 // Does not implement lightmaps, light-source generation, face setup or GL output
 ShadedVertex shade_vertex(const VertexLighting &input);
+// The room floor is applied after the ordinary corner light cap.
+void apply_room_floor(ShadedVertex &vertex, const Rgb &floor);
 
 // Non-volumetric colored-segment profile, after normalizing legacy functions
 // Texture classification follows CSegment::HasTexture/IsWater/IsLava
