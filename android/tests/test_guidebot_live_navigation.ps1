@@ -47,6 +47,7 @@ try {
             @{ Name = 'small-shaft'; Mission = 'd2demo'; Level = 2 },
             @{ Name = 'tapered-shaft'; Mission = 'd2demo'; Level = 2 },
             @{ Name = 'shallow-frontier'; Mission = 'd2demo'; Level = 2 },
+            @{ Name = 'pickup-bend'; Mission = 'd2demo'; Level = 1 },
             @{ Name = 'supply-recess'; Mission = 'd2demo'; Level = 2 },
             @{ Name = 'door-bend'; Mission = 'd2demo'; Level = 2 },
             @{ Name = 'offset-supply'; Mission = 'd2demo'; Level = 1 },

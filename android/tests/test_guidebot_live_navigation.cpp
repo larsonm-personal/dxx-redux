@@ -1717,6 +1717,37 @@ static void split_shaft(object *bot, int width, int mouth)
 	}
 }
 
+// A short offset between two straight sections can put the player's
+// hull too close to a corner on a direct pickup path.
+static void pickup_bend(object *bot)
+{
+	const int start = Num_segments;
+	const int sections[][4] = {
+		{ 14, -35, -14, -35 },
+		{ 14, -15, -14, -15 },
+		{ 12, 0, -12, 0 },
+		{ 28, 7, 4, 7 },
+		{ 30, 27, 2, 27 },
+		{ 30, 47, 2, 47 }
+	};
+	if (!add_corridor(sections, 6, WALL_OPEN)) return;
+	place(bot, start);
+	place(ConsoleObject, start);
+	Escort_route_goal.active = 0;
+	Escort_special_goal = ESCORT_GOAL_ENERGY;
+	create_guidebot_direct_path(bot, start + 4, 16);
+	const auto &ai = bot->ctype.ai_info;
+	const bool ready = ai.path_length >= 5 && ai.hide_index >= 0 && ai.hide_index + ai.path_length <= MAX_POINT_SEGS;
+	check("pickup_bend_path", ready);
+	if (!ready) return;
+	auto *path = Point_segs + ai.hide_index;
+	bool ordered = path[0].segnum == start && path[ai.path_length - 1].segnum == start + 4;
+	for (int j = 1; j < ai.path_length; ++j)
+		ordered &= path[j].segnum == path[j - 1].segnum || path[j].segnum == path[j - 1].segnum + 1;
+	check("pickup_bend_rooms", ordered);
+	check("pickup_bend_clear", guidebot_route_legs_clear(bot, path, ai.path_length));
+}
+
 // A keyed door in a thin room can be reached by the player's
 // hull before the companion gets to its own stopping point.
 static void shallow_frontier(object *bot)
@@ -3049,6 +3080,11 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 			split_shaft(&Objects[Buddy_objnum], 5, 24);
 		else
 			split_shaft(&Objects[Buddy_objnum], !std::strcmp(return_target, "split-shaft") ? 6 : 4, 16);
+		return write_navigation_results(output);
+	}
+	if (public_demo && return_target && !std::strcmp(return_target, "pickup-bend")) {
+		Results["scope"] = return_target;
+		pickup_bend(&Objects[Buddy_objnum]);
 		return write_navigation_results(output);
 	}
 	if (public_demo && return_target && !std::strcmp(return_target, "shallow-frontier")) {
