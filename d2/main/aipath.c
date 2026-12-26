@@ -3246,6 +3246,29 @@ static int station_refit(const object *buddy, point_seg *p, int *count, const fv
 			if (left > 7 && station_fit_run(buddy, p, count, 7, rooms, 3, 0, STATION_CORNER, 0, radius, budget))
 				return 1;
 		}
+		/* A third room sharing the inside edge can give both hulls
+		 * space to round the corner. Keep both original rooms and
+		 * recheck the full approach before replacing any points. */
+		for (int side = 0; side < MAX_SIDES_PER_SEGMENT && *budget > 0; ++side) {
+			const int next = guidebot_station_neighbor(b, side);
+			if (next < 0 || next == a || next == blocked || next == exit ||
+			    next == Escort_route_goal.objective_seg || next == Escort_route_goal.guidance_seg ||
+			    guidebot_open_link(next, blocked) < 0)
+				continue;
+			const int rooms[4] = { b, next, blocked, exit };
+			if (station_fit_run(buddy, p, count, 6, rooms, 4, 0, STATION_CENTER, 0, radius, budget))
+				return 1;
+		}
+	}
+	/* A narrow turn can require moving both sides of the crossing
+	 * together. Only refit ordinary rooms between open links. */
+	if (b == c && left >= 6 && p[3].segnum == p[4].segnum && hit->hit_side_seg == b &&
+	    Segment2s[b].special == SEGMENT_IS_NOTHING && Segment2s[p[3].segnum].special == SEGMENT_IS_NOTHING &&
+	    guidebot_open_link(a, b) >= 0 && guidebot_open_link(b, p[3].segnum) >= 0 &&
+	    guidebot_open_link(p[3].segnum, p[5].segnum) >= 0) {
+		const int rooms[2] = { b, p[3].segnum };
+		if (station_fit_run(buddy, p, count, 5, rooms, 2, 0, STATION_CORNER, 0, radius, budget))
+			return 1;
 	}
 	if (hit->hit_side_seg != b || Segments[b].children[hit->hit_side] != -1)
 		return 0;
