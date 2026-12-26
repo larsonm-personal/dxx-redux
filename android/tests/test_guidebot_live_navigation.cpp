@@ -922,7 +922,7 @@ static void stock_door_notifications()
 	check("stock_door_fixture_exists", false);
 }
 
-static void check_prepared_transits()
+static void check_prepared_transits(const char *name = "prepared_transits_match_live_hull")
 {
 	const auto *view = level_metadata_route_view_current(Players[Player_num].objnum);
 	const auto *cache = level_metadata_request_transits();
@@ -937,7 +937,7 @@ static void check_prepared_transits()
 		if (!view->route_recovery_collision_budget(view->user, 0))
 			same = false;
 	}
-	check("prepared_transits_match_live_hull", same);
+	check(name, same);
 }
 
 // Each fixture isolates three connected demo rooms in its own process.
@@ -1806,8 +1806,7 @@ static void firing_rejoin(object *bot)
 {
 	const int start = Num_segments;
 	const int sections[][4] = {
-		{ 10, 0, -10, 0 }, { 10, 20, -10, 20 }, { 10, 40, -10, 40 },
-		{ 10, 60, -10, 60 }, { 10, 80, -10, 80 }
+		{ 10, 0, -10, 0 }, { 10, 20, -10, 20 }, { 10, 40, -10, 40 }, { 10, 60, -10, 60 }, { 10, 80, -10, 80 }
 	};
 	if (!add_corridor(sections, 5, WALL_OPEN)) return;
 	if (Num_triggers >= MAX_TRIGGERS) {
@@ -1843,8 +1842,8 @@ static void firing_rejoin(object *bot)
 	};
 	const int length = solve();
 	check("firing_near_rejoin", length == 3 && guidebot_recess_path_copy(result, 16) == length &&
-	                               result[1].segnum == start + 2 && result[1].point.x == F1_0 &&
-	                               result[2].segnum == start + 3);
+	                                result[1].segnum == start + 2 && result[1].point.x == F1_0 &&
+	                                result[2].segnum == start + 3);
 	Walls[opening].type = WALL_CLOSED;
 	check("firing_closed_contact", solve() < 0 && !guidebot_recess_path_copy(result, 16));
 	guidebot_recess_path_cancel();
@@ -2178,7 +2177,7 @@ static void station_panel_detour_fixture(object *bot, bool narrow)
 	check("station_corner_blocked", !guidebot_route_legs_clear(bot, points + 1, 2));
 	escort_route_align_request_endpoint(bot, 3);
 	check("station_corner_repaired", ai.path_length == 2 && points[1].segnum == goal &&
-	      guidebot_route_legs_clear(bot, points, 2));
+	                                     guidebot_route_legs_clear(bot, points, 2));
 	check("station_corner_door_stays_closed", !(Walls[detour_door].flags & WALL_DOOR_OPENED));
 
 	// End the order one room earlier, against a fixed panel across
@@ -2202,10 +2201,10 @@ static void station_panel_detour_fixture(object *bot, bool narrow)
 	check("station_panel_clips_endpoint", route_object_intersects_blocking_wall(&probe));
 	escort_route_align_request_endpoint(bot, 2);
 	check("station_panel_same_goal", ai.path_length == 2 && points[1].segnum == join &&
-	      find_point_seg(&points[1].point, join) == join);
+	                                     find_point_seg(&points[1].point, join) == join);
 	probe.pos = points[1].point;
 	check("station_panel_inset", !route_object_intersects_blocking_wall(&probe) &&
-	      guidebot_route_legs_clear(bot, points, 2));
+	                                 guidebot_route_legs_clear(bot, points, 2));
 	const auto inset = points[1].point;
 	escort_route_align_request_endpoint(bot, 2);
 	check("station_panel_stable", vm_vec_equal(&points[1].point, &inset));
@@ -2253,9 +2252,9 @@ static void station_panel_detour_fixture(object *bot, bool narrow)
 	const auto blocked_jobs = escort_route_energy_search_count();
 	energy();
 	check("refill_after_closed_panel", Escort_special_goal == ESCORT_GOAL_ENERGYCEN &&
-	      Escort_route_goal.active && Escort_route_goal.target_seg == join &&
-	      escort_route_energy_search_count() == blocked_jobs + 3 &&
-	      Objects[pickup].type == OBJ_POWERUP && Objects[pickup].segnum == goal);
+	                                       Escort_route_goal.active && Escort_route_goal.target_seg == join &&
+	                                       escort_route_energy_search_count() == blocked_jobs + 3 &&
+	                                       Objects[pickup].type == OBJ_POWERUP && Objects[pickup].segnum == goal);
 	Players[Player_num].energy = INITIAL_ENERGY;
 	energy();
 	check("refill_closed_panel_at_cap", Escort_special_goal == -1 && !Escort_route_goal.active);
@@ -2266,8 +2265,8 @@ static void station_panel_detour_fixture(object *bot, bool narrow)
 	energy();
 	check("refill_preserves_sim_rng", calls == d_rand_get_call_count());
 	check("refill_station", Escort_special_goal == ESCORT_GOAL_ENERGYCEN && Escort_route_goal.active &&
-	                              Escort_route_goal.target_seg == join && Escort_goal_index == join &&
-	                              escort_route_energy_search_count() == jobs + 1);
+	                            Escort_route_goal.target_seg == join && Escort_goal_index == join &&
+	                            escort_route_energy_search_count() == jobs + 1);
 	detect_escort_goal_accomplished(pickup);
 	check("refill_survives_pickup_event", Escort_special_goal == ESCORT_GOAL_ENERGYCEN);
 	place(ConsoleObject, join);
@@ -2639,6 +2638,30 @@ static void shallow_key(object *bot)
 #ifdef DXX_XL_RUNTIME
 extern "C" int xl_navigation_contact_fixture(int destination);
 
+// Isolate the XL scan from movement and contact activation. Each live
+// snapshot must replace the companion's mutable search rows, even when
+// the same walls and hull let it reuse the level's checked turns.
+static void transit_refresh()
+{
+	const int player = Players[Player_num].objnum;
+	const int trigger = xl_navigation_contact_fixture(41);
+	check("refresh_xl_fixture", trigger >= 0);
+	if (trigger < 0) return;
+	level_metadata_rescan_current_level_from_object(player);
+	check_prepared_transits("refresh_initial");
+	auto *cache = level_metadata_request_transits();
+	std::memset(cache->exits, 0, sizeof(cache->exits));
+	level_metadata_rescan_route_from_object(player);
+	check_prepared_transits("refresh_restores_live_turns");
+
+	level_metadata_set_analysis_fvi_limit(1);
+	level_metadata_rescan_route_from_object(player);
+	check("restricted_scan_drops_turns", cache->num_segments == 0);
+	level_metadata_set_analysis_fvi_limit(0);
+	level_metadata_rescan_route_from_object(player);
+	check_prepared_transits("refresh_recovers_full_scan");
+}
+
 // Two isolated corridors use the demo's native portals and collision volumes.
 // Only the player fires the contact. The robot must receive a crossing path.
 static void station_transfer(object *bot)
@@ -2899,21 +2922,21 @@ static void station_clearance(object *bot, int activation)
 	auto *path = Point_segs + ai.hide_index;
 	const int goal = path[ai.path_length - 1].segnum;
 	check("station_destination", goal == Escort_route_goal.target_seg &&
-	      Escort_route_goal.activation_kind == activation &&
-	      (activation != LEVEL_METADATA_ROUTE_ACTIVATION_NONE || Segment2s[goal].special == SEGMENT_IS_FUELCEN));
+	                                 Escort_route_goal.activation_kind == activation &&
+	                                 (activation != LEVEL_METADATA_ROUTE_ACTIVATION_NONE || Segment2s[goal].special == SEGMENT_IS_FUELCEN));
 	check("station_fixed_pose", pilot_room == ConsoleObject->segnum && buddy_room == bot->segnum &&
-	      vm_vec_equal(&pilot, &ConsoleObject->pos) && vm_vec_equal(&buddy, &bot->pos));
+	                                vm_vec_equal(&pilot, &ConsoleObject->pos) && vm_vec_equal(&buddy, &bot->pos));
 	point_seg entry[2] = { path[0], path[0] };
 	entry[0].point = pilot;
 	entry[0].segnum = pilot_room;
 	check("station_initial_approach", pilot_room == buddy_room && vm_vec_equal(&pilot, &buddy) &&
-	      (vm_vec_equal(&pilot, &path[0].point) || guidebot_route_legs_clear(bot, entry, 2)));
+	                                      (vm_vec_equal(&pilot, &path[0].point) || guidebot_route_legs_clear(bot, entry, 2)));
 	for (int i = 1; i < ai.path_length; ++i) {
 		// An interior chord may touch a neighboring wall before its endpoint.
 		bool interior_clear = true;
-		if (path[i-1].segnum == path[i].segnum) {
-			point_seg half[2] = { path[i-1], path[i] };
-			vm_vec_avg(&half[1].point, &path[i-1].point, &path[i].point);
+		if (path[i - 1].segnum == path[i].segnum) {
+			point_seg half[2] = { path[i - 1], path[i] };
+			vm_vec_avg(&half[1].point, &path[i - 1].point, &path[i].point);
 			interior_clear = guidebot_route_legs_clear(bot, half, 2);
 		}
 		if (!interior_clear || !guidebot_route_legs_clear(bot, path + i - 1, 2)) {
@@ -2926,11 +2949,11 @@ static void station_clearance(object *bot, int activation)
 
 int test_guidebot_live_navigation(const char *output, const char *return_target)
 {
-	const int activation = !return_target ? -1 :
-		!std::strcmp(return_target, "station-clearance") ? LEVEL_METADATA_ROUTE_ACTIVATION_NONE :
-		!std::strcmp(return_target, "station-gate") ? LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT :
-		!std::strcmp(return_target, "station-wall") ? LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL :
-		!std::strcmp(return_target, "station-key") ? LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY : -1;
+	const int activation = !return_target ? -1 : !std::strcmp(return_target, "station-clearance") ? LEVEL_METADATA_ROUTE_ACTIVATION_NONE
+	                                         : !std::strcmp(return_target, "station-gate")        ? LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT
+	                                         : !std::strcmp(return_target, "station-wall")        ? LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BLASTABLE_WALL
+	                                         : !std::strcmp(return_target, "station-key")         ? LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY
+	                                                                                              : -1;
 	if (activation >= 0) {
 		Results["scope"] = return_target;
 		escort_spawn_at_player();
@@ -2940,6 +2963,15 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 	}
 	const bool public_demo = !std::strcmp(Current_mission_filename, "d2demo");
 	if (public_demo && Current_level_num == 1) check_prepared_transits();
+	if (public_demo && return_target && !std::strcmp(return_target, "transit-refresh")) {
+		Results["scope"] = return_target;
+#ifdef DXX_XL_RUNTIME
+		transit_refresh();
+#else
+		Results["skipped"] = "XL runtime is not compiled";
+#endif
+		return write_navigation_results(output);
+	}
 	if (Current_level_num == 1) stock_door_firing_pose();
 	Results["scope"] = public_demo ? "controlled_public_objective_arrival" : "controlled_live_navigation";
 	if (public_demo && Current_level_num == 1) {
