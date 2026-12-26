@@ -3630,6 +3630,29 @@ static int guidebot_exit_chain(const object *bot, point_seg *path, int count, in
 	return 1;
 }
 
+/* Some openings use an illusion or a wall marked open on just
+ * one face. Require the current passage in both directions and
+ * leave switches and other actions alone. */
+static int guidebot_passive_face(int room, int next)
+{
+	const int side = find_connect_side(&Segments[next], &Segments[room]);
+	if (side < 0)
+		return 0;
+	const int w = Segments[room].sides[side].wall_num;
+	if (w >= 0 && (w >= Num_walls || (Walls[w].type != WALL_OPEN && Walls[w].type != WALL_ILLUSION) ||
+	               Walls[w].flags || (Walls[w].keys && Walls[w].keys != KEY_NONE) ||
+	               wall_trigger_index(Walls[w].trigger) >= 0))
+		return 0;
+	return (WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG) &&
+	       level_metadata_guidebot_side_passable_current(room, side);
+}
+
+static int guidebot_corridor_link(int room, int next)
+{
+	return guidebot_exit_link(room, next, 1) ||
+	       (guidebot_passive_face(room, next) && guidebot_passive_face(next, room));
+}
+
 /* A row of points on shared edges may land in neighboring rooms,
  * even when the mine looks like a straight corridor. Keep the rooms
  * and both anchors, and try a common inset toward each room center. */
@@ -3640,8 +3663,13 @@ static int guidebot_inset_corridor(const object *bot, point_seg *path, int count
 		return 0;
 	for (int i = 1; i < count; ++i) {
 		const int room = path[i].segnum;
-		if (!guidebot_exit_link(path[i - 1].segnum, room, 1) ||
-		    (i + 1 < count && (Segment2s[room].special != SEGMENT_IS_NOTHING || room == Escort_route_goal.target_seg)))
+		if (!guidebot_corridor_link(path[i - 1].segnum, room))
+			return 0;
+		/* Fuel is granted by room. In Find Exit, keep the same
+		 * crossing and never move the actual objective. */
+		const int special = Segment2s[room].special;
+		if (i + 1 < count && (room == Escort_route_goal.target_seg ||
+		                      (special != SEGMENT_IS_NOTHING && special != SEGMENT_IS_FUELCEN)))
 			return 0;
 	}
 	point_seg trial[limit];
@@ -3728,10 +3756,20 @@ static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 			continue;
 		if (right + 1 < count && guidebot_exit_chain(bot, path + left, length + 1, &budget))
 			continue;
-		/* Keep the last good point as the near anchor if moving
-		 * it with the rest of the corridor did not work. */
-		if (inset > 0 && !guidebot_inset_corridor(bot, path + left, length, &inset) && immediate != left)
-			guidebot_inset_corridor(bot, path + immediate, right - immediate + 1, &inset);
+		if (!inset)
+			continue;
+		/* Only the final corridor pass also accepts one-sided
+		 * illusions. Recover a skipped anchor at either end. */
+		if (left == immediate && left > 0 && guidebot_corridor_link(path[left - 1].segnum, path[left].segnum))
+			--left;
+		if (right == end && right + 1 < count && guidebot_corridor_link(path[right].segnum, path[right + 1].segnum))
+			++right;
+		if (guidebot_inset_corridor(bot, path + left, right - left + 1, &inset))
+			continue;
+		if (immediate != left && guidebot_inset_corridor(bot, path + immediate, right - immediate + 1, &inset))
+			continue;
+		if (right + 1 < count)
+			guidebot_inset_corridor(bot, path + left, right - left + 2, &inset);
 	}
 }
 
