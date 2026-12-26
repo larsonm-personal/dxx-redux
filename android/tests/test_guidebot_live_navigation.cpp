@@ -1746,6 +1746,56 @@ static void pickup_bend(object *bot)
 		ordered &= path[j].segnum == path[j - 1].segnum || path[j].segnum == path[j - 1].segnum + 1;
 	check("pickup_bend_rooms", ordered);
 	check("pickup_bend_clear", guidebot_route_legs_clear(bot, path, ai.path_length));
+
+	// The ship grazes the inner corner after aligning a pickup in the
+	// next room. The approach crosses two sides of an illusion wall.
+	if (Num_walls + 2 > MAX_WALLS || Num_triggers >= MAX_TRIGGERS) {
+		check("pickup_illusion_capacity", false);
+		return;
+	}
+	const int wall = Num_walls;
+	add_fixture_wall(start + 1, 4, WALL_ILLUSION);
+	add_fixture_wall(start + 2, 5, WALL_ILLUSION);
+	Walls[wall].clip_num = Walls[wall + 1].clip_num = -1;
+	auto &state = bot->ctype.ai_info;
+	state.path_length = 3;
+	const auto contact = [&]() {
+		for (int i = 0; i < 3; ++i) {
+			const int room = start + 1 + i;
+			path[i].segnum = room;
+			compute_segment_center(&path[i].point, &Segments[room]);
+			if (i) {
+				vms_vector mouth, delta;
+				compute_center_point_on_side(&mouth, &Segments[room], 5);
+				vm_vec_sub(&delta, &mouth, &path[i].point);
+				vm_vec_scale_add2(&path[i].point, &delta, 4 * F1_0 / 5);
+			}
+		}
+		object item{};
+		item.type = OBJ_POWERUP;
+		item.id = POW_ENERGY;
+		item.size = F1_0;
+		item.segnum = path[2].segnum;
+		item.pos = path[2].point;
+		return item;
+	};
+	const int trigger = Num_triggers++;
+	Triggers[trigger] = {};
+	Triggers[trigger].type = TT_MATCEN;
+	Walls[wall].trigger = trigger;
+	check("pickup_touch_view", level_metadata_prepare_guidebot_path_view(Buddy_objnum));
+	auto item = contact();
+	const auto turn = path[1].point;
+	guidebot_route_adjust_pickup(bot, &item);
+	check("pickup_touch_kept", vm_vec_equal(&path[1].point, &turn));
+	Walls[wall].trigger = -1;
+	check("pickup_illusion_view", level_metadata_prepare_guidebot_path_view(Buddy_objnum));
+	item = contact();
+	check("pickup_illusion_clipped", guidebot_route_legs_clear(bot, path, 2) && !guidebot_route_legs_clear(bot, path, 3));
+	const auto entry = path[0].point;
+	guidebot_route_adjust_pickup(bot, &item);
+	check("pickup_illusion_contact", guidebot_route_legs_clear(bot, path, 3) && !vm_vec_equal(&path[1].point, &turn) &&
+	                                     vm_vec_equal(&path[0].point, &entry) && vm_vec_equal(&path[2].point, &item.pos));
 }
 
 // A keyed door in a thin room can be reached by the player's
