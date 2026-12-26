@@ -2682,6 +2682,55 @@ static int guidebot_exit_behind_countdown_door(
 	       guidebot_countdown_path_exists(view, objective, destination, GUIDEBOT_LEAVE_OBJECTIVE);
 }
 
+/* Opening a self-closing hidden door now does not clear it for
+ * the escape. Only defer it when it is the last approach to a
+ * locked exit operated by the reactor, and no other action intervenes. */
+static int guidebot_reactor_before_escape_door(const level_metadata_scan_view *view,
+                                               const level_metadata_state *state,
+                                               int index, const level_metadata_route_step *door,
+                                               int room, level_metadata_route_step *reactor)
+{
+	if (door->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR ||
+	    index + 2 != state->route_step_count || view->side_entry_rule ||
+	    !view->wall_num || !view->wall_type || !view->wall_flags || !view->wall_keys ||
+	    !view->wall_trigger || !view->wall_clip_flags || !view->segment_child || !view->reverse_side ||
+	    !view->side_is_control_center_link || !view->side_is_flyable)
+		return 0;
+	const int wall = door->wall_num;
+	if (!guidebot_valid_segment(view, door->seg) || door->side < 0 || door->side >= LEVEL_METADATA_MAX_SIDES ||
+	    wall < 0 || wall >= view->num_walls || view->wall_num(view->user, door->seg, door->side) != wall ||
+	    view->wall_type(view->user, wall) != view->wall_type_door ||
+	    view->wall_keys(view->user, wall) != view->wall_key_none || view->wall_trigger(view->user, wall) >= 0 ||
+	    !(view->wall_clip_flags(view->user, wall) & view->wall_clip_hidden))
+		return 0;
+	const int flags = view->wall_flags(view->user, wall);
+	if (!(flags & view->wall_flag_door_auto) ||
+	    (flags & (view->wall_flag_door_locked | view->wall_flag_door_opened | view->wall_flag_buddy_proof)))
+		return 0;
+	const level_metadata_route_step *exit = &state->route_steps[index + 1];
+	if (exit->kind != LEVEL_METADATA_ROUTE_EXIT || exit->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_ENTER_EXIT ||
+	    !guidebot_valid_segment(view, exit->seg) || exit->side < 0 || exit->side >= LEVEL_METADATA_MAX_SIDES)
+		return 0;
+	const int next = view->segment_child(view->user, exit->seg, exit->side);
+	if (!guidebot_valid_segment(view, next) || !guidebot_locked_countdown_door(view, exit->seg, exit->side, next))
+		return 0;
+
+	/* Revalidate the firing position and both legs with the current
+	 * inventory. Keep the prepared route immutable. */
+	*reactor = state->route_steps[index - 1];
+	if (reactor->kind != LEVEL_METADATA_ROUTE_REACTOR ||
+	    reactor->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_REACTOR ||
+	    room != reactor->path_terminal_segment || !reactor->activation_pos_valid || !reactor->aim_pos_valid ||
+	    !view->reactor_shot_in_room || !guidebot_resolve_primary_object(view, reactor) ||
+	    reactor->seg != state->route_steps[index - 1].seg || view->num_segments > LEVEL_METADATA_MAX_SEGMENTS ||
+	    !guidebot_valid_segment(view, view->start_segment))
+		return 0;
+	return guidebot_countdown_path_exists(view, view->start_segment, room, GUIDEBOT_APPROACH_OBJECTIVE) &&
+	       guidebot_countdown_path_exists(view, room, door->seg, GUIDEBOT_LEAVE_OBJECTIVE) &&
+	       view->reactor_shot_in_room(view->user, room, reactor->key_carrier_objnum,
+	                                  reactor->activation_pos, reactor->aim_pos);
+}
+
 static int guidebot_countdown_prerequisite_for_escape(
     const level_metadata_scan_view *view,
     const level_metadata_state *state,
@@ -2696,6 +2745,9 @@ static int guidebot_countdown_prerequisite_for_escape(
 	    !guidebot_valid_segment(view, live_plan->first_pending_path_terminal_segment) ||
 	    view->initial_control_center_destroyed)
 		return 0;
+	if (escape_step->kind == LEVEL_METADATA_ROUTE_HIDDEN_DOOR && escape_index == live_plan->first_pending_step + 1)
+		return guidebot_reactor_before_escape_door(view, state, escape_index, escape_step,
+		                                           live_plan->first_pending_path_terminal_segment, prerequisite);
 	const int unconfirmed_switch = escape_step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH &&
 	                               escape_step->switch_shot_quality == LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE &&
 	                               !escape_step->requires_guided_missile;
