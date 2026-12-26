@@ -2080,6 +2080,21 @@ int main()
 	red_key.key = dxx_route::route_key_requirement::red;
 	red_key.position = key_gated_exit_snapshot.topology.segments[1].center;
 	key_gated_exit_snapshot.state.objects.push_back(red_key);
+
+	// An isolated goal stays unreachable regardless of an unrelated pickup.
+	{
+		auto isolated = key_gated_exit_snapshot;
+		for (auto &wall : isolated.state.walls)
+			wall.key = dxx_route::route_key_requirement::none;
+		for (auto &side : isolated.topology.segments[0].sides)
+			side.child = -1;
+		const auto with_pickup = dxx_route::plan_route(isolated, destroyed_query);
+		isolated.state.objects.pop_back();
+		const auto without_pickup = dxx_route::plan_route(isolated, destroyed_query);
+		assert(with_pickup.status == dxx_route::route_plan_status::failed);
+		assert(without_pickup.problem == "route target unreachable");
+		assert(with_pickup.problem == without_pickup.problem);
+	}
 	const auto key_gated_exit_plan = dxx_route::plan_route(
 	    key_gated_exit_snapshot, destroyed_query);
 	assert(key_gated_exit_plan.status == dxx_route::route_plan_status::ok);
