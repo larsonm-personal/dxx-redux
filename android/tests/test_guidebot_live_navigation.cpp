@@ -2595,6 +2595,49 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 	verify("trigger", recheck(false));
 	far_face.keys = 0;
 	verify("trigger_unset_key", recheck(false));
+
+	// The player can start a generator on the way through a
+	// timed door. Its trigger must stay attached to that face.
+	far_face.keys = KEY_NONE;
+	near_face.trigger = far_face.trigger;
+	far_face.trigger = -1;
+	near_face.controlling_trigger = far_face.controlling_trigger = -1;
+	auto &maker = Triggers[near_face.trigger];
+	maker.type = TT_MATCEN;
+	maker.time = -1;
+	maker.num_links = 1;
+	maker.seg[0] = start;
+	const auto old_type = Segment2s[start].special;
+	Segment2s[start].special = SEGMENT_IS_ROBOTMAKER;
+	near_face.state = far_face.state = WALL_DOOR_WAITING;
+	const auto saved = Escort_route_goal;
+	Escort_route_goal.objective_trigger = Escort_route_goal.objective_wall = -1;
+	verify("generator_open", recheck(true));
+	verify("generator_attached", wall_trigger_index(near_face.trigger) == Num_triggers - 1 && !maker.flags);
+	near_face.state = WALL_DOOR_CLOSING;
+	verify("generator_closing", recheck(false));
+	near_face.state = WALL_DOOR_WAITING;
+	far_face.flags |= WALL_BUDDY_PROOF;
+	verify("generator_protected", recheck(false));
+	far_face.flags &= ~WALL_BUDDY_PROOF;
+	far_face.trigger = near_face.trigger;
+	verify("generator_opposite", recheck(false));
+	far_face.trigger = -1;
+	maker.time = 500;
+	verify("generator_delayed", recheck(false));
+	maker.time = -1;
+	maker.seg[0] = start + 4;
+	verify("generator_target", recheck(false));
+	maker.seg[0] = start;
+	Escort_route_goal.objective_trigger = Num_triggers - 1;
+	verify("generator_objective", recheck(false));
+	Escort_route_goal.objective_trigger = -1;
+	maker.flags = TF_ONE_SHOT;
+	verify("generator_once", recheck(true));
+	maker.flags |= TF_DISABLED;
+	verify("generator_spent", recheck(true));
+	Escort_route_goal = saved;
+	Segment2s[start].special = old_type;
 }
 
 // A short offset between two straight sections can put the player's

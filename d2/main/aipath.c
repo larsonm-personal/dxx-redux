@@ -3372,6 +3372,41 @@ static int guidebot_opening_face(int room, int side, int w)
 	       (Walls[w].state == WALL_DOOR_OPENING || (WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG));
 }
 
+/* A robot generator on the door responds to a crossing. It
+ * does not control the door. Only adjust a turn while the
+ * ordinary timed door is fully open on both sides. */
+static int guidebot_waiting_face(int room, int side, int w)
+{
+	return Walls[w].type == WALL_DOOR && Walls[w].segnum == room && Walls[w].sidenum == side &&
+	       Walls[w].keys == KEY_NONE && Walls[w].state == WALL_DOOR_WAITING &&
+	       Walls[w].flags == (WALL_DOOR_AUTO | WALL_DOOR_OPENED) &&
+	       Walls[w].linked_wall == -1 && wall_trigger_index(Walls[w].controlling_trigger) < 0 &&
+	       w != Escort_route_goal.objective_wall && (WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG) &&
+	       level_metadata_guidebot_side_passable_current(room, side);
+}
+
+static int guidebot_generator_door(int a, int b)
+{
+	const int first = wall_trigger_index(Walls[a].trigger), second = wall_trigger_index(Walls[b].trigger);
+	if ((first < 0) == (second < 0) ||
+	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)
+		return 0;
+	const int index = first >= 0 ? first : second;
+	if (index >= Num_triggers || index == Escort_route_goal.objective_trigger)
+		return 0;
+	const trigger *action = &Triggers[index];
+	if (action->type != TT_MATCEN || action->time != -1 ||
+	    (action->flags && action->flags != TF_ONE_SHOT && action->flags != (TF_ONE_SHOT | TF_DISABLED)) ||
+	    action->num_links < 1 || action->num_links > MAX_WALLS_PER_LINK)
+		return 0;
+	for (int i = 0; i < action->num_links; ++i) {
+		const int target = action->seg[i];
+		if (target < 0 || target >= Num_segments || Segment2s[target].special != SEGMENT_IS_ROBOTMAKER)
+			return 0;
+	}
+	return 1;
+}
+
 static int guidebot_door_link(int room, int neighbor)
 {
 	const int side = find_connect_side(&Segments[neighbor], &Segments[room]);
@@ -3379,8 +3414,14 @@ static int guidebot_door_link(int room, int neighbor)
 	if (side < 0 || back < 0) return -1;
 	if (guidebot_plain_door(room, side) && guidebot_plain_door(neighbor, back)) return side;
 	const int a = Segments[room].sides[side].wall_num, b = Segments[neighbor].sides[back].wall_num;
-	if (a < 0 || a >= Num_walls || b < 0 || b >= Num_walls || (Walls[a].keys && Walls[b].keys))
+	if (a < 0 || a >= Num_walls || b < 0 || b >= Num_walls)
 		return -1;
+	if (Walls[a].keys && Walls[b].keys) {
+		if (guidebot_waiting_face(room, side, a) && guidebot_waiting_face(neighbor, back, b) &&
+		    guidebot_generator_door(a, b))
+			return side;
+		return -1;
+	}
 	return guidebot_opening_face(room, side, a) && guidebot_opening_face(neighbor, back, b) ? side : -1;
 }
 
