@@ -2643,7 +2643,7 @@ static void station_transfer(object *bot)
 
 	// A master contact can combine a teleport with a new respawn point.
 	// Arriving through the child alone does not prove the master was used.
-	const bool capacity = Num_triggers + 2 <= MAX_TRIGGERS && Num_triggers + 2 <= 127 && Num_walls + 2 <= MAX_WALLS;
+	const bool capacity = Num_triggers + 5 <= MAX_TRIGGERS && Num_triggers + 5 <= 127 && Num_walls + 2 <= MAX_WALLS;
 	check("transfer_master_capacity", capacity);
 	if (!capacity) return;
 	const int root = Num_triggers++, spawn = Num_triggers++;
@@ -2694,6 +2694,63 @@ static void station_transfer(object *bot)
 	escort_route_notify_trigger_eligibility_changed(trigger);
 	update();
 	check("transfer_master_child_disabled", endpoint(source) && hint());
+
+	// Keep only one destination beyond the master. Give each crossing
+	// its own trigger so the prior 750 ms cooldown cannot mask it.
+	int target = -1;
+	for (int i = 0; i <= Highest_object_index; ++i) {
+		auto &item = Objects[i];
+		if (item.type == OBJ_HOSTAGE)
+			item.flags |= OF_SHOULD_BE_DEAD;
+		if (item.type == OBJ_POWERUP && !(item.flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED))) {
+			if (target < 0)
+				target = i;
+			else if (item.id == POW_ENERGY || item.id == POW_SHIELD_BOOST)
+				item.flags |= OF_SHOULD_BE_DEAD;
+		}
+	}
+	check("transfer_object_fixture", target >= 0);
+	if (target < 0) return;
+	place(&Objects[target], station);
+	const auto order = [&](int key, int goal, int id, const char *name) {
+		set_escort_special_goal(KEY_0);
+		place(ConsoleObject, source);
+		place(bot, source);
+		Objects[target].type = id < 0 ? OBJ_HOSTAGE : OBJ_POWERUP;
+		Objects[target].id = id < 0 ? 0 : id;
+		const int entrance = Num_triggers++;
+		Triggers[entrance] = master;
+		Walls[Segments[source].sides[5].wall_num].trigger = entrance;
+		Triggers[trigger].flags &= ~TF_DISABLED;
+		escort_route_notify_trigger_eligibility_changed(trigger);
+		set_escort_special_goal(key);
+		escort_create_path_to_goal(bot);
+		update();
+		const auto follows = [&](int room) {
+			return Escort_special_goal == goal && Escort_route_goal.active &&
+			       Escort_route_goal.objective_object == target && Escort_route_goal.target_seg == station &&
+			       ai.hide_index >= 0 && ai.path_length > 0 && Point_segs[ai.hide_index + ai.path_length - 1].segnum == room;
+		};
+		const auto verify = [&](const char *stage, bool ok) { check((std::string(name) + stage).c_str(), ok); };
+		verify("_entrance", Escort_special_goal == goal && Escort_route_goal.active && Escort_route_goal.objective_trigger == entrance);
+		check_trigger(&Segments[source], 5, Players[Player_num].objnum, 0);
+		update();
+		verify("_follows", ConsoleObject->segnum == landing && bot->segnum == source && follows(child) && escort_route_rejoining() && !hint());
+		Triggers[trigger].flags |= TF_DISABLED;
+		escort_route_notify_trigger_eligibility_changed(trigger);
+		update();
+		verify("_disabled", follows(source) && hint());
+		Triggers[trigger].flags &= ~TF_DISABLED;
+		escort_route_notify_trigger_eligibility_changed(trigger);
+		update();
+		verify("_reopens", follows(child) && escort_route_rejoining() && !hint());
+		escort_warp_to_player();
+		update();
+		verify("_rejoins", follows(station) && !escort_route_rejoining() && !hint());
+	};
+	order(KEY_6, ESCORT_GOAL_HOSTAGE, -1, "transfer_rescue");
+	order(KEY_1, ESCORT_GOAL_ENERGY, POW_ENERGY, "transfer_energy");
+	order(KEY_3, ESCORT_GOAL_SHIELD, POW_SHIELD_BOOST, "transfer_shield");
 }
 #endif
 

@@ -2161,7 +2161,7 @@ void escort_create_path_to_goal(object *objp)
 				if ((Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_HOSTAGE ||
 				     Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_SHIELD ||
 				     Escort_route_goal.objective_kind == ESCORT_ROUTE_OBJECTIVE_ENERGY_PICKUP) &&
-				    !Escort_route_goal.frontier_player_openable_door)
+				    !escort_route_rejoining() && !Escort_route_goal.frontier_player_openable_door)
 					buddy_goal_message("Finding %s", name);
 				else
 					buddy_goal_message("%s: %s", name, escort_get_route_goal_instruction());
