@@ -12,7 +12,7 @@ extern "C" {
 #define LEVEL_METADATA_ROUTE_MULTIPLE_LANDINGS (-3)
 
 #define LEVEL_METADATA_DOOR_APPROACH_ROOMS                  5
-#define LEVEL_METADATA_MAX_SEGMENTS                         9000
+#define LEVEL_METADATA_MAX_SEGMENTS                         DXX_XL_MAX_SEGMENTS
 #define LEVEL_METADATA_MAX_WALLS                            DXX_XL_MAX_WALLS
 #define LEVEL_METADATA_MAX_TRIGGERS                         DXX_XL_MAX_TRIGGERS
 #define LEVEL_METADATA_MAX_TRIGGER_ACTIONS                  16

@@ -1,6 +1,11 @@
 #ifndef DXX_XL_CAPACITY_H
 #define DXX_XL_CAPACITY_H
 
+/* Keep vertex storage independent of room count. Native room and
+ * route references remain signed shorts, including negative sentinels. */
+#define DXX_CLASSIC_MAX_SEGMENTS      9000
+#define DXX_XL_MAX_SEGMENTS           24576
+#define DXX_D2_MAX_VERTICES           36000
 #define DXX_CLASSIC_MAX_OBJECTS       1000
 #define DXX_XL_MAX_OBJECTS            32768
 #define DXX_CLASSIC_MAX_WALLS         255

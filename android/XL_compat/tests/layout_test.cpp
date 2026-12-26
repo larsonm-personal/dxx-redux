@@ -238,6 +238,20 @@ void station_contract()
 
 void contract()
 {
+	{
+		xl_compat::Inventory large{};
+		large.level_version = 30;
+		large.game_version = 40;
+		large.segments.resize(24576);
+		large.vertices.resize(36000);
+		auto blocked = [&] { return issue(xl_compat::runtime_blockers(large), "geometry capacity"); };
+		check(!blocked(), "XL geometry capacity rejected");
+		large.segments.emplace_back();
+		check(blocked(), "XL segment overflow accepted");
+		large.segments.pop_back();
+		large.vertices.emplace_back();
+		check(blocked(), "Extra room capacity increased the vertex limit");
+	}
 	station_contract();
 	wide_trigger_contract();
 	{
@@ -329,6 +343,19 @@ void contract()
 		reject_sound([](auto &v) { v.triggers.front().time = -1; });
 		reject_sound([](auto &v) { v.triggers.front().value = 1; });
 		reject_sound([](auto &v) { v.triggers.front().targets.push_back({ 0, 1 }); });
+		auto mixed = sounds_only;
+		mixed.segments.front().function = 0;
+		mixed.segments.front().ambient_light = { 50, 0, 255, 255 };
+		mixed.segments.push_back(sounds_only.segments.front());
+		check(!sound_blocked(mixed), "Ordinary mixed sound surface rejected");
+		mixed.segments.front().function = 2;
+		mixed.segments.emplace_back(mixed.segments.front());
+		mixed.segments.back().function = 1;
+		mixed.segments.back().ambient_light = { 50, 255, 224, 0 };
+		check(!sound_blocked(mixed), "Mixed fuel and repair lights rejected");
+		mixed.segments.front().function = 0;
+		mixed.segments.front().properties = xl_compat::segment_water;
+		check(sound_blocked(mixed), "Colored water sound surface admitted");
 		reject_sound([](auto &v) { v.segments.front().ambient_light[3] = 0; });
 		reject_sound([](auto &v) { v.segments.front().properties = xl_compat::segment_water; });
 		reject_sound([](auto &v) { v.segments.emplace_back(); });

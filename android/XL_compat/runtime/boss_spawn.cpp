@@ -319,11 +319,11 @@ nlohmann::json xl_compat::boss_spawn_snapshot()
 
 bool xl_compat::restore_boss_routes(std::vector<BossRoutes> &states, int apply)
 {
-	if (Num_segments < 1 || Num_segments > 9000 || states.size() != static_cast<std::size_t>(xl_boss_spawn_count())) return false;
+	if (Num_segments < 1 || Num_segments > MAX_SEGMENTS || states.size() != static_cast<std::size_t>(xl_boss_spawn_count())) return false;
 	for (const auto &state : states) {
 		if (state.home < 0 || state.home >= Num_segments || state.segments.empty() ||
 		    state.segments.size() > static_cast<std::size_t>((std::min) (1000, Num_segments)) || state.segments.front() != state.home) return false;
-		std::array<unsigned char, 9000> seen{};
+		std::vector<unsigned char> seen(Num_segments);
 		for (const int segment : state.segments) {
 			if (segment < 0 || segment >= Num_segments || xl_level_segment_group(segment) != xl_level_segment_group(state.home)) return false;
 			if (++seen[segment] > (segment == state.home ? 2 : 1)) return false;

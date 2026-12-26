@@ -4491,7 +4491,7 @@ int main()
 	    &cold_plan, &cold_plan_summary, &convergence_summary, 2, -1,
 	    &cold_decision));
 
-	guidebot_route_certifier_workspace certifier_workspace = {};
+	static guidebot_route_certifier_workspace certifier_workspace = {};
 	level_metadata_state certified_plan = {};
 	route_planner_plan_summary certified_plan_summary = {};
 	guidebot_route_validity_certificate certificate = {};

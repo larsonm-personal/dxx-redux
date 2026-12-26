@@ -7817,9 +7817,10 @@ static int secret_area_trigger_opens_side(int trigger_num, int seg, int side)
 
 static void secret_area_rebuild_level_topology(int clearance_radius)
 {
-	unsigned char clearance_seen[LEVEL_METADATA_MAX_SEGMENTS];
-	int clearance_queue[LEVEL_METADATA_MAX_SEGMENTS];
-	short opener_last[LEVEL_METADATA_MAX_SEGMENTS][MAX_SIDES_PER_SEGMENT];
+	// Reused only while rebuilding the global topology cache
+	static unsigned char clearance_seen[LEVEL_METADATA_MAX_SEGMENTS];
+	static int clearance_queue[LEVEL_METADATA_MAX_SEGMENTS];
+	static short opener_last[LEVEL_METADATA_MAX_SEGMENTS][MAX_SIDES_PER_SEGMENT];
 	short first_source[MAX_TRIGGERS], next_source[MAX_WALLS];
 	int seg;
 	int side;
