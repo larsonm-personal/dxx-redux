@@ -1717,6 +1717,42 @@ static void split_shaft(object *bot, int width, int mouth)
 	}
 }
 
+// The selected exit route crosses a bend that admits the companion
+// but clips the ship before the approach is adjusted.
+static void exit_bend(object *bot)
+{
+	const int start = Num_segments;
+	const int sections[][4] = {
+		{ 14, -35, -14, -35 },
+		{ 14, -15, -14, -15 },
+		{ 12, 0, -12, 0 },
+		{ 32, 20, 8, 20 },
+		{ 14, 40, -14, 40 },
+		{ 14, 60, -14, 60 }
+	};
+	if (!add_corridor(sections, 6, WALL_OPEN)) return;
+	place(bot, start);
+	place(ConsoleObject, start);
+	guidebot_routing_restore_mode(GUIDEBOT_ROUTING_ENHANCED);
+	escort_route_set_target_mode(ESCORT_ROUTE_TARGET_EXIT);
+	Escort_special_goal = ESCORT_GOAL_UNSPECIFIED;
+	Escort_route_goal.active = 1;
+	Escort_route_goal.target_seg = start + 4;
+	Escort_route_goal.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_NONE;
+	check("exit_bend_view", level_metadata_prepare_guidebot_path_view(Buddy_objnum));
+	create_guidebot_route_path_to_segment(bot, start + 4, 16, 1);
+	const auto &ai = bot->ctype.ai_info;
+	const bool exit_valid = ai.hide_index >= 0 && ai.path_length >= 5 && ai.hide_index + ai.path_length <= MAX_POINT_SEGS;
+	check("exit_bend_path", exit_valid);
+	if (!exit_valid) return;
+	const auto *exit_path = Point_segs + ai.hide_index;
+	bool in_order = exit_path[0].segnum == start && exit_path[ai.path_length - 1].segnum == start + 4;
+	for (int j = 1; j < ai.path_length; ++j)
+		in_order &= exit_path[j].segnum == exit_path[j - 1].segnum || exit_path[j].segnum == exit_path[j - 1].segnum + 1;
+	check("exit_bend_target", in_order && Escort_route_goal.active && Escort_route_goal.target_seg == start + 4);
+	check("exit_bend_both_hulls", guidebot_route_legs_clear(bot, Point_segs + ai.hide_index, ai.path_length));
+}
+
 // A short offset between two straight sections can put the player's
 // hull too close to a corner on a direct pickup path.
 static void pickup_bend(object *bot)
@@ -3189,6 +3225,7 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 	if (public_demo && return_target && !std::strcmp(return_target, "pickup-bend")) {
 		Results["scope"] = return_target;
 		pickup_bend(&Objects[Buddy_objnum]);
+		exit_bend(&Objects[Buddy_objnum]);
 		return write_navigation_results(output);
 	}
 	if (public_demo && return_target && !std::strcmp(return_target, "shallow-frontier")) {
