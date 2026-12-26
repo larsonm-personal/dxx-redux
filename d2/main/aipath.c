@@ -3053,6 +3053,269 @@ static int guidebot_boss_blocked_edges(const object *buddy, const point_seg *pat
 	}
 	return count;
 }
+
+static int station_point_fits(const point_seg *point, fix radius)
+{
+	object probe = { 0 };
+	probe.size = radius;
+	probe.segnum = point->segnum;
+	probe.pos = point->point;
+	return check_obj_seg(&probe) && !route_object_intersects_blocking_wall(&probe);
+}
+
+/* Connect short runs of occupied centers without ever installing a
+ * partial path. Store one predecessor per reachable position, so the
+ * cost is bounded by adjacent layers rather than whole paths. */
+enum { STATION_RUN = 5, STATION_POINTS = 16 };
+struct station_layer {
+	point_seg point[STATION_POINTS];
+	int parent[STATION_POINTS];
+	int count;
+};
+
+static int station_leg_clear(const object *buddy, point_seg from, point_seg to)
+{
+	point_seg leg[3] = { from, to, from };
+	return guidebot_route_legs_clear(buddy, leg, 3) &&
+	       guidebot_boss_passage_clear(ConsoleObject, &from, &to) &&
+	       guidebot_boss_passage_clear(buddy, &from, &to);
+}
+
+/* A short turn may graze the outer corner even with clear centers.
+ * Try moving one or both ends of the crossing along the inward normal.
+ * If the far side is too shallow, turn closer to the outgoing portal. */
+static int guidebot_inset_station_turn(const object *buddy, point_seg *p, fix radius, const fvi_info *hit)
+{
+	const int room = hit->hit_side_seg, face = hit->hit_side;
+	if ((room != p[1].segnum && room != p[2].segnum) || face < 0 || face >= MAX_SIDES_PER_SEGMENT ||
+	    Segments[room].children[face] != -1 || Segments[room].sides[face].wall_num >= 0 ||
+	    guidebot_open_link(p[1].segnum, p[2].segnum) < 0 ||
+	    Segment2s[p[1].segnum].special != SEGMENT_IS_NOTHING ||
+	    Segment2s[p[2].segnum].special != SEGMENT_IS_NOTHING)
+		return 0;
+	const vms_vector normal = guidebot_side_normal(room, face);
+	const int contact = room == p[1].segnum ? 1 : 2;
+	for (int attempt = 0; attempt < 5; ++attempt) {
+		point_seg turn[4] = { p[0], p[1], p[2], p[3] };
+		if (attempt < 4) {
+			const fix shift = attempt < 2 ? radius / 8 : 3 * radius / 4;
+			vm_vec_scale_add2(&turn[contact].point, &normal, shift);
+			if (attempt & 1)
+				vm_vec_scale_add2(&turn[3 - contact].point, &normal, shift);
+		} else {
+			if (contact != 2 || p[3].segnum == room)
+				return 0;
+			const int exit = guidebot_open_link(room, p[3].segnum);
+			if (exit < 0)
+				return 0;
+			vms_vector mouth, offset;
+			compute_center_point_on_side(&mouth, &Segments[room], exit);
+			vm_vec_sub(&offset, &p[2].point, &mouth);
+			vm_vec_scale_add(&turn[2].point, &mouth, &offset, F1_0 / 8);
+		}
+		if (!station_point_fits(&turn[1], radius) || !station_point_fits(&turn[2], radius) ||
+		    !station_leg_clear(buddy, turn[1], turn[2]) || !station_leg_clear(buddy, turn[0], turn[1]) ||
+		    !station_leg_clear(buddy, turn[2], turn[3]))
+			continue;
+		p[1] = turn[1];
+		p[2] = turn[2];
+		return 1;
+	}
+	return 0;
+}
+
+
+static void station_add_point(const object *buddy, struct station_layer *layer, const point_seg *center,
+                              const vms_vector *target, fix amount, fix radius, int *budget)
+{
+	if (*budget <= 0 || layer->count >= STATION_POINTS)
+		return;
+	point_seg *trial = layer->point + layer->count;
+	trial->segnum = center->segnum;
+	vms_vector offset;
+	vm_vec_sub(&offset, target, &center->point);
+	vm_vec_scale_add(&trial->point, &center->point, &offset, amount);
+	if (!station_point_fits(trial, radius))
+		return;
+	for (int i = 0; i < layer[-1].count && *budget > 0; ++i) {
+		--*budget;
+		if (station_leg_clear(buddy, layer[-1].point[i], *trial)) {
+			layer->parent[layer->count++] = i;
+			break;
+		}
+	}
+}
+
+enum station_fit { STATION_RIM, STATION_CENTER, STATION_CORNER };
+
+static int station_fit_run(const object *buddy, point_seg *start, int *count, int end,
+                           const int *rooms, int length, int terminal, enum station_fit fit, int side, fix radius, int *budget)
+{
+	if (length < 1 || length > STATION_RUN || end >= *count || end < length + !terminal)
+		return 0;
+	struct station_layer layers[STATION_RUN + 1];
+	layers[0].point[0] = start[0];
+	layers[0].count = 1;
+	for (int j = 1; j <= length; ++j) {
+		struct station_layer *layer = layers + j;
+		layer->count = 0;
+		point_seg center;
+		const int room = rooms[j - 1];
+		center.segnum = room;
+		compute_segment_center(&center.point, &Segments[room]);
+		station_add_point(buddy, layer, &center, &center.point, 0, radius, budget);
+		if (fit == STATION_RIM) {
+			if (guidebot_station_neighbor(room, side) < 0)
+				return 0;
+			vms_vector lip;
+			compute_center_point_on_side(&lip, &Segments[room], side);
+			for (int scale = 4; scale <= 16; scale *= 2)
+				station_add_point(buddy, layer, &center, &lip, F1_0 - F1_0 / scale, radius, budget);
+		} else {
+			for (int f = 0; f < MAX_SIDES_PER_SEGMENT; ++f) {
+				if (Segments[room].children[f] < 0)
+					continue;
+				vms_vector mouth;
+				compute_center_point_on_side(&mouth, &Segments[room], f);
+				if (fit == STATION_CENTER)
+					station_add_point(buddy, layer, &center, &mouth, 3 * F1_0 / 8, radius, budget);
+				else if (Segments[room].children[f] == (j == length ? start[end].segnum : rooms[j])) {
+					for (int n = 1; n < 8; n += 2)
+						station_add_point(buddy, layer, &center, &mouth, n * F1_0 / 8, radius, budget);
+				}
+			}
+			for (int v = 0; v < 8 && (fit == STATION_CORNER || !layer->count); ++v)
+				station_add_point(buddy, layer, &center, &Vertices[Segments[room].verts[v]],
+				                  fit == STATION_CENTER ? F1_0 / 8 : F1_0 / 2, radius, budget);
+		}
+		if (!layer->count)
+			return 0;
+	}
+	for (int i = 0; i < layers[length].count; ++i) {
+		if (!terminal) {
+			if (*budget <= 0)
+				return 0;
+			--*budget;
+			if (!station_leg_clear(buddy, layers[length].point[i], start[end]))
+				continue;
+		}
+		int at = i;
+		for (int j = length; j; --j) {
+			start[j] = layers[j].point[at];
+			at = layers[j].parent[at];
+		}
+		const int drop = end - length - (terminal ? 0 : 1);
+		if (!terminal)
+			memmove(start + length + 1, start + end, (*count - end) * sizeof(*start));
+		*count -= drop;
+		return 1;
+	}
+	return 0;
+}
+
+static int station_refit(const object *buddy, point_seg *p, int *count, const fvi_info *hit, fix radius, int *budget)
+{
+	const int left = *count;
+	if (left < 3 || *budget <= 0)
+		return 0;
+	const int a = p[0].segnum, b = p[1].segnum, c = p[2].segnum;
+	if (a != b && b == c && left == 3 && b == Escort_route_goal.target_seg &&
+	    Segment2s[b].special == SEGMENT_IS_FUELCEN &&
+	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_NONE)
+		return station_fit_run(buddy, p, count, 2, &b, 1, 1, STATION_CENTER, 0, radius, budget);
+
+	/* Both unmarked links of a cramped corner may have an open
+	 * parallel route through a common neighbor. */
+	if (a == b || hit->hit_side < 0 || hit->hit_side >= MAX_SIDES_PER_SEGMENT)
+		return 0;
+	if (b == c && left >= 7 && p[3].segnum == p[4].segnum && p[5].segnum == p[6].segnum) {
+		const int blocked = p[3].segnum, exit = p[5].segnum;
+		if (blocked == b || blocked == exit || exit == b || blocked == Escort_route_goal.target_seg ||
+		    blocked == Escort_route_goal.objective_seg || blocked == Escort_route_goal.guidance_seg ||
+		    Segment2s[blocked].special != SEGMENT_IS_NOTHING ||
+		    guidebot_open_link(b, blocked) < 0 || guidebot_open_link(blocked, exit) < 0)
+			return 0;
+		for (int s = 0; s < 6; ++s) {
+			const int next = guidebot_station_neighbor(b, s);
+			if (next < 0 || next == exit || next == a || next == blocked || (left > 7 && next == p[7].segnum) ||
+			    guidebot_open_link(next, exit) < 0)
+				continue;
+			const int rooms[3] = { b, next, exit };
+			if (hit->hit_side_seg != b && station_fit_run(buddy, p, count, 6, rooms, 3, 0, STATION_CENTER, 0, radius, budget))
+				return 1;
+			if (left > 7 && station_fit_run(buddy, p, count, 7, rooms, 3, 0, STATION_CORNER, 0, radius, budget))
+				return 1;
+		}
+	}
+	if (hit->hit_side_seg != b || Segments[b].children[hit->hit_side] != -1)
+		return 0;
+	/* Keep every room and door on the selected approach to a fuel
+	 * center. Refit the shaft and both bends in one pass. */
+	if (b != c && left >= 7 && c == p[3].segnum && p[4].segnum == p[5].segnum &&
+	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_NONE &&
+	    Segment2s[p[4].segnum].special == SEGMENT_IS_FUELCEN) {
+		const int rooms[3] = { b, c, p[4].segnum };
+		return station_fit_run(buddy, p, count, 6, rooms, 3, 0, STATION_CENTER, 0, radius, budget);
+	}
+	/* A carrier at the end of a taper may require all the last
+	 * centers to move toward the open side together. Keep its room. */
+	if (left <= 2 * STATION_RUN + 1 && Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_KEY_CARRIER &&
+	    p[left - 1].segnum == Escort_route_goal.target_seg) {
+		int rooms[STATION_RUN], n = 0;
+		for (int i = 1; i < left; ++i) {
+			const int room = p[i].segnum;
+			if (room == p[i - 1].segnum)
+				continue;
+			if (n >= STATION_RUN || guidebot_open_link(p[i - 1].segnum, room) < 0)
+				return 0;
+			rooms[n++] = room;
+		}
+		if (n > 1)
+			return station_fit_run(buddy, p, count, left - 1, rooms, n, 1, STATION_RIM, Side_opposite[hit->hit_side], radius, budget);
+	}
+	return 0;
+}
+
+
+/* Work on the final route only. Changing an intermediate candidate
+ * can change avoidance retries and the random choices on later orders.
+ * At most four obstructed legs can start a repair. All layered trials
+ * share one limit across the entire order. */
+int guidebot_finish_station_path(const object *buddy, point_seg *path, int count)
+{
+	const fix radius = max(buddy->size, ConsoleObject->size);
+	int budget = 128, attempts = 0;
+	for (int i = 1; i + 1 < count && attempts < 4 && budget > 0; ++i) {
+		fvi_query q = { 0 };
+		fvi_info hit = { 0 };
+		q.p0 = &path[i].point;
+		q.p1 = &path[i + 1].point;
+		q.startseg = path[i].segnum;
+		q.rad = ConsoleObject->size;
+		q.thisobjnum = ConsoleObject - Objects;
+		q.flags = FQ_PASSABLE_WALL_CALLBACK | FQ_REUSE_HULL_MASKS;
+		q.wall_is_passable = guidebot_crossing_door;
+		if (find_vector_intersection(&q, &hit) != HIT_WALL ||
+		    guidebot_boss_passage_clear(ConsoleObject, path + i, path + i + 1))
+			continue;
+		++attempts;
+		if (path[i].segnum != path[i + 1].segnum && i + 2 < count &&
+		    guidebot_inset_station_turn(buddy, path + i - 1, radius, &hit))
+			continue;
+		int start = i;
+		if (i >= 2 && path[i - 1].segnum == path[i].segnum)
+			start -= 2;
+		else if (path[i].segnum == path[i + 1].segnum)
+			--start;
+		int left = count - start;
+		if (station_refit(buddy, path + start, &left, &hit, radius, &budget)) {
+			count = start + left;
+			i = start;
+		}
+	}
+	return count;
+}
+
 #endif
 
 enum {

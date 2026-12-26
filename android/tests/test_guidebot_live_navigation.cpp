@@ -2111,6 +2111,26 @@ static void station_panel_detour_fixture(object *bot, bool narrow)
 	}
 
 	if (narrow) return;
+
+	// The correct fuel center is already reachable, but an extra
+	// interior point sends the player into the ceiling. Keep the
+	// same entrance and verify the shorter approach for both actors.
+	check("station_corner_capacity", ai.path_length >= 3);
+	if (ai.path_length < 3) return;
+	bot->ctype.ai_info.path_length = 3;
+	points[0].segnum = join;
+	compute_segment_center(&points[0].point, &Segments[join]);
+	points[1].segnum = points[2].segnum = goal;
+	compute_segment_center(&points[1].point, &Segments[goal]);
+	compute_center_point_on_side(&points[2].point, &Segments[goal], 1);
+	points[2].point.y -= F1_0;
+	check("station_corner_entry", guidebot_route_legs_clear(bot, points, 2));
+	check("station_corner_blocked", !guidebot_route_legs_clear(bot, points + 1, 2));
+	escort_route_align_request_endpoint(bot, 3);
+	check("station_corner_repaired", ai.path_length == 2 && points[1].segnum == goal &&
+	      guidebot_route_legs_clear(bot, points, 2));
+	check("station_corner_door_stays_closed", !(Walls[detour_door].flags & WALL_DOOR_OPENED));
+
 	// End the order one room earlier, against a fixed panel across
 	// the former exit. The approach through the opposite side is open.
 	wall(join, 4, WALL_CLOSED);
