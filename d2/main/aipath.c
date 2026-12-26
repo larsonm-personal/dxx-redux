@@ -2198,13 +2198,20 @@ static int guidebot_station_rim(const object *objp, point_seg *p, fix radius, co
 	probe.segnum = room;
 	if (!bare && !vm_vec_normalize(&delta))
 		return 0;
-	vm_vec_scale_add(&probe.pos, &p[1].point, &delta, bare ? radius / 4 : radius / 8);
-	turn[1].point = probe.pos;
-	if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe) ||
-	    !guidebot_route_legs_clear(objp, turn, 3))
-		return 0;
-	p[1].point = probe.pos;
-	return 1;
+	/* The far side of a narrow opening can block a full inset.
+	 * Try smaller displacements along the same portal, checking both legs. */
+	for (fix shift = bare ? radius / 4 : radius / 8; shift > 0; shift /= 2) {
+		vm_vec_scale_add(&probe.pos, &p[1].point, &delta, shift);
+		turn[1].point = probe.pos;
+		if (check_obj_seg(&probe) && !route_object_intersects_blocking_wall(&probe) &&
+		    guidebot_route_legs_clear(objp, turn, 3)) {
+			p[1].point = probe.pos;
+			return 1;
+		}
+		if (!bare || shift <= radius / 32)
+			break;
+	}
+	return 0;
 }
 
 /* An ordinary unlocked door can supply a short return to the same

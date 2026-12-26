@@ -1798,6 +1798,60 @@ static void pickup_bend(object *bot)
 	                                     vm_vec_equal(&path[0].point, &entry) && vm_vec_equal(&path[2].point, &item.pos));
 }
 
+// A taper leads to a thin room in front of a player-operated door.
+static void station_taper_frontier(object *bot)
+{
+	const int entry = Num_segments, front = entry + 4, goal = front + 1;
+	const int sections[][4] = {
+		{ 20, -30, -20, -30 },
+		{ 20, 0, -20, 0 },
+		{ 10, 52, 0, 52 },
+		{ 10, 72, 0, 72 },
+		{ 15, 92, -5, 92 },
+		{ 15, 99, -5, 99 },
+		{ 15, 119, -5, 119 }
+	};
+	if (!add_corridor(sections, 7, WALL_DOOR)) return;
+	const int wall = Segments[front].sides[4].wall_num;
+	const int back = Segments[goal].sides[5].wall_num;
+	for (int w : { wall, back }) Walls[w].flags |= WALL_BUDDY_PROOF | WALL_DOOR_AUTO;
+	Segment2s[goal].special = SEGMENT_IS_FUELCEN;
+	Num_fuelcenters = 1;
+	Station[0].Type = SEGMENT_IS_FUELCEN;
+	Station[0].segnum = goal;
+	place(bot, entry);
+	place(ConsoleObject, entry);
+	set_escort_special_goal(KEY_0);
+	GameTime64 += 2 * F1_0;
+	set_escort_special_goal(KEY_2);
+	for (int frame = 0; frame < 48; ++frame) {
+		GameTime64 += FrameTime;
+		escort_route_monitor_completion();
+	}
+	Ai_local_info[Buddy_objnum].mode = AIM_GOTO_OBJECT;
+	escort_create_path_to_goal(bot);
+	const auto &ai = bot->ctype.ai_info;
+	const bool valid = ai.hide_index >= 0 && ai.path_length > 2 && ai.hide_index + ai.path_length <= MAX_POINT_SEGS;
+	check("taper_frontier_goal", valid && Escort_route_goal.active && Escort_route_goal.target_seg == goal &&
+	                                 Escort_route_goal.frontier_player_openable_door && Escort_route_goal.guidance_seg == front);
+	if (!valid) return;
+	auto *path = Point_segs + ai.hide_index;
+	auto *last = path + ai.path_length - 1;
+	check("taper_frontier_crossing", guidebot_route_legs_clear(bot, path, ai.path_length - 1));
+	check("taper_frontier_stop", last->segnum == front && guidebot_route_legs_clear(bot, last - 1, 2));
+	vms_vector door{};
+	compute_center_point_on_side(&door, &Segments[front], 4);
+	fvi_query q{};
+	fvi_info hit{};
+	q.p0 = &last->point;
+	q.p1 = &door;
+	q.startseg = front;
+	q.rad = ConsoleObject->size;
+	q.thisobjnum = ConsoleObject - Objects;
+	check("taper_frontier_reachable", find_vector_intersection(&q, &hit) == HIT_WALL && hit.hit_side_seg == front && hit.hit_side == 4 &&
+	                                      !(Walls[wall].flags & WALL_DOOR_OPENED));
+}
+
 // A keyed door in a thin room can be reached by the player's
 // hull before the companion gets to its own stopping point.
 static void shallow_frontier(object *bot)
@@ -3140,6 +3194,7 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 	if (public_demo && return_target && !std::strcmp(return_target, "shallow-frontier")) {
 		Results["scope"] = return_target;
 		shallow_frontier(&Objects[Buddy_objnum]);
+		station_taper_frontier(&Objects[Buddy_objnum]);
 		return write_navigation_results(output);
 	}
 	if (public_demo && return_target && !std::strcmp(return_target, "supply-recess")) {

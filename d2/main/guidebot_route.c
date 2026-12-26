@@ -3673,9 +3673,11 @@ static void escort_align_door_frontier(object *objp, point_seg *last)
 	if (w < 0 || w >= Num_walls || Walls[w].type != WALL_DOOR ||
 	    (Walls[w].flags & (WALL_DOOR_LOCKED | WALL_DOOR_OPENED)))
 		return;
-	/* The player may open this door on contact. Leave an existing
-	 * station approach alone if the companion already fits. */
-	if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN && objp->size < probe.size) {
+	/* Preserve existing contact with an ordinary door. At a door
+	 * only the player can open, try to stop both hulls clear and
+	 * verify that the ship can still reach the same panel. */
+	if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN && objp->size < probe.size &&
+	    (!(Walls[w].flags & WALL_BUDDY_PROOF) || wall_trigger_index(Walls[w].trigger) >= 0)) {
 		probe.size = objp->size;
 		if (!route_object_intersects_blocking_wall(&probe))
 			return;
