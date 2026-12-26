@@ -42,6 +42,7 @@ extern "C" {
 #endif
 int xl_route_trigger_pending(int index);
 int xl_route_speed_release_pair(int room, int side, int child, int back);
+int xl_route_speed_boost_pair(int first, int next);
 int xl_route_spawn_contact(int wall);
 int xl_route_master_opening_child(int root);
 int xl_route_live_master_opening_child(void *user, int root, unsigned char *observed_trigger);

@@ -4014,12 +4014,74 @@ static void guidebot_refine_turns(const object *bot, point_seg *path, int count,
 	}
 }
 
+#ifdef DXX_XL_RUNTIME
+/* In a bend between two directed boosts the same outward offset
+ * can clip the inside wall on approach or departure. Stay in the
+ * original four rooms and keep both contact directions. */
+static int guidebot_boost_turn(const object *bot, point_seg *path, int *budget)
+{
+	int walls[2];
+	for (int j = 0; j < 4; j += 2) {
+		const int room = path[j].segnum, child = path[j + 1].segnum;
+		const int side = find_connect_side(&Segments[child], &Segments[room]);
+		const int back = find_connect_side(&Segments[room], &Segments[child]);
+		if (side < 0 || back < 0 || Segments[child].sides[back].wall_num >= 0)
+			return 0;
+		const int w = Segments[room].sides[side].wall_num;
+		if (w < 0 || w >= Num_walls || Walls[w].segnum != room || Walls[w].sidenum != side ||
+		    w == Escort_route_goal.objective_wall ||
+		    wall_trigger_index(Walls[w].trigger) == Escort_route_goal.objective_trigger ||
+		    !(WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG) ||
+		    !level_metadata_guidebot_side_passable_current(room, side))
+			return 0;
+		walls[j / 2] = w;
+	}
+	if (guidebot_open_link(path[1].segnum, path[2].segnum) < 0 ||
+	    !xl_route_speed_boost_pair(walls[0], walls[1]))
+		return 0;
+	for (int j = 0; j < 4; ++j) {
+		const int room = path[j].segnum;
+		if (Segment2s[room].special != SEGMENT_IS_NOTHING || room == Escort_route_goal.target_seg ||
+		    room == Escort_route_goal.objective_seg || room == Escort_route_goal.guidance_seg)
+			return 0;
+	}
+	point_seg trial[4];
+	for (int j = 1; j <= 2; ++j) {
+		memcpy(trial, path, sizeof(trial));
+		const vms_vector pivot = guidebot_midpoint(&path[j - 1].point, &path[j + 1].point);
+		vms_vector delta;
+		vm_vec_sub(&delta, &pivot, &path[j].point);
+		for (int part = 1; part <= 8 && *budget > 0; ++part) {
+			--*budget;
+			vm_vec_scale_add(&trial[j].point, &path[j].point, &delta, F1_0 * part / 8);
+			if (!guidebot_check_bend(bot, trial) || !guidebot_check_bend(bot, trial + 1))
+				continue;
+			int k;
+			for (k = 1; k < 4; ++k)
+				if (!guidebot_boss_passage_clear(bot, trial + k - 1, trial + k) ||
+				    !guidebot_boss_passage_clear(ConsoleObject, trial + k - 1, trial + k))
+					break;
+			if (k == 4) {
+				path[j].point = trial[j].point;
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+#endif
+
 static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 {
 	int budget = 860, inset = 320, missed = -1;
 	for (int j = 1; j < count && (budget > 0 || inset > 0); ++j) {
 		if (guidebot_route_legs_clear(bot, path + j - 1, 2))
 			continue;
+#ifdef DXX_XL_RUNTIME
+		if (inset > 0 && ((j + 2 < count && guidebot_boost_turn(bot, path + j - 1, &inset)) ||
+		                  (j > 1 && j + 1 < count && guidebot_boost_turn(bot, path + j - 2, &inset))))
+			continue;
+#endif
 		int end = j;
 		while (end + 1 < count && !guidebot_route_legs_clear(bot, path + end, 2))
 			++end;
