@@ -1,3 +1,6 @@
+extern "C" {
+#include "hudmsg.h"
+}
 #include "trigger_state.h"
 #include "slow_motion_runtime.h"
 static void write_trigger_scheduler_fixture(const std::filesystem::path &root, bool device_profile = false)
@@ -227,13 +230,21 @@ static int trigger_scheduler_test(int argc, char **argv)
 		Triggers[7].type = 33;
 		Triggers[7].flags = 16;
 		Triggers[6].value = 3;
+		HUD_clear_messages();
 		require(xl_wall_trigger(7, player, 0) == 0 && Triggers[7].type == 32 && Triggers[6].value == 4, "disable did not alternate to enable after increment");
+		require(!HUD_init_message_literal(HM_DEFAULT, "Triggers have been disabled!"), "contact omitted the disable cue");
 		unblock();
 		require(xl_wall_trigger(7, player, 0) == 0 && Triggers[7].type == 33 && Triggers[6].value == 3, "alternate enable did not decrement original master count");
+		require(!HUD_init_message_literal(HM_DEFAULT, "Triggers have been enabled!"), "alternate action omitted the enable cue");
 #if defined(__ANDROID__) || defined(DXX_GUIDEBOT_ROUTE_PLANNER)
 		require(escort_get_route_trigger_generation() == before_stock + 4 && !escort_route_trigger_was_activated(7),
 		        "XL enable/disable action changes must each wake GuideBot once");
 #endif
+		unblock();
+		Triggers[7].flags = TF_NO_MESSAGE;
+		HUD_clear_messages();
+		require(xl_wall_trigger(7, player, 1) == 0 && Triggers[6].value == 4, "silent disable lost the action");
+		require(HUD_init_message_literal(HM_DEFAULT, "Triggers have been disabled!"), "silent disable displayed a cue");
 		Triggers[7].flags = 0;
 		// Immediate autoplay is single-use; immediate permanent autoplay is suppressed
 		xl_wall_trigger_reset();

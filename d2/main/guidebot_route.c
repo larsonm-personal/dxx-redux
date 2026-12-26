@@ -121,7 +121,7 @@ static struct {
 	int selected, signature;
 	unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
 	unsigned short carriers[LEVEL_METADATA_MAX_OBJECTS];
-	int carrier_count, last_carrier, watch_amount, has_loose, has_carrier;
+	int carrier_count, last_carrier, watch_amount, watch_direct, has_loose, has_carrier;
 	int has_repair, extended, guided_source, reactor_selected;
 	int from_player;
 	vms_vector rescue_position;
@@ -1847,8 +1847,14 @@ int escort_route_is_marker_request(int goal)
  * A pickup or hostage needs contact. Even with the key, the player
  * must open the door first. Markers retain their player-assisted path
  * and its directional lock watch. */
-int escort_route_direct_door_blocked(int room, int side)
+int escort_route_direct_side_blocked(int room, int side)
 {
+	/* Match the indexed supply search on narrow passages. A marker
+	 * can be approached from outside and a hostage may overlap an
+	 * adjacent room, so keep their own contact checks. */
+	if ((Escort_special_goal == ESCORT_GOAL_ENERGY || Escort_special_goal == ESCORT_GOAL_SHIELD) &&
+	    level_metadata_guidebot_side_excludes_hull(room, side))
+		return 1;
 	const int w = Segments[room].sides[side].wall_num;
 	if (w < 0 || w >= Num_walls || Walls[w].type != WALL_DOOR)
 		return 0;
@@ -2360,8 +2366,11 @@ static int escort_live_carrier(void *user, int index)
 	Escort_objects.last_carrier = n;
 	if (n <= Highest_object_index && escort_request_room_known(Objects[n].segnum) &&
 	    !escort_below_drop_limit() && !(Objects[n].flags & (OF_SHOULD_BE_DEAD | OF_DESTROYED | OF_EXPLODING)) &&
-	    escort_resource_carrier(&Objects[n]))
+	    escort_resource_carrier(&Objects[n])) {
 		Escort_objects.watch_amount = 1;
+		if (escort_request_room_reachable(Objects[n].segnum))
+			Escort_objects.watch_direct = 1;
+	}
 	if (!escort_object_available(n) || Objects[n].type != OBJ_ROBOT)
 		return -1;
 	Escort_objects.has_carrier = 1;
@@ -2434,14 +2443,19 @@ void escort_route_note_object_source(int objnum, int previous_seg)
 		/* Moving candidates are read only after graph expansion. Once a
 		 * carrier is selected, a move inside the same region preserves the
 		 * first instruction. An independent gate dependency still applies. */
-		if (Escort_objects.selected < 0 && objnum <= Escort_objects.last_carrier &&
-		    !escort_request_room_known(previous_seg) && escort_request_room_known(objp->segnum)) {
-			/* This candidate was already examined, possibly before a
-			 * delayed switch left the request waiting in a blocked room. */
+		const int selected = Escort_objects.selected;
+		const int newly_known = selected < 0 && !escort_request_room_known(previous_seg) && escort_request_room_known(objp->segnum);
+		const int newly_direct = !escort_request_room_reachable(previous_seg) && escort_request_room_reachable(objp->segnum);
+		const int detour = selected >= 0 && selected <= Highest_object_index && !escort_request_room_reachable(Objects[selected].segnum);
+		if (objnum <= Escort_objects.last_carrier && objnum != selected &&
+		    (newly_known || (newly_direct && (selected < 0 || detour)))) {
 			if (escort_below_drop_limit())
 				Escort_request_dirty = 1;
-			else
+			else {
 				Escort_objects.watch_amount = 1;
+				if (newly_direct)
+					Escort_objects.watch_direct = 1;
+			}
 		} else if (objnum == Escort_objects.selected && previous_seg != objp->segnum) {
 			const int room = objp->segnum;
 			const guidebot_goal_search *q = &Escort_request_search;
@@ -3236,11 +3250,19 @@ static void escort_route_align_shallow_pickup(object *objp, point_seg *last, con
 	vms_vector mouth, offset;
 	compute_center_point_on_side(&mouth, &Segments[probe.segnum], entry);
 	vm_vec_sub(&offset, &last->point, &mouth);
-	/* Try the mouth first, then one hull radius inward from each side. */
-	for (int side = -1; side < MAX_SIDES_PER_SEGMENT; ++side) {
+	/* Try the mouth, then one hull radius inward from each side.
+	 * For an offset pickup beyond reach of the mouth, approach its
+	 * near edge along the incoming leg instead. */
+	vm_vec_scale_add2(&mouth, &offset, F1_0 / 32);
+	for (int side = -1; side <= MAX_SIDES_PER_SEGMENT; ++side) {
 		probe.segnum = last->segnum;
-		vm_vec_scale_add(&probe.pos, &mouth, &offset, F1_0 / 32);
-		if (side >= 0) {
+		probe.pos = mouth;
+		if (side == MAX_SIDES_PER_SEGMENT) {
+			vms_vector incoming;
+			if (vm_vec_normalized_dir(&incoming, &from->point, &target->pos) <= target->size)
+				return;
+			vm_vec_scale_add(&probe.pos, &target->pos, &incoming, target->size);
+		} else if (side >= 0) {
 			vms_vector normal;
 #ifdef COMPACT_SEGS
 			get_side_normal(&Segments[probe.segnum], side, 0, &normal);
@@ -3594,7 +3616,8 @@ int escort_route_prepare_destination(void)
 	if (Escort_request_status >= 0 && Escort_request_search.guided_supply &&
 	    Escort_request_search.guided_supply != level_metadata_guided_supply(Escort_request_search.guided_source))
 		Escort_request_dirty = 1;
-	if (object_request && Escort_request_status >= 0 && selected < 0 && Escort_objects.watch_amount && escort_below_drop_limit())
+	if (object_request && Escort_request_status >= 0 && Escort_objects.watch_amount &&
+	    (selected < 0 || Escort_objects.watch_direct) && escort_below_drop_limit())
 		Escort_request_dirty = 1;
 	if (object_request && selected >= 0 && selected <= Highest_object_index &&
 	    (!Escort_request_dirty || Escort_objects.next >= 0) &&
@@ -3665,7 +3688,7 @@ int escort_route_prepare_destination(void)
 		++Escort_request_search_count;
 		Escort_objects.last_carrier = -1;
 		Escort_objects.has_carrier = 0;
-		Escort_objects.watch_amount = 0;
+		Escort_objects.watch_direct = Escort_objects.watch_amount = 0;
 	}
 	Escort_request_slice_time = GameTime64;
 	guidebot_route_certifier_budget budget = { clock_us, NULL, 0, 512 };
@@ -3710,7 +3733,7 @@ int escort_route_prepare_destination(void)
 	else {
 		const guidebot_object_index goals = {
 			Escort_objects.by_room, Escort_objects.carrier_count, escort_live_carrier,
-			Escort_objects.has_repair ? escort_repair_room : NULL
+			Escort_objects.has_repair ? escort_repair_room : NULL, 1
 		};
 		Escort_request_status = guidebot_find_indexed_object(&view, &goals, &Escort_request_search, &route, &budget);
 	}
@@ -3723,7 +3746,12 @@ int escort_route_prepare_destination(void)
 	if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_INVALID) {
 		if (Escort_request_search.waiting_for_opening || (object_request && escort_request_waits_for_wall()))
 			return 0;
-		if (object_request && !extended && (Escort_objects.has_loose || Escort_objects.carrier_count)) {
+		/* A known carrier cannot drop this supply at the current amount.
+		 * Wider switch access cannot change that. Still consider loose
+		 * items and repair centers before waiting for inventory to fall. */
+		const int capped = object_request && Escort_objects.watch_amount && !escort_below_drop_limit();
+		if (object_request && !extended && (Escort_objects.has_loose ||
+		                                   (Escort_objects.carrier_count && (!capped || Escort_objects.has_repair)))) {
 			/* Reuse the index. Begin the single wider pass on a later
 			 * frame so it has its own work budget. */
 			guidebot_cancel_goal_search(&Escort_request_search);
@@ -3755,7 +3783,7 @@ int escort_route_prepare_destination(void)
 		/* A known carrier can become eligible without moving. Keep the
 		 * failed search dormant until its drop is reliable or the request
 		 * changes. Never direct the player to a possible drop as a pickup. */
-		if (object_request && Escort_objects.watch_amount && !escort_below_drop_limit()) {
+		if (capped) {
 			buddy_goal_message("Waiting for %s below 100.", Escort_objects.goal == ESCORT_GOAL_ENERGY ? "energy" : "shields");
 			return 0;
 		}

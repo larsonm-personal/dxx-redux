@@ -11,6 +11,7 @@ nlohmann::json object_trigger_snapshot();
 void xl_object_trigger_load(const xl_compat::Inventory &level);
 void xl_set_linked_trigger_enabled(int index, bool enabled);
 struct trigger;
+void xl_announce_trigger_toggle(const trigger &action);
 extern "C" int xl_object_teleport_action(const trigger *action, int object, int *destination);
 extern "C" {
 #endif

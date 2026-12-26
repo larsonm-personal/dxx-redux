@@ -143,6 +143,8 @@ int master_named = 0;
 std::vector<std::array<int, 3>> master_results;
 bool boost_trace = false, boost_fixture_restore = false;
 bool checkpoint_trace = false;
+int summon_messages = 0;
+int disable_messages = 0;
 int checkpoint_messages = 0, checkpoint_relinks = 0, checkpoint_deletes = 0, checkpoint_expected_segment = 1, checkpoint_marker = -1;
 bool fluid_trace = false, fluid_protected = false, fluid_inactive_dry = false;
 int fluid_water_queries = 0;
@@ -253,6 +255,7 @@ fix part(fix whole, int numerator, int denominator)
 
 void reset(bool permanent = true)
 {
+	summon_messages = 0;
 	xl_speed_boost_clear();
 	xl_object_trigger_clear();
 	xl_object_birth_clear();
@@ -358,9 +361,9 @@ void threshold_and_attribution()
 		                                     : strength / (NDL + 3) * (difficulty + 4);
 		require(maximum == expected, "difficulty maximum");
 		hit(owner_a, part(maximum, 91, 100));
-		require(!trigger_state(owner_a).operated && births == 0, "91 percent does not operate");
+		require(!trigger_state(owner_a).operated && births == 0 && !summon_messages, "91 percent does not operate");
 		hit(owner_a, part(maximum, 905, 1000));
-		require(trigger_state(owner_a).operated && births == 0, "90.5 percent operates in cooldown");
+		require(trigger_state(owner_a).operated && births == 0 && summon_messages == 1, "90.5 percent announces a summon in cooldown");
 		reset();
 		GameTime64 = F1_0;
 		hit(owner_a, part(maximum, 905, 1000), -1);
@@ -1265,6 +1268,7 @@ void reactor_damage_controls()
 		for (int variant : { 0, 1, 2, 3 })
 			for (int backend : { 0, 1, 2 }) {
 				setup(objectives, variant);
+				disable_messages = 0;
 				reactor_backend = backend;
 				auto &reactor = Objects[4];
 				const auto initial_rng = d_rand_get_call_count();
@@ -1299,10 +1303,11 @@ void reactor_damage_controls()
 					for (int target : { 6, 7 })
 						for (int b = 0; b <= backend; ++b) expected.push_back(target * 10 + b);
 				require(reactor_effect_calls == expected, "effect target/fallback dispatch differs");
+				require(disable_messages == int(dispatched), "one disable cue per reactor action, independent of target count");
 				const auto effects_before = reactor_effect_calls;
 				const int named_before = reactor_named;
 				xl_object_trigger_event(4, 0);
-				require(reactor_named == named_before && reactor_effect_calls == effects_before, "consumed reactor removal must not redispatch");
+				require(disable_messages == int(dispatched) && reactor_named == named_before && reactor_effect_calls == effects_before, "consumed reactor removal must not redispatch");
 				if (variant != 3) {
 					int consumed = 0, unrelated = 0;
 					for (int i = 0; i < xl_object_trigger_count(); ++i) {
@@ -5898,6 +5903,14 @@ int HUD_init_message_literal(int cls, const char *text)
 	if (checkpoint_trace) {
 		require(cls == HM_DEFAULT && !std::strcmp(text, "New spawn points set!"), "checkpoint HUD output");
 		++checkpoint_messages;
+		return 0;
+	}
+	if (cls == HM_DEFAULT && !std::strcmp(text, "Robot is summoning help!")) {
+		++summon_messages;
+		return 0;
+	}
+	if ((reactor_trace || master_forcefield_trace) && cls == HM_DEFAULT && !std::strcmp(text, "Triggers have been disabled!")) {
+		++disable_messages;
 		return 0;
 	}
 	require(false, "unexpected teleport message");

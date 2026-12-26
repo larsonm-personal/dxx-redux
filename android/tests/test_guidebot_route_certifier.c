@@ -3969,7 +3969,7 @@ static void test_energy_center_reactor_link(void)
 	/* A secret rescue can depend on the same link. Avoid that
 	 * action for other object orders or an already reachable hostage */
 	static unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
-	guidebot_object_index goals = { by_room, 0, NULL, NULL };
+	guidebot_object_index goals = { by_room, 0, NULL, NULL, 0 };
 	by_room[2] = 7;
 	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
 	search.reach_hostage = touch_hostage;
@@ -4006,6 +4006,16 @@ static void test_energy_center_reactor_link(void)
 	assert(route.destination == 1 && !route.has_prerequisite);
 }
 
+static int reject_direct_shot(void *user, int room, const int position[3], int source, unsigned char *observed)
+{
+	(void) user;
+	(void) room;
+	(void) position;
+	(void) source;
+	(void) observed;
+	return 0;
+}
+
 static void test_energy_center_prepared_shot(void)
 {
 	static guidebot_goal_search search;
@@ -4037,6 +4047,57 @@ static void test_energy_center_prepared_shot(void)
 		if (prepared_stage != 1)
 			assert(guidebot_goal_switch_position(&search, route.prerequisite.wall_num, 1)[0] == 21);
 	}
+	/* A prepared open-wall trigger can also remove a solid barrier
+	 * without door flags. Reject it if the live validation fails. */
+	view.live_switch_center_hit = reject_direct_shot;
+	const int door_type = fixture.wall_type[1];
+	view.wall_type_closed = 4;
+	fixture.wall_type[1] = view.wall_type_closed;
+	fixture.wall_extra_flags[1] = 0;
+	prepared_stage = 3;
+	prepared_calls = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(search.remote.next_guided > 1);
+	assert(route.destination == 2 && route.has_prerequisite && route.prerequisite.requires_guided_missile && prepared_calls == 2);
+	prepared_calls = 0;
+	prepared_blocked = 1;
+	assert(search_for_center(&view, &search, &route) != GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(prepared_calls == 2);
+	prepared_blocked = 0;
+	/* A single key is actionable when it leads to the closed barrier,
+	 * the launch and the pickup. Revalidate before publishing the key. */
+	fixture.wall_open[0] = 0;
+	fixture.wall_key[0] = view.wall_key_blue;
+	fixture.object_type = view.obj_type_powerup;
+	fixture.object_id = view.powerup_key_blue;
+	fixture.object_segment = 0;
+	prepared_calls = 0;
+	prepared_stage = 1;
+	prepared_pickup = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 2 && route.has_prerequisite && route.prerequisite.kind == LEVEL_METADATA_ROUTE_KEY);
+	assert(route.prerequisite.key_index == 0 && prepared_calls == 2 && search.guided_selected);
+	prepared_calls = 0;
+	prepared_blocked = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	assert(prepared_calls == 2);
+	prepared_blocked = 0;
+	prepared_pickup = 2;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	prepared_pickup = 1;
+	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.prerequisite.kind == LEVEL_METADATA_ROUTE_POWERUP);
+	view.initial_key_mask = 0;
+	prepared_pickup = 0;
+	fixture.wall_open[0] = 1;
+	fixture.wall_key[0] = view.wall_key_none;
+	fixture.object_type = view.obj_type_control_center;
+	fixture.object_id = 0;
+	fixture.object_segment = 2;
+	view.live_switch_center_hit = NULL;
+	fixture.wall_type[1] = door_type;
+	fixture.wall_extra_flags[1] = view.wall_flag_door_locked;
 	/* A second gate on the same switch must retain the guided launch
 	 * instead of treating the cached stance as an ordinary direct hit. */
 	fixture.special[2] = 0;
@@ -6183,7 +6244,7 @@ static void test_hostage_at_portal(void)
 {
 	static guidebot_goal_search search;
 	static unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
-	guidebot_object_index goals = { by_room, 0, NULL, NULL };
+	guidebot_object_index goals = { by_room, 0, NULL, NULL, 0 };
 	guidebot_requested_route route;
 	certifier_fixture fixture;
 	initialize_fixture(&fixture);
@@ -6209,7 +6270,7 @@ static void test_indexed_object_destination(void)
 {
 	static guidebot_goal_search search;
 	static unsigned short by_room[LEVEL_METADATA_MAX_SEGMENTS];
-	guidebot_object_index goals = { by_room, 2, live_candidate, NULL };
+	guidebot_object_index goals = { by_room, 2, live_candidate, NULL, 0 };
 	guidebot_requested_route route;
 	certifier_fixture fixture;
 	initialize_fixture(&fixture);
@@ -6330,6 +6391,28 @@ static void test_indexed_object_destination(void)
 		if (missing)
 			assert(route.prerequisite.kind == LEVEL_METADATA_ROUTE_KEY && route.prerequisite.key_index == 0);
 	}
+	/* An available carrier in the starting room saves a trip for a
+	 * locked pickup. A direct loose item still wins without a scan. */
+	goals.prefer_direct_carrier = 1;
+	goals.carrier_count = 2;
+	by_room[1] = 1;
+	candidate_reads = 0;
+	status = GUIDEBOT_ROUTE_CERTIFIER_PENDING;
+	for (int slice = 0; slice < 128 && status == GUIDEBOT_ROUTE_CERTIFIER_PENDING; ++slice) {
+		const int reads = candidate_reads;
+		status = guidebot_find_indexed_object(&view, &goals, &search, &route, &budget);
+		assert(candidate_reads <= reads + 1);
+	}
+	assert(status == GUIDEBOT_ROUTE_CERTIFIER_VALID && candidate_reads == 2);
+	assert(route.destination_object == 2 && !route.has_prerequisite);
+	goals.carrier_count = 1;
+	candidate_reads = 0;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination == 1 && route.destination_object == 0 && route.has_prerequisite && candidate_reads == 1);
+	by_room[0] = 1;
+	candidate_reads = 0;
+	assert(guidebot_find_indexed_object(&view, &goals, &search, &route, NULL) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.destination_object == 0 && !route.has_prerequisite && !candidate_reads);
 }
 
 static void test_energy_center_key_frontier(void)
