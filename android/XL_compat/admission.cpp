@@ -295,13 +295,17 @@ static bool wide_scripted_mine(const Inventory &level)
 // the mission's own sound table and audio resource checks.
 static bool sound_arena(const Inventory &level)
 {
-	if (level.level_version != 30 || level.segments.empty() || level.triggers.empty() || !level.object_trigger_records.empty() ||
+	if ((level.level_version != 28 && level.level_version != 30) || level.segments.empty() || level.triggers.empty() || !level.object_trigger_records.empty() ||
 	    !level.matcens.empty() || !level.equipment.empty() || !level.reactor_targets.empty()) return false;
 	bool white = false;
 	for (const auto &room : level.segments) {
 		if (room.damage[0] || room.damage[1] || room.function < 0 || room.function > 2) return false;
 		if (room.properties && (room.function || (room.properties != segment_water && room.properties != segment_light_fog))) return false;
 		const auto &ambient = room.ambient_light;
+		if (level.level_version == 28) {
+			if (ambient[0]) return false;
+			continue;
+		}
 		if (!ambient[0] || ambient[0] > 100) return false;
 		if (ambient[1] == 255 && ambient[2] == 255 && ambient[3] == 255) {
 			white = true;
@@ -311,7 +315,7 @@ static bool sound_arena(const Inventory &level)
 		// Water and fog have separate blending, qualified with white only.
 		if (room.properties || (!ambient[1] && !ambient[2] && !ambient[3])) return false;
 	}
-	if (!white) return false;
+	if (level.level_version == 30 && !white) return false;
 	for (const auto &object : level.objects) {
 		if (object.flags || object.multiplayer || object.contains_count) return false;
 		if (object.type == 4 && !object.control && object.movement == 1 && object.render == 1) continue;
@@ -340,6 +344,8 @@ static bool uniform_robot_lighting(const Inventory &level)
 std::vector<Issue> runtime_blockers(const Inventory &level, bool experimental_water, bool explicit_geometry)
 {
 	std::vector<Issue> result;
+	if (level.level_version == 28 && !sound_arena(level))
+		result.push_back({ "format_28_gameplay", -1, "only named-sound arenas are qualified for format 28" });
 	if (level.level_version >= 30) {
 		// The wall renderer consumes room ambient. Models and effects have separate consumers.
 		const bool audio_arena = sound_arena(level);

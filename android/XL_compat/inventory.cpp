@@ -334,7 +334,9 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 	Reader mine(bytes, out.mine_offset, out.game_offset);
 	const int compiled_version = mine.u8();
 	if (compiled_version != 0) issue(out.unknown, "compiled_mine_version", -1, std::to_string(compiled_version));
-	const bool wide_vertices = out.level_version >= 30;
+	// Version 28 widened the vertex count and references. Per-room
+	// ambient light and interval sound fields follow in version 30.
+	const bool wide_vertices = out.level_version >= 28;
 	const int vertex_count = wide_vertices ? mine.s32() : mine.s16();
 	const int segment_count = wide_vertices ? mine.u16() : mine.s16();
 	// The native mine and its translated vertex and child tables use signed shorts
