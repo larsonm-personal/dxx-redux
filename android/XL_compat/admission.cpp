@@ -152,6 +152,17 @@ static bool format_30_object(const Object &object)
 	return object.contains_count == 0 || (object.contains_count == 1 && object.contains_type == 2);
 }
 
+static bool door_targets(const Inventory &level, const Trigger &action)
+{
+	if (action.targets.empty()) return false;
+	for (const auto &target : action.targets) {
+		if (target[0] < 0 || std::size_t(target[0]) >= level.segments.size() || target[1] < 0 || target[1] >= 6) return false;
+		const int wall = level.segments[target[0]].sides[target[1]].wall;
+		if (wall < 0 || std::size_t(wall) >= level.walls.size() || level.walls[wall].type != 2) return false;
+	}
+	return true;
+}
+
 // Zero-ambient arenas use the existing modern repair centers, particle emitters,
 // looping sounds and ordinary door actions. Other effect and action families
 // need their own qualification.
@@ -168,14 +179,8 @@ static bool format_30_arena(const Inventory &level)
 		if (ambient_sound_shape(object) && !object.sound_interval[0]) continue;
 		return false;
 	}
-	for (const auto &trigger : level.triggers) {
-		if (trigger.type || trigger.flags || trigger.time != -1 || trigger.targets.empty()) return false;
-		for (const auto &target : trigger.targets) {
-			if (target[0] < 0 || std::size_t(target[0]) >= level.segments.size() || target[1] < 0 || target[1] >= 6) return false;
-			const int wall = level.segments[target[0]].sides[target[1]].wall;
-			if (wall < 0 || std::size_t(wall) >= level.walls.size() || level.walls[wall].type != 2) return false;
-		}
-	}
+	for (const auto &trigger : level.triggers)
+		if (trigger.type || trigger.flags || trigger.time != -1 || !door_targets(level, trigger)) return false;
 	return true;
 }
 
@@ -220,17 +225,29 @@ static bool format_30_hub(const Inventory &level)
 static bool wide_scripted_mine(const Inventory &level)
 {
 	if (level.object_trigger_records.empty()) return false;
+	bool lit = false;
 	for (const auto &room : level.segments) {
-		if (room.ambient_light[0] || room.damage[0] || room.damage[1]) return false;
+		if (room.damage[0] || room.damage[1]) return false;
+		if (room.ambient_light[0]) {
+			// Only ordinary or blocked surfaces in the mixed white profile.
+			if (level.level_version != 30 || room.function || (room.properties && room.properties != segment_blocked) ||
+			    room.ambient_light != std::array<int, 4>{ 25, 255, 255, 255 }) return false;
+			lit = true;
+		}
 		if (!room.function) {
 			if (!room.properties || room.properties == segment_water || room.properties == segment_lava ||
-			    room.properties == segment_blocked || room.properties == segment_outdoors || room.properties == segment_light_fog) continue;
+			    room.properties == segment_blocked || room.properties == segment_no_damage || room.properties == segment_outdoors || room.properties == segment_light_fog) continue;
 		} else if (room.function == 10) {
 			if (!room.properties || room.properties == segment_blocked) continue;
 		} else if (!room.properties && ((room.function >= 1 && room.function <= 6) || room.function == 11)) continue;
 		return false;
 	}
 	for (const auto &object : level.objects) {
+		// Only player starts may originate in lit rooms. Keep effects and
+		// model overrides out of the mixed-light qualification.
+		if (lit && (object.segment < 0 || std::size_t(object.segment) >= level.segments.size() ||
+		            (object.type != 4 && level.segments[object.segment].ambient_light[0]) ||
+		            (object.type == 2 && (object.render_data.size() != 33 || object.render_data.back() != -1)))) return false;
 		if (object.multiplayer || object.flags) return false;
 		const auto shape = [&](int control, int movement, int render) {
 			return object.control == control && object.movement == movement && object.render == render;
@@ -253,12 +270,16 @@ static bool wide_scripted_mine(const Inventory &level)
 		const int owner = level.objects[record.object].type;
 		const auto &action = record.action;
 		if (action.flags || action.time != -1 || action.targets.empty()) return false;
+		if (owner == 9 && !action.type && door_targets(level, action)) continue;
 		if (owner == 16 && action.type == 16) continue;
 		if (owner == 2 && (action.type == 7 || action.type == 9 || action.type == 11 || action.type == 19 || action.type == 21)) continue;
 		return false;
 	}
 	for (const auto &action : level.triggers) {
 		if (action.time != -1) return false;
+		// Set-orientation applies to speed boosts and has no effect on an exit.
+		if (action.type == 3 && action.flags == 32 && action.targets.empty()) continue;
+		if (action.type == 1 && !action.flags && door_targets(level, action)) continue;
 		if (action.type == 15 && (!action.flags || action.flags == 32) && action.targets.size() <= 1) continue;
 		if ((action.type == 0 || action.type == 7) && (!action.flags || action.flags == 24) && !action.targets.empty()) continue;
 		if (action.flags) return false;
@@ -314,14 +335,15 @@ std::vector<Issue> runtime_blockers(const Inventory &level, bool experimental_wa
 	if (level.level_version >= 30) {
 		// The wall renderer consumes room ambient. Models and effects have separate consumers.
 		const bool audio_arena = sound_arena(level);
-		const bool surface_lighting_only = audio_arena || std::all_of(level.objects.begin(), level.objects.end(), [](const auto &object) { return object.type == 4 || object.type == 3; });
+		const bool scripted = wide_scripted_mine(level);
+		const bool surface_lighting_only = scripted || audio_arena || std::all_of(level.objects.begin(), level.objects.end(), [](const auto &object) { return object.type == 4 || object.type == 3; });
 		if (!uniform_robot_lighting(level) && std::any_of(level.segments.begin(), level.segments.end(), [surface_lighting_only](const auto &room) {
 			    return room.ambient_light[0] && (!surface_lighting_only || room.ambient_light[0] > 100);
 		    }))
 			result.push_back({ "segment_ambient_light", -1, "wide room ambient requires qualified surface and object lighting" });
 		if (std::any_of(level.objects.begin(), level.objects.end(), [](const auto &object) { return object.render == 13 && object.sound_interval[0] != 0; }))
 			result.push_back({ "random_sound_interval", -1, "wide layout random sound scheduling is not qualified" });
-		if (!audio_arena && !format_30_arena(level) && !format_30_hub(level) && !wide_scripted_mine(level) && (!level.triggers.empty() || !level.object_trigger_records.empty() || !level.matcens.empty() || !level.equipment.empty() || !level.reactor_targets.empty() || std::any_of(level.segments.begin(), level.segments.end(), [](const auto &segment) {
+		if (!audio_arena && !format_30_arena(level) && !format_30_hub(level) && !scripted && (!level.triggers.empty() || !level.object_trigger_records.empty() || !level.matcens.empty() || !level.equipment.empty() || !level.reactor_targets.empty() || std::any_of(level.segments.begin(), level.segments.end(), [](const auto &segment) {
 			    return segment.function || segment.properties || segment.damage[0] || segment.damage[1];
 		    }) || std::any_of(level.objects.begin(), level.objects.end(), [](const auto &object) {
 			    return !format_30_object(object);
