@@ -282,7 +282,7 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 	Reader header(bytes, 0, bytes.size());
 	require(header.s32() == 0x504c564c, "not a PLVL level");
 	out.level_version = header.s32();
-	const bool classic = allow_classic && out.level_version == 7;
+	const bool classic = allow_classic && out.level_version >= 6 && out.level_version <= 8;
 	require(classic || recognized_extended_level_version(out.level_version), "unsupported level version " + std::to_string(out.level_version));
 	out.mine_offset = header.s32();
 	out.game_offset = header.s32();
@@ -291,7 +291,10 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 	Reader game(bytes, out.game_offset, bytes.size());
 	require(game.u16() == 0x6705, "invalid game data signature");
 	out.game_version = game.u16();
-	require((classic && out.game_version == 31) || supported_xl_layout(out),
+	// The classic mine header and game tables have independent versions.
+	// Version 32 keeps the serialized game records used by version 31.
+	const bool native_tables = classic && (out.game_version == 32 || (out.level_version >= 7 && out.game_version == 31));
+	require(native_tables || supported_xl_layout(out),
 	        "unsupported level/game version pair " + std::to_string(out.level_version) + "/" + std::to_string(out.game_version));
 	game.skip(31);
 	const char *section_names[] = { "objects", "walls", "doors", "triggers", "links", "reactor", "matcens", "light_indices", "delta_lights", "equipment" };
@@ -323,8 +326,9 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 	out.palette = extra.line(256);
 	out.countdown = extra.s32();
 	out.reactor_strength = extra.s32();
-	out.flicker_offset = static_cast<int>(extra.position());
-	const int flickers = extra.s32();
+	// In version 6 the secret return follows the reactor strength directly.
+	if (out.level_version >= 7) out.flicker_offset = static_cast<int>(extra.position());
+	const int flickers = out.level_version >= 7 ? extra.s32() : 0;
 	require(flickers >= 0 && flickers <= 100000, "invalid flicker count");
 	for (int i = 0; i < flickers; ++i) out.flicker_lights.push_back({ extra.s16(), extra.s16(), extra.s32(), extra.s32(), extra.s32() });
 	out.secret_return_segment = extra.s32();
@@ -333,7 +337,12 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 
 	Reader mine(bytes, out.mine_offset, out.game_offset);
 	const int compiled_version = mine.u8();
-	if (compiled_version != 0) issue(out.unknown, "compiled_mine_version", -1, std::to_string(compiled_version));
+	// Both native readers treat this byte as advisory on classic mines.
+	// The engine reserves one value for an internal wide-wall translation.
+	if (compiled_version != 0) {
+		const bool advisory = classic && compiled_version != DXX_XL_WIDE_WALL_MINE;
+		issue(advisory ? out.observations : out.unknown, "compiled_mine_version", -1, std::to_string(compiled_version));
+	}
 	// Version 28 widened the vertex count and references. Per-room
 	// ambient light and interval sound fields follow in version 30.
 	const bool wide_vertices = out.level_version >= 28;
@@ -410,7 +419,7 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 		if (seg.group != -1) issue(out.observations, "segment_group", i, std::to_string(seg.group));
 		out.segments.push_back(seg);
 	}
-	const bool qualified_reserved_segment_flags = early_colored_wall_layout(out) || legacy_game35_layout(out) || (out.level_version == 15 && out.game_version == 34) ||
+	const bool qualified_reserved_segment_flags = classic || early_colored_wall_layout(out) || legacy_game35_layout(out) || (out.level_version == 15 && out.game_version == 34) ||
 	                                              ((out.level_version == 17 || out.level_version == 18) && out.game_version == 36) ||
 	                                              ((out.level_version == 19 || out.level_version == 21) && out.game_version == 40);
 	for (int i = 0; i < segment_count; ++i) {
@@ -450,7 +459,8 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 	const bool wide_targets = out.level_version == 31;
 	const auto &walls = section(out, "walls");
 	if (walls.count) {
-		auto r = section_reader(bytes, out, walls, wide_targets ? 26 : out.game_version == 40 ? 25 : 24);
+		auto r = section_reader(bytes, out, walls, wide_targets ? 26 : out.game_version == 40 ? 25
+		                                                                                      : 24);
 		for (int i = 0; i < walls.count; ++i) {
 			Wall w{ r.s32(), r.s32(), r.s32(), r.s32(), r.u8(), out.game_version == 40 ? r.u16() : r.u8(), r.u8(), wide_targets ? r.u16() : r.u8(), r.s8(), r.u8(), r.s8(), r.u8() };
 			if (wide_targets) {
@@ -469,6 +479,7 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 			out.walls.push_back(w);
 		}
 	}
+	const auto &reactor = section(out, "reactor");
 	const auto &triggers = section(out, "triggers");
 	// XL ReadTriggerInfo clears object-trigger ownership before the offset test.
 	// An absent section therefore has no wall or object triggers
@@ -480,7 +491,8 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 		const auto end = section_end(out, triggers, bytes.size());
 		const auto remaining = end - r.position();
 		if (out.object_triggers) {
-			const auto width = wide_targets ? 215u : out.game_version >= 40 ? 55u : 59u;
+			const auto width = wide_targets ? 215u : out.game_version >= 40 ? 55u
+			                                                                : 59u;
 			require(static_cast<std::size_t>(out.object_triggers) <= remaining / width, "object trigger count exceeds section extent");
 			issue(out.unsupported, "object_triggers", -1, std::to_string(out.object_triggers) + " decoded records; runtime admission checks action and owner requirements");
 			for (int i = 0; i < out.object_triggers; ++i) out.object_trigger_records.push_back({ read_trigger(r, out, i, segment_count, true) });
@@ -514,7 +526,13 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 				out.object_trigger_heads.push_back(head);
 				if (head != -1) issue(out.unknown, "object_trigger_head", i, "nonempty head without object triggers");
 			}
-		} else if (remaining) issue(out.unknown, "object_trigger_tail", -1, std::to_string(remaining) + " bytes require reference interpretation");
+		} else if (remaining) {
+			// A classic writer can give an empty trigger table the start of
+			// the following reactor record. Its targets are validated below.
+			const bool reactor_only = classic && !triggers.count && reactor.offset == triggers.offset &&
+			                          reactor.count == 1 && reactor.declared_size == 42 && remaining == 42;
+			if (!reactor_only) issue(out.unknown, "object_trigger_tail", -1, std::to_string(remaining) + " bytes require reference interpretation");
+		}
 	}
 	const auto &objects = section(out, "objects");
 	if (objects.count) {
@@ -661,7 +679,6 @@ static Inventory read_level_inventory(const Bytes &bytes, bool allow_classic)
 		if (static_objects) issue(out.unsupported, "static_movement", -1, std::to_string(static_objects) + " static objects; reference reader warns, runtime behavior unimplemented");
 		if (waypoints) issue(out.unsupported, "waypoint_controllers", -1, std::to_string(waypoints) + " decoded controllers require a qualified movement profile");
 	}
-	const auto &reactor = section(out, "reactor");
 	require(reactor.count <= 1, "multiple reactor trigger records");
 	if (reactor.count) {
 		auto r = section_reader(bytes, out, reactor, wide_targets ? 202 : 42);

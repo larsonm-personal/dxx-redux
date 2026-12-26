@@ -2,6 +2,7 @@
 #include "trigger_capacity_fixture.h"
 #include "runtime_layout_fixture.h"
 #include "../admission.h"
+#include "../capacity.h"
 #include "../compatibility.h"
 #include "../probe.h"
 #include "hog_fixture.h"
@@ -31,6 +32,76 @@ bool issue(const std::vector<xl_compat::Issue> &issues, const char *feature)
 {
 	return std::any_of(issues.begin(), issues.end(), [&](const auto &value) { return value.feature == feature; });
 }
+void classic_member_contract()
+{
+	using xl_test::layout_patch;
+	for (int version : { 6, 7, 8 }) {
+		for (int game : { 31, 32 }) {
+			if (version == 6 && game == 31) continue;
+			auto f = xl_test::layout_fixture(version);
+			auto &bytes = f.bytes;
+			layout_patch(bytes, f.game + 2, game, 2);
+			if (version == 8) layout_patch(bytes, 16, 0x44332211);
+			layout_patch(bytes, f.mine - 4, 65536);
+			bytes[f.mine] = 0xf4;
+			bytes[f.extras + 3] = 0x83;
+			rejects(bytes, "unsupported level version");
+			const auto source = xl_compat::inspect_mission_level(bytes);
+			check(source.level_version == version && source.game_version == game && source.palette == "groupa.256" &&
+			          source.secret_return_orientation.back() == 65536 && source.flicker_lights.empty() &&
+			          source.sections.size() == 9 && source.walls.size() == 1 && source.walls.front().trigger == 255 &&
+			          source.segments.size() == 1 && source.segments.front().flags == 0x83 && source.vertex_colors.empty(),
+			      "Classic header or wall boundaries differ");
+			check(issue(source.observations, "reserved_segment_flags") && issue(source.observations, "compiled_mine_version") &&
+			          !issue(source.unknown, "segment_flags") && !issue(source.unknown, "compiled_mine_version"),
+			      "Classic advisory fields lost their raw evidence");
+			bytes[f.mine] = DXX_XL_WIDE_WALL_MINE;
+			check(issue(xl_compat::inspect_mission_level(bytes).unknown, "compiled_mine_version"),
+			      "Private wide-wall marker accepted from a classic member");
+			layout_patch(bytes, 8, static_cast<std::uint32_t>(f.mine - 1));
+			bool rejected = false;
+			try {
+				xl_compat::inspect_mission_level(bytes);
+			} catch (const std::runtime_error &) {
+				rejected = true;
+			}
+			check(rejected, "Truncated classic secret return accepted");
+		}
+	}
+}
+
+void classic_empty_trigger_table()
+{
+	using xl_test::layout_patch;
+	auto f = xl_test::layout_fixture(7);
+	const auto start = f.bytes.size();
+	const auto reactor = f.game + 35 + 5 * 12;
+	layout_patch(f.bytes, reactor, static_cast<std::uint32_t>(start));
+	layout_patch(f.bytes, reactor + 4, 1);
+	layout_patch(f.bytes, reactor + 8, 42);
+	f.bytes.resize(start + 42);
+	layout_patch(f.bytes, start, 1, 2);
+	layout_patch(f.bytes, start + 22, 2, 2);
+	const auto source = xl_compat::inspect_mission_level(f.bytes);
+	check(source.triggers.empty() && source.object_trigger_records.empty() &&
+	          !issue(source.unknown, "object_trigger_tail") && source.reactor_targets.size() == 1 &&
+	          source.reactor_targets[0][0] == 0 && source.reactor_targets[0][1] == 2,
+	      "Empty trigger table claimed the reactor record");
+	f.bytes.push_back(0);
+	check(issue(xl_compat::inspect_mission_level(f.bytes).unknown, "object_trigger_tail"),
+	      "Reactor record hid an unowned trailing byte");
+	f.bytes.pop_back();
+	layout_patch(f.bytes, start + 22, 6, 2);
+	try {
+		xl_compat::inspect_mission_level(f.bytes);
+	} catch (const std::runtime_error &error) {
+		check(std::string(error.what()).find("invalid reactor target") != std::string::npos,
+		      "Wrong error for reactor following empty trigger table");
+		return;
+	}
+	throw std::runtime_error("Invalid classic reactor target accepted");
+}
+
 void wide_trigger_contract()
 {
 	using xl_test::layout_patch;
@@ -253,6 +324,8 @@ void contract()
 		check(blocked(), "Extra room capacity increased the vertex limit");
 	}
 	station_contract();
+	classic_member_contract();
+	classic_empty_trigger_table();
 	wide_trigger_contract();
 	{
 		xl_compat::Inventory arena{};

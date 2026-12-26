@@ -23,7 +23,7 @@ inline void layout_patch(xl_compat::Bytes &bytes, std::size_t at, std::uint32_t 
 // portal, one wall, an oriented overlay, signed UVs, and nondefault fog values
 inline LayoutFixture layout_fixture(int version, int shape = 0, int producer = -1, int value = -1)
 {
-	const bool classic = version == 7;
+	const bool classic = version >= 6 && version <= 8;
 	if ((!classic && !xl_compat::modern_level_version(version)) || (version < 25 && shape))
 		throw std::runtime_error("Invalid layout fixture profile");
 	LayoutFixture result;
@@ -31,13 +31,13 @@ inline LayoutFixture layout_fixture(int version, int shape = 0, int producer = -
 	auto put = [&](std::uint32_t n, int width) { layout_put(b, n, width); };
 	put(0x504c564c, 4);
 	put(version, 4);
-	b.resize(classic ? 16 : 23);
+	b.resize(version >= 8 ? 23 : 16);
 	if (classic)
 		for (const char letter : std::string("groupa.256")) put(letter, 1);
 	put(0, 1);
 	put(30, 4);
 	put(0xffffffff, 4);
-	put(0, 4);
+	if (version >= 7) put(0, 4);
 	for (int i = 0; i < 10; ++i) put(0, 4);
 	result.mine = b.size();
 	layout_patch(b, 8, static_cast<std::uint32_t>(result.mine));
@@ -98,7 +98,9 @@ inline LayoutFixture layout_fixture(int version, int shape = 0, int producer = -
 	result.game = b.size();
 	layout_patch(b, 12, static_cast<std::uint32_t>(result.game));
 	put(0x6705, 2);
-	put(classic ? 31 : 40, 2);
+	put(version == 6 ? 32 : classic ? 31
+	                                : 40,
+	    2);
 	b.resize(b.size() + 31);
 	for (int i = 0; i < (classic ? 9 : 10); ++i) {
 		put(0xffffffff, 4);
