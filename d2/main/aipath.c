@@ -3323,6 +3323,15 @@ static int station_refit(const object *buddy, point_seg *p, int *count, const fv
 /* Finishing the selected path can leave one or both hulls grazing a
  * corner. Check each new leg both whole and split, without allowing
  * the ship to cut across a third room. */
+static int guidebot_split_leg_clear(const object *bot, const point_seg *leg)
+{
+	point_seg halves[] = { leg[0], leg[0], leg[1] };
+	halves[1].point = guidebot_midpoint(&halves[0].point, &halves[2].point);
+	if (get_seg_masks(&halves[1].point, halves[0].segnum, 0, __FILE__, __LINE__).centermask)
+		halves[1].segnum = halves[2].segnum;
+	return guidebot_route_legs_clear(bot, halves, 3);
+}
+
 static int guidebot_check_bend(const object *bot, point_seg *turn)
 {
 	object probe = *bot;
@@ -3333,15 +3342,7 @@ static int guidebot_check_bend(const object *bot, point_seg *turn)
 	if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe) ||
 	    !guidebot_route_legs_clear(bot, turn, 3))
 		return 0;
-	for (int i = 0; i < 2; ++i) {
-		point_seg halves[] = { turn[i], turn[i], turn[i+1] };
-		halves[1].point = guidebot_midpoint(&halves[0].point, &halves[2].point);
-		if (get_seg_masks(&halves[1].point, halves[0].segnum, 0, __FILE__, __LINE__).centermask)
-			halves[1].segnum = halves[2].segnum;
-		if (!guidebot_route_legs_clear(bot, halves, 3))
-			return 0;
-	}
-	return 1;
+	return guidebot_split_leg_clear(bot, turn) && guidebot_split_leg_clear(bot, turn + 1);
 }
 
 /* Both faces of an illusion must already allow flight. A touch
@@ -3543,9 +3544,20 @@ enum { GUIDEBOT_MAX_BEND_POINTS = 8 };
 
 /* A run of obstructed points can block every one-point change.
  * Connect a few legal positions per room to the two fixed anchors. */
-static int guidebot_exit_chain(const object *bot, point_seg *path, int count, int *budget)
+static int guidebot_try_chain(const object *bot, point_seg *path, int count, int *budget, int detailed)
 {
-	enum { choices = 4 + 2 * MAX_SIDES_PER_SEGMENT };
+	/* Two rings and four connecting edges in segment vertex order. */
+	static const ubyte edge_verts[][2] = {
+		{ 0, 1 }, { 1, 2 }, { 2, 3 }, { 3, 0 },
+		{ 4, 5 }, { 5, 6 }, { 6, 7 }, { 7, 4 },
+		{ 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 }
+	};
+	enum {
+		simple = 4 + 2 * MAX_SIDES_PER_SEGMENT,
+		corners = simple + MAX_SIDES_PER_SEGMENT,
+		edges = corners + 2 * MAX_VERTICES_PER_SEGMENT,
+		choices = edges + 2 * (sizeof(edge_verts) / sizeof(edge_verts[0]))
+	};
 	if (count < 3 || count > GUIDEBOT_MAX_BEND_POINTS) return 0;
 	for (int j = 1; j < count; ++j)
 		if (!guidebot_exit_link(path[j - 1].segnum, path[j].segnum, 1))
@@ -3582,8 +3594,10 @@ static int guidebot_exit_chain(const object *bot, point_seg *path, int count, in
 		vms_vector center;
 		compute_segment_center(&center, &Segments[room]);
 		/* Keep the last anchor. Interior choices include the existing
-		 * point, center, two chords and offsets toward each side. */
-		const int candidates = j + 1 == count ? 1 : choices;
+		 * point, center, two chords and offsets toward each side.
+		 * The last pass adds deeper face offsets and positions toward
+		 * vertices and edges, always inside the same room. */
+		const int candidates = j + 1 == count ? 1 : detailed ? choices : simple;
 		for (int i = 0; i < candidates; ++i) {
 			if (*budget <= 0) return 0;
 			--*budget;
@@ -3596,10 +3610,23 @@ static int guidebot_exit_chain(const object *bot, point_seg *path, int count, in
 				p = guidebot_midpoint(&path[j - 1].point, &path[j + 1].point);
 			else if (i == 3)
 				p = guidebot_midpoint(&center, &path[j].point);
-			else {
+			else if (i < corners) {
 				vms_vector pivot;
 				compute_center_point_on_side(&pivot, &Segments[room], (i - 4) % MAX_SIDES_PER_SEGMENT);
-				p = guidebot_midpoint(i < 4 + MAX_SIDES_PER_SEGMENT ? &center : &path[j].point, &pivot);
+				p = guidebot_midpoint(i < 4 + MAX_SIDES_PER_SEGMENT || i >= simple ? &center : &path[j].point, &pivot);
+				if (i >= simple)
+					p = guidebot_midpoint(&p, &pivot);
+			} else if (i < edges) {
+				const int corner = (i - corners) / 2;
+				p = guidebot_midpoint((i - corners) % 2 ? &path[j].point : &center, &Vertices[Segments[room].verts[corner]]);
+			} else {
+				const segment *seg = &Segments[room];
+				const int edge = (i - edges) / 2;
+				const int a = edge_verts[edge][0], b = edge_verts[edge][1];
+				const vms_vector pivot = guidebot_midpoint(&Vertices[seg->verts[a]], &Vertices[seg->verts[b]]);
+				p = guidebot_midpoint(&path[j].point, &pivot);
+				if ((i - edges) % 2)
+					p = guidebot_midpoint(&p, &pivot);
 			}
 			probe.pos = p;
 			if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe))
@@ -3611,6 +3638,8 @@ static int guidebot_exit_chain(const object *bot, point_seg *path, int count, in
 				--*budget;
 				leg[0].point = route[j - 1][q].point;
 				if (!guidebot_route_legs_clear(bot, leg, 2))
+					continue;
+				if (detailed && !guidebot_split_leg_clear(bot, leg))
 					continue;
 				route[j][used].point = p;
 				route[j][used++].previous = q;
@@ -3631,6 +3660,11 @@ static int guidebot_exit_chain(const object *bot, point_seg *path, int count, in
 	for (int j = 1; j + 1 < count; ++j)
 		path[j] = trial[j];
 	return 1;
+}
+
+static int guidebot_exit_chain(const object *bot, point_seg *path, int count, int *budget)
+{
+	return guidebot_try_chain(bot, path, count, budget, 0);
 }
 
 /* Some openings use an illusion or a wall marked open on just
@@ -3892,6 +3926,42 @@ static int guidebot_recenter_corridors(const object *bot, point_seg *path, int c
 	return clear && budget > 0;
 }
 
+/* Some narrow turns have no clear path through the usual
+ * midpoints. Share one extra budget across the remaining blocked
+ * runs. Leave both anchors, triggers and the objective in place. */
+static void guidebot_refine_turns(const object *bot, point_seg *path, int count, int first)
+{
+	int budget = 850;
+	object probe = *bot;
+	if (probe.size < ConsoleObject->size)
+		probe.size = ConsoleObject->size;
+	for (int j = first; j < count && budget > 0; ++j) {
+		if (guidebot_route_legs_clear(bot, path + j - 1, 2))
+			continue;
+		int left = j - 1, right = j;
+		while (left > 0 && j - left < GUIDEBOT_MAX_BEND_POINTS && guidebot_inset_side(&probe, path + left) >= 0)
+			--left;
+		while (right + 1 < count && right - left < GUIDEBOT_MAX_BEND_POINTS &&
+		       (guidebot_inset_side(&probe, path + right) >= 0 || !guidebot_route_legs_clear(bot, path + right, 2)))
+			++right;
+		j = right;
+		const int width = right - left + 1;
+		if (guidebot_try_chain(bot, path + left, width, &budget, 1))
+			continue;
+		/* A single grazing leg may need both ends adjusted.
+		 * Try wider anchors only on short runs. */
+		if (width == 2 && left > 0 && right + 1 < count &&
+		    guidebot_try_chain(bot, path + left - 1, width + 2, &budget, 1))
+			continue;
+		if (width > 4)
+			continue;
+		if (right + 1 < count && guidebot_try_chain(bot, path + left, width + 1, &budget, 1))
+			continue;
+		if (left > 0)
+			guidebot_try_chain(bot, path + left - 1, width + 1, &budget, 1);
+	}
+}
+
 static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 {
 	int budget = 860, inset = 320, missed = -1;
@@ -3962,8 +4032,8 @@ static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 		if (missed < 0)
 			missed = immediate + 1;
 	}
-	if (missed > 0)
-		guidebot_recenter_corridors(bot, path, count, missed, 3);
+	if (missed > 0 && !guidebot_recenter_corridors(bot, path, count, missed, 3))
+		guidebot_refine_turns(bot, path, count, missed);
 }
 
 static int guidebot_stop_side(int room)
