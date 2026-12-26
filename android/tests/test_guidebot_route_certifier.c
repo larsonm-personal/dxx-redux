@@ -5452,6 +5452,8 @@ static int flare_stage, flare_room;
 static int grille_flare(int gate, int source, int *door, int *room, int position[3], int aim[3], unsigned char *observed, int *blocker)
 {
 	assert(gate == 0 && source == 1);
+	if (flare_room < 0)
+		return 0;
 	*door = 2;
 	*room = flare_room;
 	position[0] = 21;
@@ -5464,6 +5466,21 @@ static int grille_flare(int gate, int source, int *door, int *room, int position
 		return 0;
 	}
 	return flare_stage;
+}
+
+static int screened_calls, screened_limit, screened_room;
+static int screened_pair(int gate, int source, int *door, int *room, int position[3], int aim[3], unsigned char *observed, int *laser)
+{
+	assert(gate == 0 && source == 1);
+	*door = 2;
+	*room = screened_room;
+	position[0] = 23;
+	position[1] = position[2] = 0;
+	aim[0] = 39;
+	aim[1] = aim[2] = 0;
+	observed[2] = 1;
+	*laser = 4;
+	return ++screened_calls <= screened_limit ? flare_stage : 0;
 }
 
 static void test_energy_center_keyed_switch_door(void)
@@ -5574,6 +5591,38 @@ static void test_energy_center_keyed_switch_door(void)
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
 	assert(route.prerequisite.wall_num == 1 && route.prerequisite.activation_pos[0] == 21 && route.prerequisite.aim_pos[0] == 34 &&
 	       route.prerequisite.aim_pos_valid && search.remote.flare_switch == 2 && !search.waiting_for_opening);
+	/* Without a flare pose, require the laser emitter and aim again
+	 * when returning a closed door as the first action. */
+	flare_room = -1;
+	flare_stage = GUIDEBOT_SHUTTER_CLOSED;
+	search.screened_pair = screened_pair;
+	screened_calls = 0;
+	screened_room = 0;
+	screened_limit = 2;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(screened_calls == 2 && route.prerequisite.wall_num == 2 && route.prerequisite.activation_pos[0] == 23 &&
+	       route.prerequisite.aim_pos[0] == 39 && route.prerequisite.aim_pos_valid && search.remote.pair_laser == 4 &&
+	       search.remote.laser_switch == 3 && !search.remote.flare_switch && search.observed_wall[2]);
+	screened_calls = 0;
+	screened_limit = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	screened_limit = 10;
+	screened_room = 1;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
+	screened_room = 0;
+	flare_stage = GUIDEBOT_LINK_OPENING;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID && search.waiting_for_opening);
+	flare_stage = GUIDEBOT_SHUTTER_OPEN;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_VALID);
+	assert(route.prerequisite.wall_num == 1 && route.prerequisite.activation_pos[0] == 23 && route.prerequisite.aim_pos[0] == 39 &&
+	       search.remote.grille_laser == 4 && !search.remote.pair_laser && !search.remote.flare_switch &&
+	       search.remote.laser_switch == 2 && !search.waiting_for_opening);
+	/* A physical blocker in the prepared trajectory still wins. */
+	flare_room = 0;
+	paired_limit = 0;
+	screened_calls = 0;
+	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID && !screened_calls);
+	flare_room = -1;
 	fixture.trigger_flags[1] = view.trigger_flag_disabled;
 	assert(search_for_center(&view, &search, &route) == GUIDEBOT_ROUTE_CERTIFIER_INVALID);
 }

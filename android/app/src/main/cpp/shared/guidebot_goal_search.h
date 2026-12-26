@@ -110,7 +110,7 @@ typedef struct guidebot_switch_search {
 	int next_alcove, alcove_trials, alcove_check, alcove_pose[3];
 	unsigned int outside_entry, outside_trials, outside_check, flare_stances;
 	unsigned int grille_entry, grille_side, grille_check, grille_trials;
-	int grille_laser, grille_candidate, return_blocker;
+	int grille_laser, pair_laser, grille_candidate, return_blocker;
 	int grille_wall, grille_gate, grille_first, grille_source;
 	unsigned int laser_stances;
 	int laser_switch;
@@ -196,6 +196,7 @@ typedef struct guidebot_goal_search {
 	int guided_gate, guided_first, guided_supply, guided_source, guided_selected;
 	const level_metadata_route_step *(*phoenix_approach)(int index, int source, int gate, unsigned char *observed, int *supply);
 	int phoenix_index, phoenix_supply, phoenix_goal;
+	int (*screened_pair)(int gate, int source, int *door, int *room, int position[3], int aim[3], unsigned char *observed, int *laser);
 	int (*grille_flare)(int gate, int source, int *door, int *room, int position[3], int aim[3], unsigned char *observed, int *blocker);
 	int (*switch_door)(int room, int source, const int *pose, unsigned char *observed);
 	int (*recess_shot)(int wall, int cover, unsigned char *observed, int position[3], int aim[3]);

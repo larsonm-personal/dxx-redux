@@ -68,6 +68,8 @@ int level_metadata_current_recess_shot(int wall, int cover, unsigned char *obser
 const level_metadata_route_step *level_metadata_current_remote_door(int wall, unsigned char *observed, int *missed, int *laser);
 int level_metadata_prepared_pose_reachable(const level_metadata_route_step *step, unsigned char *observed);
 #ifdef DXX_XL_RUNTIME
+int level_metadata_pair_laser(void);
+int level_metadata_screened_pair(int gate, int source, int *door, int *room, int position[3], int aim[3], unsigned char *observed, int *laser);
 int level_metadata_live_panel_hit(int room, const int position[3], int source, int trial, int aim[3], unsigned char *observed);
 #endif
 int level_metadata_switch_after_open(int room, const int position[3], int source, int wall, unsigned char *observed);

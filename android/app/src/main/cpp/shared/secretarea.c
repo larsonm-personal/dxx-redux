@@ -11110,7 +11110,7 @@ static int level_metadata_find_panel_stance(level_metadata_route_step *step, con
 /* An unlock switch may be behind its own transparent gate and a second,
  * ordinary door. Keep the gate solid for the hull and trace both shots
  * through its texture. Only the ordinary door may open between shots. */
-static int level_metadata_screened_switch(level_metadata_route_step *step)
+static int level_metadata_screened_switch(level_metadata_route_step *step, unsigned char *observed, int *shutter)
 {
 	if (!Current_mission || !Buddy_allowed_to_talk || !ConsoleObject || !Player_ship ||
 	    (Game_mode & GM_MULTI) || EMULATING_D1 || Difficulty_level < 0 || Difficulty_level >= NDL)
@@ -11131,8 +11131,21 @@ static int level_metadata_screened_switch(level_metadata_route_step *step)
 		const wall *door = &Walls[walls[i]];
 		if (door->segnum != (i ? chamber : inside) || door->sidenum != (i ? back : facing) ||
 		    door->type != WALL_DOOR || door->keys != KEY_NONE || (door->flags & WALL_DOOR_LOCKED) ||
-		    wall_trigger_index(door->trigger) >= 0 || door->state == WALL_DOOR_CLOSING)
+		    wall_trigger_index(door->trigger) >= 0)
 			return 0;
+	}
+	if (observed) {
+		observed[barrier] = observed[step->wall_num] = 1;
+		observed[walls[0]] = observed[walls[1]] = 1;
+		*shutter = walls[0];
+	}
+	if (Walls[walls[0]].state == WALL_DOOR_CLOSING || Walls[walls[1]].state == WALL_DOOR_CLOSING) {
+		if (!observed) return 0;
+		/* Hold the request while the doorway changes. The gate is
+		 * only a reachability check, never a published firing pose. */
+		step->seg = gate;
+		step->activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING;
+		return 1;
 	}
 	const int closed = !(WALL_IS_DOORWAY(&Segments[inside], facing) & WID_FLY_FLAG);
 	const int opening_now = closed && Walls[walls[0]].state == WALL_DOOR_OPENING;
@@ -11165,13 +11178,13 @@ static int level_metadata_screened_switch(level_metadata_route_step *step)
 			vm_vec_scale_add(&pose, &center, &delta, offset * (F1_0 / 8));
 			level_metadata_route_step candidate = *step;
 			if (!level_metadata_panel_shot_from_pose(&candidate, panel, id, room, &pose, &target,
-			                                         &center, closed ? &opening : NULL, NULL))
+			                                         &center, closed ? &opening : NULL, observed))
 				continue;
 			if (closed) {
 				int aim[3];
 				if (!level_metadata_door_shot_aim_from_position(room, candidate.activation_pos, walls[0], aim) ||
-				    (!secret_area_emitter_through(room, candidate.activation_pos, walls[0], aim, NULL, id, 0, NULL, NULL, 0, 1) &&
-				     !secret_area_emitter_through(room, candidate.activation_pos, walls[0], aim, NULL, id, 1, NULL, NULL, 0, 1)))
+				    (!secret_area_emitter_through(room, candidate.activation_pos, walls[0], aim, observed, id, 0, NULL, NULL, 0, 1) &&
+				     !secret_area_emitter_through(room, candidate.activation_pos, walls[0], aim, observed, id, 1, NULL, NULL, 0, 1)))
 					continue;
 				candidate.activation_kind = opening_now ? LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING : LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR;
 				candidate.wall_num = walls[0];
@@ -11185,6 +11198,41 @@ static int level_metadata_screened_switch(level_metadata_route_step *step)
 		}
 	}
 	return 0;
+}
+
+int level_metadata_pair_laser(void)
+{
+	return available_grille_laser(2);
+}
+
+/* The exit planner also checks this shot. For a requested destination
+ * the search must still prove access to the pose, watch both door
+ * faces, and repeat the check before publishing the first action. */
+int level_metadata_screened_pair(int gate, int source, int *door, int *room, int position[3], int aim[3], unsigned char *observed, int *laser)
+{
+	if (!observed || !door || !room || !position || !aim || !laser || xl_level_extensions_active() ||
+	    !secret_area_wall_index_valid(gate) || !secret_area_wall_index_valid(source) ||
+	    Walls[gate].keys != KEY_NONE || (Walls[gate].flags & WALL_BUDDY_PROOF) ||
+	    !optional_switch_link(source, gate, TT_UNLOCK_DOOR))
+		return 0;
+	level_metadata_route_step step = { 0 };
+	step.kind = LEVEL_METADATA_ROUTE_TRIGGER;
+	step.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER;
+	step.wall_num = source;
+	step.trigger_num = secret_area_wall_trigger(NULL, source);
+	if (guidebot_route_switch_gate(&Level_metadata_scan_view, &step) != gate ||
+	    !level_metadata_screened_switch(&step, observed, door))
+		return 0;
+	*room = step.seg;
+	if (step.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_WAIT_FOR_GATE_OPENING)
+		return GUIDEBOT_LINK_OPENING;
+	const int closed = step.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR;
+	*laser = available_grille_laser(closed ? 2 : 1);
+	if (*laser <= 0)
+		return 0;
+	memcpy(position, step.activation_pos, sizeof(step.activation_pos));
+	memcpy(aim, step.aim_pos, sizeof(step.aim_pos));
+	return closed ? GUIDEBOT_SHUTTER_CLOSED : GUIDEBOT_SHUTTER_OPEN;
 }
 
 static int level_metadata_panel_entrance_step(level_metadata_route_step *step)
@@ -12045,7 +12093,7 @@ int level_metadata_get_exit_route_step_current_with_detour(
 				return 1;
 			}
 		}
-		if (xl_level ? level_metadata_panel_entrance_step(step) : level_metadata_screened_switch(step)) {
+		if (xl_level ? level_metadata_panel_entrance_step(step) : level_metadata_screened_switch(step, NULL, NULL)) {
 			if (target_segment) *target_segment = step->seg;
 			if (step_index) *step_index = index;
 			return 1;

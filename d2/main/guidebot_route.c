@@ -1220,8 +1220,9 @@ const char *escort_get_route_goal_instruction(void)
             if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID && Escort_route_goal.door_requires_shot &&
                 Escort_request_search.remote.flare_switch && Escort_request_search.remote.flare_switch == Escort_route_goal.objective_wall + 1)
                 return "follow me, then fire a flare at the marked door";
-            if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID && Escort_request_search.door_laser > 0 &&
-			    Escort_route_goal.door_requires_shot)
+			if (Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID && Escort_route_goal.door_requires_shot &&
+			    (Escort_request_search.door_laser > 0 || (Escort_request_search.remote.laser_switch &&
+			     Escort_request_search.remote.laser_switch == Escort_route_goal.objective_wall + 1)))
 				return "follow me, then shoot the marked door with lasers";
 			if (Escort_route_goal.guidance_mode == ESCORT_ROUTE_GUIDANCE_REACH_SWITCH_AREA)
 				return "follow me, then shoot the marked door";
@@ -4404,6 +4405,11 @@ int escort_route_prepare_destination(void)
 	if (object_request && selected < 0 && Escort_objects.has_repair && !Escort_request_dirty &&
 	    (escort_seeking_station() || Escort_request_status == GUIDEBOT_ROUTE_CERTIFIER_VALID) && !escort_needs_repair())
 		return escort_decline_requested_object();
+#ifdef DXX_XL_RUNTIME
+	if (Escort_request_status >= 0 && Escort_request_search.remote.pair_laser &&
+	    Escort_request_search.remote.pair_laser != level_metadata_pair_laser())
+		Escort_request_dirty = 1;
+#endif
 	if (Escort_request_status >= 0 && Escort_request_search.remote.grille_laser &&
 	    Escort_request_search.remote.grille_laser != level_metadata_grille_laser())
 		Escort_request_dirty = 1;
@@ -4552,6 +4558,7 @@ int escort_route_prepare_destination(void)
 	Escort_request_search.stock_missile_supply = hostage_stock ? escort_stock_missile_supply : NULL;
 #ifdef DXX_XL_RUNTIME
 	Escort_request_search.panel_hit = extended && xl_level_extensions_active() ? level_metadata_live_panel_hit : NULL;
+	Escort_request_search.screened_pair = extended && object_request && !facility && !xl_level_extensions_active() ? level_metadata_screened_pair : NULL;
 	Escort_request_search.edge_hit = extended && object_request && !facility && !xl_level_extensions_active() ? level_metadata_live_panel_hit : NULL;
 #endif
 	Escort_request_search.guided_approach = extended ? level_metadata_guided_approach : NULL;
