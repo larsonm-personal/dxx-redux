@@ -3653,14 +3653,8 @@ static int guidebot_corridor_link(int room, int next)
 	       (guidebot_passive_face(room, next) && guidebot_passive_face(next, room));
 }
 
-/* A row of points on shared edges may land in neighboring rooms,
- * even when the mine looks like a straight corridor. Keep the rooms
- * and both anchors, and try a common inset toward each room center. */
-static int guidebot_inset_corridor(const object *bot, point_seg *path, int count, int *budget)
+static int guidebot_corridor_clear_of_actions(const point_seg *path, int count)
 {
-	enum { limit = 24, scales = 6 };
-	if (count < 3 || count > limit)
-		return 0;
 	for (int i = 1; i < count; ++i) {
 		const int room = path[i].segnum;
 		if (!guidebot_corridor_link(path[i - 1].segnum, room))
@@ -3672,6 +3666,17 @@ static int guidebot_inset_corridor(const object *bot, point_seg *path, int count
 		                      (special != SEGMENT_IS_NOTHING && special != SEGMENT_IS_FUELCEN)))
 			return 0;
 	}
+	return 1;
+}
+
+/* A row of points on shared edges may land in neighboring rooms,
+ * even when the mine looks like a straight corridor. Keep the rooms
+ * and both anchors, and try a common inset toward each room center. */
+static int guidebot_inset_corridor(const object *bot, point_seg *path, int count, int *budget)
+{
+	enum { limit = 24, scales = 6 };
+	if (count < 3 || count > limit || !guidebot_corridor_clear_of_actions(path, count))
+		return 0;
 	point_seg trial[limit];
 	memcpy(trial, path, count * sizeof(*trial));
 	/* Begin at 1/32 and double up to the center. When a leg's
@@ -3711,9 +3716,110 @@ static int guidebot_inset_corridor(const object *bot, point_seg *path, int count
 	return 0;
 }
 
+/* A neighboring wall can block a stop without identifying
+ * an opposite face in this room. */
+static int guidebot_inset_side(object *probe, const point_seg *p)
+{
+	int room, side;
+	probe->segnum = p->segnum;
+	probe->pos = p->point;
+	if (!route_object_blocking_face(probe, &room, &side))
+		return -1;
+	return room == p->segnum && side >= 0 && side < MAX_SIDES_PER_SEGMENT ? Side_opposite[side] : MAX_SIDES_PER_SEGMENT;
+}
+
+/* An outward offset can leave a whole row inside the same
+ * wall even when the forward sweeps miss it. Keep the nearest
+ * intact anchors and only publish a complete repair. */
+static int guidebot_recenter_corridors(const object *bot, point_seg *path, int count, int first, int minimum)
+{
+	enum { limit = 32 };
+	int budget = 96, remaining = 128, clear = 1;
+	object probe = *bot;
+	if (probe.size < ConsoleObject->size)
+		probe.size = ConsoleObject->size;
+	for (int j = first; j < count && budget > 0; ++j) {
+		if (guidebot_route_legs_clear(bot, path + j - 1, 2))
+			continue;
+		int left = j - 1, right = j;
+		while (left > 0 && j - left < limit && guidebot_inset_side(&probe, path + left) >= 0)
+			--left;
+		while (right + 1 < count && right - left < limit && guidebot_inset_side(&probe, path + right) >= 0)
+			++right;
+		const int width = right - left + 1;
+		j = right;
+		budget -= width;
+		if (width < minimum || width > limit || budget < 0 ||
+		    !guidebot_corridor_clear_of_actions(path + left, width)) {
+			clear = 0;
+			continue;
+		}
+		point_seg trial[limit];
+		memcpy(trial, path + left, width * sizeof(*trial));
+		/* The middle of a thin room can itself overlap rock. Try an
+		 * inset corner with both approaches intact. */
+		for (int i = 1; i + 1 < width; ++i)
+			compute_segment_center(&trial[i].point, &Segments[trial[i].segnum]);
+		for (int i = 1; i + 1 < width; ++i) {
+			if (guidebot_inset_side(&probe, trial + i) < 0)
+				continue;
+			const segment *seg = &Segments[trial[i].segnum];
+			const vms_vector center = trial[i].point;
+			for (int corner = 0; corner < MAX_VERTICES_PER_SEGMENT; ++corner) {
+				const vms_vector *v = &Vertices[seg->verts[corner]];
+				const vms_vector mid = guidebot_midpoint(&center, v);
+				trial[i].point = guidebot_midpoint(&mid, v);
+				if (guidebot_check_bend(bot, trial + i - 1))
+					break;
+				trial[i].point = center;
+			}
+		}
+		/* At a sharp turn, move the last two centers toward the
+		 * outgoing faces and away from the original obstruction. */
+		for (int i = 2; i + 1 < width; ++i) {
+			if (guidebot_route_legs_clear(bot, trial + i - 1, 2))
+				continue;
+			const int prev = trial[i - 1].segnum, room = trial[i].segnum;
+			const int side = find_connect_side(&Segments[room], &Segments[prev]);
+			const int next = find_connect_side(&Segments[trial[i + 1].segnum], &Segments[room]);
+			guidebot_inset_turn(trial + i - 1, side, 7 * F1_0 / 8);
+			guidebot_inset_turn(trial + i, next, 3 * F1_0 / 4);
+			const int away = guidebot_inset_side(&probe, path + left + i - 1);
+			if (away >= 0 && away < MAX_SIDES_PER_SEGMENT) {
+				vms_vector center, face, delta;
+				compute_segment_center(&center, &Segments[prev]);
+				compute_center_point_on_side(&face, &Segments[prev], away);
+				vm_vec_sub(&delta, &face, &center);
+				vm_vec_scale_add2(&trial[i - 1].point, &delta, F1_0 / 8);
+			}
+		}
+		/* A midpoint exactly on a portal may fail the split sweep.
+		 * Try a small offset. Each accepted point verifies both
+		 * adjacent legs again, including the one just changed. */
+		int i;
+		for (i = 1; i + 1 < width; ++i) {
+			if (guidebot_check_bend(bot, trial + i - 1))
+				continue;
+			const int side = find_connect_side(&Segments[trial[i + 1].segnum], &Segments[trial[i].segnum]);
+			const vms_vector saved = trial[i].point;
+			guidebot_inset_turn(trial + i, side, F1_0 / 16);
+			if (guidebot_check_bend(bot, trial + i - 1))
+				continue;
+			trial[i].point = saved;
+			if (!guidebot_adjust_inner_point(bot, trial + i, &remaining, 1))
+				break;
+		}
+		if (i + 1 == width)
+			memcpy(path + left + 1, trial + 1, (width - 2) * sizeof(*path));
+		else
+			clear = 0;
+	}
+	return clear && budget > 0;
+}
+
 static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 {
-	int budget = 860, inset = 320;
+	int budget = 860, inset = 320, missed = -1;
 	for (int j = 1; j < count && (budget > 0 || inset > 0); ++j) {
 		if (guidebot_route_legs_clear(bot, path + j - 1, 2))
 			continue;
@@ -3756,8 +3862,11 @@ static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 			continue;
 		if (right + 1 < count && guidebot_exit_chain(bot, path + left, length + 1, &budget))
 			continue;
-		if (!inset)
+		if (!inset) {
+			if (missed < 0)
+				missed = immediate + 1;
 			continue;
+		}
 		/* Only the final corridor pass also accepts one-sided
 		 * illusions. Recover a skipped anchor at either end. */
 		if (left == immediate && left > 0 && guidebot_corridor_link(path[left - 1].segnum, path[left].segnum))
@@ -3768,9 +3877,13 @@ static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 			continue;
 		if (immediate != left && guidebot_inset_corridor(bot, path + immediate, right - immediate + 1, &inset))
 			continue;
-		if (right + 1 < count)
-			guidebot_inset_corridor(bot, path + left, right - left + 2, &inset);
+		if (right + 1 < count && guidebot_inset_corridor(bot, path + left, right - left + 2, &inset))
+			continue;
+		if (missed < 0)
+			missed = immediate + 1;
 	}
+	if (missed > 0)
+		guidebot_recenter_corridors(bot, path, count, missed, 3);
 }
 
 static int guidebot_stop_side(int room)
@@ -3866,6 +3979,11 @@ static void guidebot_finish_bends(const object *bot, point_seg *path, int count,
 	/* Leave a prepared contact approach intact. Keep both anchors fixed during bend repair. */
 	if (Escort_route_goal.active && Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)
 		count -= 3;
+	/* A row longer than the bend solver can cover will waste
+	 * its budget on points that cannot be corrected in isolation.
+	 * Try those rows first. Leave short turns to the usual passes. */
+	if (find_exit && guidebot_recenter_corridors(bot, path, count, 1, GUIDEBOT_MAX_BEND_POINTS + 1))
+		return;
 	/* Preserve every successful open crossing. On exit requests only,
 	 * spend a second bounded pass on the remaining obstructions, now
 	 * allowing ordinary doors that are openable from either side. */
