@@ -3423,6 +3423,29 @@ static int guidebot_open_trigger(int room, int neighbor)
 	return type == TT_OPEN_DOOR || type == TT_MATCEN ? side : -1;
 }
 
+/* Two approaches to a room can open the same door on entry. On the
+ * outgoing leg the second trigger faces away from the player. */
+static int guidebot_return_switch(int from, int middle, int next)
+{
+	if (next == middle || next == from)
+		return 0;
+	const int enter = guidebot_open_trigger(from, middle);
+	const int back = guidebot_open_trigger(next, middle);
+	if (enter < 0 || back < 0)
+		return 0;
+	const int first = wall_trigger_index(Walls[Segments[from].sides[enter].wall_num].trigger);
+	const int second = wall_trigger_index(Walls[Segments[next].sides[back].wall_num].trigger);
+	if (Triggers[first].type != TT_OPEN_DOOR || Triggers[second].type != TT_OPEN_DOOR ||
+	    Triggers[first].num_links != 1 || Triggers[second].num_links != 1)
+		return 0;
+	const int room = Triggers[first].seg[0], side = Triggers[first].side[0];
+	if (room != Triggers[second].seg[0] || side != Triggers[second].side[0] ||
+	    room < 0 || room >= Num_segments || side < 0 || side >= MAX_SIDES_PER_SEGMENT)
+		return 0;
+	const int wall_num = Segments[room].sides[side].wall_num;
+	return wall_num >= 0 && wall_num < Num_walls && Walls[wall_num].type == WALL_DOOR;
+}
+
 /* Adjacent waypoints can block each other's independent correction.
  * Keep the outside anchors and all four rooms. Test each hull through
  * the entire crossing, including both approaches, before committing. */
@@ -3438,7 +3461,12 @@ static int guidebot_adjust_exit_pair(const object *bot, point_seg *p, int *budge
 	const int triggered = portal < 0 && allow_door;
 	if (triggered)
 		portal = guidebot_open_trigger(a, b);
-	if (portal < 0 || !guidebot_exit_link(a, p[-1].segnum, allow_door) || !guidebot_exit_link(b, p[2].segnum, allow_door))
+	if (portal < 0 || !guidebot_exit_link(a, p[-1].segnum, allow_door))
+		return 0;
+	/* The next portal can have an action only on the way back.
+	 * Keep the forward crossing and its fixed landing intact. */
+	const int reverse = !guidebot_exit_link(b, p[2].segnum, allow_door);
+	if (reverse && (!triggered || !guidebot_return_switch(a, b, p[2].segnum)))
 		return 0;
 
 	point_seg turn[] = { p[-1], p[0], p[1], p[2] };
@@ -3464,6 +3492,9 @@ static int guidebot_adjust_exit_pair(const object *bot, point_seg *p, int *budge
 			if (guidebot_check_bend(bot, turn) && guidebot_check_bend(bot, turn + 1)) {
 				if (triggered && (!guidebot_boss_passage_clear(bot, turn + 1, turn + 2) ||
 				                  !guidebot_boss_passage_clear(ConsoleObject, turn + 1, turn + 2)))
+					continue;
+				if (reverse && (!guidebot_boss_passage_clear(bot, turn + 2, turn + 3) ||
+				                !guidebot_boss_passage_clear(ConsoleObject, turn + 2, turn + 3)))
 					continue;
 				p[0].point = turn[1].point;
 				p[1].point = turn[2].point;
