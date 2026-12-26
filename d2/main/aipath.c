@@ -3656,18 +3656,29 @@ static int guidebot_corridor_link(int room, int next)
 	       (guidebot_passive_face(room, next) && guidebot_passive_face(next, room));
 }
 
-static int guidebot_release_link(int room, int next)
+static int guidebot_xl_corridor_link(int room, int next)
 {
 #ifdef DXX_XL_RUNTIME
 	const int side = find_connect_side(&Segments[next], &Segments[room]);
 	const int back = find_connect_side(&Segments[room], &Segments[next]);
-	if (side < 0 || back < 0 || !xl_route_speed_release_pair(room, side, next, back) ||
-	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER ||
-	    Segments[room].sides[side].wall_num == Escort_route_goal.objective_wall ||
-	    Segments[next].sides[back].wall_num == Escort_route_goal.objective_wall ||
-	    wall_trigger_index(Walls[Segments[room].sides[side].wall_num].trigger) == Escort_route_goal.objective_trigger ||
-	    wall_trigger_index(Walls[Segments[next].sides[back].wall_num].trigger) == Escort_route_goal.objective_trigger)
+	if (side < 0 || back < 0 ||
+	    Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)
 		return 0;
+	const int wall = Segments[room].sides[side].wall_num;
+	if (wall < 0 || wall >= Num_walls || wall == Escort_route_goal.objective_wall ||
+	    wall_trigger_index(Walls[wall].trigger) == Escort_route_goal.objective_trigger)
+		return 0;
+	if (xl_route_spawn_contact(wall)) {
+		const int far = Segments[next].sides[back].wall_num;
+		if (Walls[wall].segnum != room || Walls[wall].sidenum != side ||
+		    (far >= 0 && far == Escort_route_goal.objective_wall) || !guidebot_passive_face(next, room))
+			return 0;
+	} else {
+		const int far = Segments[next].sides[back].wall_num;
+		if (!xl_route_speed_release_pair(room, side, next, back) || far == Escort_route_goal.objective_wall ||
+		    wall_trigger_index(Walls[far].trigger) == Escort_route_goal.objective_trigger)
+			return 0;
+	}
 	return (WALL_IS_DOORWAY(&Segments[room], side) & WID_FLY_FLAG) &&
 	       (WALL_IS_DOORWAY(&Segments[next], back) & WID_FLY_FLAG) &&
 	       level_metadata_guidebot_side_passable_current(room, side) &&
@@ -3713,7 +3724,7 @@ static int guidebot_corridor_allowed(const point_seg *path, int count, int *cont
 		const int room = path[i].segnum;
 		if (!guidebot_corridor_link(path[i - 1].segnum, room)) {
 			if (!contact || *contact >= 0 ||
-			    (!guidebot_release_link(path[i - 1].segnum, room) && !guidebot_reverse_door(path, i)))
+			    (!guidebot_xl_corridor_link(path[i - 1].segnum, room) && !guidebot_reverse_door(path, i)))
 				return 0;
 			*contact = i;
 		}

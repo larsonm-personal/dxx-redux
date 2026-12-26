@@ -244,6 +244,17 @@ bool collect_cycling_doors(int root, unsigned char *avoid, int count, bool activ
 	return true;
 }
 
+bool route_spawn_points(const trigger &action)
+{
+	if (action.type != 28 || (action.flags & ~TF_NO_MESSAGE) || delayed(action) ||
+	    action.num_links <= 0 || action.num_links > MAX_WALLS_PER_LINK)
+		return false;
+	for (int i = 0; i < action.num_links; ++i)
+		if (action.seg[i] < 0 || action.seg[i] >= Num_segments || action.side[i] < 0 || action.side[i] >= 6)
+			return false;
+	return true;
+}
+
 int master_contact_teleport(int root, bool require_repeatable = true, unsigned char *avoid = nullptr, int count = 0, bool active_cycle = false)
 {
 	const auto &master = Triggers[root];
@@ -267,14 +278,10 @@ int master_contact_teleport(int root, bool require_repeatable = true, unsigned c
 	const auto &travel = Triggers[teleport];
 	const auto &respawn = Triggers[spawn];
 	if (xl_wall_teleport_target_count(&travel) <= 0 || (travel.flags & ~TF_NO_MESSAGE) ||
-	    delayed(travel) || (respawn.flags & ~TF_NO_MESSAGE) || delayed(respawn) ||
-	    respawn.num_links <= 0 || respawn.num_links > MAX_WALLS_PER_LINK ||
+	    delayed(travel) || !route_spawn_points(respawn) ||
 	    (require_repeatable && (timer >= 0 || route_trigger_can_be_disabled(root) ||
 	                            route_trigger_can_be_disabled(teleport) || route_trigger_can_be_disabled(spawn))))
 		return -1;
-	for (int link = 0; link < respawn.num_links; ++link)
-		if (respawn.seg[link] < 0 || respawn.seg[link] >= Num_segments || respawn.side[link] < 0 || respawn.side[link] >= 6)
-			return -1;
 	if (timer >= 0 && !collect_cycling_doors(timer, avoid, count, active_cycle))
 		return -1;
 	return teleport;
@@ -403,11 +410,8 @@ int return_master_teleport(int root, int &opening, int &disabled)
 				travel = child;
 				break;
 			case 28:
-				if (spawn >= 0)
+				if (spawn >= 0 || !route_spawn_points(action))
 					return -1;
-				for (int i = 0; i < action.num_links; ++i)
-					if (action.seg[i] < 0 || action.seg[i] >= Num_segments || action.side[i] < 0 || action.side[i] >= 6)
-						return -1;
 				spawn = child;
 				break;
 			case TT_OPEN_WALL:
@@ -863,6 +867,19 @@ extern "C" int xl_route_door_station_mode(int root)
 extern "C" int xl_route_scan_contact_destination(int wall)
 {
 	return contact_transport_destination(wall, true);
+}
+
+// A direct spawn switch updates the respawn table without moving
+// either actor. A master with the same child can also teleport.
+extern "C" int xl_route_spawn_contact(int wall)
+{
+	if (!xl_level_extensions_active() || wall < 0 || wall >= Num_walls || !flyable_contact_source(wall))
+		return 0;
+	const auto &face = Walls[wall];
+	if (face.type != WALL_OPEN || face.flags || (face.keys && face.keys != KEY_NONE))
+		return 0;
+	const int index = wall_trigger_index(face.trigger);
+	return index >= 0 && index < Num_triggers && route_spawn_points(Triggers[index]);
 }
 
 // A linkless release ends a boost. Its opposite face can point
