@@ -1964,6 +1964,89 @@ enum class ExitBend { Single,
 	                  Touch,
 	                  Return };
 
+// The outside offset can put consecutive points on the shared
+// edge of two long parallel passages.
+static void parallel_passages(object *bot)
+{
+	constexpr int length = 14;
+	const int start = Num_segments;
+	int a[length + 1][4], b[length + 1][4];
+	for (int i = 0; i <= length; ++i) {
+		const int z = i * 40;
+		a[i][0] = b[i][2] = 10;
+		a[i][2] = -10;
+		b[i][0] = 30;
+		a[i][1] = a[i][3] = b[i][1] = b[i][3] = z;
+	}
+	if (!add_corridor(a, length + 1, WALL_OPEN) || !add_corridor(b, length + 1, WALL_OPEN)) return;
+	for (int i = start; i < start + length; ++i) {
+		auto &left = Segments[i];
+		auto &right = Segments[i + length];
+		left.children[2] = i + length;
+		right.children[0] = i;
+		for (int j : { 0, 4 }) {
+			right.verts[j + 3] = left.verts[j];
+			right.verts[j + 2] = left.verts[j + 1];
+		}
+	}
+	for (int i = start; i < start + 2 * length; ++i)
+		validate_segment(&Segments[i]);
+	place(bot, start);
+	place(ConsoleObject, start);
+	guidebot_routing_restore_mode(GUIDEBOT_ROUTING_ENHANCED);
+	escort_route_set_target_mode(ESCORT_ROUTE_TARGET_EXIT);
+	Escort_special_goal = ESCORT_GOAL_UNSPECIFIED;
+	Escort_route_goal = {};
+	Escort_route_goal.active = 1;
+	const int target = start + length - 2;
+	Escort_route_goal.target_seg = Escort_route_goal.guidance_seg = target;
+	check("parallel_view", level_metadata_prepare_guidebot_path_view(Buddy_objnum));
+	create_guidebot_route_path_to_segment(bot, target, 32, 1);
+	const auto &ai = bot->ctype.ai_info;
+	const bool ok = ai.hide_index >= 0 && ai.path_length >= length - 1 &&
+	                ai.hide_index + ai.path_length <= MAX_POINT_SEGS;
+	check("parallel_path", ok);
+	if (!ok) return;
+	auto *p = Point_segs + ai.hide_index;
+	bool ordered = p[0].segnum == start && p[ai.path_length - 1].segnum == target;
+	for (int j = 1; j < ai.path_length; ++j)
+		ordered &= p[j].segnum == p[j - 1].segnum || p[j].segnum == p[j - 1].segnum + 1;
+	check("parallel_rooms", ordered);
+	check("parallel_clear", guidebot_route_legs_clear(bot, p, ai.path_length));
+	vms_vector from, to;
+	compute_segment_center(&from, &Segments[start]);
+	compute_segment_center(&to, &Segments[target]);
+	check("parallel_endpoints", vm_vec_equal(&p[0].point, &from) &&
+	                                vm_vec_equal(&p[ai.path_length - 1].point, &to));
+
+	// An intervening control must prevent a repair across the row.
+	const int edge = start + 5;
+	if (Num_walls >= MAX_WALLS || Num_triggers >= MAX_TRIGGERS) {
+		check("parallel_capacity", false);
+		return;
+	}
+	add_fixture_wall(edge, 4, WALL_OPEN);
+	const int action = Num_triggers++;
+	Walls[Num_walls - 1].trigger = action;
+	Triggers[action] = {};
+	Triggers[action].type = TT_CLOSE_DOOR;
+	Triggers[action].num_links = 1;
+	Triggers[action].seg[0] = target;
+	Triggers[action].side[0] = 4;
+	check("parallel_guard_view", level_metadata_prepare_guidebot_path_view(Buddy_objnum));
+	create_guidebot_route_path_to_segment(bot, target, 32, 1);
+	const bool valid = ai.hide_index >= 0 && ai.path_length >= length - 1 &&
+	                   ai.hide_index + ai.path_length <= MAX_POINT_SEGS;
+	bool protected_pair = false;
+	if (valid) {
+		p = Point_segs + ai.hide_index;
+		for (int i = 1; i < ai.path_length; ++i)
+			if (p[i - 1].segnum == edge && p[i].segnum == edge + 1)
+				protected_pair = p[i - 1].point.x == 10 * F1_0 && p[i].point.x == 10 * F1_0;
+	}
+	check("parallel_trigger", protected_pair);
+}
+
 static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 {
 	const bool door = kind == ExitBend::Door;
@@ -3602,6 +3685,7 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Touch, "exit_touch_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Return, "exit_return_");
 		hidden_door_stop(&Objects[Buddy_objnum]);
+		parallel_passages(&Objects[Buddy_objnum]);
 		return write_navigation_results(output);
 	}
 	if (public_demo && return_target && !std::strcmp(return_target, "shallow-frontier")) {
