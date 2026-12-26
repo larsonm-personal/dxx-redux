@@ -527,9 +527,13 @@ std::vector<Issue> runtime_blockers(const Inventory &level, bool experimental_wa
 	int stations = 0;
 	for (std::size_t i = 0; i < level.segments.size(); ++i) {
 		const int function = producer_function(level.segments[i]);
-		if ((function >= 1 && function <= 4) || equipment_segment(level, level.segments[i])) ++stations;
+		// Equipment stays in the XL inventory. Only native stations occupy
+		// a slot here, including reactors. Robot creator tags keep seven bits.
+		if (function == 4 && stations >= DXX_MATCEN_STATION_LIMIT)
+			result.push_back({ "generator assignment", static_cast<int>(i), "robot station exceeds the creator tag range" });
+		if (function >= 1 && function <= 4) ++stations;
 	}
-	limit(stations > 128, "generator assignment", "special-segment station links exceed the native signed-byte range");
+	limit(stations > DXX_XL_MAX_STATIONS, "generator assignment", "too many native stations");
 	limit(level.object_triggers < 0 || static_cast<std::size_t>(level.object_triggers) != level.object_trigger_records.size(), "object triggers", "declared records and inspected owners differ");
 	limit(level.object_trigger_records.size() > DXX_XL_MAX_TRIGGERS, "object trigger capacity", "more than 254 object-attached actions");
 	for (std::size_t i = 0; i < level.object_trigger_records.size(); ++i) {

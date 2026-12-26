@@ -86,7 +86,12 @@ void fuelcen_damage(segment *segp, fix AmountOfDamage );
 // Called to repair an object
 //--repair-- int refuel_do_repair_effect( object * obj, int first_time, int repair_seg );
 
-#define MAX_NUM_FUELCENS    140
+#ifdef DXX_XL_RUNTIME
+#define MAX_NUM_FUELCENS DXX_XL_MAX_STATIONS
+#else
+#define MAX_NUM_FUELCENS DXX_CLASSIC_MAX_STATIONS
+#endif
+int fuelcen_level_load_limit(void);
 
 extern char Special_names[MAX_CENTER_TYPES][11];
 
@@ -187,6 +192,6 @@ void matcen_info_write(matcen_info *mi, short version, rewind_file *fp);
 /*
  * reads n Station structs from a PHYSFS_file and swaps if specified
  */
-void fuelcen_read_n_swap(FuelCenter *fc, int n, int swap, rewind_file *fp);
+int fuelcen_read_n_swap(FuelCenter *fc, int n, int swap, rewind_file *fp);
 
 #endif

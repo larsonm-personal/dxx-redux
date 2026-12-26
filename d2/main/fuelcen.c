@@ -96,6 +96,14 @@ int matcen_level_load_limit(void)
 	return DXX_CLASSIC_MAX_ROBOT_CENTERS;
 }
 
+int fuelcen_level_load_limit(void)
+{
+#ifdef DXX_XL_RUNTIME
+	if (xl_loading_level_extensions()) return DXX_XL_MAX_STATIONS;
+#endif
+	return DXX_CLASSIC_MAX_STATIONS;
+}
+
 FuelCenter Station[MAX_NUM_FUELCENS];
 int Num_fuelcenters = 0;
 
@@ -138,6 +146,7 @@ void fuelcen_reset()
 {
 	matcen_capture_reset();
 	Matcen_regression_capture.robot_center_limit = matcen_level_load_limit();
+	Matcen_regression_capture.station_limit = fuelcen_level_load_limit();
 	Num_fuelcenters = 0;
 
 	for(unsigned i=0; i<sizeof(Segment2s)/sizeof(Segment2s[0]); i++ )
@@ -190,8 +199,8 @@ void fuelcen_create( segment *segp)
 
 	Assert( Num_fuelcenters > -1 );
 
-	if (Num_fuelcenters >= MAX_NUM_FUELCENS)
-		Error("Too many special segments (maximum is %d).\n", MAX_NUM_FUELCENS);
+	if (Num_fuelcenters >= fuelcen_level_load_limit())
+		Error("Too many special segments (maximum is %d).\n", fuelcen_level_load_limit());
 
 	seg2p->value = Num_fuelcenters;
 	Station[Num_fuelcenters].Type = station_type;
@@ -226,8 +235,8 @@ void matcen_create( segment *segp)
 
 	Assert( Num_fuelcenters > -1 );
 
-	if (Num_fuelcenters >= MAX_NUM_FUELCENS)
-		Error("Too many special segments (maximum is %d).\n", MAX_NUM_FUELCENS);
+	if (Num_fuelcenters >= fuelcen_level_load_limit())
+		Error("Too many special segments (maximum is %d).\n", fuelcen_level_load_limit());
 
 	matcen_capture_segment(seg2p-Segment2s, Num_robot_centers, seg2p->matcen_num, seg2p->value);
 	seg2p->value = Num_fuelcenters;
@@ -1035,13 +1044,14 @@ void fuelcen_swap(FuelCenter *fc, int swap)
 /*
  * reads n Station structs from a PHYSFS_file and swaps if specified
  */
-void fuelcen_read_n_swap(FuelCenter *fc, int n, int swap, PHYSFS_file *fp)
+int fuelcen_read_n_swap(FuelCenter *fc, int n, int swap, PHYSFS_file *fp)
 {
 	int i;
 	
-	PHYSFS_read(fp, fc, sizeof(FuelCenter), n);
+	if (PHYSFS_read(fp, fc, sizeof(FuelCenter), n) != n) return 0;
 	
 	if (swap)
 		for (i = 0; i < n; i++)
 			fuelcen_swap(&fc[i], swap);
+	return 1;
 }

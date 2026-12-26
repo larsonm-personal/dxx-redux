@@ -10,6 +10,10 @@
 #define DXX_XL_MAX_TRIGGERS           254
 #define DXX_CLASSIC_MAX_ROBOT_CENTERS 20
 #define DXX_XL_MAX_ROBOT_CENTERS      32
+#define DXX_CLASSIC_MAX_STATIONS     140
+#define DXX_XL_MAX_STATIONS          500
+/* matcen_creator reserves bit 7 for generated robots */
+#define DXX_MATCEN_STATION_LIMIT     128
 /* Private translated mine with 16-bit wall references, never a public dialect */
 #define DXX_XL_WIDE_WALL_MINE 0x58
 
