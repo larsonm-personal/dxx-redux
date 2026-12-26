@@ -2707,7 +2707,11 @@ static int guidebot_countdown_prerequisite_for_escape(
 	                         view->side_is_flyable &&
 	                         view->side_is_control_center_link(view->user, escape_step->seg, escape_step->side) &&
 	                         !view->side_is_flyable(view->user, escape_step->seg, escape_step->side);
-	if (!unconfirmed_switch && !exit && !gate_robot)
+	/* A key along the escape path can itself be behind the countdown door. */
+	const int pickup = escape_step->kind == LEVEL_METADATA_ROUTE_KEY &&
+	                   escape_step->activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PICKUP_KEY &&
+	                   escape_index == live_plan->first_pending_step + 1;
+	if (!unconfirmed_switch && !exit && !gate_robot && !pickup)
 		return 0;
 	*prerequisite = state->route_steps[live_plan->first_pending_step];
 	if (!guidebot_step_starts_countdown(prerequisite) ||
@@ -2727,9 +2731,24 @@ static int guidebot_countdown_prerequisite_for_escape(
 			return 1;
 	}
 	/* This boss cannot start the countdown while another authored objective remains. */
-	return blocked_exit || ((unconfirmed_switch || gate_robot) && remaining > 1) ||
-	       (exit && prerequisite->kind == LEVEL_METADATA_ROUTE_REACTOR &&
-	        guidebot_exit_behind_countdown_door(view, prerequisite->seg, escape_step->seg));
+	if (blocked_exit || ((unconfirmed_switch || gate_robot) && remaining > 1))
+		return 1;
+	if ((!exit && !pickup) || prerequisite->kind != LEVEL_METADATA_ROUTE_REACTOR)
+		return 0;
+	if (guidebot_exit_behind_countdown_door(view, prerequisite->seg, escape_step->seg))
+		return 1;
+
+	/* A grate may keep the reactor room sealed even during the countdown.
+	 * Check both paths from the planned firing room. A live shot must
+	 * still hit this reactor with the pilot's available laser energy. */
+	const int room = live_plan->first_pending_path_terminal_segment;
+	if (!exit || room == prerequisite->seg || room != prerequisite->path_terminal_segment ||
+	    prerequisite->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_REACTOR ||
+	    !prerequisite->activation_pos_valid || !prerequisite->aim_pos_valid ||
+	    !view->reactor_shot_in_room || !guidebot_exit_behind_countdown_door(view, room, escape_step->seg))
+		return 0;
+	return view->reactor_shot_in_room(view->user, room, prerequisite->key_carrier_objnum,
+	                                  prerequisite->activation_pos, prerequisite->aim_pos);
 }
 
 int guidebot_route_select_exit_step_current_state(

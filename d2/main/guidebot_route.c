@@ -1231,6 +1231,9 @@ const char *escort_get_route_goal_instruction(void)
 		case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_REACTOR:
 			if (Escort_special_goal == ESCORT_GOAL_ENERGYCEN)
 				return "destroy the reactor to open the route";
+			if (Escort_route_target_mode == ESCORT_ROUTE_TARGET_EXIT && Escort_route_goal.target_seg >= 0 &&
+			    Escort_route_goal.target_seg != Escort_route_goal.objective_seg)
+				return "follow me, then shoot the reactor";
 			return "destroy the reactor";
 		case LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_BOSS:
 			return "destroy the boss";
