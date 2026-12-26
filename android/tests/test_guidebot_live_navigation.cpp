@@ -2667,6 +2667,29 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 	maker.flags |= TF_DISABLED;
 	verify("generator_spent", recheck(true));
 
+	// A timed door with a generator only on the return face
+	// can be opened on approach. Planning must leave it shut.
+	near_face.state = far_face.state = WALL_DOOR_CLOSED;
+	near_face.flags = far_face.flags = WALL_DOOR_AUTO;
+	maker.flags = 0;
+	far_face.trigger = near_face.trigger;
+	near_face.trigger = -1;
+	verify("return_generator", recheck(true));
+	verify("return_shut", near_face.state == WALL_DOOR_CLOSED && far_face.state == WALL_DOOR_CLOSED &&
+	                          !(WALL_IS_DOORWAY(&Segments[crossing], 4) & WID_FLY_FLAG));
+	far_face.flags |= WALL_DOOR_LOCKED;
+	verify("return_lock", recheck(false));
+	far_face.flags &= ~WALL_DOOR_LOCKED;
+	far_face.controlling_trigger = Num_triggers - 1;
+	verify("return_controlled", recheck(false));
+	far_face.controlling_trigger = -1;
+	near_face.state = WALL_DOOR_CLOSING;
+	verify("return_shutting", recheck(false));
+	near_face.state = WALL_DOOR_CLOSED;
+	verify("return_untouched", recheck(true) && wall_trigger_index(far_face.trigger) == Num_triggers - 1 && !maker.flags);
+	near_face.trigger = far_face.trigger;
+	far_face.trigger = -1;
+
 	// There is no door to wait for on an open passage. The
 	// switch can also face back into the approach.
 	near_face.state = far_face.state = WALL_DOOR_CLOSED;

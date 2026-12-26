@@ -3642,6 +3642,29 @@ static void guidebot_adjust_bends(const object *bot, point_seg *path, int count,
 			guidebot_adjust_exit_pair(bot, path + j - 1, &pairs, allow_door);
 }
 
+/* A switch on the return face does not keep the player
+ * from opening a plain timed door from this side. Only clear
+ * the approach in that direction. */
+static int guidebot_return_generator(int room, int next)
+{
+	const int side = find_connect_side(&Segments[next], &Segments[room]);
+	const int back = find_connect_side(&Segments[room], &Segments[next]);
+	if (side < 0 || back < 0 || !guidebot_plain_door(room, side))
+		return 0;
+	for (int i = 0; i < 2; ++i) {
+		const int seg = i ? next : room, face = i ? back : side;
+		const int w = Segments[seg].sides[face].wall_num;
+		if (w < 0 || w >= Num_walls || w == Escort_route_goal.objective_wall ||
+		    Walls[w].segnum != seg || Walls[w].sidenum != face || Walls[w].type != WALL_DOOR ||
+		    Walls[w].state != WALL_DOOR_CLOSED || Walls[w].flags != WALL_DOOR_AUTO ||
+		    Walls[w].keys != KEY_NONE || Walls[w].linked_wall != -1 ||
+		    wall_trigger_index(Walls[w].controlling_trigger) >= 0)
+			return 0;
+	}
+	const int w = Segments[next].sides[back].wall_num;
+	return guidebot_crossing_switch(-1, wall_trigger_index(Walls[w].trigger), 0);
+}
+
 static int guidebot_xl_open_entry(int room, int next)
 {
 #ifdef DXX_XL_RUNTIME
@@ -3681,7 +3704,8 @@ static int guidebot_try_chain(const object *bot, point_seg *path, int count, int
 		const int from = path[j - 1].segnum, to = path[j].segnum;
 		if (guidebot_exit_link(from, to, 1))
 			continue;
-		if (!detailed || directional || !guidebot_xl_open_entry(from, to))
+		if (!detailed || directional ||
+		    (!guidebot_xl_open_entry(from, to) && !guidebot_return_generator(from, to)))
 			return 0;
 		directional = 1;
 	}
@@ -3765,7 +3789,7 @@ static int guidebot_try_chain(const object *bot, point_seg *path, int count, int
 				if (detailed && !guidebot_split_leg_clear(bot, leg))
 					continue;
 				/* Keep the two hulls on the forward path through
-				 * each adjusted leg after an open entrance. */
+				 * each adjusted leg at a directional opening. */
 				if (directional && (!guidebot_boss_passage_clear(bot, leg, leg + 1) ||
 				                    !guidebot_boss_passage_clear(ConsoleObject, leg, leg + 1)))
 					continue;
