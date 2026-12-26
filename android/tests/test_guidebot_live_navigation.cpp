@@ -1717,6 +1717,108 @@ static void split_shaft(object *bot, int width, int mouth)
 	}
 }
 
+// The marked door is five units past the entrance. The room center
+// intersects the door, but both ships fit just inside the entrance.
+static void hidden_door_stop(object *bot)
+{
+	const int start = Num_segments, room = start + 1;
+	const int edges[][4] = {
+		{ 14, -20, -14, -20 },
+		{ 14, 0, -14, 0 },
+		{ 14, 5, -14, 5 },
+		{ 14, 25, -14, 25 }
+	};
+	if (!add_corridor(edges, 4, WALL_DOOR)) return;
+	const int front = Num_walls - 2;
+	int clip = -1;
+	for (int i = 0; i < Num_wall_anims; ++i)
+		if (WallAnims[i].flags & WCF_HIDDEN) {
+			clip = i;
+			break;
+		}
+	check("hidden_stop_clip", clip >= 0);
+	if (clip < 0) return;
+	for (int w : { front, front + 1 }) {
+		Walls[w].clip_num = clip;
+		Walls[w].flags = WALL_DOOR_AUTO;
+	}
+	place(bot, start);
+	place(ConsoleObject, start);
+	guidebot_routing_restore_mode(GUIDEBOT_ROUTING_ENHANCED);
+	escort_route_set_target_mode(ESCORT_ROUTE_TARGET_EXIT);
+	Escort_special_goal = ESCORT_GOAL_UNSPECIFIED;
+	auto &goal = Escort_route_goal;
+	goal = {};
+	goal.active = 1;
+	goal.target_seg = goal.guidance_seg = goal.objective_seg = room;
+	goal.objective_kind = LEVEL_METADATA_ROUTE_HIDDEN_DOOR;
+	goal.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR;
+	goal.guidance_mode = ESCORT_ROUTE_GUIDANCE_REACH_HIDDEN_DOOR;
+	goal.objective_wall = front;
+	goal.objective_side = 4;
+	goal.objective_trigger = -1;
+	object ship = *ConsoleObject;
+	ship.segnum = room;
+	vms_vector center, mouth;
+	compute_segment_center(&center, &Segments[room]);
+	compute_center_point_on_side(&mouth, &Segments[room], 4);
+	ship.pos = center;
+	check("hidden_stop_overlap", route_object_intersects_blocking_wall(&ship));
+
+	const auto path = [&]() -> point_seg * {
+		if (!level_metadata_prepare_guidebot_path_view(Buddy_objnum)) return nullptr;
+		create_guidebot_route_path_to_segment(bot, room, 16, 1);
+		const auto &ai = bot->ctype.ai_info;
+		if (ai.hide_index < 0 || ai.path_length != 2 || ai.hide_index + 2 > MAX_POINT_SEGS) return nullptr;
+		auto *p = Point_segs + ai.hide_index;
+		return p[0].segnum == start && p[1].segnum == room ? p : nullptr;
+	};
+	auto *p = path();
+	check("hidden_stop_path", p != nullptr);
+	if (!p) return;
+	ship.pos = p[1].point;
+	check("hidden_stop_inside", ship.pos.z > 0 && ship.pos.z < center.z && !route_object_intersects_blocking_wall(&ship));
+	check("hidden_stop_both_hulls", guidebot_route_legs_clear(bot, p, 2));
+	fvi_query query{};
+	fvi_info hit{};
+	query.p0 = &ship.pos;
+	query.p1 = &mouth;
+	query.startseg = room;
+	query.rad = ship.size;
+	query.thisobjnum = ConsoleObject - Objects;
+	check("hidden_stop_contact", find_vector_intersection(&query, &hit) == HIT_WALL &&
+	                                 hit.hit_side_seg == room && hit.hit_side == 4 && goal.objective_wall == front &&
+	                                 Walls[front].state == WALL_DOOR_CLOSED && !(Walls[front].flags & WALL_DOOR_OPENED));
+	const auto unchanged = [&]() {
+		auto *points = path();
+		return points && vm_vec_equal(&points[1].point, &center);
+	};
+	goal.guidance_mode = ESCORT_ROUTE_GUIDANCE_REACH_SWITCH_AREA;
+	goal.door_requires_shot = 1;
+	check("hidden_stop_shot", unchanged());
+	goal.guidance_mode = ESCORT_ROUTE_GUIDANCE_REACH_HIDDEN_DOOR;
+	goal.door_requires_shot = 0;
+	Walls[front].flags |= WALL_DOOR_LOCKED;
+	check("hidden_stop_locked", unchanged());
+	Walls[front].flags &= ~WALL_DOOR_LOCKED;
+	Walls[front].keys = KEY_BLUE;
+	check("hidden_stop_key", unchanged());
+	Walls[front].keys = KEY_NONE;
+	check("hidden_stop_capacity", Num_triggers < MAX_TRIGGERS);
+	if (Num_triggers < MAX_TRIGGERS) {
+		Walls[front].trigger = Num_triggers++;
+		Triggers[Num_triggers - 1] = {};
+		Triggers[Num_triggers - 1].type = TT_OPEN_DOOR;
+		check("hidden_stop_trigger", unchanged());
+		Walls[front].trigger = -1;
+	}
+	Walls[front].flags |= WALL_DOOR_OPENED;
+	check("hidden_stop_open", unchanged());
+	Walls[front].flags &= ~WALL_DOOR_OPENED;
+	goal.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_NONE;
+	check("hidden_stop_other", unchanged());
+}
+
 // The selected exit route crosses a bend that admits the companion
 // but clips the ship before the approach is adjusted.
 enum class ExitBend { Single,
@@ -3350,6 +3452,7 @@ int test_guidebot_live_navigation(const char *output, const char *return_target)
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Chain, "exit_chain_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Touch, "exit_touch_");
 		exit_bend(&Objects[Buddy_objnum], ExitBend::Return, "exit_return_");
+		hidden_door_stop(&Objects[Buddy_objnum]);
 		return write_navigation_results(output);
 	}
 	if (public_demo && return_target && !std::strcmp(return_target, "shallow-frontier")) {

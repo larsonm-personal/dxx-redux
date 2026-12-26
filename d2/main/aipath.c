@@ -3660,11 +3660,79 @@ static void guidebot_chain_pass(const object *bot, point_seg *path, int count)
 	}
 }
 
+/* A shallow room can put the stop inside the hidden door the player
+ * still has to open. Back up toward the bare entrance, staying in the
+ * marked room. Never move a firing position or a trigger approach. */
+static void guidebot_hidden_door_stop(const object *bot, point_seg *path, int count)
+{
+	const escort_route_goal *goal = &Escort_route_goal;
+	const int room = path[count - 1].segnum, side = goal->objective_side;
+	const int w = goal->objective_wall;
+	if (goal->objective_kind != LEVEL_METADATA_ROUTE_HIDDEN_DOOR ||
+	    goal->activation_kind != LEVEL_METADATA_ROUTE_ACTIVATION_OPEN_HIDDEN_DOOR ||
+	    goal->guidance_mode != ESCORT_ROUTE_GUIDANCE_REACH_HIDDEN_DOOR || goal->door_requires_shot ||
+	    goal->target_seg != room || goal->objective_seg != room || goal->guidance_seg != room ||
+	    side < 0 || side >= MAX_SIDES_PER_SEGMENT || w < 0 || w >= Num_walls ||
+	    Segments[room].sides[side].wall_num != w || Walls[w].segnum != room || Walls[w].sidenum != side ||
+	    Walls[w].type != WALL_DOOR || Walls[w].state != WALL_DOOR_CLOSED || Walls[w].keys != KEY_NONE ||
+	    (Walls[w].flags & (WALL_DOOR_LOCKED | WALL_DOOR_OPENED)) || wall_trigger_index(Walls[w].trigger) >= 0)
+		return;
+	const int entry = guidebot_open_link(room, path[count - 2].segnum);
+	if (entry < 0)
+		return;
+	point_seg *last = path + count - 1;
+	object probe = *bot;
+	probe.size = max(bot->size, ConsoleObject->size);
+	probe.segnum = room;
+	probe.pos = last->point;
+	if (!(get_seg_masks(&probe.pos, room, probe.size, __FILE__, __LINE__).sidemask & (1 << side)) ||
+	    !route_object_intersects_blocking_wall(&probe))
+		return;
+
+	vms_vector mouth, entrance, delta;
+	compute_center_point_on_side(&mouth, &Segments[room], side);
+	compute_center_point_on_side(&entrance, &Segments[room], entry);
+	vm_vec_sub(&delta, &entrance, &last->point);
+	const int length = min(count, 4);
+	int budget = 128;
+	for (int step = 1; step < 16; ++step) {
+		vm_vec_scale_add(&probe.pos, &last->point, &delta, step * F1_0 / 16);
+		if (!check_obj_seg(&probe) || route_object_intersects_blocking_wall(&probe))
+			continue;
+
+		/* The ship must be able to touch this face first from the
+		 * revised stop, with the door still closed. */
+		fvi_query q = { 0 };
+		fvi_info hit = { 0 };
+		q.p0 = &probe.pos;
+		q.p1 = &mouth;
+		q.startseg = room;
+		q.rad = ConsoleObject->size;
+		q.thisobjnum = ConsoleObject - Objects;
+		if (find_vector_intersection(&q, &hit) != HIT_WALL || hit.hit_side_seg != room || hit.hit_side != side)
+			continue;
+
+		/* A blocked stop can also have prevented the preceding turn
+		 * from being repaired. Publish the short tail together. */
+		point_seg trial[4];
+		memcpy(trial, path + count - length, length * sizeof(*trial));
+		trial[length - 1].point = probe.pos;
+		if (guidebot_route_legs_clear(bot, trial, length) || guidebot_exit_chain(bot, trial, length, &budget)) {
+			memcpy(path + count - length, trial, length * sizeof(*trial));
+			return;
+		}
+	}
+}
+
 static void guidebot_finish_bends(const object *bot, point_seg *path, int count, int find_exit)
 {
-	if (!ConsoleObject || count < 3 || (Game_mode & GM_MULTI))
+	if (!ConsoleObject || count < 2 || (Game_mode & GM_MULTI))
 		return;
-	/* Leave a prepared contact approach intact. Both endpoints always stay fixed. */
+	if (find_exit)
+		guidebot_hidden_door_stop(bot, path, count);
+	if (count < 3)
+		return;
+	/* Leave a prepared contact approach intact. Keep both anchors fixed during bend repair. */
 	if (Escort_route_goal.active && Escort_route_goal.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_PASS_THROUGH_TRIGGER)
 		count -= 3;
 	/* Preserve every successful open crossing. On exit requests only,
@@ -4491,7 +4559,8 @@ static int create_path_to_segment_internal(object *objp, int goalseg, int max_le
 		const int find_exit = guidebot_route != GUIDEBOT_DIRECT_REQUEST && Escort_special_goal == ESCORT_GOAL_UNSPECIFIED &&
 		                      Escort_route_goal.active &&
 		                      escort_get_route_target_mode() == ESCORT_ROUTE_TARGET_EXIT;
-		if (!prepared_count && guidebot_route && safety_flag && (guidebot_object_order() || find_exit) && aip->path_length > 2 &&
+		if (!prepared_count && guidebot_route && safety_flag && (guidebot_object_order() || find_exit) &&
+		    (aip->path_length > 2 || (find_exit && aip->path_length == 2)) &&
 		    Point_segs[aip->hide_index + aip->path_length - 1].segnum == end_seg)
 			guidebot_finish_bends(objp, &Point_segs[aip->hide_index], aip->path_length, find_exit);
 #endif
