@@ -47,7 +47,8 @@ static void test_choices()
 	write_save(root, d2, "Sentinel", 0, ANDROID_SAVE_META_KIND_MANUAL, 500, 1, false, ANDROID_SAVE_SET_COOP_CALLSIGN);
 	const auto mismatch = write_save(root, d1, "Other", 1, ANDROID_SAVE_META_KIND_AUTO_EXIT, 499);
 	require(save_catalog::resume_options(root).is_null(), "coop, sentinel and mismatched metadata cannot resume");
-	const auto high = write_save(root, d2, "Best", 7, ANDROID_SAVE_META_KIND_AUTO_PROGRESS, 10, 5);
+	// A mission directory can itself end in a slot extension
+	const auto high = write_save(root, d2, "Map.sg2", 7, ANDROID_SAVE_META_KIND_AUTO_PROGRESS, 10, 5);
 	write_save(root, d1, "Recent", 7, ANDROID_SAVE_META_KIND_AUTO_PROGRESS, 50, 2);
 	const auto minimize = write_save(root, d2, "Last", 9, ANDROID_SAVE_META_KIND_AUTO_MINIMIZE, 100);
 	const auto exit = write_save(root, d1, "Last", 8, ANDROID_SAVE_META_KIND_AUTO_EXIT, 100);
@@ -119,7 +120,11 @@ static void test_repair(bool coop)
 	const auto first = save("First", 100, coop);
 	const auto other = save("Second", 50, coop);
 	save("Ignore", 200, !coop);
-	auto file = PHYSFS_openWrite(last.c_str());
+	// D2 leaves pair locks behind and co-op keeps history alongside the slots
+	const auto sidecar = coop ? first.substr(0, first.rfind('/')) + "/coop_autosave_history.json" : first + ".pair.lock";
+	auto file = PHYSFS_openWrite(sidecar.c_str());
+	require(file && PHYSFS_close(file), "create save set sidecar");
+	file = PHYSFS_openWrite(last.c_str());
 	const char value[] = "Pilot\nFirst\n";
 	require(file && PHYSFS_writeBytes(file, value, sizeof(value) - 1) == sizeof(value) - 1 && PHYSFS_close(file),
 	        "write original save set pointer");
@@ -129,6 +134,7 @@ static void test_repair(bool coop)
 	        "stale selections leave the file intact");
 	const auto result = save_catalog::delete_slot(root, first.c_str(), 100, 0);
 	require(result.at("deleted") && result.at("reason") == "" && !PHYSFS_exists(first.c_str()), "delete selected file");
+	require(PHYSFS_exists(sidecar.c_str()), "leave unrelated save set files in place");
 	file = PHYSFS_openRead(last.c_str());
 	char pointer[128]{};
 	require(file && PHYSFS_readBytes(file, pointer, sizeof(pointer) - 1) > 0 && PHYSFS_close(file) &&

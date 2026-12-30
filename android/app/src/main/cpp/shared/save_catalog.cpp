@@ -40,14 +40,14 @@ static void collect_save_paths(const std::string &directory, std::vector<std::st
 		const std::string path = directory + "/" + name;
 		if (path.size() >= ANDROID_SAVE_META_PATH_LEN)
 			continue;
-		if (android_save_set_parse_slot(name, nullptr) >= 0) {
-			if (checkpoint_file_recover_save(path.c_str()))
-				paths.emplace_back(path);
-			continue;
-		}
 		struct stat st;
-		if (stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
+		if (stat(path.c_str(), &st) != 0)
+			continue;
+		if (S_ISDIR(st.st_mode))
 			collect_save_paths(path, paths, depth + 1);
+		else if (S_ISREG(st.st_mode) && android_save_set_parse_slot(name, nullptr) >= 0 &&
+		         checkpoint_file_recover_save(path.c_str()))
+			paths.emplace_back(path);
 	}
 }
 
@@ -537,7 +537,8 @@ static bool repair_deleted_save_set(const char *files_dir, const SavePath &delet
 	collect_save_paths(directory, paths);
 	if (!paths.empty())
 		return true;
-	if (rmdir(directory.c_str()) != 0 && errno != ENOENT)
+	// A set with no remaining slots can still contain pair locks or co-op history
+	if (rmdir(directory.c_str()) != 0 && errno != ENOENT && errno != ENOTEMPTY && errno != EEXIST)
 		return false;
 
 	const auto root = std::string(files_dir) + "/" + deleted.game + "x-redux/" ANDROID_SAVE_SET_ROOT_PLAYERS;
@@ -593,7 +594,7 @@ json delete_slot(const char *files_dir, const char *path,
 	                               : file_status(path).st_mtime;
 	if (expected_timestamp > 0 && timestamp != static_cast<uint64_t>(expected_timestamp))
 		return { { "deleted", false }, { "reason", "timestamp_changed" } };
-	if (remove(path) != 0)
+	if (unlink(path) != 0)
 		return { { "deleted", false }, { "reason", errno == ENOENT ? "already_deleted" : "delete_failed" } };
 	const bool repaired = repair_deleted_save_set(files_dir, file);
 	return { { "deleted", true }, { "reason", repaired ? "" : "save_set_cleanup_failed" } };
