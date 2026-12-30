@@ -90,10 +90,15 @@ function Resolve-SharewareTestData {
     )
 
     $config = Get-SharewareTestGameConfig -RepoRoot $RepoRoot -Game $Game
-    if (-not $DataDir) { $DataDir = $config.DataDir }
+    if (-not $DataDir) {
+        $DataDir = if ($env:DXX_TEST_GAME_DATA_ROOT) {
+            Join-Path $env:DXX_TEST_GAME_DATA_ROOT "shareware/$Game"
+        } else { $config.DataDir }
+    }
     try {
         return Assert-SharewareTestDataDirectory -Config $config -DataDir $DataDir
     } catch {
+        if ($env:DXX_TEST_GAME_DATA_ROOT) { throw }
         throw "$($_.Exception.Message)`nPrepare the pinned public fixtures explicitly: pwsh -NoProfile -File android/helpers/setup_shareware_test_data.ps1 -Game $Game -Download"
     }
 }
