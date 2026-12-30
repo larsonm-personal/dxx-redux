@@ -155,18 +155,17 @@ class AudioSourceManager(
         }
 
         /** Open PFDs kept alive during game session for SAF sources */
-        private val activePfds = mutableListOf<ParcelFileDescriptor>()
+        private var activePfds = emptyList<ParcelFileDescriptor>()
 
-        /** Close all PFDs from a previous game session */
+        private fun closeDescriptors(handles: List<ParcelFileDescriptor>) {
+            handles.forEach { runCatching { it.close() } }
+        }
+
         fun closeActivePfds() {
-            for (pfd in activePfds) {
-                try {
-                    pfd.close()
-                } catch (_: Exception) {
-                    // already closed
-                }
+            AtomicFilePublication.transaction {
+                closeDescriptors(activePfds)
+                activePfds = emptyList()
             }
-            activePfds.clear()
         }
     }
 
@@ -220,8 +219,6 @@ class AudioSourceManager(
 
     /** Get only enabled sources, in order */
     fun getEnabledSources(): List<AudioSource> = sources.filter { it.enabled }.sortedBy { it.order }
-
-    internal fun sourceFilesAvailable(source: AudioSource): Boolean = sourceFilesAvailable(source, activeSetDirOrNull())
 
     private fun logInfo(message: String) {
         runCatching { Log.i(TAG, message) }
@@ -429,96 +426,105 @@ class AudioSourceManager(
      * Returns true if a playlist was written, false if legacy mode.
      */
     fun writePlaylist(resolver: ContentResolver? = null): Boolean {
-        closeActivePfds()
-        val playlistFile = File(filesDir, PLAYLIST_FILE)
+        val pending = mutableListOf<ParcelFileDescriptor>()
+        try {
+            val discs = playableDiscs { paths -> openPlaylistBins(paths, resolver, pending) }
+            if (discs.isEmpty()) return false
+            val entries = JSONArray()
+            for ((src, cue, bins) in discs) {
+                val entry =
+                    JSONObject()
+                        .put("cue", resolvePlaylistCuePath(filesDir, src) { playlistPath(cue) })
+                        .put("bins", JSONArray(bins))
+                        .put("label", src.discLabel)
+                        .put("legacy_disc_id", src.legacyDiscId)
+                if (src.trackNames.isNotEmpty()) {
+                    val names = JSONObject()
+                    src.trackNames.forEach { (k, v) -> names.put(k.toString(), v) }
+                    entry.put("track_names", names)
+                }
+                entries.put(entry)
+            }
+            val playlist = JSONObject().put("sources", entries).toString(2)
+            // The existing playlist can still refer to open descriptors until publication succeeds
+            val handles = pending.toList()
+            AtomicFilePublication.transaction {
+                AtomicFilePublication.writeUtf8(File(filesDir, PLAYLIST_FILE), playlist)
+                closeDescriptors(activePfds)
+                activePfds = handles
+                pending.clear()
+            }
+            logInfo("Wrote $PLAYLIST_FILE with ${discs.size} sources (${handles.size} SAF fds)")
+            return true
+        } finally {
+            closeDescriptors(pending)
+        }
+    }
+
+    internal fun hasPlayableDisc(canRead: (String) -> Boolean): Boolean =
+        runCatching {
+            playableDiscs { paths ->
+                paths.takeIf { it.all { path -> isLocalCdContentPath(path) || canRead(path) } }
+            }.isNotEmpty()
+        }.getOrDefault(false)
+
+    private data class PlayableDisc(
+        val source: AudioSource,
+        val cue: File,
+        val bins: List<String>,
+    )
+
+    private fun playableDiscs(resolveLinks: (List<String>) -> List<String>?): List<PlayableDisc> {
         val activeSetDir = activeSetDirOrNull()
-        val enabled = getEnabledSources().filter { sourceFilesAvailable(it, activeSetDir) }
-        if (enabled.isEmpty()) {
-            return false
+        val discs = mutableListOf<PlayableDisc>()
+        for (source in getEnabledSources()) {
+            val cue = resolveExistingFile(source.cuePath, activeSetDir) ?: continue
+            val bins =
+                if (source.binContentUris.isEmpty()) {
+                    source.binPaths
+                        .mapNotNull { path -> resolveExistingFile(path, activeSetDir)?.let(::playlistPath) }
+                        .takeIf { it.size == source.binPaths.size }
+                } else {
+                    // Local links are absolute. Never substitute a different disc with the same filename
+                    if (source.binContentUris.any { isLocalCdContentPath(it) && !File(it).isFile }) continue
+                    resolveLinks(source.binContentUris)
+                }
+            if (bins.isNullOrEmpty()) continue
+            requireCueSizeWithinLimit(cue.length(), cue.name)
+            discs.add(PlayableDisc(source, cue, bins))
+            if (discs.size > AUDIO_PLAYLIST_MAX_SOURCES) break
         }
-        requireAudioPlaylistCapacity(enabled)
+        requireAudioPlaylistCapacity(discs.map { it.source })
+        return discs
+    }
 
-        val json = JSONObject()
-        val arr = JSONArray()
-        for (src in enabled) {
-            val entry = JSONObject()
-            val cuePath = resolvePlaylistCuePath(filesDir, src) { stagedCuePath(src, activeSetDir) }
-            resolveCdAudioSourceFile(filesDir, cuePath).takeIf { it.isFile }?.let {
-                requireCueSizeWithinLimit(it.length(), it.name)
-            }
-            entry.put("cue", cuePath)
-            val bins = JSONArray()
-            resolvePlaylistBinPaths(src, resolver, activeSetDir).forEach(bins::put)
-            entry.put("bins", bins)
-            entry.put("label", src.discLabel)
-            entry.put("legacy_disc_id", src.legacyDiscId)
-            if (src.trackNames.isNotEmpty()) {
-                val tn = JSONObject()
-                src.trackNames.forEach { (k, v) -> tn.put(k.toString(), v) }
-                entry.put("track_names", tn)
-            }
-            arr.put(entry)
+    private fun openPlaylistBins(
+        paths: List<String>,
+        resolver: ContentResolver?,
+        pending: MutableList<ParcelFileDescriptor>,
+    ): List<String>? {
+        val opened = mutableListOf<ParcelFileDescriptor>()
+        try {
+            val bins =
+                paths.map { path ->
+                    if (isLocalCdContentPath(path)) return@map path
+                    val handle = resolver?.openFileDescriptor(Uri.parse(path), "r") ?: return null
+                    opened.add(handle)
+                    "/proc/self/fd/${handle.fd}"
+                }
+            pending.addAll(opened)
+            opened.clear()
+            return bins
+        } catch (e: Exception) {
+            logInfo("Could not open linked CD image: ${e.message}")
+            return null
+        } finally {
+            closeDescriptors(opened)
         }
-        json.put("sources", arr)
-
-        AtomicFilePublication.writeUtf8(playlistFile, json.toString(2))
-        logInfo("Wrote $PLAYLIST_FILE with ${enabled.size} sources (${activePfds.size} SAF fds)")
-        return true
     }
 
     private fun activeSetDirOrNull(): File? =
         setDir ?: runCatching { FileSetManager(filesDir).let { it.getSetDir(it.getActive()) } }.getOrNull()
-
-    private fun resolvePlaylistBinPaths(
-        src: AudioSource,
-        resolver: ContentResolver?,
-        activeSetDir: File?,
-    ): List<String> {
-        val binContentUris = src.binContentUris
-        if (binContentUris.isEmpty()) {
-            return src.binPaths.map { resolveBinPath(it, activeSetDir) }
-        }
-
-        val openedPfds = mutableListOf<ParcelFileDescriptor>()
-        return try {
-            binContentUris
-                .map { uriStr ->
-                    if (isLocalCdContentPath(uriStr)) {
-                        return@map resolveBinPath(uriStr, activeSetDir)
-                    }
-                    val pfd =
-                        openBinContentUri(uriStr, resolver)
-                            ?: throw IllegalStateException("Could not open BIN content URI: $uriStr")
-                    openedPfds.add(pfd)
-                    "/proc/self/fd/${pfd.fd}"
-                }.also { activePfds.addAll(openedPfds) }
-        } catch (e: Exception) {
-            openedPfds.forEach { pfd ->
-                try {
-                    pfd.close()
-                } catch (_: Exception) {
-                    // already closed
-                }
-            }
-            Log.w(TAG, "BIN fd open failed for ${src.discLabel}", e)
-            src.binPaths.map { resolveBinPath(it, activeSetDir) }
-        }
-    }
-
-    private fun openBinContentUri(
-        uriStr: String,
-        resolver: ContentResolver?,
-    ): ParcelFileDescriptor? =
-        if (isLocalCdContentPath(uriStr)) {
-            ParcelFileDescriptor.open(
-                File(uriStr),
-                ParcelFileDescriptor.MODE_READ_ONLY,
-            )
-        } else if (resolver != null) {
-            resolver.openFileDescriptor(Uri.parse(uriStr), "r")
-        } else {
-            null
-        }
 
     internal fun resolveSourceFile(path: String): File? =
         resolveExistingFile(path, activeSetDirOrNull(), includeDisabledManaged = true)
@@ -529,27 +535,15 @@ class AudioSourceManager(
         includeDisabledManaged: Boolean = false,
     ): File? {
         val direct = File(path)
-        if (direct.isAbsolute && direct.exists()) return direct
+        if (direct.isAbsolute) return direct.takeIf { it.isFile }
 
         val local = File(filesDir, path)
-        if (local.exists()) return local
+        if (local.isFile) return local
 
         val name = direct.name.takeIf { it.isNotEmpty() } ?: return null
-        return activeSetDir?.let { setDir ->
-            findCaseInsensitive(setDir, name)
-                ?: FileSetContentManager(setDir).resolveFile(path, !includeDisabledManaged)
-        }
-    }
-
-    private fun sourceFilesAvailable(
-        source: AudioSource,
-        activeSetDir: File?,
-    ): Boolean {
-        if (resolveExistingFile(source.cuePath, activeSetDir) == null) return false
-        val contentBins = source.binContentUris
-        val localBins =
-            if (contentBins.isEmpty()) source.binPaths else contentBins.filter(::isLocalCdContentPath)
-        return localBins.all { resolveExistingFile(it, activeSetDir) != null }
+        val directory = activeSetDir ?: return null
+        return findCaseInsensitive(directory, name)
+            ?: FileSetContentManager(directory).resolveFile(path, !includeDisabledManaged)?.takeIf { it.isFile }
     }
 
     private fun findCaseInsensitive(
@@ -557,40 +551,11 @@ class AudioSourceManager(
         name: String,
     ): File? {
         val target = name.lowercase()
-        return dir.listFiles()?.firstOrNull { it.name.lowercase() == target }
+        return dir.listFiles()?.firstOrNull { it.name.lowercase() == target && it.isFile }
     }
 
-    private fun stagedCuePath(
-        src: AudioSource,
-        activeSetDir: File?,
-    ): String {
-        val localCue = resolveCdAudioSourceFile(filesDir, src.cuePath)
-        if (localCue.exists()) return src.cuePath
-
-        val cueFile = resolveExistingFile(src.cuePath, activeSetDir) ?: return src.cuePath
-        requireCueSizeWithinLimit(cueFile.length(), cueFile.name)
-        val stageDir = File(filesDir, "audio_cue_stage").also { it.mkdirs() }
-        val safeId = src.id.replace(Regex("[^A-Za-z0-9_.-]"), "_")
-        val ext = cueFile.extension.ifEmpty { "cue" }
-        val staged = File(stageDir, "$safeId.$ext")
-        if (!staged.exists() || staged.length() != cueFile.length() || staged.lastModified() < cueFile.lastModified()) {
-            LauncherFileCopy.copyFileToFile(cueFile, staged, maxBytes = CD_CUE_MAX_BYTES)
-            staged.setLastModified(cueFile.lastModified())
-        }
-        return staged.relativeTo(filesDir).path
-    }
-
-    private fun resolveBinPath(
-        path: String,
-        activeSetDir: File?,
-    ): String {
-        val resolved = resolveExistingFile(path, activeSetDir) ?: return path
-        return if (isUnderDirectory(resolved, filesDir)) {
-            resolved.relativeTo(filesDir).path
-        } else {
-            resolved.absolutePath
-        }
-    }
+    private fun playlistPath(file: File): String =
+        if (isUnderDirectory(file, filesDir)) file.relativeTo(filesDir).path else file.absolutePath
 
     // ── Persistence ───────────────────────────────────────────────
 

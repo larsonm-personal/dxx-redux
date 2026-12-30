@@ -22,20 +22,7 @@ internal fun musicOverlaySourceOptions(
             add(MusicOverlaySourceOption("files", "Files"))
         }
         val audioSourceManager = AudioSourceManager.forActiveSet(filesDir)
-        val cdSources = audioSourceManager.getEnabledSources()
-        val cdAvailable =
-            runCatching {
-                val availableSources =
-                    cdSources.filter { source ->
-                        audioSourceManager.sourceFilesAvailable(source) &&
-                            source
-                                .binContentUris
-                                .filterNot(::isLocalCdContentPath)
-                                .all { canAccessUri(it, true) }
-                    }
-                requireAudioPlaylistCapacity(availableSources)
-                availableSources.isNotEmpty()
-            }.getOrDefault(false)
+        val cdAvailable = audioSourceManager.hasPlayableDisc { uri -> canAccessUri(uri, true) }
         if (cdAvailable || activeSource == "cd") {
             add(MusicOverlaySourceOption("cd", "CD"))
         }

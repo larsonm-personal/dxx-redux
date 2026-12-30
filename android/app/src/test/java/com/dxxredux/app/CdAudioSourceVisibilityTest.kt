@@ -1,5 +1,6 @@
 package com.dxxredux.app
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -165,6 +166,48 @@ class CdAudioSourceVisibilityTest {
         assertEquals(false, hasSafLinkedCdContent(mergedLocalSource))
         assertEquals(true, hasSafLinkedCdContent(safSource))
         assertEquals(true, hasSafLinkedCdContent(multiSafSource))
+    }
+
+    @Test
+    fun aMissingLinkedDiscCannotPlayAnUnrelatedLocalCopy() {
+        val root = temporaryFolder.root
+        val setDir = temporaryFolder.newFolder("active")
+        val manager = AudioSourceManager(root, setDir)
+        File(root, "disc.cue").writeText("FILE disc.bin BINARY")
+        File(setDir, "disc.bin").writeText("unrelated")
+        val missing = File(temporaryFolder.newFolder("external"), "disc.bin")
+        manager.addSource(testSource("missing", binContentUris = listOf(missing.absolutePath)))
+        assertEquals(false, manager.writePlaylist())
+        assertEquals(false, manager.hasPlayableDisc { true })
+        assertEquals(false, File(root, "audio_playlist.json").exists())
+    }
+
+    @Test
+    fun discDirectoriesAndEmptyBinListsAreNotPlayable() {
+        val root = temporaryFolder.root
+        val manager = AudioSourceManager(root)
+        File(root, "disc.cue").writeText("FILE disc.bin BINARY")
+        File(root, "disc.bin").mkdir()
+        manager.addSource(testSource("directory"))
+        manager.addSource(testSource("empty", binPaths = emptyList()))
+        assertEquals(false, manager.writePlaylist())
+    }
+
+    @Test
+    fun unavailableLinkDoesNotDisplaceAPlayableDisc() {
+        val root = temporaryFolder.root
+        val manager = AudioSourceManager(root)
+        File(root, "disc.cue").writeText("FILE disc.bin BINARY")
+        File(root, "disc.bin").writeText("playable")
+        manager.addSource(testSource("missing", binContentUris = listOf("content://missing")))
+        assertEquals(false, manager.hasPlayableDisc { false })
+        assertEquals(true, manager.hasPlayableDisc { true })
+        manager.addSource(testSource("local"))
+        assertEquals(true, manager.hasPlayableDisc { false })
+        assertEquals(true, manager.writePlaylist())
+        val sources = JSONObject(File(root, "audio_playlist.json").readText()).getJSONArray("sources")
+        assertEquals(1, sources.length())
+        assertEquals("local", sources.getJSONObject(0).getString("label"))
     }
 
     private fun testSource(

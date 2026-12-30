@@ -2306,7 +2306,13 @@ internal fun MusicInfoSection(
         }
     }
 
-    val hasCdAudio = audioSources.any { it.enabled }
+    val hasCdAudio by produceState(false, audioSrcManager, audioSources, musicMode) {
+        val manager = audioSrcManager
+        value = musicMode == "cd" && manager != null &&
+            withContext(Dispatchers.IO) {
+                manager.hasPlayableDisc { uri -> canAccessSafUri(context, Uri.parse(uri), useFileDescriptor = true) }
+            }
+    }
     var expanded by remember { mutableStateOf(false) }
 
     val (modeLabel, musicReady) =
