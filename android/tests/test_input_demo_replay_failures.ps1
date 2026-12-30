@@ -170,9 +170,10 @@ int main(int argc, char **argv) {
             foreach ($name in @('.plr', '.plx', 'unwanted.plr', 'descent.cfg')) {
                 [IO.File]::WriteAllText((Join-Path $profile $name), 'stale parent pilot or configuration')
             }
-            foreach ($base in @('picked', 'Players/nested')) {
-                [IO.File]::WriteAllBytes((Join-Path $profile ($base + '.plr')), [byte[]]@(0, 255, 17, 34))
-                [IO.File]::WriteAllText((Join-Path $profile ($base + '.plx')), 'selected pilot extensions')
+            # The child expects the requested spelling even on a case-sensitive host
+            foreach ($base in @('Picked', 'Players/Nested')) {
+                [IO.File]::WriteAllBytes((Join-Path $profile ($base + '.PLR')), [byte[]]@(0, 255, 17, 34))
+                [IO.File]::WriteAllText((Join-Path $profile ($base + '.PlX')), 'selected pilot extensions')
             }
         }
         foreach ($file in Get-ChildItem -LiteralPath $parentHome -File -Recurse -Force) {

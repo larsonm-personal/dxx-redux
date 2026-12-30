@@ -523,12 +523,14 @@ function Copy-RequestedReplayPilot {
     $sourceRoot = Get-NativeReplayProfileDirectory -HomeDirectory $sourceHome -GameName $GameName
     foreach ($relative in @('', 'Players')) {
         $sourceDirectory = if ($relative) { Join-Path $sourceRoot $relative } else { $sourceRoot }
-        $playerFile = Get-InputDemoCaseInsensitiveChildFile -Directory $sourceDirectory -Name ($baseName + '.plr')
+        $pilotFiles = Get-ChildItem -LiteralPath $sourceDirectory -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.BaseName.Equals($baseName, [StringComparison]::OrdinalIgnoreCase) }
+        $playerFile = $pilotFiles | Where-Object Extension -eq '.plr' | Select-Object -First 1
         if (-not $playerFile) { continue }
         $targetDirectory = if ($relative) { Join-Path $Destination $relative } else { $Destination }
         New-Item -ItemType Directory -Path $targetDirectory -Force | Out-Null
         Copy-Item -LiteralPath $playerFile.FullName -Destination (Join-Path $targetDirectory ($baseName + '.plr')) -Force
-        $extendedFile = Get-InputDemoCaseInsensitiveChildFile -Directory $sourceDirectory -Name ($baseName + '.plx')
+        $extendedFile = $pilotFiles | Where-Object Extension -eq '.plx' | Select-Object -First 1
         if ($extendedFile) {
             Copy-Item -LiteralPath $extendedFile.FullName -Destination (Join-Path $targetDirectory ($baseName + '.plx')) -Force
         }

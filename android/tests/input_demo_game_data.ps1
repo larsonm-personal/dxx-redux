@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 # Shared host-side game-data resolver for input-demo tests.
 
-. (Join-Path (Split-Path $PSScriptRoot) 'helpers' 'standard_game_data.ps1')
+. (Join-Path (Split-Path $PSScriptRoot) 'helpers/standard_game_data.ps1')
 
 function Get-InputDemoGameConfig {
     param(
