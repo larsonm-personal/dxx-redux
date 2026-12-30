@@ -15,7 +15,10 @@ $exe = if ($HeadlessExecutable) {
 } else {
     Join-RegressionPath $repoRoot 'buildd2' 'main' (Get-RegressionHostExecutableNames -BaseName 'dxx-redux-d2-headless-route')[0]
 }
-if (-not $HogDir) { $HogDir = Join-Path $repoRoot 'game_data/CD images/Descent II (USA) (v1.1)/data_tracks/d2data' }
+if (-not $HogDir) {
+    . (Join-Path $repoRoot 'android/helpers/standard_game_data.ps1')
+    $HogDir = Join-Path (Get-TestGameDataRoot -RepoRoot $repoRoot) 'CD images/Descent II (USA) (v1.1)/data_tracks/d2data'
+}
 . $helper
 
 function Assert-Equal {
