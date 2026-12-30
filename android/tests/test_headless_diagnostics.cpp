@@ -23,6 +23,9 @@ static bool test_headless_args()
 	// An explicit empty mission requests the built-in campaign
 	char builtin[] = "";
 	char *campaign[] = { program, option, builtin };
+	if (find_arg_value(3, campaign, option) != builtin || find_arg_value(4, missing, output) != level ||
+	    find_arg_value(4, args, option) || find_arg_value(4, args, "-absent"))
+		return false;
 	HeadlessArgs defaults{ 3, campaign };
 	if (defaults.value(option, true) != builtin || defaults.missing_value)
 		return false;

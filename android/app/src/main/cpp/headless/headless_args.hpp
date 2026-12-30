@@ -25,12 +25,17 @@ struct HeadlessArgs {
 		return index(name) >= 0;
 	}
 
+	const char *following(int i) const
+	{
+		return i >= 0 && i + 1 < argc ? argv[i + 1] : nullptr;
+	}
+
 	const char *value(const char *name, bool allow_empty = false)
 	{
 		const int i = index(name);
 		if (i < 0)
 			return nullptr;
-		const char *next = i + 1 < argc ? argv[i + 1] : nullptr;
+		const char *next = following(i);
 		// A secret level such as -2 is a value, unlike a following option
 		const bool option = next && next[0] == '-' &&
 		                    (next[1] == '-' || std::isalpha(static_cast<unsigned char>(next[1])));
@@ -41,6 +46,13 @@ struct HeadlessArgs {
 		return nullptr;
 	}
 };
+
+// XL probes interpret their own values, including empty and option-like strings
+static inline const char *find_arg_value(int argc, char *argv[], const char *name)
+{
+	const HeadlessArgs args{ argc, argv };
+	return args.following(args.index(name));
+}
 
 // Do not accept partial values or silently clamp long overflow on Windows
 static inline bool parse_headless_int(const char *text, int &value)
