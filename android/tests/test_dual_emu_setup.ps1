@@ -148,8 +148,9 @@ function Start-ManualMatchmakingServer {
             -RedirectStandardOutput $serverLog `
             -RedirectStandardError $serverErr
     } finally {
-        foreach ($kv in $previous.GetEnumerator()) {
-            [Environment]::SetEnvironmentVariable($kv.Key, $kv.Value)
+        # Use the Env provider so a missing variable stays absent
+        foreach ($key in $previous.Keys) {
+            Set-Item -LiteralPath "Env:$key" -Value $previous[$key]
         }
     }
     if (-not (Wait-MatchmakingServer -Process $script:serverProcess)) {

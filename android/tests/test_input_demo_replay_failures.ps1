@@ -307,7 +307,7 @@ int main(int argc, char **argv) {
     } finally {
         $env:DXX_REPLAY_RUNNER_TEST = $previousScenario
         foreach ($name in $savedEnvironment.Keys) {
-            [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name])
+            Set-Item -LiteralPath "Env:$name" -Value $savedEnvironment[$name]
         }
     }
     $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $testRoot 'report.json') -Encoding utf8

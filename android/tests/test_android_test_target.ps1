@@ -15,8 +15,13 @@ $priorSerial = $env:ANDROID_SERIAL
 $priorPackage = $env:DXX_TEST_PACKAGE
 $priorAndroidRoot = $script:ANDROID_ROOT
 $emulatorEnvironment = @{}
-foreach ($key in @('DXX_TEST_PRIMARY_SERIAL', 'DXX_TEST_SECONDARY_SERIAL', 'DXX_TEST_PRIMARY_AVD', 'DXX_TEST_SECONDARY_AVD')) {
+foreach ($key in @('DXX_TEST_PRIMARY_SERIAL', 'DXX_TEST_SECONDARY_SERIAL', 'DXX_TEST_PRIMARY_AVD', 'DXX_TEST_SECONDARY_AVD', 'RUST_LOG')) {
     $emulatorEnvironment[$key] = [Environment]::GetEnvironmentVariable($key)
+}
+function Restore-EmulatorEnvironment {
+    foreach ($key in $emulatorEnvironment.Keys) {
+        Set-Item -LiteralPath "Env:$key" -Value $emulatorEnvironment[$key]
+    }
 }
 try {
     # Execute the actual game prelaunch callback without launching a device
@@ -224,15 +229,17 @@ function Stop-ManagedEmulator { param($Serial); $events.Add("stop $Serial") }
         }
         Assert-Equal "$expected;stop emulator-5680" ($events -join ';') 'NoBuild reports a missing binary and cleans up'
         $missingServer = $false
-        $events.Clear()
-        $priorLog = $env:RUST_LOG
-        & (Join-Path $scripts 'test_dual_emu.ps1') -NoBuild -NoData -KillOnExit | Out-Null
-        Assert-Equal $priorLog $env:RUST_LOG 'Leave the parent logging configuration intact'
         $expectedEvents = @(
             $expected, 'server info', 'start NAT', 'stun_override emulator-5678', 'stun_override emulator-5680',
             'stun_override_clear emulator-5678', 'stun_override_clear emulator-5680', 'stop NAT', 'stop server', 'stop emulator-5680'
         )
-        Assert-Equal ($expectedEvents -join ';') ($events -join ';') 'Interactive setup cleans up in reverse order'
+        foreach ($logLevel in @($null, 'warn')) {
+            $events.Clear()
+            $env:RUST_LOG = $logLevel
+            & (Join-Path $scripts 'test_dual_emu.ps1') -NoBuild -NoData -KillOnExit | Out-Null
+            Assert-Equal $logLevel $env:RUST_LOG 'Leave the parent logging configuration intact'
+            Assert-Equal ($expectedEvents -join ';') ($events -join ';') 'Interactive setup cleans up in reverse order'
+        }
     }
 
     & {
@@ -281,7 +288,7 @@ Start-Sleep -Seconds 30
     Assert-Equal 'emulator-5680' $configured.SecondarySerial 'Configured secondary'
     Assert-Equal 'FixturePrimary' $configured.PrimaryAvd 'Configured primary AVD'
     Assert-Equal 'FixtureSecondary' $configured.SecondaryAvd 'Configured secondary AVD'
-    foreach ($key in $emulatorEnvironment.Keys) { [Environment]::SetEnvironmentVariable($key, $emulatorEnvironment[$key]) }
+    Restore-EmulatorEnvironment
     # A protected fixture must not replace its profile if that emulator disappears
     $script:NoEmulatorRecovery = $true
     $script:fixtureEmulatorReady = $true
@@ -451,7 +458,7 @@ Start-Sleep -Seconds 30
     Assert-Equal $null (Invoke-PrimaryEmulatorPreflight -RequireStandardGameData) 'Failed device provisioning must stop preflight'
     Write-Host 'PASS: Android target selection, child inheritance and physical recovery'
 } finally {
-    foreach ($key in $emulatorEnvironment.Keys) { [Environment]::SetEnvironmentVariable($key, $emulatorEnvironment[$key]) }
+    Restore-EmulatorEnvironment
     $script:ANDROID_ROOT = $priorAndroidRoot
     $env:ANDROID_SERIAL = $priorSerial
     $env:DXX_TEST_PACKAGE = $priorPackage
