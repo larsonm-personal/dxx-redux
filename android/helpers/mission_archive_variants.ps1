@@ -6,7 +6,8 @@ function Initialize-MetadataKotlinCli {
     $cliName = if (Test-RegressionWindowsHost) { 'mission-metadata-cli.bat' } else { 'mission-metadata-cli' }
     $cli = Join-Path $androidRoot "mission-metadata-cli/build/install/mission-metadata-cli/bin/$cliName"
     if (-not $NoBuild) {
-        & (Resolve-RegressionGradleWrapper -AndroidDir $androidRoot) -p $androidRoot :mission-metadata-cli:installDist --console=plain 2>&1 |
+        # Do not leave a daemon holding the redirected handles of the host runner
+        & (Resolve-RegressionGradleWrapper -AndroidDir $androidRoot) -p $androidRoot :mission-metadata-cli:installDist --no-daemon --console=plain 2>&1 |
             ForEach-Object { Write-Host ([string]$_) }
         if ($LASTEXITCODE -ne 0) { throw "Mission metadata Kotlin CLI build failed with exit code $LASTEXITCODE" }
     }
