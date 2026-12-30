@@ -7,4 +7,4 @@ param(
     [string]$OutputDirectory,
     [switch]$NoEngineBuild
 )
-& (Join-Path $PSScriptRoot '../helpers/run_native_engine_fixture.ps1') -Fixture cd_preview_completion -ExpectedCases 16 @PSBoundParameters
+& (Join-Path $PSScriptRoot '../helpers/run_native_engine_fixture.ps1') -Fixture cd_preview_completion -ExpectedCases 18 @PSBoundParameters

@@ -25,6 +25,11 @@ struct preview_output {
 	float volume;
 	void (*report_samples)(const short *samples, int count);
 
+	/* UI operations serialize with final completion. The decoder clears an
+	 * asynchronous seek after replacing the queue. -1 means no pending seek */
+	pthread_mutex_t control_mutex;
+	int seek_target_ms;
+
 	struct preview_device device;
 	pthread_t thread;
 	int thread_created;

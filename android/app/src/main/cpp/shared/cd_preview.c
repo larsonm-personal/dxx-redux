@@ -36,22 +36,27 @@
 static struct preview_output s_output = {
 	.tag = TAG,
 	.volume = MUSIC_CD_PREVIEW_VOLUME_SCALE * MUSIC_CD_VOLUME_SCALE,
+	.control_mutex = PTHREAD_MUTEX_INITIALIZER,
+	.seek_target_ms = -1,
 	.queue_mutex = PTHREAD_MUTEX_INITIALIZER,
 };
 
 /* ── Playback state ──────────────────────────────────────────────────── */
 
 static FILE *s_track_file;
-static pthread_mutex_t s_control_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t s_playback_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static int s_start_sector = 0; /* first sector of current track */
 static int s_read_sector = 0;  /* next sector to read */
 static int s_track_end = 0;    /* sector past end */
-static int s_num_sectors = 0;  /* total sectors in track */
 static int s_output_rate = 48000;
 
 static struct cd_pcm s_pcm;
+
+static int track_sectors(void)
+{
+	return s_track_file ? s_track_end - s_start_sector : 0;
+}
 
 static int refill_pcm(void)
 {
@@ -146,7 +151,7 @@ static int start_bins(const char *const *paths, const int *fds, int count, const
 	int result = 0;
 	int audio_index = 0;
 
-	pthread_mutex_lock(&s_control_mutex);
+	pthread_mutex_lock(&s_output.control_mutex);
 	cd_preview_stop_internal();
 	if ((!paths && !fds) || count < 1 || count > CUE_MAX_FILES || !cue_path ||
 	    audio_track_1based < 1 || sample_rate <= 0) {
@@ -183,13 +188,12 @@ static int start_bins(const char *const *paths, const int *fds, int count, const
 
 		s_track_file = files[track->file_index];
 		s_start_sector = s_read_sector = track->start_sector;
-		s_num_sectors = track->num_sectors;
-		s_track_end = s_start_sector + s_num_sectors;
+		s_track_end = s_start_sector + track->num_sectors;
 		s_output_rate = sample_rate;
 		cd_pcm_reset(&s_pcm);
 		LOGI("Starting track %d (audio #%d): file=%d sectors %d-%d (%d), rate=%d",
 		     i + 1, audio_index, track->file_index, s_start_sector, s_track_end - 1,
-		     s_num_sectors, sample_rate);
+		     track->num_sectors, sample_rate);
 		result = preview_output_start(&s_output, sample_rate, render_thread_func);
 		if (result)
 			files[track->file_index] = NULL;
@@ -203,7 +207,7 @@ done:
 	free(cue_text);
 	for (int i = 0; i < CUE_MAX_FILES; ++i)
 		if (files[i]) fclose(files[i]);
-	pthread_mutex_unlock(&s_control_mutex);
+	pthread_mutex_unlock(&s_output.control_mutex);
 	return result;
 }
 
@@ -233,23 +237,23 @@ int cd_preview_start_multi_fd(const int *fds, int num_fds,
 
 void cd_preview_stop(void)
 {
-	pthread_mutex_lock(&s_control_mutex);
+	pthread_mutex_lock(&s_output.control_mutex);
 	cd_preview_stop_internal();
-	pthread_mutex_unlock(&s_control_mutex);
+	pthread_mutex_unlock(&s_output.control_mutex);
 }
 
 void cd_preview_pause(void)
 {
-	pthread_mutex_lock(&s_control_mutex);
+	pthread_mutex_lock(&s_output.control_mutex);
 	preview_output_set_paused(&s_output, 1);
-	pthread_mutex_unlock(&s_control_mutex);
+	pthread_mutex_unlock(&s_output.control_mutex);
 }
 
 void cd_preview_resume(void)
 {
-	pthread_mutex_lock(&s_control_mutex);
+	pthread_mutex_lock(&s_output.control_mutex);
 	preview_output_set_paused(&s_output, 0);
-	pthread_mutex_unlock(&s_control_mutex);
+	pthread_mutex_unlock(&s_output.control_mutex);
 }
 
 int cd_preview_seek(float fraction)
@@ -257,13 +261,13 @@ int cd_preview_seek(float fraction)
 	int target;
 	int result = 0;
 
-	pthread_mutex_lock(&s_control_mutex);
+	pthread_mutex_lock(&s_output.control_mutex);
 	pthread_mutex_lock(&s_playback_mutex);
 	if (preview_output_state(&s_output) == PREVIEW_STOPPED || isnan(fraction)) goto done;
 	if (fraction < 0.0f) fraction = 0.0f;
 	if (fraction > 1.0f) fraction = 1.0f;
 
-	target = s_start_sector + (int) ((double) fraction * s_num_sectors);
+	target = s_start_sector + (int) ((double) fraction * track_sectors());
 	if (target >= s_track_end) target = s_track_end - 1;
 	if (target < s_start_sector) target = s_start_sector;
 
@@ -275,22 +279,22 @@ int cd_preview_seek(float fraction)
 
 done:
 	pthread_mutex_unlock(&s_playback_mutex);
-	pthread_mutex_unlock(&s_control_mutex);
+	pthread_mutex_unlock(&s_output.control_mutex);
 	return result;
 }
 
 int cd_preview_get_state(int *out_position_ms, int *out_duration_ms)
 {
 	int state;
-	pthread_mutex_lock(&s_control_mutex);
+	pthread_mutex_lock(&s_output.control_mutex);
 	/* Duration from sector count */
-	int duration_ms = (int) ((long long) s_num_sectors * CD_FRAMES_PER_SECTOR * 1000 /
+	int duration_ms = (int) ((long long) track_sectors() * CD_FRAMES_PER_SECTOR * 1000 /
 	                         CD_SAMPLE_RATE);
 
 	state = preview_output_state(&s_output);
 	if (out_position_ms)
 		*out_position_ms = preview_output_position_ms(&s_output, s_output_rate, duration_ms);
 	if (out_duration_ms) *out_duration_ms = duration_ms;
-	pthread_mutex_unlock(&s_control_mutex);
+	pthread_mutex_unlock(&s_output.control_mutex);
 	return state;
 }

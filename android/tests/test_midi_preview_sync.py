@@ -31,10 +31,10 @@ class MidiPreviewSynchronizationTest(unittest.TestCase):
         require_order(
             self,
             body,
-            "pthread_mutex_lock(&s_control_mutex)",
+            "pthread_mutex_lock(&s_output.control_mutex)",
             "target_ms = (int)",
-            "__atomic_store_n(&s_seek_target_ms, target_ms",
-            "pthread_mutex_unlock(&s_control_mutex)",
+            "__atomic_store_n(&s_output.seek_target_ms, target_ms",
+            "pthread_mutex_unlock(&s_output.control_mutex)",
         )
         self.assertNotIn("preview_output_seek(", body)
         self.assertNotIn("approximate_seek(", body)
@@ -47,7 +47,7 @@ class MidiPreviewSynchronizationTest(unittest.TestCase):
             body,
             "preview_output_state(",
             "__atomic_load_n(&s_duration_ms",
-            "__atomic_load_n(&s_seek_target_ms",
+            "__atomic_load_n(&s_output.seek_target_ms",
             "preview_output_position_ms(",
         )
         self.assertNotIn("pthread_mutex_lock", body)
@@ -65,9 +65,9 @@ class MidiPreviewSynchronizationTest(unittest.TestCase):
         require_order(
             self,
             function_body(self.source, "render_thread_func"),
-            "__atomic_load_n(&s_seek_target_ms",
+            "__atomic_load_n(&s_output.seek_target_ms",
             "approximate_seek(target_ms)",
-            "__atomic_compare_exchange_n(&s_seek_target_ms",
+            "__atomic_compare_exchange_n(&s_output.seek_target_ms",
             "render_midi_frames(buf, CHUNK)",
         )
 
@@ -121,8 +121,8 @@ class MidiPreviewSynchronizationTest(unittest.TestCase):
             "midi_preview_seek",
         ):
             body = function_body(self.source, name)
-            self.assertIn("pthread_mutex_lock(&s_control_mutex)", body)
-            self.assertIn("pthread_mutex_unlock(&s_control_mutex)", body)
+            self.assertIn("pthread_mutex_lock(&s_output.control_mutex)", body)
+            self.assertIn("pthread_mutex_unlock(&s_output.control_mutex)", body)
 
 
 if __name__ == "__main__":

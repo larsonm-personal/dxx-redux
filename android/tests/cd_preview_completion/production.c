@@ -125,7 +125,7 @@ static int prepare(int sectors, int rate, short value)
 	audible_samples = 0;
 	s_track_file = write_fixture(sectors, value);
 	s_start_sector = s_read_sector = 0;
-	s_num_sectors = s_track_end = sectors;
+	s_track_end = sectors;
 	s_output_rate = rate;
 	cd_pcm_reset(&s_pcm);
 	prime_queue(&s_output);
@@ -158,10 +158,12 @@ static void stop_and_check(void)
 	        "public stop releases producer, file and device");
 	require(queue_count == 0 && pcm_ring_available(&s_output.ring) == 0,
 	        "stop discards both queued output domains");
-	require(cd_preview_get_state(NULL, NULL) == CDP_STOPPED, "explicit stopped state");
+	int position, duration;
+	require(cd_preview_get_state(&position, &duration) == CDP_STOPPED, "explicit stopped state");
+	require(position == 0 && duration == 0, "explicit stop clears timing for the old disc");
 }
 
-static void check_midi_tail(void)
+static struct preview_output *queue_midi_tail(void)
 {
 	struct preview_output *output = midi_tail_output();
 	prime_queue(output);
@@ -175,6 +177,12 @@ static void check_midi_tail(void)
 	require(midi_preview_get_state(NULL, NULL) == MDP_PLAYING, "MIDI state survives ring drain");
 	consume_device_buffer(output);
 	require(audible_samples == 0 && midi_preview_get_state(NULL, NULL) == MDP_PLAYING, "initial silence is not completion");
+	return output;
+}
+
+static void check_midi_tail(void)
+{
+	struct preview_output *output = queue_midi_tail();
 	consume_device_buffer(output);
 	require(audible_samples == 480, "MIDI plays every sample once");
 	require(midi_tail_position() == 5, "position reflects the final buffer immediately");
@@ -184,6 +192,33 @@ static void check_midi_tail(void)
 	require(midi_preview_get_state(NULL, NULL) == MDP_STOPPED, "MIDI controls cannot revive a finished track");
 	consume_device_buffer(output);
 	require(queue_count == PREVIEW_BUFFER_COUNT - 1, "finished output does not keep re-enqueuing silence");
+	preview_output_stop(output);
+}
+
+/* Hold back the renderer after it publishes EOF. A UI seek can still arrive
+ * between submission and playback of the last buffer */
+static void check_midi_seek_while_draining(void)
+{
+	struct preview_output *output = queue_midi_tail();
+	require(midi_preview_seek(0.5f), "seek accepted before the last buffer plays");
+	consume_device_buffer(output);
+	require(audible_samples == 480, "last buffer reached the device");
+	require(midi_preview_get_state(NULL, NULL) == MDP_PLAYING && midi_tail_position() == 2,
+	        "device drain must leave an accepted seek for the renderer");
+	preview_output_stop(output);
+}
+
+static void check_control_during_drain(void)
+{
+	struct preview_output *output = queue_midi_tail();
+	pthread_mutex_lock(&output->control_mutex);
+	consume_device_buffer(output);
+	pthread_mutex_unlock(&output->control_mutex);
+	require(audible_samples == 480 && midi_preview_get_state(NULL, NULL) == MDP_PLAYING,
+	        "a busy control defers completion without blocking the callback");
+	consume_device_buffer(output);
+	require(audible_samples == 480 && midi_preview_get_state(NULL, NULL) == MDP_STOPPED,
+	        "completion retries on the next buffer without duplicating audio");
 	preview_output_stop(output);
 }
 
@@ -330,6 +365,10 @@ int run_cd_preview_completion(const char *trace_path)
 
 	check_midi_tail();
 	fputs(",\n  {\"scenario\":\"midi-tail\",\"audible_samples\":480}", trace);
+	check_midi_seek_while_draining();
+	fputs(",\n  {\"scenario\":\"midi-seek-while-draining\"}", trace);
+	check_control_during_drain();
+	fputs(",\n  {\"scenario\":\"busy-control-at-end\"}", trace);
 	/* End-to-end valid BIN/CUE parsing and real platform OpenSL callbacks */
 	FILE *cue = fopen("preview-tail.cue", "w");
 	require(cue != NULL, "create valid CUE");
@@ -349,6 +388,10 @@ int run_cd_preview_completion(const char *trace_path)
 		}
 		long long frames = preview_output_frames(&s_output);
 		require(frames == (full ? 2048 : 588), "real output receives complete valid track");
+		int position, duration;
+		cd_preview_get_state(&position, &duration);
+		require(duration == (full ? 53 : 13) && position == duration,
+		        "natural completion keeps the final time available");
 		require(pcm_ring_available(&s_output.ring) == 0, "real output leaves no ring tail");
 		for (int i = 0; i < PREVIEW_BUFFER_COUNT; ++i)
 			require(s_output.queued_frames[i] == 0, "real output has consumed each audio buffer");
@@ -364,6 +407,6 @@ int run_cd_preview_completion(const char *trace_path)
 	require(remove("preview-tail.cue") == 0, "remove CUE fixture");
 	fputs("\n]\n", trace);
 	require(fclose(trace) == 0, "save trace");
-	puts("PASS: 16 actual production CD and MIDI preview completion cases");
+	puts("PASS: 18 actual production CD and MIDI preview completion cases");
 	return 0;
 }
