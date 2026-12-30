@@ -56,9 +56,10 @@ internal class ControllerOverlayChecks(
         action: Int,
         x: Float,
         y: Float,
+        heldMs: Long = 0L,
     ): Boolean {
         val now = SystemClock.uptimeMillis()
-        val event = MotionEvent.obtain(now, now, action, x, y, 0)
+        val event = MotionEvent.obtain(now - heldMs, now, action, x, y, 0)
         return try {
             view.dispatchTouchEvent(event)
         } finally {
@@ -118,6 +119,39 @@ internal class ControllerOverlayChecks(
         check(started == 1)
     }
 
+    private fun checkWarpButton() {
+        var target = "First"
+        val requests = mutableListOf<Pair<String, Boolean>>()
+        val view =
+            WarpButtonOverlay(instrumentation.targetContext, { target }) { name, cycle ->
+                requests.add(name to cycle)
+            }.apply {
+                layout(0, 0, 1000, 600)
+                startPolling()
+                poll()
+            }
+        touch(view, MotionEvent.ACTION_DOWN, 100f, 30f)
+        target = "Second"
+        touch(view, MotionEvent.ACTION_UP, 100f, 30f)
+        check(requests.isEmpty()) { "A tap for the previous warp target followed its replacement" }
+
+        view.poll()
+        touch(view, MotionEvent.ACTION_DOWN, 100f, 30f)
+        target = ""
+        view.poll()
+        check(view.visibility == View.GONE)
+        target = "Second"
+        view.poll()
+        dispatchTouch(view, MotionEvent.ACTION_UP, 100f, 30f)
+        check(requests.isEmpty()) { "A canceled tap survived a disconnect" }
+        touch(view, MotionEvent.ACTION_DOWN, 100f, 30f)
+        touch(view, MotionEvent.ACTION_UP, 100f, 30f)
+        touch(view, MotionEvent.ACTION_DOWN, 100f, 30f)
+        check(dispatchTouch(view, MotionEvent.ACTION_UP, 100f, 30f, heldMs = 700L))
+        check(requests == listOf("Second" to false, "Second" to true))
+        view.hide()
+    }
+
     private fun tap(
         view: TouchOverlayView,
         rect: RectF,
@@ -140,6 +174,7 @@ internal class ControllerOverlayChecks(
         checkPilotFiles(context)
         onMain {
             checkMultiplayerButtons()
+            checkWarpButton()
             checkMusicVolumeTouches(context)
         }
         val files = listOf("touch_layout.json", "touch_layout_slots.json").map { File(context.filesDir, it) }

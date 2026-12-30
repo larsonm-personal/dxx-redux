@@ -77,23 +77,29 @@ internal abstract class MultiplayerActionButtonView(
         if (visibility != VISIBLE) isPressed = false
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        val action = event.actionMasked
-        if (action == MotionEvent.ACTION_DOWN) {
-            isPressed = isEnabled && label.isNotEmpty() && bounds.contains(event.x, event.y)
-            invalidate()
-            return isPressed
-        }
-        if (!isPressed) return false
-        if (action == MotionEvent.ACTION_MOVE) return true
+    override fun onTouchEvent(event: MotionEvent): Boolean =
+        handleActionButtonTouch(event, bounds, label.isNotEmpty()) { performClick() }
+}
 
-        // Cancel on another finger or a system interruption. Only a single
-        // press released inside the same button can trigger the action.
-        isPressed = false
+/** A second pointer, interruption or release outside the button cancels the press */
+internal inline fun View.handleActionButtonTouch(
+    event: MotionEvent,
+    bounds: RectF,
+    available: Boolean,
+    onRelease: (heldMs: Long) -> Unit,
+): Boolean {
+    val action = event.actionMasked
+    val inside = isEnabled && available && bounds.contains(event.x, event.y)
+    if (action == MotionEvent.ACTION_DOWN) {
+        isPressed = inside
         invalidate()
-        if (action == MotionEvent.ACTION_UP && isEnabled && bounds.contains(event.x, event.y)) {
-            performClick()
-        }
-        return true
+        return isPressed
     }
+    if (!isPressed) return false
+    if (action == MotionEvent.ACTION_MOVE) return true
+
+    isPressed = false
+    invalidate()
+    if (action == MotionEvent.ACTION_UP && inside) onRelease(event.eventTime - event.downTime)
+    return true
 }

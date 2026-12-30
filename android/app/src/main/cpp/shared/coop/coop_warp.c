@@ -103,16 +103,10 @@ void coop_warp_get_status(coop_warp_status *out)
 
 void coop_warp_cycle_target(void)
 {
-	if (N_players <= 0)
-		return;
-
-	/* advance past current target to find the next one */
-	coop_warp_target_idx = (coop_warp_target_idx + 1) % N_players;
-
-	/* wrap around to find next valid target */
-	int target = coop_find_next_target();
-	if (target >= 0)
-		coop_warp_target_idx = target;
+	/* The search can skip our own slot and any disconnected players */
+	const int current = coop_find_next_target();
+	if (current >= 0)
+		coop_warp_target_idx = (current + 1) % N_players;
 }
 
 int coop_warp_execute(void)

@@ -742,13 +742,12 @@ class MainActivity :
     external fun nativeGetTeammateStatus(): IntArray
 
     // android port: coop QoL -- warp to player
-    external fun nativeGetCoopWarpStatus(): IntArray
-
     external fun nativeGetCoopWarpTargetName(): String
 
-    external fun nativeCoopWarpExecute(): Int
-
-    external fun nativeCoopWarpCycleTarget()
+    external fun nativeRequestCoopWarp(
+        callsign: String,
+        cycle: Boolean,
+    )
 
     // android port: coop guidebot multiplayer support
     external fun nativeGetEscortOwnerPlayer(): Int
@@ -1730,10 +1729,8 @@ class MainActivity :
                 }
 
                 TouchOverlayView.ADMIN_WARP -> {
-                    try {
-                        nativeCoopWarpExecute()
-                    } catch (_: Exception) {
-                    }
+                    val target = currentWarpTarget()
+                    if (target.isNotEmpty()) nativeRequestCoopWarp(target, cycle = false)
                 }
 
                 TouchOverlayView.ADMIN_MUSIC -> {
@@ -1826,36 +1823,15 @@ class MainActivity :
             }
         }
         if (gamepadOnlyMode) {
-            touchOverlay.adminTrayWarpLabelProvider = {
-                try {
-                    val st = nativeGetCoopWarpStatus()
-                    if (st.isNotEmpty() && st[0] != 0) {
-                        val name = nativeGetCoopWarpTargetName()
-                        if (name.isNotEmpty()) "Warp: $name" else "Warp"
-                    } else {
-                        "Warp: --"
-                    }
-                } catch (_: Exception) {
-                    "Warp: --"
-                }
-            }
+            touchOverlay.adminTrayWarpLabelProvider = { "Warp: ${currentWarpTarget().ifEmpty { "--" }}" }
             touchOverlay.adminTrayAcceptLabelProvider = {
                 "Accept: ${pendingJoinCallsign().ifEmpty { "--" }}"
             }
             touchOverlay.remainingAdminActionsProvider = {
                 buildList {
-                    try {
-                        val st = nativeGetCoopWarpStatus()
-                        if (st.isNotEmpty() && st[0] != 0) {
-                            val name = nativeGetCoopWarpTargetName()
-                            add(
-                                RemainingTouchAction(
-                                    label = if (name.isNotEmpty()) "Warp: $name" else "Warp",
-                                    adminAction = TouchOverlayView.ADMIN_WARP,
-                                ),
-                            )
-                        }
-                    } catch (_: Exception) {
+                    val target = currentWarpTarget()
+                    if (target.isNotEmpty()) {
+                        add(RemainingTouchAction("Warp: $target", adminAction = TouchOverlayView.ADMIN_WARP))
                     }
                     val callsign = pendingJoinCallsign()
                     if (callsign.isNotEmpty()) {
@@ -2209,35 +2185,8 @@ class MainActivity :
 
         // android port: coop QoL -- warp-to-player button overlay
         val warpOverlay =
-            WarpButtonOverlay(this).apply {
+            WarpButtonOverlay(this, ::currentWarpTarget, ::nativeRequestCoopWarp).apply {
                 visibility = View.GONE
-                warpStatusProvider = {
-                    try {
-                        nativeGetCoopWarpStatus()
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-                warpTargetNameProvider = {
-                    try {
-                        nativeGetCoopWarpTargetName()
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-                warpExecuteCallback = {
-                    try {
-                        nativeCoopWarpExecute()
-                    } catch (_: Exception) {
-                        0
-                    }
-                }
-                warpCycleCallback = {
-                    try {
-                        nativeCoopWarpCycleTarget()
-                    } catch (_: Exception) {
-                    }
-                }
             }
         warpButtonOverlay = warpOverlay
         frame.addView(
@@ -2991,6 +2940,13 @@ class MainActivity :
     private fun resumePausedGameFromOverlay() {
         requestPauseAction(PauseState.RESUME)
     }
+
+    private fun currentWarpTarget(): String =
+        try {
+            nativeGetCoopWarpTargetName()
+        } catch (_: Exception) {
+            ""
+        }
 
     private fun pendingJoinCallsign(): String =
         try {

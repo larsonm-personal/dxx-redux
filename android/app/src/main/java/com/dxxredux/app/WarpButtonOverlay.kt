@@ -15,25 +15,12 @@ import android.view.MotionEvent
  */
 internal class WarpButtonOverlay(
     context: Context,
+    private val currentTarget: () -> String,
+    private val requestWarp: (target: String, cycle: Boolean) -> Unit,
 ) : PollingOverlay(context, POLL_INTERVAL_MS) {
-    /** Provides [available, target_pnum]. */
-    var warpStatusProvider: (() -> IntArray?)? = null
-
-    /** Returns the target player's callsign. */
-    var warpTargetNameProvider: (() -> String?)? = null
-
-    /** Called to execute the warp. Returns 1 on success. */
-    var warpExecuteCallback: (() -> Int)? = null
-
-    /** Called to cycle to the next warp target. */
-    var warpCycleCallback: (() -> Unit)? = null
-
-    private var warpAvailable = false
     private var targetName = ""
 
     private val btnRect = RectF()
-    private var pressed = false
-    private var pressStartMs = 0L
 
     private val bgPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -63,20 +50,11 @@ internal class WarpButtonOverlay(
             textAlign = Paint.Align.CENTER
         }
 
-    override fun poll() {
-        try {
-            val st = warpStatusProvider?.invoke()
-            if (st != null && st.size >= 2) {
-                warpAvailable = st[0] != 0
-            }
-            if (warpAvailable) {
-                targetName = warpTargetNameProvider?.invoke() ?: ""
-            }
-        } catch (_: Exception) {
-            // JNI not ready
-        }
-
-        visibility = if (warpAvailable) VISIBLE else GONE
+    public override fun poll() {
+        val name = currentTarget()
+        if (name != targetName) isPressed = false
+        targetName = name
+        visibility = if (name.isEmpty()) GONE else VISIBLE
     }
 
     override fun onSizeChanged(
@@ -95,61 +73,26 @@ internal class WarpButtonOverlay(
     }
 
     override fun onDraw(canvas: Canvas) {
-        if (!warpAvailable) return
+        if (targetName.isEmpty()) return
         val r = btnRect.height() * 0.15f
-        canvas.drawRoundRect(btnRect, r, r, if (pressed) bgPressedPaint else bgPaint)
+        canvas.drawRoundRect(btnRect, r, r, if (isPressed) bgPressedPaint else bgPaint)
         canvas.drawRoundRect(btnRect, r, r, borderPaint)
 
         val cx = btnRect.centerX()
         val topY = btnRect.top + btnRect.height() * 0.42f
         canvas.drawText("WARP", cx, topY, textPaint)
 
-        if (targetName.isNotEmpty()) {
-            val botY = btnRect.top + btnRect.height() * 0.75f
-            canvas.drawText("to $targetName", cx, botY, subTextPaint)
-        }
+        val botY = btnRect.top + btnRect.height() * 0.75f
+        canvas.drawText("to $targetName", cx, botY, subTextPaint)
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        when (event.action) {
-            MotionEvent.ACTION_DOWN -> {
-                if (warpAvailable && btnRect.contains(event.x, event.y)) {
-                    pressed = true
-                    pressStartMs = System.currentTimeMillis()
-                    invalidate()
-                    return true
-                }
-                return false
-            }
-
-            MotionEvent.ACTION_UP -> {
-                if (pressed && btnRect.contains(event.x, event.y)) {
-                    val holdMs = System.currentTimeMillis() - pressStartMs
-                    if (holdMs > LONG_PRESS_MS) {
-                        // Long press: cycle target
-                        try {
-                            warpCycleCallback?.invoke()
-                        } catch (_: Exception) {
-                        }
-                    } else {
-                        // Short press: execute warp
-                        try {
-                            warpExecuteCallback?.invoke()
-                        } catch (_: Exception) {
-                        }
-                    }
-                }
-                pressed = false
-                invalidate()
-            }
-
-            MotionEvent.ACTION_CANCEL -> {
-                pressed = false
-                invalidate()
+    override fun onTouchEvent(event: MotionEvent): Boolean =
+        handleActionButtonTouch(event, btnRect, polling && targetName.isNotEmpty()) { heldMs ->
+            // A teammate can leave before the next poll
+            if (targetName == currentTarget()) {
+                requestWarp(targetName, heldMs > LONG_PRESS_MS)
             }
         }
-        return pressed
-    }
 
     companion object {
         private const val POLL_INTERVAL_MS = 500L
