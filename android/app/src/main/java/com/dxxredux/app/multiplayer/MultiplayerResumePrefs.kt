@@ -45,6 +45,7 @@ internal data class MultiplayerResumeRecord(
     val hostMigrated: Boolean = false,
     val clientsCanRequestRewind: Boolean = false,
     val restrictNonCoopFovToBase: Boolean = false,
+    val offerMissionDownload: Boolean = false,
 )
 
 internal fun MultiplayerResumeRecord.isHostLanCoop(): Boolean = role == "host" && transport == "lan" && mode == "coop"
@@ -89,15 +90,25 @@ internal fun MultiplayerResumeRecord.toHostSettings(): HostGameSettings =
         playerSpewNoExpire = playerSpewNoExpire,
         clientsCanRequestRewind = clientsCanRequestRewind,
         restrictNonCoopFovToBase = restrictNonCoopFovToBase,
+        offerMissionDownload = offerMissionDownload,
     )
 
-internal suspend fun MultiplayerResumeRecord.prepareHostResume(context: Context): HostGameSettings? =
+internal suspend fun MultiplayerResumeRecord.prepareHostResume(
+    context: Context,
+): Pair<HostGameSettings, MissionRequirement>? =
     withContext(Dispatchers.IO) {
         try {
+            val catalog = MissionCatalog.load(context, game)
+            val info = catalog.find(mission, mode) ?: return@withContext null
+            if (!selectedMissionLevelIsValid(info, levelNum)) return@withContext null
+            val settings = toHostSettings()
+            val requirement = settings.missionRequirement(info, missionDownloadSupported = isHostLanCoop())
+            if (!requirement.isValid) return@withContext null
             writeCoopRestoreChoice(context.filesDir, game, restoreSelection)
-            toHostSettings().also { HostGameDefaults.save(context, it) }
+            settings to requirement
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
             com.dxxredux.app.LauncherDebugLog
                 .log("Could not prepare host resume: ${e.message}")
             null
@@ -134,6 +145,7 @@ internal fun encodeMultiplayerResumeRecord(record: MultiplayerResumeRecord): Str
         .put("coop_briefings", record.coopBriefings)
         .put("allow_secret_warps", record.allowSecretWarps)
         .put("player_spew_no_expire", record.playerSpewNoExpire)
+        .put("offer_mission_download", record.offerMissionDownload)
         .put("local_callsign", record.localCallsign)
         .putNullable("local_client_id", record.localClientId)
         .putNullable("host_callsign", record.hostCallsign)
@@ -182,6 +194,7 @@ internal fun decodeMultiplayerResumeRecord(raw: String?): MultiplayerResumeRecor
             coopBriefings = json.optBoolean("coop_briefings", false),
             allowSecretWarps = json.optBoolean("allow_secret_warps", false),
             playerSpewNoExpire = json.optBoolean("player_spew_no_expire", true),
+            offerMissionDownload = json.optBoolean("offer_mission_download", false),
             localCallsign = callsign,
             localClientId = json.optNullableString("local_client_id"),
             hostCallsign = json.optNullableString("host_callsign"),
@@ -262,6 +275,7 @@ internal object MultiplayerResumePrefs {
                 coopBriefings = info.coopBriefings,
                 allowSecretWarps = info.allowSecretWarps,
                 playerSpewNoExpire = info.playerSpewNoExpire,
+                offerMissionDownload = info.missionRequirement?.offerAvailable == true,
                 clientsCanRequestRewind = info.clientsCanRequestRewind,
                 restrictNonCoopFovToBase = info.restrictNonCoopFovToBase,
                 localCallsign = localCallsign,

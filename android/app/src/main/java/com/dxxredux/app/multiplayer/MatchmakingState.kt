@@ -200,11 +200,16 @@ data class HostGameSettings(
     val offerMissionDownload: Boolean = true,
 )
 
-internal fun HostGameSettings.toGameInfoJson(): JsonObject =
+internal fun HostGameSettings.missionRequirement(
+    missionInfo: MissionScanner.MissionInfo,
+    missionDownloadSupported: Boolean,
+): MissionRequirement = MissionScanner.requirement(game, missionInfo, offerMissionDownload && missionDownloadSupported)
+
+internal fun HostGameSettings.toGameInfoJson(requirement: MissionRequirement): JsonObject =
     JsonObject(
         mapOf(
             "game" to JsonPrimitive(game),
-            "mission" to JsonPrimitive(mission.orEmpty()),
+            "mission" to JsonPrimitive(requirement.missionKey),
             "mode" to JsonPrimitive(mode),
             "difficulty" to JsonPrimitive(difficulty),
             "level_num" to JsonPrimitive(levelNum),
@@ -216,7 +221,7 @@ internal fun HostGameSettings.toGameInfoJson(): JsonObject =
             "player_spew_no_expire" to JsonPrimitive(playerSpewNoExpire),
             "clients_can_request_rewind" to JsonPrimitive(clientsCanRequestRewind),
             "restrict_noncoop_fov_to_base" to JsonPrimitive(restrictNonCoopFovToBase),
-        ),
+        ) + requirement.toGameInfoFields(),
     )
 
 /** Persistent host game defaults per game (d1/d2), stored in SharedPreferences. */

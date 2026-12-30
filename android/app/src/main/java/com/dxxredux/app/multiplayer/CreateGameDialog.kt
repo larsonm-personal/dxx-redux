@@ -628,10 +628,9 @@ internal fun CreateGameDialog(
                             }
                             onCreate(
                                 settings,
-                                MissionScanner.requirement(
-                                    settings.game,
+                                settings.missionRequirement(
                                     checkNotNull(selectedMissionInfo),
-                                    settings.offerMissionDownload && missionDownloadSupported,
+                                    missionDownloadSupported,
                                 ),
                             )
                         } catch (e: kotlinx.coroutines.CancellationException) {

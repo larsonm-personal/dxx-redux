@@ -590,17 +590,12 @@ private fun LanDiscoveryView(
         MatchmakingStateHolder.update { it.copy(callsign = resumeCallsign) }
         if (record.isHostLanCoop()) {
             coroutineScope.launch {
-                val mission = MissionCatalog.load(context, record.game).find(record.mission, record.mode)
-                if (mission == null) {
-                    resumeStatus = "Last mission not found"
-                    return@launch
-                }
-                val settings = record.prepareHostResume(context)
-                if (settings == null) {
+                val game = record.prepareHostResume(context)
+                if (game == null) {
                     resumeStatus = "Could not prepare the saved game"
                     return@launch
                 }
-                val requirement = MissionScanner.requirement(record.game, mission, offerDownload = true)
+                val (settings, requirement) = game
                 hostGame(resumeCallsign, settings, requirement)
             }
             return

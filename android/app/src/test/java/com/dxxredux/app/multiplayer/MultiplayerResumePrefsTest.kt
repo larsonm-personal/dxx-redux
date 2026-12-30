@@ -486,7 +486,7 @@ class MultiplayerResumePrefsTest {
             1,
             resumed
                 .toHostSettings()
-                .toGameInfoJson()["level_num"]
+                .testGameInfo()["level_num"]
                 ?.jsonPrimitive
                 ?.intOrNull,
         )
@@ -658,12 +658,38 @@ class MultiplayerResumePrefsTest {
     }
 
     @Test
+    fun resumedHostsKeepTheMissionAndTheDownloadChoice() {
+        val mission =
+            MissionScanner.MissionInfo(
+                filename = "mine",
+                displayName = "Mine",
+                levelCount = 4,
+                descriptorPath = "mine.mn2",
+                wrapperFilename = "mine.zip",
+                contentSizeBytes = 512,
+                contentSha256 = "a".repeat(64),
+            )
+        assertTrue(mission.transferable)
+        for (offer in listOf(false, true)) {
+            val record = hostResumeRecord(2).copy(mission = mission.filename, offerMissionDownload = offer)
+            val decoded = checkNotNull(decodeMultiplayerResumeRecord(encodeMultiplayerResumeRecord(record)))
+            val settings = decoded.toHostSettings()
+            val lan = settings.missionRequirement(mission, missionDownloadSupported = true)
+            assertEquals(offer, lan.offerAvailable)
+            val online = settings.missionRequirement(mission, missionDownloadSupported = false)
+            assertFalse(online.offerAvailable)
+            val info = settings.toGameInfoJson(online)
+            assertEquals(online, missionRequirementFromGameInfo(info))
+        }
+    }
+
+    @Test
     fun resumeRecordBuildsOnlineGameInfo() {
         val gameInfo =
             onlineClientRecord()
                 .copy(difficulty = 3, levelNum = 5, clientsCanRequestRewind = true)
                 .toHostSettings()
-                .toGameInfoJson()
+                .testGameInfo()
 
         assertEquals("d2", gameInfo["game"]?.jsonPrimitive?.content)
         assertEquals("coop", gameInfo["mode"]?.jsonPrimitive?.content)
@@ -698,14 +724,17 @@ class MultiplayerResumePrefsTest {
                 allowSecretWarps = false,
                 restrictNonCoopFovToBase = true,
             )
-        val fields = settings.toGameInfoJson()
-        assertEquals(fields, record.toHostSettings().toGameInfoJson())
+        val fields = settings.testGameInfo()
+        assertEquals(fields, record.toHostSettings().testGameInfo())
         assertEquals("", fields["mission"]?.jsonPrimitive?.content)
         assertEquals("true", fields["duplicate_energy_shields"]?.jsonPrimitive?.content)
         assertEquals("false", fields["full_death_spew"]?.jsonPrimitive?.content)
         assertEquals("false", fields["allow_secret_warps"]?.jsonPrimitive?.content)
         assertEquals("true", fields["restrict_noncoop_fov_to_base"]?.jsonPrimitive?.content)
     }
+
+    private fun HostGameSettings.testGameInfo() =
+        toGameInfoJson(missionRequirement(MissionScanner.MissionInfo(mission.orEmpty(), "Test mission"), false))
 
     private fun hostResumeRecord(level: Int): MultiplayerResumeRecord =
         MultiplayerResumeRecord(

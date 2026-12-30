@@ -250,17 +250,28 @@ private fun ServerBrowserContent(
         MatchmakingStateHolder.update { it.copy(nav = MultiplayerNav.LAN) }
     }
 
+    suspend fun createOnlineLobby(
+        settings: HostGameSettings,
+        requirement: MissionRequirement,
+    ) {
+        val visuals = VisualReplacementPolicy.summaryForPvp(context, settings.game, settings.mode)
+        val gameInfo =
+            JsonObject(settings.toGameInfoJson(requirement) + VisualReplacementPolicy.gameInfoFields(visuals))
+        MatchmakingService.createLobby(settings.game, settings.maxPlayers, gameInfo)
+    }
+
     suspend fun createOnlineResumeLobby(record: MultiplayerResumeRecord) {
-        val settings = record.prepareHostResume(context)
-        if (settings == null) {
+        val game = record.prepareHostResume(context)
+        if (game == null) {
             resumeStatus = "Could not prepare the saved game"
             return
         }
+        val (settings, requirement) = game
         CoopDesyncLog.log(
             "online resume lobby create: game=${record.game} mission=${record.mission} level=${record.levelNum} " +
                 "restore_slot=${record.restoreSelection?.slot ?: -1} restore_level=${record.coopRestoreLevel ?: -1}",
         )
-        MatchmakingService.createLobby(settings.game, settings.maxPlayers, settings.toGameInfoJson())
+        createOnlineLobby(settings, requirement)
     }
 
     fun beginOnlineResume(record: MultiplayerResumeRecord) {
@@ -625,16 +636,7 @@ private fun ServerBrowserContent(
             onCreate = { settings, missionRequirement ->
                 showCreateDialog = false
                 recentSave = null
-                scope.launch {
-                    val visualSummary = VisualReplacementPolicy.summaryForPvp(context, settings.game, settings.mode)
-                    val gameInfo =
-                        JsonObject(
-                            settings.toGameInfoJson() +
-                                missionRequirement.toGameInfoFields() +
-                                VisualReplacementPolicy.gameInfoFields(visualSummary),
-                        )
-                    MatchmakingService.createLobby(settings.game, settings.maxPlayers, gameInfo)
-                }
+                scope.launch { createOnlineLobby(settings, missionRequirement) }
             },
             onDismiss = {
                 showCreateDialog = false
