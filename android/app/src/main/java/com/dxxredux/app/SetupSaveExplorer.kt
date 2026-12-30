@@ -103,7 +103,8 @@ private val saveExplorerModes = SaveExplorerMode.values().toList()
 
 internal fun saveExplorerModeLabels(): List<String> = saveExplorerModes.map { it.label }
 
-internal fun saveExplorerDefaultModeLabel(): String = SaveExplorerMode.Choose.label
+internal fun saveExplorerInitialPage(hasResumeCandidate: Boolean): Int =
+    if (hasResumeCandidate) SaveExplorerMode.Choose.ordinal else SaveExplorerMode.All.ordinal
 
 private fun saveExplorerModeAfter(
     mode: SaveExplorerMode,
@@ -138,12 +139,21 @@ internal data class SaveExplorerDetailRow(
     val value: String,
 )
 
+internal fun SaveExplorerBridge.DeleteResult.message(): String? =
+    when {
+        deleted && reason.isEmpty() -> null
+        deleted -> "Save deleted, but the last save set could not be updated"
+        reason == "already_deleted" -> "This save was already deleted"
+        reason == "timestamp_changed" || reason == "slot_changed" -> "Save changed. Select it again to delete it."
+        else -> "Could not delete the save (${reason.ifBlank { "unknown" }})"
+    }
+
 @Composable
 internal fun SaveExplorerDialog(
     filesDir: File,
     resumeOptions: ResumeSaveOptions? = null,
     refreshTrigger: Int = 0,
-    canLaunchGame: (String) -> Boolean,
+    games: SaveGameData,
     onLoadCandidate: (SaveSummary) -> Unit,
     onChanged: () -> Unit,
     onDismiss: () -> Unit,
@@ -151,78 +161,23 @@ internal fun SaveExplorerDialog(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var sharing by remember { mutableStateOf(false) }
-    var shareError by remember { mutableStateOf<String?>(null) }
+    var operationMessage by remember { mutableStateOf<String?>(null) }
     var refreshKey by remember { mutableIntStateOf(0) }
-    val pagerState = rememberPagerState(pageCount = { saveExplorerModes.size })
-    var selectedGame by remember { mutableStateOf("") }
-    var selectedScope by remember { mutableStateOf("single") }
-    var selectedPilot by remember { mutableStateOf("") }
-    var selectedMission by remember { mutableStateOf("") }
+    val pagerState =
+        rememberPagerState(initialPage = saveExplorerInitialPage(resumeOptions?.latestOverall != null)) {
+            saveExplorerModes.size
+        }
+    var sets by remember(filesDir) { mutableStateOf(SaveExplorerSets(emptyList())) }
+    var loading by remember(filesDir, games, refreshKey, refreshTrigger) { mutableStateOf(true) }
     var orphanOnly by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<SaveExplorerSlot?>(null) }
     var pendingDetails by remember { mutableStateOf<SaveExplorerSlot?>(null) }
-    var deleteError by remember { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf(false) }
 
-    var slots by remember(refreshKey, refreshTrigger) {
-        mutableStateOf<List<SaveExplorerSlot>?>(null)
-    }
-    var slotsProgress by remember(refreshKey, refreshTrigger) {
-        mutableStateOf(MetadataLoadProgress("Scanning saves", 0, 2))
-    }
-    LaunchedEffect(refreshKey, refreshTrigger, filesDir.absolutePath) {
-        slots = null
-        slotsProgress = MetadataLoadProgress("Scanning saves", 0, 2)
-        val loadedSlots = withContext(Dispatchers.IO) { SaveExplorerBridge.listSlots(filesDir) }
-        slotsProgress = MetadataLoadProgress("Preparing save list", 1, 2)
-        slots = loadedSlots
-        slotsProgress = MetadataLoadProgress("Save list ready", 2, 2)
-    }
-    val gameOptions =
-        remember(slots) {
-            slots?.map { it.save.game }?.filter { it.isNotBlank() }?.distinct()
-                ?: emptyList()
-        }
-    val scopeOptions =
-        remember(slots, selectedGame) {
-            slots
-                ?.filter { selectedGame.isBlank() || it.save.game == selectedGame }
-                ?.map { it.scope.ifBlank { "single" } }
-                ?.distinct()
-                ?: emptyList()
-        }
-    val pilotOptions =
-        remember(slots, selectedGame, selectedScope) {
-            slots
-                ?.filter { it.save.game == selectedGame && it.scope == selectedScope }
-                ?.map { it.pilot.ifBlank { it.save.callsign } }
-                ?.filter { it.isNotBlank() }
-                ?.distinct()
-                ?: emptyList()
-        }
-    val missionOptions =
-        remember(slots, selectedGame, selectedScope, selectedPilot) {
-            slots
-                ?.filter {
-                    it.save.game == selectedGame &&
-                        it.scope == selectedScope &&
-                        (selectedPilot.isBlank() || it.pilot == selectedPilot || it.save.callsign == selectedPilot)
-                }?.map { it.missionKey.ifBlank { it.save.missionName } }
-                ?.filter { it.isNotBlank() }
-                ?.distinct()
-                ?: emptyList()
-        }
-
-    LaunchedEffect(gameOptions) {
-        if (selectedGame !in gameOptions) selectedGame = gameOptions.firstOrNull().orEmpty()
-    }
-    LaunchedEffect(scopeOptions) {
-        if (selectedScope !in scopeOptions) selectedScope = scopeOptions.firstOrNull() ?: "single"
-    }
-    LaunchedEffect(pilotOptions) {
-        if (selectedPilot !in pilotOptions) selectedPilot = pilotOptions.firstOrNull().orEmpty()
-    }
-    LaunchedEffect(missionOptions) {
-        if (selectedMission !in missionOptions) selectedMission = missionOptions.firstOrNull().orEmpty()
+    LaunchedEffect(filesDir, games, refreshKey, refreshTrigger) {
+        val slots = withContext(Dispatchers.IO) { SaveExplorerBridge.listSlots(filesDir, games) }
+        sets = SaveExplorerSets(slots, sets.selection)
+        loading = false
     }
 
     fun movePage(step: Int) {
@@ -298,24 +253,12 @@ internal fun SaveExplorerDialog(
                 ) { page ->
                     SaveExplorerPage(
                         mode = saveExplorerModes[page],
-                        slots = slots,
-                        slotsProgress = slotsProgress,
+                        sets = sets,
+                        loading = loading,
                         resumeOptions = resumeOptions,
-                        selectedGame = selectedGame,
-                        gameOptions = gameOptions,
-                        onGameSelected = { selectedGame = it },
-                        selectedScope = selectedScope,
-                        scopeOptions = scopeOptions,
-                        onScopeSelected = { selectedScope = it },
-                        selectedPilot = selectedPilot,
-                        pilotOptions = pilotOptions,
-                        onPilotSelected = { selectedPilot = it },
-                        selectedMission = selectedMission,
-                        missionOptions = missionOptions,
-                        onMissionSelected = { selectedMission = it },
+                        onSelect = { sets = SaveExplorerSets(sets.slots, it) },
                         orphanOnly = orphanOnly,
                         onOrphanOnlyChanged = { orphanOnly = it },
-                        canLaunchGame = canLaunchGame,
                         onOpenDetails = { pendingDetails = it },
                         onLoadCandidate = onLoadCandidate,
                         onDelete = { pendingDelete = it },
@@ -346,7 +289,9 @@ internal fun SaveExplorerDialog(
                                     } catch (e: kotlinx.coroutines.CancellationException) {
                                         throw e
                                     } catch (e: Exception) {
-                                        shareError = e.message ?: "Could not share the save"
+                                        operationMessage =
+                                            e.message?.let { "Could not share the save ($it)" }
+                                                ?: "Could not share the save"
                                     } finally {
                                         sharing = false
                                     }
@@ -355,35 +300,22 @@ internal fun SaveExplorerDialog(
                         },
                     )
                 }
-
-                deleteError?.let {
-                    Text(
-                        text = "Delete failed: $it",
-                        color = MaterialTheme.colorScheme.error,
-                        fontSize = 12.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
         }
     }
 
-    shareError?.let { message ->
+    operationMessage?.let { message ->
         AlertDialog(
-            onDismissRequest = { shareError = null },
-            title = { Text("Share failed") },
+            onDismissRequest = { operationMessage = null },
+            title = { Text("Save Explorer") },
             text = { Text(message) },
-            confirmButton = { TextButton(onClick = { shareError = null }) { Text("OK") } },
+            confirmButton = { TextButton(onClick = { operationMessage = null }) { Text("OK") } },
         )
     }
 
     pendingDelete?.let { slot ->
         AlertDialog(
-            onDismissRequest = {
-                pendingDelete = null
-                deleteError = null
-            },
+            onDismissRequest = { if (!deleting) pendingDelete = null },
             title = { Text("Delete Save") },
             text = {
                 Text(
@@ -396,29 +328,29 @@ internal fun SaveExplorerDialog(
             },
             confirmButton = {
                 TextButton(
+                    enabled = !deleting,
                     onClick = {
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) { SaveExplorerBridge.deleteSlot(filesDir, slot) }
-                            if (result.deleted) {
+                        if (!deleting) {
+                            deleting = true
+                            scope.launch {
+                                val result =
+                                    withContext(Dispatchers.IO) { SaveExplorerBridge.deleteSlot(filesDir, slot) }
+                                deleting = false
                                 pendingDelete = null
-                                deleteError = null
+                                operationMessage = result.message()
                                 refreshKey++
-                                onChanged()
-                            } else {
-                                deleteError = result.reason.ifBlank { "unknown" }
+                                if (result.deleted) onChanged()
                             }
                         }
                     },
                 ) {
-                    Text("Delete")
+                    Text(if (deleting) "Deleting..." else "Delete")
                 }
             },
             dismissButton = {
                 TextButton(
-                    onClick = {
-                        pendingDelete = null
-                        deleteError = null
-                    },
+                    enabled = !deleting,
+                    onClick = { pendingDelete = null },
                 ) {
                     Text("Cancel")
                 }
@@ -529,160 +461,94 @@ private fun SaveExplorerTabButton(
 @Composable
 private fun SaveExplorerPage(
     mode: SaveExplorerMode,
-    slots: List<SaveExplorerSlot>?,
-    slotsProgress: MetadataLoadProgress,
+    sets: SaveExplorerSets,
+    loading: Boolean,
     resumeOptions: ResumeSaveOptions?,
-    selectedGame: String,
-    gameOptions: List<String>,
-    onGameSelected: (String) -> Unit,
-    selectedScope: String,
-    scopeOptions: List<String>,
-    onScopeSelected: (String) -> Unit,
-    selectedPilot: String,
-    pilotOptions: List<String>,
-    onPilotSelected: (String) -> Unit,
-    selectedMission: String,
-    missionOptions: List<String>,
-    onMissionSelected: (String) -> Unit,
+    onSelect: (SaveSetSelection) -> Unit,
     orphanOnly: Boolean,
     onOrphanOnlyChanged: (Boolean) -> Unit,
-    canLaunchGame: (String) -> Boolean,
     onOpenDetails: (SaveExplorerSlot) -> Unit,
     onLoadCandidate: (SaveSummary) -> Unit,
     onDelete: (SaveExplorerSlot) -> Unit,
     onShare: (SaveExplorerSlot) -> Unit,
 ) {
-    when (mode) {
-        SaveExplorerMode.Choose -> {
-            SaveExplorerChooseSaveTab(
-                options = resumeOptions,
-                onLoadCandidate = onLoadCandidate,
-                modifier = Modifier.fillMaxSize(),
-            )
+    if (loading && mode != SaveExplorerMode.Choose) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            MetadataLoadProgressView(MetadataLoadProgress("Scanning saves", 0, 1))
         }
+        return
+    }
 
-        SaveExplorerMode.Recent -> {
-            SaveExplorerSlotPageBody(
-                slots = slots,
-                slotsProgress = slotsProgress,
-                rows =
+    val slots = sets.slots
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val rows =
+            when (mode) {
+                SaveExplorerMode.Choose -> {
+                    SaveExplorerChooseSaveTab(resumeOptions, onLoadCandidate, Modifier.fillMaxSize())
+                    return@Column
+                }
+
+                SaveExplorerMode.Recent -> {
                     remember(slots) {
-                        saveExplorerRecentSlots(slots.orEmpty()).map { SaveExplorerRow(it.save.slot, it) }
-                    },
-                canLaunchGame = canLaunchGame,
-                onOpenDetails = onOpenDetails,
-                onLoadCandidate = onLoadCandidate,
-                onDelete = onDelete,
-                onShare = onShare,
-            )
-        }
-
-        SaveExplorerMode.SaveSet -> {
-            Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val filterScrollState = rememberScrollState()
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(filterScrollState),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        SaveExplorerDropdown("Game", selectedGame, gameOptions, onGameSelected)
-                        SaveExplorerDropdown("Level Set", selectedMission, missionOptions, onMissionSelected)
-                        SaveExplorerDropdown("Scope", selectedScope, scopeOptions, onScopeSelected)
-                        SaveExplorerDropdown("Pilot", selectedPilot, pilotOptions, onPilotSelected)
+                        saveExplorerRecentSlots(slots).map { SaveExplorerRow(it.save.slot, it) }
                     }
-                    SharedHorizontalScrollArrows(filterScrollState)
                 }
-                SaveExplorerSlotPageBody(
-                    slots = slots,
-                    slotsProgress = slotsProgress,
-                    rows =
-                        remember(slots, selectedGame, selectedScope, selectedPilot, selectedMission) {
-                            saveExplorerSaveSetRows(
-                                slots.orEmpty(),
-                                selectedGame,
-                                selectedScope,
-                                selectedPilot,
-                                selectedMission,
-                            )
-                        },
-                    canLaunchGame = canLaunchGame,
-                    onOpenDetails = onOpenDetails,
-                    onLoadCandidate = onLoadCandidate,
-                    onDelete = onDelete,
-                    onShare = onShare,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
 
-        SaveExplorerMode.All -> {
-            Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = orphanOnly, onCheckedChange = onOrphanOnlyChanged)
-                    Text("Orphans only", fontSize = 12.sp)
+                SaveExplorerMode.SaveSet -> {
+                    SaveSetFilters(sets, onSelect)
+                    sets.rows
                 }
-                SaveExplorerSlotPageBody(
-                    slots = slots,
-                    slotsProgress = slotsProgress,
-                    rows =
-                        remember(slots, orphanOnly) {
-                            slots
-                                .orEmpty()
-                                .filter { !orphanOnly || it.orphan }
-                                .map { SaveExplorerRow(it.save.slot, it) }
-                        },
-                    canLaunchGame = canLaunchGame,
-                    onOpenDetails = onOpenDetails,
-                    onLoadCandidate = onLoadCandidate,
-                    onDelete = onDelete,
-                    onShare = onShare,
-                    modifier = Modifier.weight(1f),
-                )
+
+                SaveExplorerMode.All -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = orphanOnly, onCheckedChange = onOrphanOnlyChanged)
+                        Text("Orphans only", fontSize = 12.sp)
+                    }
+                    remember(slots, orphanOnly) {
+                        slots.filter { !orphanOnly || it.orphan }.map { SaveExplorerRow(it.save.slot, it) }
+                    }
+                }
             }
+        val listState = rememberLazyListState()
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                items(rows, key = { row -> "${row.slotIndex}:${row.slot?.save?.path.orEmpty()}" }) { row ->
+                    SaveExplorerSlotRow(
+                        row = row,
+                        onOpenDetails = onOpenDetails,
+                        onLoadCandidate = onLoadCandidate,
+                        onDelete = onDelete,
+                        onShare = onShare,
+                    )
+                }
+            }
+            SharedScrollArrows(listState)
         }
     }
 }
 
 @Composable
-private fun SaveExplorerSlotPageBody(
-    slots: List<SaveExplorerSlot>?,
-    slotsProgress: MetadataLoadProgress,
-    rows: List<SaveExplorerRow>,
-    canLaunchGame: (String) -> Boolean,
-    onOpenDetails: (SaveExplorerSlot) -> Unit,
-    onLoadCandidate: (SaveSummary) -> Unit,
-    onDelete: (SaveExplorerSlot) -> Unit,
-    onShare: (SaveExplorerSlot) -> Unit,
-    modifier: Modifier = Modifier.fillMaxSize(),
+private fun SaveSetFilters(
+    sets: SaveExplorerSets,
+    onSelect: (SaveSetSelection) -> Unit,
 ) {
-    if (slots == null) {
-        Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            MetadataLoadProgressView(slotsProgress)
-        }
-        return
-    }
-
-    val slotListState = rememberLazyListState()
-    Box(modifier = modifier) {
-        LazyColumn(
-            state = slotListState,
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+    val scroll = rememberScrollState()
+    val selected = sets.selection
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(scroll),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            items(rows, key = { row ->
-                "${row.slotIndex}:${row.slot?.save?.path.orEmpty()}"
-            }) { row ->
-                SaveExplorerSlotRow(
-                    row = row,
-                    canLaunchGame = canLaunchGame,
-                    onOpenDetails = onOpenDetails,
-                    onLoadCandidate = onLoadCandidate,
-                    onDelete = onDelete,
-                    onShare = onShare,
-                )
-            }
+            SaveExplorerDropdown("Game", selected.game, sets.games) { onSelect(selected.copy(game = it)) }
+            SaveExplorerDropdown("Level Set", selected.mission, sets.missions) { onSelect(selected.copy(mission = it)) }
+            SaveExplorerDropdown("Scope", selected.scope, sets.scopes) { onSelect(selected.copy(scope = it)) }
+            SaveExplorerDropdown("Pilot", selected.pilot, sets.pilots) { onSelect(selected.copy(pilot = it)) }
         }
-        SharedScrollArrows(slotListState)
+        SharedHorizontalScrollArrows(scroll)
     }
 }
 
@@ -757,28 +623,53 @@ private fun SaveExplorerChooseSaveRow(
     }
 }
 
-internal fun saveExplorerSaveSetRows(
-    slots: List<SaveExplorerSlot>,
-    selectedGame: String,
-    selectedScope: String,
-    selectedPilot: String,
-    selectedMission: String,
-): List<SaveExplorerRow> {
-    val occupied =
-        slots
-            .filter { slot ->
-                val save = slot.save
-                save.slot in 0..9 && save.game == selectedGame && slot.scope == selectedScope &&
-                    (selectedPilot.isBlank() || slot.pilot == selectedPilot || save.callsign == selectedPilot) &&
-                    (
-                        selectedMission.isBlank() || slot.missionKey == selectedMission ||
-                            save.missionName == selectedMission
-                    )
-            }.sortedWith(saveExplorerOrder)
-            .distinctBy { it.save.slot }
-            .map { SaveExplorerRow(it.save.slot, it) }
-    val used = occupied.map { it.slotIndex }.toSet()
-    return occupied + (0..9).filterNot { it in used }.map { SaveExplorerRow(it, null) }
+internal data class SaveSetSelection(
+    val game: String = "",
+    val scope: String = "single",
+    val pilot: String = "",
+    val mission: String = "",
+)
+
+private val SaveExplorerSlot.scopeKey: String get() = scope.ifBlank { "single" }
+private val SaveExplorerSlot.pilotKey: String get() = pilot.ifBlank { save.callsign }
+private val SaveExplorerSlot.missionId: String get() = missionKey.ifBlank { save.missionName }
+
+// Resolve each dropdown against its parent before building the rows. A refresh keeps every valid choice
+internal class SaveExplorerSets(
+    val slots: List<SaveExplorerSlot>,
+    preferred: SaveSetSelection = SaveSetSelection(),
+) {
+    val games = slots.map { it.save.game }.filter { it.isNotBlank() }.distinct()
+    val scopes: List<String>
+    val pilots: List<String>
+    val missions: List<String>
+    val selection: SaveSetSelection
+    val rows: List<SaveExplorerRow>
+
+    init {
+        fun List<String>.select(value: String) = if (value in this) value else firstOrNull().orEmpty()
+
+        val game = games.select(preferred.game)
+        val gameSlots = slots.filter { it.save.game == game }
+        scopes = gameSlots.map { it.scopeKey }.distinct()
+        val scope = scopes.select(preferred.scope).ifBlank { "single" }
+        val scoped = gameSlots.filter { it.scopeKey == scope }
+        pilots = scoped.map { it.pilotKey }.filter { it.isNotBlank() }.distinct()
+        val pilot = pilots.select(preferred.pilot)
+        val pilotSlots = scoped.filter { it.pilotKey == pilot }
+        missions = pilotSlots.map { it.missionId }.filter { it.isNotBlank() }.distinct()
+        val mission = missions.select(preferred.mission)
+        selection = SaveSetSelection(game, scope, pilot, mission)
+
+        val occupied =
+            pilotSlots
+                .filter { it.missionId == mission && it.save.slot in 0..9 }
+                .sortedWith(saveExplorerOrder)
+                .distinctBy { it.save.slot }
+                .map { SaveExplorerRow(it.save.slot, it) }
+        val used = occupied.map { it.slotIndex }.toSet()
+        rows = occupied + (0..9).filterNot { it in used }.map { SaveExplorerRow(it, null) }
+    }
 }
 
 private val saveExplorerOrder =
@@ -800,9 +691,9 @@ private fun saveExplorerRecentDedupKey(slot: SaveExplorerSlot): String {
     }
     return listOf(
         save.game,
-        slot.scope.ifBlank { "single" },
-        slot.pilot.ifBlank { save.callsign }.lowercase(Locale.US),
-        slot.missionKey.ifBlank { save.missionName }.lowercase(Locale.US),
+        slot.scopeKey,
+        slot.pilotKey.lowercase(Locale.US),
+        slot.missionId.lowercase(Locale.US),
         slot.sortTimestamp.toString(),
         save.levelNum.toString(),
         save.levelName.lowercase(Locale.US),
@@ -815,7 +706,6 @@ private fun saveExplorerRecentDedupKey(slot: SaveExplorerSlot): String {
 @Composable
 private fun SaveExplorerSlotRow(
     row: SaveExplorerRow,
-    canLaunchGame: (String) -> Boolean,
     onOpenDetails: (SaveExplorerSlot) -> Unit,
     onLoadCandidate: (SaveSummary) -> Unit,
     onDelete: (SaveExplorerSlot) -> Unit,
@@ -823,7 +713,7 @@ private fun SaveExplorerSlotRow(
 ) {
     val slot = row.slot
     val candidate = slot?.toResumeCandidate()
-    val thumbnail = rememberSaveThumbnail(candidate)
+    val thumbnail = rememberSaveThumbnail(slot?.save)
 
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -869,7 +759,7 @@ private fun SaveExplorerSlotRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (slot?.orphan == true) {
+                    if (slot != null && (slot.orphan || !slot.loadable)) {
                         Text(
                             text = saveExplorerStatusMessage(slot),
                             fontSize = 8.sp,
@@ -882,7 +772,7 @@ private fun SaveExplorerSlotRow(
             }
             Button(
                 onClick = { candidate?.let(onLoadCandidate) },
-                enabled = candidate != null && canLaunchGame(candidate.game),
+                enabled = candidate != null,
                 modifier = Modifier.height(32.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
             ) {
@@ -928,7 +818,7 @@ private fun SaveExplorerDetailsDialog(
     slot: SaveExplorerSlot,
     onDismiss: () -> Unit,
 ) {
-    val thumbnail = rememberSaveThumbnail(slot.toResumeCandidate())
+    val thumbnail = rememberSaveThumbnail(slot.save)
     val detailRows = remember(slot) { saveExplorerDetailRows(slot) }
 
     Dialog(
@@ -1146,13 +1036,14 @@ internal fun saveExplorerDetailRows(slot: SaveExplorerSlot): List<SaveExplorerDe
         add(SaveExplorerDetailRow("Slot", save.slot.takeIf { it >= 0 }?.toString() ?: "Unknown"))
         add(SaveExplorerDetailRow("Size", saveExplorerSize(slot.sizeBytes)))
         add(SaveExplorerDetailRow("Metadata", if (save.metadataBacked) "Present" else "Missing or incompatible"))
-        if (slot.orphan) {
+        if (slot.orphan || !slot.loadable) {
             add(SaveExplorerDetailRow("Status", saveExplorerStatusMessage(slot)))
         }
         add(SaveExplorerDetailRow("Path", save.relativePath.ifBlank { save.path }))
     }
 
 internal fun saveExplorerStatusMessage(slot: SaveExplorerSlot): String {
+    if (!slot.loadable && !slot.orphan) return "Game data unavailable in this file set"
     val reason = slot.orphanReason.ifBlank { "orphaned" }
     return when (reason) {
         "not_loadable_from_launcher" -> {
@@ -1161,6 +1052,10 @@ internal fun saveExplorerStatusMessage(slot: SaveExplorerSlot): String {
             } else {
                 "Not loadable directly from Save Explorer"
             }
+        }
+
+        "incompatible_save_version" -> {
+            "This save uses an incompatible format"
         }
 
         "metadata_footer_missing" -> {

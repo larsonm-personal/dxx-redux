@@ -13,7 +13,7 @@ $helpersDir = Join-Path $scriptDir 'helpers'
 foreach ($source in @(
         @{ Path = "$scriptDir/run_all_tests.ps1"; Names = @('Invoke-SingleTest', 'Save-SuiteTestEvidence', 'Write-SuiteEvidenceJournal', 'Get-PassingResultNotes', 'Add-ReportSidecarLog', 'Test-SingleEmulatorFailureNeedsRecovery', 'Install-SuiteTarget', 'Recover-SingleEmulatorEnvironment', 'Recover-DualEmulatorEnvironment') },
         @{ Path = "$scriptDir/run_quick_tests.ps1"; Names = @('Invoke-QuickTest', 'Format-SecondsAsClock', 'Get-QuickTestHistoricalSeconds') }
-        @{ Path = "$helpersDir/test_helpers.ps1"; Names = @('Get-TestScriptArgumentText', 'Get-TestStatusFromExitCode', 'Get-TestProcessOutcome', 'Get-AndroidInstallApkPath', 'Install-ApkOnDevice') }
+        @{ Path = "$helpersDir/test_helpers.ps1"; Names = @('Get-TestScriptArgumentText', 'Get-AndroidInstallApkPath', 'Install-ApkOnDevice') }
     )) {
     $ast = [Management.Automation.Language.Parser]::ParseFile($source.Path, [ref]$null, [ref]$null)
     foreach ($functionName in $source.Names) {

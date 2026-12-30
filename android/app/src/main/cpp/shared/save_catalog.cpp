@@ -15,6 +15,7 @@
 #include "checkpoint_file.h"
 
 extern "C" {
+#include "android_save_format.h"
 #include "android_save_meta.h"
 #include "android_save_set.h"
 }
@@ -40,14 +41,14 @@ static void collect_save_paths(const std::string &directory, std::vector<std::st
 		const std::string path = directory + "/" + name;
 		if (path.size() >= ANDROID_SAVE_META_PATH_LEN)
 			continue;
-		if (android_save_set_parse_slot(name, nullptr) >= 0) {
-			if (checkpoint_file_recover_save(path.c_str()))
-				paths.emplace_back(path);
-			continue;
-		}
 		struct stat st;
-		if (stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
+		if (stat(path.c_str(), &st) != 0)
+			continue;
+		if (S_ISDIR(st.st_mode))
 			collect_save_paths(path, paths, depth + 1);
+		else if (S_ISREG(st.st_mode) && android_save_set_parse_slot(name, nullptr) >= 0 &&
+		         checkpoint_file_recover_save(path.c_str()))
+			paths.emplace_back(path);
 	}
 }
 
@@ -87,43 +88,20 @@ struct HeaderPreview {
 	int level_num = 0;
 };
 
-// D1 v8 and D2 v23 replaced indexed thumbnails with RGB. D2 also saved a palette
-static long thumbnail_bytes_for_save_header(bool d1, int version)
+// Called after reading the version. Both current save layouts have a 100 x 50 RGB thumbnail
+static bool read_save_header_preview(FILE *file, bool d1, bool swap, HeaderPreview &out)
 {
-	constexpr long pixels = 100L * 50L;
-	if (version >= (d1 ? 8 : 23))
-		return pixels * 3;
-	return d1 ? pixels : pixels + 256L * 3;
-}
-
-static bool read_save_header_preview(const char *path, const std::string &game, HeaderPreview &out)
-{
-	const bool d1 = game == "d1";
-	if (!d1 && game != "d2")
-		return false;
-	std::unique_ptr<FILE, decltype(&fclose)> file(fopen(path, "rb"), fclose);
-	if (!file)
-		return false;
-	auto read = [&](void *buffer, size_t bytes) { return fread(buffer, 1, bytes, file.get()) == bytes; };
-	char id[4];
-	uint32_t version;
-	if (!read(id, sizeof(id)) || memcmp(id, "DGSS", sizeof(id)) != 0 || !read(&version, sizeof(version)))
-		return false;
-	const bool swap = (version & 0xffff0000) != 0;
-	if (swap)
-		version = __builtin_bswap32(version);
-	if (version < (d1 ? 6u : 20u) || version > 0xffffu)
-		return false;
-
+	constexpr long thumbnail_bytes = 100L * 50 * 3;
+	auto read = [&](void *buffer, size_t bytes) { return fread(buffer, 1, bytes, file) == bytes; };
 	char description[21]{};
 	char mission[129]{};
 	// Skip the thumbnail and the between-levels flag
-	if (!read(description, 20) || fseek(file.get(), thumbnail_bytes_for_save_header(d1, version) + 4, SEEK_CUR) != 0 ||
+	if (!read(description, 20) || fseek(file, thumbnail_bytes + 4, SEEK_CUR) != 0 ||
 	    !read(mission, 9))
 		return false;
 	const char *name = mission;
 	if (mission[8] == 1) {
-		if (!read(mission, 128))
+		if (!read(mission, 128) || mission[127])
 			return false;
 		if (const char *slash = strrchr(mission, '/'))
 			name = slash + 1;
@@ -136,7 +114,8 @@ static bool read_save_header_preview(const char *path, const std::string &game, 
 	out.description = sanitize_text(description);
 	out.mission = sanitize_text(name);
 	out.level_num = static_cast<int32_t>(swap ? __builtin_bswap32(level) : level);
-	return !out.mission.empty();
+	// D1's built-in mission has an empty filename
+	return !out.mission.empty() || (d1 && !mission[0]);
 }
 
 static const char *save_kind_name(uint8_t save_kind)
@@ -236,6 +215,35 @@ static SavePath describe_path(const char *files_dir, const std::string &path)
 	return file;
 }
 
+struct SaveStatus {
+	const char *metadata_error;
+	const char *header_error;
+	bool game_available = false;
+};
+
+static SaveStatus read_save(const SavePath &file, android_save_meta_disk &meta,
+                            GameData games, HeaderPreview *preview = nullptr)
+{
+	std::unique_ptr<FILE, decltype(&fclose)> stream(fopen(file.path.c_str(), "rb"), fclose);
+	if (!stream)
+		return { "open_failed", "open_failed" };
+
+	// Metadata and game saves have independent versions. Check both on the same file
+	const char *meta_error = android_save_meta_read_file_error(stream.get(), &meta);
+	int swap;
+	const int version = android_save_read_version(stream.get(), &swap);
+	const bool d1 = file.game == "d1";
+	if (!version || (!d1 && file.game != "d2"))
+		return { meta_error, "legacy_save_header_invalid" };
+	if (!android_save_engine_version_supported(version, d1))
+		return { meta_error, "incompatible_save_version" };
+	if (meta_error && preview && !read_save_header_preview(stream.get(), d1, swap, *preview))
+		return { meta_error, "legacy_save_header_invalid" };
+	if (d1)
+		return { meta_error, nullptr, games.d1 };
+	return { meta_error, nullptr, version == ANDROID_D1_IN_D2_SAVE_VERSION ? games.d1_in_d2 : games.d2 };
+}
+
 static struct stat file_status(const char *path)
 {
 	struct stat info{};
@@ -290,7 +298,7 @@ static const char *save_metadata_path_identity_error(const SavePath &file,
 		return "metadata_save_kind_slot_mismatch";
 	if (!file.coop && !file.pilot.empty() && !text_identity_matches(file.pilot, meta.callsign, "player"))
 		return "metadata_pilot_path_mismatch";
-	if (!file.mission.empty() && !text_identity_matches(file.mission, meta.mission_name, "default"))
+	if (!file.mission.empty() && !text_identity_matches(file.mission, meta.mission_name, ANDROID_SAVE_SET_DEFAULT_MISSION))
 		return "metadata_mission_path_mismatch";
 	return nullptr;
 }
@@ -319,13 +327,14 @@ struct Candidate {
 // A single save can win more than one category. Retain one copy of its thumbnail
 using Choice = std::shared_ptr<const Candidate>;
 
-static Choice read_candidate(SavePath file, bool coop)
+static Choice read_candidate(SavePath file, bool coop, GameData games)
 {
 	if (file.coop != coop)
 		return {};
 	auto candidate = std::make_shared<Candidate>();
 	auto &meta = candidate->meta;
-	if (!android_save_meta_read_path(file.path.c_str(), &meta) || load_error(file, meta, coop))
+	const auto status = read_save(file, meta, games);
+	if (status.metadata_error || status.header_error || !status.game_available || load_error(file, meta, coop))
 		return {};
 	if (!meta.wall_clock_unix_seconds)
 		meta.wall_clock_unix_seconds = file_status(file.path.c_str()).st_mtime;
@@ -390,11 +399,14 @@ static json save_summary(const SavePath &file, const android_save_meta_disk *met
 	return out;
 }
 
-json resume_options(const char *files_dir)
+json resume_options(const char *files_dir, GameData games)
 {
 	Choice latest, progress, last_exit, last_abort, minimize;
-	for (const auto &path : all_save_paths(files_dir)) {
-		const auto save = read_candidate(describe_path(files_dir, path), false);
+	const auto paths = all_save_paths(files_dir);
+	if (paths.empty())
+		return nullptr;
+	for (const auto &path : paths) {
+		const auto save = read_candidate(describe_path(files_dir, path), false, games);
 		if (!save)
 			continue;
 		keep_newest(latest, save);
@@ -415,7 +427,7 @@ json resume_options(const char *files_dir)
 		}
 	}
 
-	json result;
+	json result = json::object();
 	auto add = [&](const char *name, const Choice &save) {
 		if (save)
 			result[name] = save_summary(save->file, &save->meta);
@@ -428,16 +440,17 @@ json resume_options(const char *files_dir)
 	return result;
 }
 
-static json save_explorer_slot_json(SavePath file)
+static json save_explorer_slot_json(SavePath file, GameData games)
 {
 	const auto path = file.path.c_str();
 	const auto info = file_status(path);
 	android_save_meta_disk meta;
-	const char *meta_error = android_save_meta_read_path_error(path, &meta);
-	const bool meta_valid = !meta_error;
-	const char *error = meta_valid ? load_error(file, meta, false) : meta_error;
 	HeaderPreview preview;
-	const bool have_preview = !meta_valid && read_save_header_preview(path, file.game, preview);
+	const auto status = read_save(file, meta, games, &preview);
+	const bool meta_valid = !status.metadata_error;
+	const char *error = status.header_error;
+	if (!error && meta_valid)
+		error = load_error(file, meta, false);
 	if (file.scope.empty())
 		file.scope = file.coop ? "coop" : "single";
 	if (file.mission.empty())
@@ -445,29 +458,29 @@ static json save_explorer_slot_json(SavePath file)
 	if (file.pilot.empty() && meta_valid)
 		file.pilot = sanitize_text(meta.callsign);
 
-	const bool legacy_loadable = !meta_valid && have_preview && file.scope == "single" && !file.coop &&
+	const bool legacy_loadable = !meta_valid && !error && file.scope == "single" && !file.coop &&
 	                             !file.game.empty() && !file.pilot.empty() && !is_sentinel_callsign(file.pilot);
-	const bool loadable = !error || legacy_loadable;
+	const bool loadable = meta_valid ? !error : legacy_loadable;
 	json out = save_summary(file, meta_valid ? &meta : nullptr, info.st_mtime, legacy_loadable ? &preview : nullptr);
 	out["scope"] = file.scope;
 	out["pilot"] = file.pilot;
 	out["mission_key"] = file.mission;
 	out["save_kind_priority"] = meta_valid ? android_save_meta_kind_priority(meta.save_kind) : 0;
-	out["loadable"] = loadable;
+	out["loadable"] = loadable && status.game_available;
 	out["orphan"] = !meta_valid || !loadable;
-	out["orphan_reason"] = meta_valid ? (error ? error : "") : (have_preview ? meta_error : "legacy_save_header_invalid");
+	out["orphan_reason"] = error ? error : (meta_valid ? "" : status.metadata_error);
 	out["size_bytes"] = info.st_size;
 	out["modified_unix_seconds"] = info.st_mtime;
 	return out;
 }
 
-json list_slots(const char *files_dir)
+json list_slots(const char *files_dir, GameData games)
 {
 	json result;
 	result["slots"] = json::array();
 	auto &slots = result["slots"];
 	for (const auto &path : all_save_paths(files_dir))
-		slots.push_back(save_explorer_slot_json(describe_path(files_dir, path)));
+		slots.push_back(save_explorer_slot_json(describe_path(files_dir, path), games));
 	std::sort(slots.begin(), slots.end(), [](const json &a, const json &b) {
 		const auto &a_time = a.at("save_time_unix_seconds");
 		const auto &b_time = b.at("save_time_unix_seconds");
@@ -500,7 +513,7 @@ static bool last_save_set_matches(const std::string &path, const SavePath &file)
 	if (!end || end == mission || end[1])
 		return false;
 	*end = '\0';
-	return text_identity_matches(file.mission, mission, "default") &&
+	return text_identity_matches(file.mission, mission, ANDROID_SAVE_SET_DEFAULT_MISSION) &&
 	       (file.scope == "coop" || text_identity_matches(file.pilot, value, "player"));
 }
 
@@ -537,7 +550,8 @@ static bool repair_deleted_save_set(const char *files_dir, const SavePath &delet
 	collect_save_paths(directory, paths);
 	if (!paths.empty())
 		return true;
-	if (rmdir(directory.c_str()) != 0 && errno != ENOENT)
+	// A set with no remaining slots can still contain pair locks or co-op history
+	if (rmdir(directory.c_str()) != 0 && errno != ENOENT && errno != ENOTEMPTY && errno != EEXIST)
 		return false;
 
 	const auto root = std::string(files_dir) + "/" + deleted.game + "x-redux/" ANDROID_SAVE_SET_ROOT_PLAYERS;
@@ -551,7 +565,8 @@ static bool repair_deleted_save_set(const char *files_dir, const SavePath &delet
 		auto file = describe_path(files_dir, path);
 		if (file.scope != deleted.scope)
 			continue;
-		if (const auto save = read_candidate(std::move(file), deleted.scope == "coop"))
+		// Pointer repair is independent of the active file set
+		if (const auto save = read_candidate(std::move(file), deleted.scope == "coop", {}))
 			keep_newest(fallback, save);
 	}
 	return publish_last_save_set(last, fallback);
@@ -593,7 +608,7 @@ json delete_slot(const char *files_dir, const char *path,
 	                               : file_status(path).st_mtime;
 	if (expected_timestamp > 0 && timestamp != static_cast<uint64_t>(expected_timestamp))
 		return { { "deleted", false }, { "reason", "timestamp_changed" } };
-	if (remove(path) != 0)
+	if (unlink(path) != 0)
 		return { { "deleted", false }, { "reason", errno == ENOENT ? "already_deleted" : "delete_failed" } };
 	const bool repaired = repair_deleted_save_set(files_dir, file);
 	return { { "deleted", true }, { "reason", repaired ? "" : "save_set_cleanup_failed" } };

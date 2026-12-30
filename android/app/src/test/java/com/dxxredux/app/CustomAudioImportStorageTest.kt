@@ -125,6 +125,20 @@ class CustomAudioImportStorageTest {
     }
 
     @Test
+    fun acceptsOriginalDosTrackNamesFromZip() {
+        val archive = temporaryFolder.newFile("legacy.zip")
+        val name = "caf\u00e9.ogg"
+        ZipOutputStream(archive.outputStream(), charset("IBM437")).use { output ->
+            output.putNextEntry(ZipEntry("disc/$name"))
+            output.write(byteArrayOf(1, 2, 3))
+            output.closeEntry()
+        }
+        val folder = temporaryFolder.newFolder("legacy")
+        assertEquals(listOf(name), extractZipAudio(archive.inputStream(), folder) { })
+        assertArrayEquals(byteArrayOf(1, 2, 3), File(folder, name).readBytes())
+    }
+
+    @Test
     fun zipAndSevenZImportTheSameTracksAndReportTheirSizes() {
         val entries =
             mapOf(

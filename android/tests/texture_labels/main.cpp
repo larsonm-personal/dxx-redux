@@ -90,6 +90,12 @@ int main(int argc, char **argv)
 		if (bindings && !baseline) glActiveTexture(GL_TEXTURE2);
 #endif
 		gles3_shim_init();
+		GLint shim_array = 0;
+		if (batches && !baseline) {
+			glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &shim_array);
+			require(shim_array && gles3_shim_get_matrix_mode() == GL_MODELVIEW, "fresh shim array and modelview stack");
+			check_array_probe_state();
+		}
 #ifdef GLES3_SHIM_TEXTURE_UNIT_COUNT
 		if (bindings && !baseline) {
 			require(!gles3_shim_bind_texture_2d_cached(0) && gles3_shim_bind_texture_2d_cached(0), "context init discovers actual active unit");
@@ -243,7 +249,9 @@ int main(int argc, char **argv)
 		gr_free_bitmap_data(&font_bitmap);
 		d_free(font.ft_bitmaps);
 		ogl_smash_texture_list_internal();
+		if (shim_array) glMatrixMode(GL_PROJECTION);
 		gles3_shim_shutdown();
+		if (shim_array) require(!glIsVertexArray(shim_array), "shim releases its vertex array at shutdown");
 		require(eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT), "release context");
 		require(eglDestroyContext(display, context) && eglDestroySurface(display, surface), "close EGL context");
 	}

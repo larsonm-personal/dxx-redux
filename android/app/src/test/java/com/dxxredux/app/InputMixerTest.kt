@@ -5,6 +5,22 @@ import org.junit.Test
 
 class InputMixerTest {
     @Test
+    fun clearingOneDevicePreservesOtherHeldSources() {
+        val changes = mutableListOf<Pair<Int, Int>>()
+        val mixer = InputMixer({ action, pressed -> changes.add(action to pressed) }, { _, _, _ -> })
+        mixer.setButton(1, "ctrl:axis", false)
+        mixer.setButton(1, "ctrl:axis", true)
+        mixer.setButton(1, "ctrl:axis", true)
+        mixer.setButton(1, "touch", true)
+        mixer.setButton(2, "ctrl:key", true)
+        mixer.clearSources("ctrl")
+        mixer.setButton(2, "ctrl:key", false)
+        mixer.releaseAll()
+        mixer.releaseAll()
+        assertEquals(listOf(1 to 1, 2 to 1, 2 to 0, 1 to 0), changes)
+    }
+
+    @Test
     fun axesCombineClampAndDispatchOnlyChanges() {
         val events = mutableListOf<Triple<Int, Float, Boolean>>()
         val mixer = InputMixer({ _, _ -> }, { axis, value, touch -> events += Triple(axis, value, touch) })

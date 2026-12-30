@@ -21,6 +21,7 @@
 # Source shared environment setup (JAVA_HOME, cmake, cargo) and host helpers
 . (Join-Path $PSScriptRoot "test_env.ps1")
 . (Join-Path $PSScriptRoot "test_host_platform.ps1")
+. (Join-Path $PSScriptRoot "test_process_output.ps1")
 . (Join-Path $PSScriptRoot "standard_game_data.ps1")
 . (Join-Path $PSScriptRoot "jsonc.ps1")
 . (Join-Path $PSScriptRoot "normalized_json_text.ps1")
@@ -1092,52 +1093,18 @@ function Wait-GameStarted {
 $script:GameDataIndex = $null
 
 function Read-GameDataIndex {
-    # Parse game_data/game_data_index.txt into a hashtable: sha256 -> full path.
-    # Cached in $script:GameDataIndex after first call.
-    if ($script:GameDataIndex) { return $script:GameDataIndex }
-    $repoRoot = $script:REPO_ROOT
-    $indexFile = Join-RegressionPath $repoRoot "game_data" "game_data_index.txt"
-    $generator = Join-RegressionPath $repoRoot "game_data" "generate_game_data_index.ps1"
-
-    for ($attempt = 0; $attempt -lt 2; $attempt++) {
-        if (-not (Test-Path $indexFile)) {
-            if (Test-Path -LiteralPath $generator) {
-                Write-Status "game_data_index.txt not found -- generating it now" "Yellow"
-                $pwsh = Get-RegressionCurrentPwshPath
-                & $pwsh -NoProfile -ExecutionPolicy Bypass -File $generator | ForEach-Object { Write-Status "  $_" "DarkGray" }
-            }
-        }
-
-        if (-not (Test-Path $indexFile)) {
-            Write-Status "WARN: game_data_index.txt not found -- run generate_game_data_index.ps1" "Yellow"
-            return $null
-        }
-
-        $ht = @{}
-        $staleCount = 0
-        foreach ($line in (Get-Content $indexFile)) {
-            if ($line -match '^\s*#' -or $line -match '^\s*$') { continue }
-            $parts = $line -split '\s{2}', 2
-            if ($parts.Count -eq 2) {
-                $resolvedPath = Join-Path $repoRoot $parts[1]
-                $ht[$parts[0]] = $resolvedPath
-                if (-not (Test-Path -LiteralPath $resolvedPath)) {
-                    $staleCount++
-                }
-            }
-        }
-
-        if ($staleCount -eq 0 -or -not (Test-Path -LiteralPath $generator) -or $attempt -eq 1) {
-            $script:GameDataIndex = $ht
-            return $ht
-        }
-
-        Write-Status "game_data_index.txt has $staleCount stale path(s) -- regenerating it now" "Yellow"
-        $pwsh = Get-RegressionCurrentPwshPath
-        & $pwsh -NoProfile -ExecutionPolicy Bypass -File $generator | ForEach-Object { Write-Status "  $_" "DarkGray" }
+    $directory = Get-TestGameDataRoot -RepoRoot $script:REPO_ROOT
+    if ($script:GameDataIndex -and $script:GameDataIndex.Root -ceq $directory) {
+        return $script:GameDataIndex.Files
     }
 
-    return $null
+    $index = Read-StandardGameDataIndex -RepoRoot $script:REPO_ROOT
+    if ($null -eq $index) {
+        Write-Status "WARN: No game data index at $directory" "Yellow"
+        return $null
+    }
+    $script:GameDataIndex = @{ Root = $directory; Files = $index }
+    return $index
 }
 
 function Test-GameDataDepsResolvedByIndex {
@@ -1158,74 +1125,21 @@ function Test-GameDataDepsResolvedByIndex {
     return $true
 }
 
-function Invoke-GameDataExtractionScript {
-    param([Parameter(Mandatory = $true)][string]$ScriptPath)
-
-    if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
-        return $false
-    }
-
-    $pwsh = Get-RegressionCurrentPwshPath
-    Write-Status "  Running $([System.IO.Path]::GetFileName($ScriptPath)) to materialize extracted game data..." "Yellow"
-    & $pwsh -NoProfile -ExecutionPolicy Bypass -File $ScriptPath |
-        ForEach-Object { Write-Status "    $_" "DarkGray" }
-    return ($LASTEXITCODE -eq 0)
-}
-
 function Update-GameDataIndex {
-    $generator = Join-RegressionPath $script:REPO_ROOT "game_data" "generate_game_data_index.ps1"
-    if (-not (Test-Path -LiteralPath $generator -PathType Leaf)) {
-        return $false
-    }
-
-    $pwsh = Get-RegressionCurrentPwshPath
-    & $pwsh -NoProfile -ExecutionPolicy Bypass -File $generator |
-        ForEach-Object { Write-Status "  $_" "DarkGray" }
     $script:GameDataIndex = $null
-    return ($LASTEXITCODE -eq 0)
+    return Update-StandardGameDataIndex -RepoRoot $script:REPO_ROOT
 }
 
 function Try-ExtractLocalGameDataSources {
     param([Parameter(Mandatory = $true)][array]$Deps)
 
-    if ($env:DXX_SKIP_AUTO_EXTRACT_GAME_DATA -eq "1") {
-        return $false
-    }
-
-    $repoRoot = $script:REPO_ROOT
-    $gameDataDir = Join-RegressionPath $repoRoot "game_data"
-    $generator = Join-RegressionPath $gameDataDir "generate_game_data_index.ps1"
-    if (-not (Test-Path -LiteralPath $generator -PathType Leaf)) {
-        return $false
-    }
-
-    $extractors = @(
-        @{
-            Script = Join-RegressionPath $gameDataDir "extract_all_gog.ps1"
-            SourceDir = Join-RegressionPath $gameDataDir "gog installers"
-        },
-        @{
-            Script = Join-RegressionPath $gameDataDir "extract_all_cds.ps1"
-            SourceDir = Join-RegressionPath $gameDataDir "CD images"
-        }
-    )
+    $generator = Join-Path $script:REPO_ROOT 'game_data/generate_game_data_index.ps1'
+    if (-not (Test-Path -LiteralPath $generator -PathType Leaf)) { return $false }
 
     $ranAny = $false
-    foreach ($extractor in $extractors) {
-        if (-not (Test-Path -LiteralPath $extractor.SourceDir -PathType Container)) {
-            continue
-        }
-        $sourceCount = @(Get-ChildItem -LiteralPath $extractor.SourceDir -File -Recurse -ErrorAction SilentlyContinue).Count
-        if ($sourceCount -eq 0) {
-            continue
-        }
-
-        if (-not (Invoke-GameDataExtractionScript -ScriptPath $extractor.Script)) {
-            Write-Status "  WARN: $([System.IO.Path]::GetFileName($extractor.Script)) did not complete cleanly" "Yellow"
-        }
+    foreach ($extractor in (Get-LocalGameDataExtractors -RepoRoot $script:REPO_ROOT)) {
+        Invoke-LocalGameDataExtractor -RepoRoot $script:REPO_ROOT -ScriptPath $extractor
         $ranAny = $true
-
-        Update-GameDataIndex | Out-Null
         $script:GameDataIndex = $null
         $idx = Read-GameDataIndex
         if ($idx -and (Test-GameDataDepsResolvedByIndex -Deps $Deps -Index $idx)) {
@@ -1277,7 +1191,7 @@ function Initialize-SharewareAutomationData {
         foreach ($file in $config.RequiredHashes) { $index[$file.Sha256] = Join-Path $directory $file.File }
     }
     Clear-AutomationDataSet
-    $script:GameDataIndex = $index
+    $script:GameDataIndex = @{ Root = Get-TestGameDataRoot -RepoRoot $script:REPO_ROOT; Files = $index }
 }
 
 function Clear-AutomationDataSet {
@@ -1500,6 +1414,10 @@ function Resolve-GameDataDeps {
     }
 
     if (-not (Test-GameDataDepsResolvedByIndex -Deps $Deps -Index $idx)) {
+        if ($env:DXX_TEST_GAME_DATA_ROOT) {
+            Write-Status "FAIL: Missing required game data under $env:DXX_TEST_GAME_DATA_ROOT" "Red"
+            return $false
+        }
         Write-Status "Required game data is not indexed yet; checking local installers/images for extractable files" "Yellow"
         Update-GameDataIndex | Out-Null
         $idx = Read-GameDataIndex
@@ -1900,31 +1818,6 @@ function Get-TestScriptArgumentText {
     # Both Start-Process and ProcessStartInfo.Arguments take a single command line.
     $tokens = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath) + $Arguments
     return ($tokens | ForEach-Object { ConvertTo-WindowsProcessArgument -Argument $_ }) -join ' '
-}
-
-function Get-TestStatusFromExitCode {
-    param(
-        # A missing process result must not be coerced to a successful exit.
-        [Nullable[int]]$ExitCode,
-        [bool]$TimedOut = $false,
-        [bool]$SkipDeclared = $false
-    )
-
-    if ($TimedOut) { return "TIMEOUT" }
-    if ($ExitCode -eq 0) { return "PASS" }
-    if ($ExitCode -eq 2 -and $SkipDeclared) { return "SKIP" }
-    return "FAIL"
-}
-
-function Get-TestProcessOutcome {
-    param([Nullable[int]]$ExitCode, [bool]$TimedOut, [string]$Stdout, [string]$Stderr)
-
-    $marker = [regex]::Match("$Stdout`n$Stderr", '(?m)^RESULT:\s*SKIP(?:\s*\((?<reason>[^\r\n]*)\))?')
-    $status = Get-TestStatusFromExitCode -ExitCode $ExitCode -TimedOut $TimedOut -SkipDeclared $marker.Success
-    return @{
-        Status = $status
-        Reason = if ($status -eq 'SKIP') { $marker.Groups['reason'].Value } else { '' }
-    }
 }
 
 function Get-PowerShellTestSupportOwner {
@@ -3190,6 +3083,39 @@ function Ensure-FirewallRules {
     foreach ($c in $cmds) { Write-Status "  $c" "Yellow" }
 }
 
+function Test-MatchmakingServer {
+    $tcp = [System.Net.Sockets.TcpClient]::new()
+    try {
+        $tcp.Connect('127.0.0.1', 9000)
+        return $true
+    } catch [System.Net.Sockets.SocketException] {
+        return $false
+    } finally { $tcp.Dispose() }
+}
+
+function Wait-MatchmakingServer {
+    param([Parameter(Mandatory)][Diagnostics.Process]$Process)
+
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $Process.HasExited -and $watch.Elapsed.TotalSeconds -lt 15) {
+        if (Test-MatchmakingServer) { return -not $Process.HasExited }
+        if ($Process.WaitForExit(500)) { break }
+    }
+    return $false
+}
+
+function Stop-MatchmakingServer {
+    param([Parameter(Mandatory)][Diagnostics.Process]$Process)
+
+    try {
+        if (-not $Process.HasExited) {
+            $Process.Kill()
+            if (-not $Process.WaitForExit(5000)) { Write-Warning "Server $($Process.Id) did not stop" }
+        }
+    } catch { Write-Warning $_ }
+    finally { $Process.Dispose() }
+}
+
 function Start-MatchmakingServer {
     # Build (if needed) and start the matchmaking server. Returns the Process object
     # or $null on failure. Caller is responsible for stopping it.
@@ -3245,20 +3171,28 @@ function Start-MatchmakingServer {
     # Configure built-in UDP relay so LocalhostProxy can route game traffic
     $psi.EnvironmentVariables["RELAY_LISTEN_ADDR"] = "127.0.0.1:9001"
     $psi.EnvironmentVariables["RELAY_PUBLIC_ADDR"] = "10.0.2.2:9001"
-    $proc = [System.Diagnostics.Process]::Start($psi)
-    $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    while ($sw.Elapsed.TotalSeconds -lt 15) {
-        try {
-            $tcp = [System.Net.Sockets.TcpClient]::new()
-            $tcp.Connect("127.0.0.1", 9000)
-            $tcp.Close()
+    return Start-SuiteMatchmakingProcess -StartInfo $psi
+}
+
+function Start-SuiteMatchmakingProcess {
+    param([Parameter(Mandatory)][Diagnostics.ProcessStartInfo]$StartInfo)
+
+    $proc = [Diagnostics.Process]::Start($StartInfo)
+    $ready = $false
+    try {
+        # A long-running server must keep draining both streams after startup
+        $proc.BeginOutputReadLine()
+        $proc.BeginErrorReadLine()
+        $ready = Wait-MatchmakingServer -Process $proc
+        if ($ready) {
             Write-Status "Matchmaking server ready (PID $($proc.Id))" "Green"
             return $proc
-        } catch { Start-Sleep -Seconds 1 }
+        }
+        Write-Status "FAIL: matchmaking server did not start on port 9000" "Red"
+        return $null
+    } finally {
+        if (-not $ready) { Stop-MatchmakingServer -Process $proc }
     }
-    Write-Status "FAIL: matchmaking server did not start on port 9000" "Red"
-    try { $proc.Kill() } catch {}
-    return $null
 }
 
 function Start-DockerNat {
@@ -3272,20 +3206,28 @@ function Start-DockerNat {
         Write-Status "SKIP: android/docker/nat-testbed/docker-compose.yml not found" "Yellow"
         return $false
     }
-    $null = docker version --format '{{.Server.Version}}' 2>&1
+    try {
+        $null = docker version --format '{{.Server.Version}}' 2>&1
+    } catch [Management.Automation.CommandNotFoundException] {
+        Write-Status "SKIP: Docker not installed" "Yellow"
+        return $false
+    }
     if ($LASTEXITCODE -ne 0) {
         Write-Status "SKIP: Docker not running" "Yellow"
         return $false
     }
     Write-Status "Starting Docker NAT ($NatA / $NatB)..." "Yellow"
-    $env:NAT_A = $NatA
-    $env:NAT_B = $NatB
-    $composeFile = Join-RegressionPath $composeDir "docker-compose.yml"
-    docker compose --project-directory $composeDir -f $composeFile down 2>&1 | Out-Null
-    docker compose --project-directory $composeDir -f $composeFile up -d --build 2>&1 | Out-Null
-    $rc = $LASTEXITCODE
-    Remove-Item Env:\NAT_A -ErrorAction SilentlyContinue
-    Remove-Item Env:\NAT_B -ErrorAction SilentlyContinue
+    $previousA, $previousB = $env:NAT_A, $env:NAT_B
+    try {
+        $env:NAT_A = $NatA
+        $env:NAT_B = $NatB
+        $composeFile = Join-RegressionPath $composeDir "docker-compose.yml"
+        docker compose --project-directory $composeDir -f $composeFile down 2>&1 | Out-Null
+        docker compose --project-directory $composeDir -f $composeFile up -d --build 2>&1 | Out-Null
+        $rc = $LASTEXITCODE
+    } finally {
+        $env:NAT_A, $env:NAT_B = $previousA, $previousB
+    }
     if ($rc -ne 0) {
         Write-Status "FAIL: docker compose up failed" "Red"
         return $false

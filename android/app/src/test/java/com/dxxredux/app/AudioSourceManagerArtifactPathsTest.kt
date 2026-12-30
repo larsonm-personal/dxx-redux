@@ -139,6 +139,77 @@ class AudioSourceManagerArtifactPathsTest {
     }
 
     @Test
+    fun removingOneSourceKeepsTheSharedDiscUntilTheLastReferenceIsRemoved() {
+        val root = temporaryFolder.root
+        val pair = managedDisc(root)
+        val manager = AudioSourceManager(root)
+        manager.addSource(pair)
+        manager.addSource(pair.copy(id = "other"))
+
+        manager.removeSource(pair.id) { _, _ -> }
+
+        assertTrue(File(pair.cuePath).isFile)
+        assertTrue(File(pair.binContentUris.single()).isFile)
+        assertEquals(listOf("other"), AudioSourceManager(root).getSources().map { it.id })
+        manager.removeSource("other") { _, _ -> }
+        assertFalse(File(pair.cuePath).exists())
+        assertFalse(File(pair.binContentUris.single()).exists())
+    }
+
+    @Test
+    fun anotherFileSetKeepsItsGeneratedPairAndProviderGrant() {
+        val root = temporaryFolder.root
+        val sets = FileSetManager(root)
+        val first = AudioSourceManager(root, sets.getSetDir("default"))
+        val second = AudioSourceManager(root, sets.createSet("second"))
+        val uri = "content://provider/document/disc"
+        val shared = managedDisc(root).copy(cueContentUri = uri)
+        first.addSource(shared)
+        second.addSource(shared)
+
+        var retained: Collection<String> = emptyList()
+        first.removeSource(shared.id) { _, remaining -> retained = remaining }
+        assertTrue(File(shared.cuePath).isFile)
+        assertTrue(File(shared.binContentUris.single()).isFile)
+        assertTrue(uri in retained)
+
+        first.addSource(shared)
+        first.clearAll()
+        assertTrue(File(shared.cuePath).isFile)
+        assertTrue(File(shared.binContentUris.single()).isFile)
+        second.clearAll()
+        assertFalse(File(shared.cuePath).exists())
+        assertFalse(File(shared.binContentUris.single()).exists())
+    }
+
+    @Test
+    fun unreadableSiblingRegistryLeavesSharedFilesAndGrantsAlone() {
+        val root = temporaryFolder.root
+        val sets = FileSetManager(root)
+        val manager = AudioSourceManager(root, sets.getSetDir("default"))
+        val sibling = AudioSourceManager(root, sets.createSet("second"))
+        val shared = managedDisc(root).copy(cueContentUri = "content://provider/document/disc")
+        manager.addSource(shared)
+        sibling.addSource(shared)
+        sibling.registryFile().writeText("incomplete")
+
+        manager.removeSource(shared.id) { removed, retained ->
+            assertTrue(collectPersistedPermissionUrisToRelease(removed, removed, retained).isEmpty())
+        }
+        assertTrue(manager.getSources().isEmpty())
+        assertTrue(File(shared.cuePath).isFile)
+        assertTrue(File(shared.binContentUris.single()).isFile)
+        assertEquals("incomplete", sibling.registryFile().readText())
+    }
+
+    private fun managedDisc(root: File): AudioSourceManager.AudioSource {
+        val directory = generatedCdAudioArtifactsDir(root)
+        val cue = File(directory, "shared.cue").apply { writeText("FILE \"shared.bin\" BINARY\n") }
+        val bin = File(directory, "shared.bin").apply { writeText("disc") }
+        return externalCustomSource(cue.absolutePath, bin)
+    }
+
+    @Test
     fun removesArtifactsFromDedicatedManagedRoot() {
         val testRoot = createTempDirectory("test-audiosrc-remove-owned").toFile()
         val filesDir = File(testRoot, "files").also { it.mkdirs() }

@@ -30,29 +30,54 @@ internal fun readControllerAxes(
 // Shared with android_axis_mailbox.h: normalized controller channels map to logical axes 0-15
 internal const val CONTROLLER_NORMALIZED_AXIS_OFFSET = 16
 
-internal inline fun forEachControllerAxisButton(
-    values: FloatArray,
-    thresholds: Map<String, Int>,
-    dispatch: (Int, Boolean) -> Unit,
-) {
-    for ((control, buttons) in AXIS_BUTTON_SDL) {
-        val raw = values[AXIS_CONTROLS.getValue(control)]
-        val threshold = thresholds.getValue(control).coerceIn(0, 95) / 100f
-        dispatch(buttons.first, raw < -threshold)
-        dispatch(buttons.second, raw > threshold)
-    }
-}
-
-internal fun mixControllerAxisButtons(
-    mixer: InputMixer,
-    values: FloatArray,
+// Resolve all sources for an action together. A single motion event can release
+// one trigger and press another that sends the same action
+internal class ControllerAxisButtons(
     thresholds: Map<String, Int>,
     buttonMap: Map<Int, List<Int>>,
+    metaMap: Map<Int, Int> = emptyMap(),
 ) {
-    forEachControllerAxisButton(values, thresholds) { button, pressed ->
-        for (action in buttonMap[button].orEmpty()) {
-            mixer.setButton(action, "ctrl:axis$button", pressed)
+    private data class Source(
+        val axis: Int,
+        val sign: Int,
+        val threshold: Float,
+    ) {
+        fun pressed(values: FloatArray): Boolean = values[axis] * sign > threshold
+    }
+
+    private val buttons = mutableMapOf<Int, MutableList<Source>>()
+    private val meta = mutableMapOf<Int, MutableList<Source>>()
+
+    init {
+        for ((control, pair) in AXIS_BUTTON_SDL) {
+            val axis = AXIS_CONTROLS.getValue(control)
+            val threshold = thresholds.getValue(control).coerceIn(0, 95) / 100f
+
+            fun bind(
+                number: Int,
+                sign: Int,
+            ) {
+                val source = Source(axis, sign, threshold)
+                metaMap[number]?.let { meta.getOrPut(it) { mutableListOf() }.add(source) }
+                for (action in buttonMap[number].orEmpty()) buttons.getOrPut(action) { mutableListOf() }.add(source)
+            }
+            bind(pair.first, -1)
+            bind(pair.second, 1)
         }
+    }
+
+    fun dispatchMeta(
+        values: FloatArray,
+        dispatch: (Int, Boolean) -> Unit,
+    ) {
+        for ((action, inputs) in meta) dispatch(action, inputs.any { it.pressed(values) })
+    }
+
+    fun mix(
+        mixer: InputMixer,
+        values: FloatArray,
+    ) {
+        for ((action, inputs) in buttons) mixer.setButton(action, "ctrl:axis", inputs.any { it.pressed(values) })
     }
 }
 

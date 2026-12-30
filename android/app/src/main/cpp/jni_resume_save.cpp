@@ -70,8 +70,8 @@ Java_com_dxxredux_app_multiplayer_CoopSaveCompatibility_nativeCompatibilityStatu
 	auto path = utf8(env, path_arg);
 	FILE *file = path ? fopen(path.get(), "rb") : nullptr;
 	if (!file) return -1;
-	int version = 0;
-	if (!coop_save_read_version(file, &version) || version <= 0) {
+	int version = android_save_read_version(file, nullptr);
+	if (!version) {
 		fclose(file);
 		return -1;
 	}
@@ -83,9 +83,7 @@ Java_com_dxxredux_app_multiplayer_CoopSaveCompatibility_nativeCompatibilityStatu
 	if (!fseek(file, 0, SEEK_END)) {
 		long end = ftell(file);
 		android_save_meta_disk meta;
-		if (end >= (long) sizeof(meta) &&
-		    !fseek(file, end - (long) sizeof(meta), SEEK_SET) &&
-		    fread(&meta, sizeof(meta), 1, file) == 1 && android_save_meta_is_valid(&meta))
+		if (!android_save_meta_read_file_error(file, &meta))
 			end -= (long) sizeof(meta);
 		supported = coop_save_format_supported(file, end);
 	}
@@ -95,15 +93,21 @@ Java_com_dxxredux_app_multiplayer_CoopSaveCompatibility_nativeCompatibilityStatu
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_dxxredux_app_ResumeSaveBridge_nativeFindSaveOptions(JNIEnv *env, jobject, jstring root)
+Java_com_dxxredux_app_ResumeSaveBridge_nativeFindSaveOptions(
+    JNIEnv *env, jobject, jstring root, jboolean d1, jboolean d2, jboolean d1_in_d2)
 {
-	return query_catalog(env, root, save_catalog::resume_options);
+	return query_catalog(env, root, [&](const char *files_dir) {
+		return save_catalog::resume_options(files_dir, { d1 != 0, d2 != 0, d1_in_d2 != 0 });
+	});
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_dxxredux_app_SaveExplorerBridge_nativeListSaveSlots(JNIEnv *env, jobject, jstring root)
+Java_com_dxxredux_app_SaveExplorerBridge_nativeListSaveSlots(
+    JNIEnv *env, jobject, jstring root, jboolean d1, jboolean d2, jboolean d1_in_d2)
 {
-	return query_catalog(env, root, save_catalog::list_slots);
+	return query_catalog(env, root, [&](const char *files_dir) {
+		return save_catalog::list_slots(files_dir, { d1 != 0, d2 != 0, d1_in_d2 != 0 });
+	});
 }
 
 extern "C" JNIEXPORT jstring JNICALL

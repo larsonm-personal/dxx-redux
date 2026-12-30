@@ -3,8 +3,6 @@ package com.dxxredux.app
 import java.io.File
 import java.io.InputStream
 import java.util.Locale
-import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
 
 object MissionZip {
     const val KIND = "mission_zip"
@@ -70,36 +68,39 @@ object MissionZip {
         val problem: String? = null,
     )
 
-    fun inspect(file: File): ScanResult? {
-        if (!file.isFile) return null
-        ArchiveFiles.open(file).use { archive ->
-            val inventory = Inventory(file.length())
-            for (entry in archive.entries) {
-                if (entry.isDirectory) {
-                    inventory.addDirectory(entry.path)
-                } else {
-                    inventory.addFile(entry.path, entry.sizeBytes, entry.compressedSizeBytes) {
-                        archive.openInputStream(entry)
-                    }
-                }
-            }
-            return inventory.toScanResult(
-                file.name.substringBeforeLast('.'),
-                archive.format,
-                requiresExtraction = archive.requiresExtraction,
-            )
-        }
-    }
+    fun inspect(file: File): ScanResult? = if (file.isFile) inspectArchive(file, file.nameWithoutExtension) else null
 
     fun inspect(input: InputStream): ScanResult? =
-        inspectStream(input).toScanResult(zipStem = null, archiveFormat = "zip")
+        withStagedZipFile(input, allowDeflate64 = true) { file, _ -> inspectArchive(file, zipStem = null) }
+
+    private fun inspectArchive(
+        file: File,
+        zipStem: String?,
+    ): ScanResult? =
+        ArchiveFiles.open(file).use { archive ->
+            archive.inventory(file.length()).toScanResult(zipStem)
+        }
+
+    private fun ReadableArchiveFile.inventory(sourceBytes: Long): Inventory {
+        val inventory = Inventory(sourceBytes, format, requiresExtraction)
+        for (entry in entries) {
+            if (entry.isDirectory) {
+                inventory.addDirectory(entry.path)
+            } else {
+                inventory.addFile(entry.path, entry.sizeBytes, entry.compressedSizeBytes) {
+                    openInputStream(entry)
+                }
+            }
+        }
+        return inventory
+    }
 
     internal fun inspectExtracted(
         record: MissionZipExtractionRecord,
         onRejectedMission: (String) -> Unit = {},
         includeIncompleteMissions: Boolean = false,
     ): ScanResult? {
-        val inventory = Inventory(record.ownerSizeBytes)
+        val inventory = Inventory(record.ownerSizeBytes, record.archiveFormat.ifBlank { "zip" })
         for (file in record.files) {
             val path = normalizeArchivePath(file.entryPath).takeIf { it.isNotBlank() } ?: continue
             inventory.addFile(path, file.sizeBytes, null) {
@@ -110,7 +111,6 @@ object MissionZip {
         return inventory
             .toScanResult(
                 record.ownerFilename.substringBeforeLast('.'),
-                record.archiveFormat.ifBlank { "zip" },
                 onRejectedMission,
                 includeIncompleteMissions,
             )?.copy(importMode = record.importMode.ifBlank { "extracted_bundle" })
@@ -120,35 +120,25 @@ object MissionZip {
         input: InputStream,
         stagingDirectory: File? = null,
         maxSourceBytes: Long = ExtractionLimits.MAX_ZIP_SOURCE_BYTES,
-    ): Boolean {
-        val inventory = inspectStream(input, stagingDirectory, maxSourceBytes)
-        val nested = inventory.constituents.filter { GameFileFormats.extensionOf(it.name) == "zip" }
-        val choice = selectPreferredMissionVariant(nested) { missionVariantForArchiveFilename(it.name) }
-        return choice?.preference?.supportedByRedux == true ||
-            playableMissionSets(sortedConstituents(inventory.constituents), inventory.missions).isNotEmpty()
-    }
-
-    private fun inspectStream(
-        input: InputStream,
-        stagingDirectory: File? = null,
-        maxSourceBytes: Long = ExtractionLimits.MAX_ZIP_SOURCE_BYTES,
-    ): Inventory =
-        withStagedZip(input, stagingDirectory, maxSourceBytes) { zip, sourceBytes ->
-            val inventory = Inventory(sourceBytes)
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                if (entry.isDirectory) {
-                    inventory.addDirectory(entry.name)
-                    zip.closeEntry()
-                } else {
-                    inventory.addStreamEntry(zip, entry)
-                }
+    ): Boolean =
+        withStagedZipFile(input, stagingDirectory, maxSourceBytes, allowDeflate64 = true) { file, _ ->
+            ArchiveFiles.open(file).use { archive ->
+                archive.inventory(file.length()).toScanResult(zipStem = null) != null ||
+                    preferredNestedZip(archive) != null
             }
-            inventory
         }
+
+    internal fun preferredNestedZip(archive: ReadableArchiveFile): ArchiveFileEntry? {
+        val children = archive.entries.filter { !it.isDirectory && GameFileFormats.extensionOf(it.name) == "zip" }
+        val choice =
+            selectPreferredMissionVariant(children) { missionVariantForArchiveFilename(it.name) } ?: return null
+        return choice.value.takeIf { choice.preference.supportedByRedux }
+    }
 
     private class Inventory(
         val totalSizeBytes: Long,
+        val archiveFormat: String,
+        val requiresExtraction: Boolean = archiveFormat != "zip",
     ) {
         val constituents = mutableListOf<Constituent>()
         val missions = mutableListOf<ParsedMissionDescriptor>()
@@ -175,27 +165,6 @@ object MissionZip {
                     null
                 }
             constituents += Constituent(normalizeArchivePath(path), name, role, size, compressed, entries)
-        }
-
-        fun addStreamEntry(
-            zip: ZipInputStream,
-            entry: ZipEntry,
-        ) {
-            budget.registerEntry(entry.size, entry.compressedSize, entry.name)
-            val name = leafName(entry.name)
-            val role = GameFileFormats.missionZipRoleForFile(name)
-            val entries = readMetadata(zip, entry.name, role, entry.size, entry.compressedSize)
-            // ZIP data descriptors report the final sizes only after the entry is consumed
-            zip.closeEntry()
-            constituents +=
-                Constituent(
-                    normalizeArchivePath(entry.name),
-                    name,
-                    role,
-                    entry.size.coerceAtLeast(0),
-                    entry.compressedSize.takeIf { it >= 0 },
-                    entries,
-                )
         }
 
         private fun readMetadata(
@@ -249,10 +218,8 @@ object MissionZip {
 
     private fun Inventory.toScanResult(
         zipStem: String?,
-        archiveFormat: String,
         onRejectedMission: (String) -> Unit = {},
         includeIncompleteMissions: Boolean = false,
-        requiresExtraction: Boolean = archiveFormat != "zip",
     ): ScanResult? {
         val sortedConstituents = sortedConstituents(constituents)
         val missionSets =

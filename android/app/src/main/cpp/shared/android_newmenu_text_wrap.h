@@ -9,7 +9,9 @@ extern "C" {
 
 typedef int (*android_newmenu_measure_text)(const char *text);
 
-// Caller owns the returned text; existing newlines and long words are preserved
+void android_newmenu_clear_headings(char **title, char **subtitle);
+
+// Caller owns the returned text, including any line breaks added to fit long words
 char *android_newmenu_wrap_heading(const char *text, int wrap_width,
                                    android_newmenu_measure_text measure_text);
 

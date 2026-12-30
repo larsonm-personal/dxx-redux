@@ -1194,18 +1194,13 @@ void multi_compute_kill(int killer, int killed)
 
 	// Both object numbers are localized already!
 
-	// A kill packet can explicitly report no surviving owner
-	if (killer == -1)
-		return;
-
-	if ((killed < 0) || (killed > Highest_object_index) || (killer < 0) || (killer > Highest_object_index))
+	if ((killed < 0) || (killed > Highest_object_index) || (killer < -1) || (killer > Highest_object_index))
 	{
 		Int3(); // See Rob, illegal value passed to compute_kill;
 		return;
 	}
 
 	killed_type = Objects[killed].type;
-	killer_type = Objects[killer].type;
 
 	if ((killed_type != OBJ_PLAYER) && (killed_type != OBJ_GHOST))
 	{
@@ -1227,6 +1222,17 @@ void multi_compute_kill(int killer, int killed)
 
 	digi_play_sample( SOUND_HUD_KILL, F3_0 );
 
+	// A projectile can outlive its owner. Record the death without assigning a kill
+	if (killer == -1)
+	{
+		Players[killed_pnum].net_killed_total++;
+		if (killed_pnum == Player_num)
+			multi_add_lifetime_killed();
+		add_observatory_stat(killed_pnum, OBSEV_DEATH);
+		return;
+	}
+
+	killer_type = Objects[killer].type;
 	if (killer_type == OBJ_CNTRLCEN)
 	{
 		Players[killed_pnum].net_killed_total++;
@@ -1478,8 +1484,6 @@ void multi_do_frame(void)
 	coop_arm_auto_restore();
 	coop_try_auto_restore();
 	multi_save_transfer_frame();
-	/* android port: restore inventory from progress checkpoint (Track B) */
-	coop_load_progress_inventory();
 	coop_level_restart_maybe_capture_ready();
 	/* android port: dump control state at coop start for debugging */
 	if (Game_mode & GM_MULTI_COOP) {

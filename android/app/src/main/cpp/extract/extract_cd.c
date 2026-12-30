@@ -2,11 +2,10 @@
  * extract_cd.c — Standalone tool to extract game files from BIN/CUE CD images
  *                and compute per-track SHA-1 hashes.
  *
- * Usage: extract_cd <cue_file> [output_dir]
+ * Usage: extract_cd <cue_or_iso_file> [output_dir]
  *
- * Parses the CUE sheet, opens BIN file(s), extracts game files from ISO 9660
- * data tracks to <output_dir>/data_tracks/ (default: alongside the CUE file),
- * and prints per-track SHA-1 hashes as JSON lines to stdout.
+ * Extract game files from ISO 9660 and HFS data tracks to the given directory
+ * (default: data_tracks beside the input). Print per-track hashes as JSON lines.
  *
  * Build (via CMake from repo root):
  *   cmake -S android/app/src/main/cpp/extract -B android/tests/build
@@ -55,135 +54,91 @@ static int path_has_extension(const char *path, const char *ext)
 	return strcasecmp(dot, ext) == 0;
 }
 
-static int progress_cb(const char *filename, long long done, long long total, void *ud);
-
-static int hash_file_bytes(const char *path, char sha_hex[41])
+/* The filesystem readers seek to absolute sectors, so they can use the same
+ * open file that supplied the hash */
+static int hash_iso(int fd, char sha_hex[41])
 {
-	dxx_sha1_ctx_t sha_ctx;
-	unsigned char sha_digest[20];
-	unsigned char buf[64 * 1024];
-	int fd, n;
+	dxx_sha1_ctx_t hash;
+	unsigned char digest[20], buffer[64 * 1024];
+	int n;
 
-	fd = open_bin(path);
-	if (fd < 0)
-		return -1;
-
-	dxx_sha1_init(&sha_ctx);
-	for (;;) {
-		n = read_fd(fd, buf, sizeof(buf));
-		if (n < 0) {
-			close_fd(fd);
-			return -1;
-		}
-		if (n == 0)
-			break;
-		dxx_sha1_update(&sha_ctx, buf, (unsigned int) n);
-	}
-	close_fd(fd);
-
-	dxx_sha1_final(&sha_ctx, sha_digest);
-	dxx_sha1_hex(sha_digest, sha_hex);
-	return 0;
+	dxx_sha1_init(&hash);
+	while ((n = read_fd(fd, buffer, sizeof(buffer))) > 0)
+		dxx_sha1_update(&hash, buffer, (size_t) n);
+	if (n < 0) return 0;
+	dxx_sha1_final(&hash, digest);
+	dxx_sha1_hex(digest, sha_hex);
+	return 1;
 }
 
-static void print_iso_json_line(const char *sha_hex, int files_extracted, const char *error)
+struct data_result {
+	int files;
+	int hfs;
+	const char *error;
+};
+
+/* A standalone ISO has no CUE track and starts at sector zero */
+static struct data_result extract_data(int fd, const cue_track_info_t *track,
+                                       const char *out_dir, dxx_extract_attempt_budget_t *budget)
 {
-	if (error) {
-		if (sha_hex && *sha_hex) {
-			printf("{\"track\": 1, \"type\": \"data\", \"sha1\": ");
-			json_write_string(stdout, sha_hex);
-			printf(", \"source_format\": \"iso\", \"error\": ");
-		} else {
-			printf("{\"track\": 1, \"type\": \"data\", \"source_format\": \"iso\", \"error\": ");
-		}
-		json_write_string(stdout, error);
-		printf("}\n");
-		return;
+	struct data_result result = { 0 };
+	iso_file_list_t *list = iso_file_list_create();
+	if (!list) {
+		result.error = "cannot allocate ISO catalog";
+		return result;
 	}
 
-	printf("{\"track\": 1, \"type\": \"data\", \"sha1\": ");
-	json_write_string(stdout, sha_hex);
-	printf(", \"files_extracted\": %d, \"source_format\": \"iso\"}\n",
-	       files_extracted);
-}
-
-static void extract_iso_image(const char *iso_path,
-                              const char *out_dir,
-                              int *data_tracks_extracted,
-                              int *total_files_extracted,
-                              int *errors,
-                              dxx_extract_attempt_budget_t *budget)
-{
-	char sha_hex[41] = "";
-	iso_file_list_t *file_list;
-	int iso_fd, nf;
-
-	if (hash_file_bytes(iso_path, sha_hex) < 0) {
-		fprintf(stderr, "ERROR: Cannot hash ISO: %s\n", iso_path);
-		print_iso_json_line(NULL, 0, "cannot hash ISO");
-		(*errors)++;
-		return;
-	}
-
-	iso_fd = open_bin(iso_path);
-	if (iso_fd < 0) {
-		fprintf(stderr, "ERROR: Cannot open ISO: %s\n", iso_path);
-		print_iso_json_line(sha_hex, 0, "cannot open ISO");
-		(*errors)++;
-		return;
-	}
-
-	file_list = iso_file_list_create();
-	if (!file_list) {
-		fprintf(stderr, "ERROR: Cannot allocate ISO catalog\n");
-		print_iso_json_line(sha_hex, 0, "cannot allocate ISO catalog");
-		(*errors)++;
-		close_fd(iso_fd);
-		return;
-	}
-
-	nf = iso_list_image_files(iso_fd, file_list);
-	if (nf > 0) {
-		int extracted;
-
+	int count = track ? iso_list_track_files(fd, track->start_sector, track->num_sectors,
+	                                         track->sector_size, track->user_data_offset, list)
+	                  : iso_list_image_files(fd, list);
+	if (count > 0) {
 		mkdir_p(out_dir);
-		extracted = iso_extract_image_files_with_budget(
-		    iso_fd, file_list, out_dir, NULL, progress_cb, NULL, budget);
-		if (extracted >= 0) {
-			if (extracted > 0) {
-				(*data_tracks_extracted)++;
-				(*total_files_extracted) += extracted;
-			}
-			fprintf(stderr, "  ISO image: extracted %d files to %s\n",
-			        extracted, out_dir);
-			print_iso_json_line(sha_hex, extracted, NULL);
-		} else {
-			fprintf(stderr, "  ISO image: extraction failed\n");
-			print_iso_json_line(sha_hex, 0, "ISO extraction failed");
-			(*errors)++;
-		}
-	} else if (nf == 0) {
-		fprintf(stderr, "  ISO image: no files found\n");
-		print_iso_json_line(sha_hex, 0, NULL);
-	} else {
-		fprintf(stderr, "  ISO image: listing failed\n");
-		print_iso_json_line(sha_hex, 0, "ISO listing failed");
-		(*errors)++;
+		if (track)
+			result.files = iso_extract_track_files_with_budget(
+			    fd, track->start_sector, track->num_sectors, track->sector_size,
+			    track->user_data_offset, list, out_dir, NULL, NULL, NULL, budget);
+		else
+			result.files = iso_extract_image_files_with_budget(
+			    fd, list, out_dir, NULL, NULL, NULL, budget);
+		if (result.files < 0) result.error = "ISO extraction failed";
+	}
+	iso_file_list_destroy(list);
+	if (count >= 0) return result;
+
+	/* Mac discs can have an HFS volume in place of the ISO filesystem */
+	hfs_partition_info_t info;
+	if (!track || track->sector_mode != CUE_SECTOR_MODE1_2352 ||
+	    hfs_find_partition(fd, track->start_sector, track->num_sectors, &info) != 0) {
+		result.error = "ISO listing failed";
+		return result;
 	}
 
-	iso_file_list_destroy(file_list);
-	close_fd(iso_fd);
+	result.hfs = 1;
+	mkdir_p(out_dir);
+	result.files = mac_extract_files_from_hfs_track_with_budget(
+	    fd, track->start_sector, track->num_sectors, out_dir, NULL,
+	    dxx_android_mac_disc_extract_extensions, NULL, NULL, budget);
+	if (result.files <= 0) result.error = "HFS extraction failed";
+	return result;
 }
 
-/* ── Main ────────────────────────────────────────────────────────────── */
-
-static int progress_cb(const char *filename, long long done, long long total, void *ud)
+static void print_data_result(const cue_track_info_t *track, const char *sha_hex,
+                              const struct data_result *result)
 {
-	(void) ud;
-	(void) done;
-	(void) total;
-	(void) filename;
-	return 0; /* continue */
+	int number = track ? track->track_num : 1;
+	printf("{\"track\": %d, \"type\": \"data\"", number);
+	if (*sha_hex) printf(", \"sha1\": \"%s\"", sha_hex);
+	if (!track) printf(", \"source_format\": \"iso\"");
+	if (result->hfs) printf(", \"filesystem\": \"hfs\"");
+	if (result->error) {
+		fprintf(stderr, "ERROR: Track %d: %s\n", number, result->error);
+		printf(", \"error\": ");
+		json_write_string(stdout, result->error);
+	} else {
+		fprintf(stderr, "  Track %d: extracted %d files\n", number, result->files);
+		printf(", \"files_extracted\": %d", result->files);
+	}
+	printf("}\n");
 }
 
 int main(int argc, char *argv[])
@@ -193,6 +148,7 @@ int main(int argc, char *argv[])
 	int data_tracks_extracted = 0, total_files_extracted = 0;
 	int errors = 0;
 	int is_iso;
+	cue_disc_t disc;
 	dxx_extract_attempt_budget_t attempt_budget;
 
 	if (argc < 2) {
@@ -213,126 +169,49 @@ int main(int argc, char *argv[])
 		out_dir = default_dir;
 	}
 
-	if (is_iso) {
-		fprintf(stderr, "Processing ISO image: %s\n", argv[1]);
-		extract_iso_image(argv[1], out_dir,
-		                  &data_tracks_extracted,
-		                  &total_files_extracted,
-		                  &errors, &attempt_budget);
-	} else {
-		cue_disc_t disc;
-		if (!cd_cli_load(argv[1], &disc))
-			return 1;
-		for (int i = 0; i < disc.num_tracks; ++i) {
-			const cue_track_info_t *t = &disc.tracks[i];
-			char sha_hex[41];
-			int bin_fd = cd_cli_read_track(argv[1], &disc, i, sha_hex, NULL, NULL);
-			if (bin_fd < 0) {
+	if (!is_iso && !cd_cli_load(argv[1], &disc)) return 1;
+	const int tracks = is_iso ? 1 : disc.num_tracks;
+	for (int i = 0; i < tracks; ++i) {
+		const cue_track_info_t *track = is_iso ? NULL : &disc.tracks[i];
+		struct data_result result = { 0 };
+		char sha_hex[41] = "";
+		int fd;
+
+		if (track) {
+			fd = cd_cli_read_track(argv[1], &disc, i, sha_hex, NULL, NULL);
+			if (fd < 0) {
 				errors++;
 				continue;
 			}
-
-			/* Extract ISO files from data tracks */
-			if (t->type == CUE_TRACK_DATA) {
-				iso_file_list_t *file_list;
-				int nf;
-
-				/* ISO and HFS readers seek to absolute sectors on this descriptor */
-				file_list = iso_file_list_create();
-				if (!file_list) {
-					fprintf(stderr, "ERROR: Cannot allocate ISO catalog\n");
-					errors++;
-					printf("{\"track\": %d, \"type\": \"data\", \"sha1\": \"%s\", \"error\": \"cannot allocate ISO catalog\"}\n",
-					       t->track_num, sha_hex);
-					close_fd(bin_fd);
-					continue;
-				}
-
-				nf = iso_list_track_files(bin_fd, t->start_sector, t->num_sectors,
-				                          t->sector_size, t->user_data_offset, file_list);
-				if (nf > 0) {
-					int extracted;
-					mkdir_p(out_dir);
-					extracted = iso_extract_track_files_with_budget(bin_fd, t->start_sector, t->num_sectors,
-					                                                t->sector_size, t->user_data_offset,
-					                                                file_list, out_dir, NULL, progress_cb, NULL,
-					                                                &attempt_budget);
-					if (extracted > 0) {
-						data_tracks_extracted++;
-						total_files_extracted += extracted;
-						fprintf(stderr, "  Track %d: extracted %d files to %s\n",
-						        t->track_num, extracted, out_dir);
-						printf("{\"track\": %d, \"type\": \"data\", \"sha1\": \"%s\", \"files_extracted\": %d}\n",
-						       t->track_num, sha_hex, extracted);
-					} else {
-						fprintf(stderr, "  Track %d: ISO extraction failed\n", t->track_num);
-						printf("{\"track\": %d, \"type\": \"data\", \"sha1\": \"%s\", \"files_extracted\": 0}\n",
-						       t->track_num, sha_hex);
-					}
-				} else if (nf == 0) {
-					fprintf(stderr, "  Track %d: no files found in ISO\n", t->track_num);
-					printf("{\"track\": %d, \"type\": \"data\", \"sha1\": \"%s\", \"files_extracted\": 0}\n",
-					       t->track_num, sha_hex);
-				} else if (t->sector_mode == CUE_SECTOR_MODE1_2352) {
-					hfs_partition_info_t hfs_info;
-
-					if (hfs_find_partition(bin_fd, t->start_sector, t->num_sectors, &hfs_info) == 0) {
-						int extracted;
-
-						fprintf(stderr,
-						        "  Track %d: detected HFS volume '%s' (%u blocks)\n",
-						        t->track_num,
-						        hfs_info.volume_name[0] ? hfs_info.volume_name : hfs_info.partition_name,
-						        hfs_info.partition_block_count);
-
-						extracted = mac_extract_files_from_hfs_track_with_budget(bin_fd, t->start_sector, t->num_sectors,
-						                                                         out_dir,
-						                                                         NULL,
-						                                                         dxx_android_mac_disc_extract_extensions,
-						                                                         progress_cb,
-						                                                         NULL,
-						                                                         &attempt_budget);
-						if (extracted > 0) {
-							data_tracks_extracted++;
-							total_files_extracted += extracted;
-							fprintf(stderr, "  Track %d: extracted %d files from HFS to %s\n",
-							        t->track_num, extracted, out_dir);
-							printf("{\"track\": %d, \"type\": \"data\", \"sha1\": \"%s\", \"filesystem\": \"hfs\", \"files_extracted\": %d}\n",
-							       t->track_num, sha_hex, extracted);
-						} else {
-							fprintf(stderr, "  Track %d: HFS extraction failed\n", t->track_num);
-							printf("{\"track\": %d, \"type\": \"data\", \"sha1\": \"%s\", \"filesystem\": \"hfs\", \"error\": \"HFS extraction failed\"}\n",
-							       t->track_num, sha_hex);
-							errors++;
-						}
-					} else {
-						fprintf(stderr, "  Track %d: ISO listing failed (not ISO 9660?)\n", t->track_num);
-						printf("{\"track\": %d, \"type\": \"data\", \"sha1\": \"%s\", \"error\": \"ISO listing failed\"}\n",
-						       t->track_num, sha_hex);
-						errors++;
-					}
-				} else {
-					fprintf(stderr, "  Track %d: ISO listing failed\n", t->track_num);
-					printf("{\"track\": %d, \"type\": \"data\", \"sha1\": \"%s\", \"files_extracted\": 0}\n",
-					       t->track_num, sha_hex);
-				}
-				iso_file_list_destroy(file_list);
-			} else {
-				/* Audio track — just output the hash */
+			if (track->type == CUE_TRACK_AUDIO) {
 				printf("{\"track\": %d, \"type\": \"audio\", \"sha1\": \"%s\"}\n",
-				       t->track_num, sha_hex);
+				       track->track_num, sha_hex);
+				close_fd(fd);
+				continue;
 			}
+		} else {
+			fd = open_bin(argv[1]);
+			if (fd < 0)
+				result.error = "cannot open ISO";
+			else if (!hash_iso(fd, sha_hex))
+				result.error = "cannot hash ISO";
+		}
 
-			close_fd(bin_fd);
+		if (!result.error)
+			result = extract_data(fd, track, out_dir, &attempt_budget);
+		if (fd >= 0) close_fd(fd);
+		print_data_result(track, sha_hex, &result);
+		if (result.error) {
+			errors++;
+		} else if (result.files > 0) {
+			data_tracks_extracted++;
+			total_files_extracted += result.files;
 		}
 	}
 
-	fprintf(stderr, "\nDone: %d data tracks extracted, %d total files, %d errors\n",
-	        data_tracks_extracted, total_files_extracted, errors);
-
 	/* ── Post-ISO: scan for and extract .sow archives ────────────── */
 	if (data_tracks_extracted > 0) {
-		int sow_count = sow_extract_directory(out_dir, NULL, progress_cb, NULL, &attempt_budget);
+		int sow_count = sow_extract_directory(out_dir, NULL, NULL, NULL, &attempt_budget);
 		if (sow_count < 0) {
 			printf("{\"sow\": \"staged disc\", \"error\": \"extraction failed\"}\n");
 			errors++;
@@ -342,5 +221,7 @@ int main(int argc, char *argv[])
 		}
 	}
 
+	fprintf(stderr, "\nDone: %d data tracks extracted, %d total files, %d errors\n",
+	        data_tracks_extracted, total_files_extracted, errors);
 	return errors > 0 ? 1 : 0;
 }

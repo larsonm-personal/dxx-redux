@@ -24,7 +24,7 @@
 #define USER_DATA_SIZE     2048
 #define HFS_TEST_NODE_SIZE 512
 
-#define SECONDARY_CUE_PATH "../../../../../../game_data/CD images/d1 mac 2nd bin+cue/Descent [Mac].CUE"
+#define SECONDARY_CUE_PATH DXX_TEST_CD_IMAGES "/d1 mac 2nd bin+cue/Descent [Mac].CUE"
 
 static FILE *open_test_track(const unsigned char *raw, size_t size, int *fd)
 {

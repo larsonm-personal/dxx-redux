@@ -72,6 +72,11 @@ class RecoveryInstrumentation : Instrumentation() {
                 "platform-routed MIDI, CD and MP3 preview controls"
             }
 
+            "gog_import_cancellation" -> {
+                checkGogImportCancellation(targetContext, requireNotNull(args.getString("installer")))
+                "GOG cancellation preserves existing files"
+            }
+
             "custom_audio_import" -> {
                 checkCustomAudioImport(targetContext)
                 "custom audio copy, archive, append and cancellation"

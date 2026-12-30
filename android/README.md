@@ -33,6 +33,17 @@ This mode does not run `:app:testDebugUnitTest` or Android instrumentation tests
 For the app unit tests, omit `-PhostJvmOnly=true` and use the normal Android SDK
 setup. Neither host suite establishes Android lifecycle, JNI or device parity.
 
+# Sharing game data between worktrees
+
+For the PowerShell device tests, set `DXX_TEST_GAME_DATA_ROOT` to the absolute
+path of an existing `game_data` directory containing `game_data_index.txt`.
+The runner looks up files there and leaves both checkouts' indexes alone.
+Shareware tests verify the pinned files under `shareware/d1` and `shareware/d2`
+in the same directory unless given an explicit fixture path. If a required
+file is missing, update the source directory and its index before rerunning
+the test. Unset the variable to use the current checkout's normal indexing
+and extraction.
+
 # VS code extensions
 
 - extension pack for java (ms)

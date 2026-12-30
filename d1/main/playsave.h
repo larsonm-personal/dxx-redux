@@ -183,11 +183,6 @@ int plr_read_autoleveling(const char *path, int *auto_leveling);
 int plr_patch_autoleveling(const char *path, int auto_leveling);
 int plx_read_cockpit_mode(const char *path, int *cockpit_mode);
 int plx_write_cockpit_mode(const char *path, int cockpit_mode);
-int plr_patch_keysettings(const char *path,
-                         const ubyte *kb, int kb_len,
-                         const ubyte *joy, int joy_len,
-                         const ubyte *mouse, int mouse_len,
-                         int control_type);
 int plx_read_weapon_order(const char *path,
                           ubyte *primary, int prim_len,
                           ubyte *secondary, int sec_len);

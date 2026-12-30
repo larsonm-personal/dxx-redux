@@ -6,17 +6,11 @@ import java.io.InputStream
 import java.security.MessageDigest
 import java.util.Locale
 
-class MissionZipMusicStageManager private constructor(
+class MissionZipMusicStageManager internal constructor(
     cacheDir: File,
     private val beforePublish: (File, File) -> Unit,
 ) {
     constructor(cacheDir: File) : this(cacheDir, { _, _ -> })
-
-    internal constructor(
-        cacheDir: File,
-        beforePublish: (File, File) -> Unit,
-        testOnly: Unit = Unit,
-    ) : this(cacheDir, beforePublish)
 
     private val root = File(cacheDir, "mission_zip_music")
 
@@ -83,11 +77,11 @@ class MissionZipMusicStageManager private constructor(
         }.getOrNull()
     }
 
-    fun cleanupOldFiles(
+    internal fun cleanupOldFiles(
         maxAgeMs: Long = 24L * 60L * 60L * 1000L,
         maxBytes: Long = MAX_CACHE_BYTES,
         requiredBytes: Long = 0L,
-    ) {
+    ) = AtomicFilePublication.transaction {
         require(maxAgeMs >= 0L && maxBytes >= 0L && requiredBytes >= 0L)
         val cutoff = System.currentTimeMillis() - maxAgeMs
         val retained = mutableMapOf<File, Long>()
@@ -97,7 +91,7 @@ class MissionZipMusicStageManager private constructor(
         }
         var total = retained.values.sum()
         val target = (maxBytes - requiredBytes).coerceAtLeast(0L)
-        if (total <= target) return
+        if (total <= target) return@transaction
         for (child in retained.keys.sortedWith(compareBy<File> { it.lastModified() }.thenBy { it.name })) {
             if (child.deleteRecursively()) total -= retained.getValue(child)
             if (total <= target) break
@@ -196,11 +190,16 @@ class MissionZipMusicStageManager private constructor(
             label: String,
         ): T? {
             val nested = track.nestedEntryPath
-            if (nested != null) return withDxaEntry(input, nested, budget, ::readEntry)
+            if (nested != null) {
+                return withDxaArchive(input) { dxa ->
+                    val entry = dxa.findEntry(nested)?.takeUnless { it.isDirectory } ?: return@withDxaArchive null
+                    dxa.readDxaEntry(entry, budget) { readEntry(it, entry.sizeBytes, entry.path) }
+                }
+            }
             // NativeHogArchive accounts for its own payloads
             if (track.hogEntryName != null) return readEntry(input, size, label)
             budget.registerEntry(size, size, label)
-            return consume(BudgetedEntryInputStream(input, budget, label, size), size, label)
+            return consume(MusicEntryInputStream(input, budget, label, size), size, label)
         }
 
         val file =
@@ -216,76 +215,6 @@ class MissionZipMusicStageManager private constructor(
             val entry = container.findEntry(track.archiveEntryPath) ?: return null
             if (entry.isDirectory) return null
             container.openInputStream(entry).use { readSource(it, entry.sizeBytes, entry.path) }
-        }
-    }
-
-    private fun <T : Any> withDxaEntry(
-        input: InputStream,
-        nestedPath: String,
-        budget: ExtractionBudget,
-        consume: (InputStream, Long, String) -> T?,
-    ): T? {
-        val wanted = normalizeArchivePath(nestedPath)
-        withStagedZip(input, maxSourceBytes = ExtractionLimits.MAX_ENTRY_BYTES) { zip, _ ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                budget.registerEntry(
-                    if (entry.isDirectory) 0 else entry.size,
-                    if (entry.isDirectory) 0 else entry.compressedSize,
-                    entry.name,
-                )
-                if (entry.isDirectory || !normalizeArchivePath(entry.name).equals(wanted, ignoreCase = true)) {
-                    zip.closeEntry()
-                    continue
-                }
-                val expanded = BudgetedEntryInputStream(zip, budget, entry.name, entry.compressedSize)
-                val result = consume(expanded, entry.size, entry.name)
-                // Streaming ZIP entries can report their sizes only after the data descriptor
-                expanded.drain()
-                zip.closeEntry()
-                if (entry.size != expanded.entryBytes) return null
-                budget.validateExpansion(expanded.entryBytes, entry.compressedSize, entry.name)
-                return result
-            }
-        }
-        return null
-    }
-
-    private class BudgetedEntryInputStream(
-        private val input: InputStream,
-        private val budget: ExtractionBudget,
-        private val label: String,
-        private val compressedSize: Long,
-    ) : InputStream() {
-        var entryBytes = 0L
-            private set
-
-        override fun read(): Int {
-            val value = input.read()
-            if (value >= 0) account(1)
-            return value
-        }
-
-        override fun read(
-            bytes: ByteArray,
-            offset: Int,
-            length: Int,
-        ): Int {
-            val count = input.read(bytes, offset, length)
-            if (count > 0) account(count)
-            return count
-        }
-
-        fun drain() {
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (read(buffer) >= 0) {
-                // Keep draining so the descriptor resolves exact entry sizes
-            }
-        }
-
-        private fun account(count: Int) {
-            entryBytes += count
-            budget.accountActual(count, entryBytes, compressedSize, label)
         }
     }
 

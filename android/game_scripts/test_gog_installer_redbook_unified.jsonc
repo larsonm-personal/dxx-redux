@@ -61,20 +61,15 @@
     { "action": "log", "message": "=== GOG Installer + Redbook: Launcher Phase ===" },
 
     { "action": "reset_state" },
+
+    // Remove any interrupted import without clearing the default file set
+    { "action": "setup_command", "command": "delete_set", "args": { "name": "gog_redbook_test" } },
     { "action": "setup_command", "command": "create_set", "args": { "name": "gog_redbook_test" } },
     { "action": "setup_command", "command": "switch_set", "args": { "name": "gog_redbook_test" } },
+    { "action": "wait_for", "field": "active_set", "value": "gog_redbook_test", "timeout_ms": 10000 },
 
-    // Persisted audio registration and playlist state survive reset_state and
-    // clear_set, so clear them explicitly before removing the set artifacts
+    // Reset the shared playlist only after confirming the active set
     { "action": "setup_command", "command": "clear_audio_sources", "post_delay_ms": 1000 },
-
-    // Clear the test-owned import set
-    {
-        "action": "setup_command",
-        "command": "clear_set",
-        "args": { "name": "gog_redbook_test" },
-        "post_delay_ms": 1000,
-    },
 
     // Prove this run cannot inherit a prior registration, playlist, preview,
     // or same-path GOG pair before importing the current installer
@@ -162,19 +157,11 @@
         "args": { "source": 0, "track": 3 },
     },
 
-    // Track enumeration and synth initialization run asynchronously. Wait for
-    // their observable completion instead of assuming a fixed startup delay.
+    // Playback can enter the playing state before the first second has elapsed
     {
         "action": "wait_for",
         "when": "${AUDIO_CHECKS_WHEN}",
-        "field": "music_preview.midi.state",
-        "value": "playing",
         "timeout_ms": 20000,
-    },
-
-    {
-        "action": "assert",
-        "when": "${AUDIO_CHECKS_WHEN}",
         "expect": {
             "music_preview.midi.state": "playing",
             "music_preview.midi.position_ms": { "gt": 1000 },
@@ -197,15 +184,7 @@
     {
         "action": "wait_for",
         "when": "${AUDIO_CHECKS_WHEN}",
-        "field": "music_preview.cd.state",
-        "value": "playing",
         "timeout_ms": 20000,
-    },
-    { "action": "wait_ms", "when": "${AUDIO_CHECKS_WHEN}", "ms": 1500 },
-
-    {
-        "action": "assert",
-        "when": "${AUDIO_CHECKS_WHEN}",
         "expect": {
             "music_preview.cd.state": "playing",
             "music_preview.cd.position_ms": { "gt": 1000 },

@@ -4,11 +4,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.FileTime
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 
 class ConfigSlotRepositoryTest {
@@ -26,7 +28,10 @@ class ConfigSlotRepositoryTest {
                     requireNotNull(parentFile).mkdirs()
                     writeText("d2-old")
                 }
-            check(d1.setLastModified(120000L) && d2.setLastModified(100000L))
+            // Capture the precision available on the test filesystem
+            Files.setLastModifiedTime(d1.toPath(), FileTime.from(120000789123L, TimeUnit.NANOSECONDS))
+            val originalTime = Files.getLastModifiedTime(d1.toPath())
+            check(d2.setLastModified(100000L))
             val result =
                 writePilotPreferencesToAll(root) { game ->
                     if (game == "d1") {
@@ -40,7 +45,7 @@ class ConfigSlotRepositoryTest {
             assertEquals(-1, result)
             assertEquals("d1-old", d1.readText())
             assertEquals("d2-old", d2.readText())
-            assertEquals(120000L, d1.lastModified())
+            assertEquals(originalTime, Files.getLastModifiedTime(d1.toPath()))
             assertEquals(100000L, d2.lastModified())
 
             val calls = mutableListOf<String>()
@@ -103,10 +108,8 @@ class ConfigSlotRepositoryTest {
             )
 
         val exported = ControllerConfigSlotRepository.toExportJsonArray(slotSet)
-        val parsed = ControllerConfigSlotRepository.fromExportJsonArray(exported, activeIndex = 1)
+        val roundTripped = ControllerConfigSlotRepository.fromExportJsonArray(exported, activeIndex = 1)
 
-        assertNotNull("touch slot export should parse", parsed)
-        val roundTripped = parsed!!
         assertEquals(1, roundTripped.safeActiveIndex)
         assertEquals(DEFAULT_CONFIG_SLOT_NAME, roundTripped.slots[0].name)
         assertEquals(CONFIG_SLOT_NAME_MAX_LENGTH, roundTripped.slots[1].name.length)
@@ -142,10 +145,8 @@ class ConfigSlotRepositoryTest {
             )
 
         val exported = TouchLayoutSlotRepository.toExportJsonArray(slotSet)
-        val parsed = TouchLayoutSlotRepository.fromExportJsonArray(exported, activeIndex = 1)
+        val roundTripped = TouchLayoutSlotRepository.fromExportJsonArray(exported, activeIndex = 1)
 
-        assertNotNull("touch slot export should parse", parsed)
-        val roundTripped = parsed!!
         assertEquals(1, roundTripped.safeActiveIndex)
         assertEquals(DEFAULT_CONFIG_SLOT_NAME, roundTripped.slots[0].name)
         assertEquals("touch custom", roundTripped.activeSlot.name)
@@ -167,8 +168,12 @@ class ConfigSlotRepositoryTest {
                 .put(JSONObject().put("name", "broken"))
                 .put(JSONObject().put("name", "active").put("layout", layout))
 
-        assertNull(TouchLayoutSlotRepository.fromExportJsonArray(slots, activeIndex = 2))
-        assertNull(TouchLayoutSlotRepository.fromExportJsonArray(JSONArray().put(slots.get(0)), activeIndex = 1))
+        assertThrows(IllegalArgumentException::class.java) {
+            TouchLayoutSlotRepository.fromExportJsonArray(slots, activeIndex = 2)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TouchLayoutSlotRepository.fromExportJsonArray(JSONArray().put(slots.get(0)), activeIndex = 1)
+        }
     }
 
     @Test
@@ -180,7 +185,11 @@ class ConfigSlotRepositoryTest {
                 .put(JSONObject().put("name", "broken"))
                 .put(JSONObject().put("name", "active").put("config", config))
 
-        assertNull(ControllerConfigSlotRepository.fromExportJsonArray(slots, activeIndex = 2))
-        assertNull(ControllerConfigSlotRepository.fromExportJsonArray(JSONArray().put(slots.get(0)), activeIndex = 1))
+        assertThrows(IllegalArgumentException::class.java) {
+            ControllerConfigSlotRepository.fromExportJsonArray(slots, activeIndex = 2)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ControllerConfigSlotRepository.fromExportJsonArray(JSONArray().put(slots.get(0)), activeIndex = 1)
+        }
     }
 }

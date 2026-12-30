@@ -86,6 +86,7 @@ internal fun buildCdPreviewTracks(
 @Composable
 fun MusicPickerPage(
     filesDir: File,
+    game: String,
     controllerFocusActive: Boolean = true,
     sectionTarget: String? = null,
     onBack: () -> Unit,
@@ -99,10 +100,11 @@ fun MusicPickerPage(
     val initialFocus = remember { FocusRequester() }
     RequestLauncherControllerFocus(initialFocus, controllerFocusActive && sectionTarget == null)
 
-    var musicMode by remember {
-        val stored = prefs.getString("music_mode", MUSIC_MODE_MIDI) ?: MUSIC_MODE_MIDI
-        mutableStateOf(if (stored == "mission") MUSIC_MODE_MIDI else stored)
+    val launchSource by produceState(MUSIC_MODE_MIDI, game, filesDir) {
+        value = withContext(Dispatchers.IO) { ctx.readMusicPrefsForLaunch(game).source }
     }
+    var selectedMode by remember(game, filesDir) { mutableStateOf<String?>(null) }
+    val musicMode = selectedMode ?: if (launchSource == "mission") MUSIC_MODE_MIDI else launchSource
 
     // Redbook source management
     val audioSrcManager = remember { AudioSourceManager.forActiveSet(filesDir) }
@@ -155,16 +157,21 @@ fun MusicPickerPage(
         }
 
     fun saveMusicMode(mode: String) {
-        musicMode = mode
+        val existing = NativePilotPreferences.readMusicPrefsForAll(game, filesDir.absolutePath)
+        val updated =
+            NativePilotPreferences.writeMusicPrefsToAll(
+                filesDir.absolutePath,
+                mode,
+                mode == "mission",
+                existing.playOrder,
+                existing.volume,
+            )
+        if (updated < 0) {
+            Toast.makeText(ctx, "Could not save the music source", Toast.LENGTH_LONG).show()
+            return
+        }
+        selectedMode = mode
         prefs.edit().putString("music_mode", mode).apply()
-        val existing = NativePilotPreferences.readMusicPrefsForAll("d2", filesDir.absolutePath)
-        NativePilotPreferences.writeMusicPrefsToAll(
-            filesDir.absolutePath,
-            mode,
-            mode == "mission",
-            existing.playOrder,
-            existing.volume,
-        )
     }
 
     Surface(
@@ -433,12 +440,12 @@ fun AddToSetDialog(
                             modifier = Modifier.size(20.dp).tvFocusBorder(),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Copy files to app storage", fontSize = 13.sp)
+                        Text("Copy individual tracks to app storage", fontSize = 13.sp)
                     }
                     if (!copyToStorage) {
                         Text(
-                            "Files will be referenced in place. If the original files " +
-                                "are moved or deleted, playback will fail",
+                            "Keep individual tracks in their original locations for playback. " +
+                                "Tracks inside archives are always copied",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

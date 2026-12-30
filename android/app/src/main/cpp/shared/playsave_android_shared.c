@@ -18,6 +18,7 @@
 #include "songs_android_shared.h"
 #include "strutil.h"
 #include "playsave_android_shared.h"
+#include "playsave_layout.h"
 #include "playsave_text.h"
 #include "playsave_transaction.h"
 
@@ -347,62 +348,46 @@ int plx_write_visual_prefs(const char *path, int alpha_effects, int dynlight_col
 	                                    "[graphics]", entries, sizeof(entries) / sizeof(entries[0]));
 }
 
-int playsave_android_read_u16le(FILE *f, int *value)
+/* Validate the game-specific layout even for edits near the start of the file.
+ * The launcher uses stdio before PhysFS is initialized. Callers seek to the
+ * field they need and close the returned file */
+FILE *playsave_android_open_pilot(const char *path, struct playsave_binary_layout *layout)
 {
-	unsigned char buf[2];
-
-	if (fread(buf, 1, 2, f) != 2)
-		return 0;
-	*value = buf[0] | (buf[1] << 8);
-	return 1;
-}
-
-int playsave_android_read_u32le(FILE *f, unsigned int *value)
-{
-	unsigned char buf[4];
-
-	if (fread(buf, 1, 4, f) != 4)
-		return 0;
-	*value = (unsigned) buf[0] | ((unsigned) buf[1] << 8) |
-	         ((unsigned) buf[2] << 16) | ((unsigned) buf[3] << 24);
-	return 1;
-}
-
-int playsave_android_patch_keysettings_common(const char *path,
-                                              long ks_base,
-                                              long control_type_offset,
-                                              const ubyte *kb,
-                                              int kb_len,
-                                              const ubyte *joy,
-                                              int joy_len,
-                                              const ubyte *mouse,
-                                              int mouse_len,
-                                              int control_type)
-{
-	struct playsave_file_patch patches[4];
-	unsigned char control = (unsigned char) control_type;
-	size_t count = 0;
-
-	if (!path || ks_base < 0 || control_type_offset < 0 || kb_len < 0 ||
-	    joy_len < 0 || mouse_len < 0 || (!kb && kb_len) ||
-	    (!joy && joy_len))
-		return 0;
-
-	patches[count].offset = (size_t) ks_base;
-	patches[count].data = kb;
-	patches[count++].size = kb_len < MAX_CONTROLS ? kb_len : MAX_CONTROLS;
-	patches[count].offset = (size_t) (ks_base + MAX_CONTROLS);
-	patches[count].data = joy;
-	patches[count++].size = joy_len < MAX_CONTROLS ? joy_len : MAX_CONTROLS;
-	if (mouse != NULL && mouse_len > 0) {
-		patches[count].offset = (size_t) (ks_base + 5 * MAX_CONTROLS);
-		patches[count].data = mouse;
-		patches[count++].size = mouse_len < MAX_CONTROLS ? mouse_len : MAX_CONTROLS;
+	struct playsave_binary_layout unused;
+	FILE *file = path ? fopen(path, "rb") : NULL;
+	if (file && !playsave_android_get_layout(file, layout ? layout : &unused)) {
+		fclose(file);
+		return NULL;
 	}
-	patches[count].offset = (size_t) control_type_offset;
-	patches[count].data = &control;
-	patches[count++].size = 1;
-	return playsave_atomic_patch_file(path, patches, count);
+	return file;
+}
+
+int plr_patch_keysettings(const char *path,
+                          const ubyte *kb, int kb_len,
+                          const ubyte *joy, int joy_len,
+                          const ubyte *mouse, int mouse_len,
+                          int control_type)
+{
+	struct playsave_binary_layout layout;
+	const unsigned char control = (unsigned char) control_type;
+	if (!kb || !joy || (!mouse && mouse_len) ||
+	    kb_len < 0 || kb_len > MAX_CONTROLS ||
+	    joy_len < 0 || joy_len > MAX_CONTROLS ||
+	    mouse_len < 0 || mouse_len > MAX_CONTROLS)
+		return 0;
+
+	FILE *file = playsave_android_open_pilot(path, &layout);
+	if (!file)
+		return 0;
+	fclose(file);
+
+	const struct playsave_file_patch patches[] = {
+		{ (size_t) layout.keysettings, kb, (size_t) kb_len },
+		{ (size_t) layout.keysettings + MAX_CONTROLS, joy, (size_t) joy_len },
+		{ (size_t) layout.control_dos, &control, 1 },
+		{ (size_t) layout.mouse, mouse, (size_t) mouse_len }
+	};
+	return playsave_atomic_patch_file(path, patches, mouse_len ? 4 : 3);
 }
 
 int playsave_android_patch_u32le(const char *path, long offset,

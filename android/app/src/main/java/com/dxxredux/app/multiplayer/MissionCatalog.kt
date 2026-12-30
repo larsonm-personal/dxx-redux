@@ -46,3 +46,8 @@ internal class MissionCatalog private constructor(
         ): MissionCatalog = MissionCatalog(MissionScanner.scan(filesDir, setDir, game, "anarchy").toList())
     }
 }
+
+internal fun HostGameSettings.missionRequirement(
+    missionInfo: MissionScanner.MissionInfo,
+    missionDownloadSupported: Boolean,
+): MissionRequirement = MissionScanner.requirement(game, missionInfo, offerMissionDownload && missionDownloadSupported)

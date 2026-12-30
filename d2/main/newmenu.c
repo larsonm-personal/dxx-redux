@@ -168,16 +168,11 @@ static int android_newmenu_uses_readable_tiny(newmenu *menu)
 	return menu && menu->tiny_mode && menu->android_readable_tiny;
 }
 
-static void android_newmenu_free_wrapped_items(newmenu *menu)
+static void android_newmenu_free_wrapped_text(newmenu *menu)
 {
-	if (!menu || !menu->android_original_items)
-		return;
-
-	android_newmenu_free_text_items(menu->items, menu->nitems);
-	menu->items = menu->android_original_items;
-	menu->nitems = menu->android_original_nitems;
-	menu->android_original_items = NULL;
-	menu->android_original_nitems = 0;
+	android_newmenu_clear_headings(&menu->android_wrapped_title, &menu->android_wrapped_subtitle);
+	if (menu->android_original_items)
+		android_newmenu_free_text_items(menu->items, menu->nitems);
 }
 
 static void android_newmenu_expand_tiny_text(newmenu *menu)
@@ -1745,11 +1740,13 @@ void newmenu_create_structure( newmenu *menu )
 	save_font = grd_curcanv->cv_font;
 
 	tw = th = 0;
+#ifdef ANDROID
+	android_newmenu_clear_headings(&menu->android_wrapped_title, &menu->android_wrapped_subtitle);
+#endif
 
 	if ( menu->title )	{
 		gr_set_curfont(HUGE_FONT);
 #ifdef ANDROID
-		d_free(menu->android_wrapped_title);
 		menu->android_wrapped_title = android_newmenu_wrap_heading(menu->title,
 			(GWIDTH * 9) / 10 - BORDERX * 2, android_newmenu_text_width);
 #endif
@@ -1760,7 +1757,6 @@ void newmenu_create_structure( newmenu *menu )
 	if ( menu->subtitle )	{
 		gr_set_curfont(MEDIUM3_FONT);
 #ifdef ANDROID
-		d_free(menu->android_wrapped_subtitle);
 		menu->android_wrapped_subtitle = android_newmenu_wrap_heading(menu->subtitle,
 			(GWIDTH * 9) / 10 - BORDERX * 2, android_newmenu_text_width);
 #endif
@@ -2101,7 +2097,7 @@ int newmenu_draw(window *wind, newmenu *menu)
 	int have_menu_scale;
 	#endif
 
-	if (menu->swidth != SWIDTH || menu->sheight != SHEIGHT || menu->fntscalex != FNTScaleX || menu->fntscalex != FNTScaleY)
+	if (menu->swidth != SWIDTH || menu->sheight != SHEIGHT || menu->fntscalex != FNTScaleX || menu->fntscaley != FNTScaleY)
 	{
 		newmenu_create_structure ( menu );
 		if (menu_canvas)
@@ -2460,9 +2456,7 @@ int newmenu_handler(window *wind, d_event *event, newmenu *menu)
 				android_hide_keyboard();
 				android_menu_scale_clear();
 				android_menu_interaction_clear();
-				android_newmenu_free_wrapped_items(menu);
-				d_free(menu->android_wrapped_title);
-				d_free(menu->android_wrapped_subtitle);
+				android_newmenu_free_wrapped_text(menu);
 			}
 #endif
 			d_free(menu);
@@ -2535,9 +2529,7 @@ newmenu *newmenu_do4( char * title, char * subtitle, int nitems, newmenu_item * 
 	if (!wind)
 	{
 #ifdef ANDROID
-		android_newmenu_free_wrapped_items(menu);
-		d_free(menu->android_wrapped_title);
-		d_free(menu->android_wrapped_subtitle);
+		android_newmenu_free_wrapped_text(menu);
 #endif
 		d_free(menu);
 
@@ -3244,7 +3236,7 @@ int listbox_draw(window *wind, listbox *lb)
 {
 	(void)wind;
 
-	if (lb->swidth != SWIDTH || lb->sheight != SHEIGHT || lb->fntscalex != FNTScaleX || lb->fntscalex != FNTScaleY)
+	if (lb->swidth != SWIDTH || lb->sheight != SHEIGHT || lb->fntscalex != FNTScaleX || lb->fntscaley != FNTScaleY)
 		listbox_create_structure ( lb );
 
 #ifdef ANDROID

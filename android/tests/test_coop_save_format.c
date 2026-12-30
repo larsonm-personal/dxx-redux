@@ -30,14 +30,16 @@ int main(void)
 {
 	FILE *file = tmpfile();
 	long end;
-	int version;
+	int version, swapped;
 	assert(file);
 	assert(fwrite("DGSS\x1f\x00\x00\x00", 8, 1, file) == 1);
-	assert(coop_save_read_version(file, &version) && version == 31);
+	version = android_save_read_version(file, &swapped);
+	assert(version == 31 && !swapped);
 	assert(!d1_in_d2_save_version_supported(version));
 	rewind(file);
 	assert(fwrite("DGSS\x00\x00\x00\x1f", 8, 1, file) == 1);
-	assert(coop_save_read_version(file, &version) && version == 31);
+	version = android_save_read_version(file, &swapped);
+	assert(version == 31 && swapped);
 	assert(!d1_in_d2_save_version_supported(version));
 	assert(!d1_in_d2_save_version_supported(40));
 	assert(d1_in_d2_save_version_supported(D1_IN_D2_SAVE_VERSION));
@@ -49,13 +51,16 @@ int main(void)
 #endif
 	assert(!d1_in_d2_save_version_supported(D1_IN_D2_SAVE_VERSION + 1));
 	for (version = 0; version <= ANDROID_D1_IN_D2_SAVE_VERSION + 1; ++version) {
+		assert(android_save_engine_version_supported(version, 1) == (version == ANDROID_D1_SAVE_VERSION));
+		assert(android_save_engine_version_supported(version, 0) ==
+		       (version == ANDROID_D2_SAVE_VERSION || version == ANDROID_D1_IN_D2_SAVE_VERSION));
 		assert(android_save_version_supported(version, 1, 1) == (version == ANDROID_D1_SAVE_VERSION));
 		assert(android_save_version_supported(version, 0, 0) == (version == ANDROID_D2_SAVE_VERSION));
 		assert(android_save_version_supported(version, 0, 1) == (version == ANDROID_D1_IN_D2_SAVE_VERSION));
 	}
 	rewind(file);
 	assert(fwrite("BAD!\x1f\x00\x00\x00", 8, 1, file) == 1);
-	assert(!coop_save_read_version(file, &version));
+	assert(!android_save_read_version(file, NULL));
 	write_save(file, COOP_SAVE_META_VER, 0);
 	end = ftell(file);
 	assert(coop_save_format_supported(file, end));

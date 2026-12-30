@@ -729,8 +729,7 @@ enum {
 	ANDROID_NETGAME_STATE_SIZE = 5,
 	ANDROID_COOP_ROBOT_STATE_SIZE = 5 + 2 * MAX_PLAYERS,
 	ANDROID_TEAMMATE_STATE_SIZE = 3 + 5 * MAX_PLAYERS,
-	ANDROID_VIDEO_STATE_SIZE = 40, /* Keep synchronized with VideoInfoOverlay.VIDEO_STATE_SIZE */
-	ANDROID_WARP_STATE_SIZE = 2
+	ANDROID_VIDEO_STATE_SIZE = 40 /* Keep synchronized with VideoInfoOverlay.VIDEO_STATE_SIZE */
 };
 
 typedef struct android_overlay_snapshot {
@@ -742,7 +741,6 @@ typedef struct android_overlay_snapshot {
 	jint coop_robot[ANDROID_COOP_ROBOT_STATE_SIZE];
 	jint teammate[ANDROID_TEAMMATE_STATE_SIZE];
 	jint video[ANDROID_VIDEO_STATE_SIZE];
-	jint warp[ANDROID_WARP_STATE_SIZE];
 	char warp_target[CALLSIGN_LEN + 1];
 } android_overlay_snapshot;
 
@@ -761,8 +759,13 @@ Java_com_dxxredux_app_MainActivity_nativeGetTexturePackStatus(JNIEnv *env, jobje
 	pthread_mutex_unlock(&g_android_overlay_snapshot_mutex);
 	return result;
 }
-static atomic_int g_android_warp_execute_requested = ATOMIC_VAR_INIT(0);
-static atomic_uint g_android_warp_cycle_requests = ATOMIC_VAR_INIT(0);
+
+/* The UI submits the callsign it displayed, protected by the overlay snapshot mutex */
+typedef struct android_warp_request {
+	char target[CALLSIGN_LEN + 1];
+	int cycle;
+} android_warp_request;
+static android_warp_request g_android_warp_request;
 
 static jintArray android_overlay_copy_array(JNIEnv *env, const jint *source, jsize size)
 {
@@ -1614,25 +1617,8 @@ static void android_overlay_capture_video(jint *buf)
 #endif
 }
 
-/* ── Coop warp-to-player status + trigger ──────────────────────
- * nativeGetCoopWarpStatus() returns an int array:
- *   [0] = available       (1 if warp button should show)
- *   [1] = target_pnum     (player index of target)
- *
- * nativeCoopWarpExecute() triggers the warp, returns 1 on success
- * nativeCoopWarpCycleTarget() advances to the next eligible target
- *
- * android port: coop QoL warp system
- */
+/* The empty target hides the button */
 #include "coop_warp.h"
-
-JNIEXPORT jintArray JNICALL
-Java_com_dxxredux_app_MainActivity_nativeGetCoopWarpStatus(JNIEnv *env, jobject thiz)
-{
-	(void) thiz;
-	return android_overlay_copy_array(env, g_android_overlay_snapshot.warp,
-	                                  ANDROID_WARP_STATE_SIZE);
-}
 
 JNIEXPORT jstring JNICALL
 Java_com_dxxredux_app_MainActivity_nativeGetCoopWarpTargetName(JNIEnv *env, jobject thiz)
@@ -1645,41 +1631,30 @@ Java_com_dxxredux_app_MainActivity_nativeGetCoopWarpTargetName(JNIEnv *env, jobj
 	return dxx_jni_string_from_utf8(env, callsign);
 }
 
-JNIEXPORT jint JNICALL
-Java_com_dxxredux_app_MainActivity_nativeCoopWarpExecute(JNIEnv *env, jobject thiz)
-{
-	(void) env;
-	(void) thiz;
-	atomic_store_explicit(&g_android_warp_execute_requested, 1, memory_order_release);
-	android_lifecycle_actions_request_wake();
-	return 1;
-}
-
 JNIEXPORT void JNICALL
-Java_com_dxxredux_app_MainActivity_nativeCoopWarpCycleTarget(JNIEnv *env, jobject thiz)
+Java_com_dxxredux_app_MainActivity_nativeRequestCoopWarp(JNIEnv *env, jobject thiz, jstring target, jboolean cycle)
 {
-	(void) env;
+	char *callsign;
 	(void) thiz;
-	atomic_fetch_add_explicit(&g_android_warp_cycle_requests, 1, memory_order_release);
-	android_lifecycle_actions_request_wake();
+	if (!dxx_jni_string_to_utf8(env, target, &callsign)) return;
+	if (callsign[0] && strlen(callsign) <= CALLSIGN_LEN) {
+		pthread_mutex_lock(&g_android_overlay_snapshot_mutex);
+		strcpy(g_android_warp_request.target, callsign);
+		g_android_warp_request.cycle = cycle;
+		pthread_mutex_unlock(&g_android_overlay_snapshot_mutex);
+		android_lifecycle_actions_request_wake();
+	}
+	free(callsign);
 }
 
 void android_overlay_game_tick(void)
 {
 	android_overlay_snapshot next;
 	coop_warp_status warp;
-	unsigned int cycle_count;
+	android_warp_request request;
 	int i;
 	int player_num = Player_num;
 	int rack_mult = 1;
-
-	cycle_count = atomic_exchange_explicit(&g_android_warp_cycle_requests, 0,
-	                                       memory_order_acq_rel);
-	while (cycle_count--)
-		coop_warp_cycle_target();
-	if (atomic_exchange_explicit(&g_android_warp_execute_requested, 0,
-	                             memory_order_acq_rel))
-		coop_warp_execute();
 
 	memset(&next, 0, sizeof(next));
 	for (i = 0; i < ANDROID_MARKER_STATE_SIZE; ++i)
@@ -1773,14 +1748,20 @@ void android_overlay_game_tick(void)
 		g_android_texture_usage_tick = SDL_GetTicks();
 	}
 	coop_warp_get_status(&warp);
-	next.warp[0] = warp.available;
-	next.warp[1] = warp.target_pnum;
 	if (warp.available)
 		snprintf(next.warp_target, sizeof(next.warp_target), "%s", warp.target_callsign);
 
 	pthread_mutex_lock(&g_android_overlay_snapshot_mutex);
 	g_android_overlay_snapshot = next;
+	request = g_android_warp_request;
+	g_android_warp_request.target[0] = 0;
 	pthread_mutex_unlock(&g_android_overlay_snapshot_mutex);
+
+	/* A cycle or disconnect may have changed the eligible teammate since the tap */
+	if (request.target[0] && !strcmp(request.target, next.warp_target)) {
+		if (request.cycle) coop_warp_cycle_target();
+		else coop_warp_execute();
+	}
 }
 
 /* -- Host migration notification --

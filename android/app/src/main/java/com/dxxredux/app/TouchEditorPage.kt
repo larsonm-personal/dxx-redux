@@ -349,6 +349,15 @@ fun TouchEditorPage(
     var longPressPos by draft.state("longPressPos") { mutableStateOf(Offset.Zero) } // where to place new control
     val configImportScope = rememberCoroutineScope()
 
+    fun loadLayout(value: TouchLayout) {
+        layout = value
+        pendingRef.value = null
+        selectedType = null
+        selectedIndex = -1
+        cycleHits = emptyList()
+        cycleIndex = 0
+    }
+
     // SAF file picker for importing touch layouts
     val importPickerLauncher =
         rememberLauncherForActivityResult(
@@ -358,45 +367,32 @@ fun TouchEditorPage(
         ) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
             configImportScope.launch {
-                val msg = ConfigImportExport.importFromUri(context, uri)
-                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                // Reload after import
-                touchSlots = TouchLayoutSlotRepository.load(context)
-                layout = touchSlots.activeSlot.value
-                pendingRef.value = null
+                val result = ConfigImportExport.importFromUri(context, uri)
+                Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                if (TouchLayoutSlotRepository in result.updatedControls) {
+                    touchSlots = TouchLayoutSlotRepository.load(context)
+                    loadLayout(touchSlots.activeSlot.value)
+                }
             }
         }
 
-    val dirty =
-        layout != touchSlots.activeSlot.value ||
-            pendingRef.value?.let { (azimuth, pitch, roll) ->
-                azimuth != layout.gyro.refAzimuth || pitch != layout.gyro.refPitch || roll != layout.gyro.refRoll
-            } == true
+    fun currentLayout(): TouchLayout {
+        val (azimuth, pitch, roll) = pendingRef.value ?: return layout
+        return layout.copy(gyro = layout.gyro.copy(refAzimuth = azimuth, refPitch = pitch, refRoll = roll))
+    }
 
-    // Save helper
-    fun save(): Boolean {
+    val dirty = currentLayout() != touchSlots.activeSlot.value
+
+    fun save(): Boolean =
         try {
-            // Flush any pending gyro calibration reference into the layout before saving
-            val ref = pendingRef.value
-            if (ref != null) {
-                layout =
-                    layout.copy(
-                        gyro =
-                            layout.gyro.copy(
-                                refAzimuth = ref.first,
-                                refPitch = ref.second,
-                                refRoll = ref.third,
-                            ),
-                    )
-                pendingRef.value = null
-            }
-            touchSlots = TouchLayoutSlotRepository.saveActive(context, layout)
-            return true
+            touchSlots = TouchLayoutSlotRepository.saveActive(context, currentLayout())
+            layout = touchSlots.activeSlot.value
+            pendingRef.value = null
+            true
         } catch (_: Exception) {
             Toast.makeText(context, "Could not save touch layout. Please retry", Toast.LENGTH_LONG).show()
-            return false
+            false
         }
-    }
 
     rememberSettingsEditorExit(
         dirty = dirty,
@@ -913,41 +909,11 @@ fun TouchEditorPage(
     if (showSlotDialog) {
         ConfigSlotDialog(
             title = "Touch Slots",
-            slotNames = touchSlots.slots.map { slot -> slot.name },
-            activeIndex = touchSlots.safeActiveIndex,
-            onSelectSlot = selectSlot@{ slotIndex ->
-                if (dirty && !save()) return@selectSlot
-                touchSlots = TouchLayoutSlotRepository.selectSlot(context, slotIndex)
-                layout = touchSlots.activeSlot.value
-                pendingRef.value = null
-                selectedType = null
-                selectedIndex = -1
-            },
-            onRenameActiveSlot = { name ->
-                touchSlots = TouchLayoutSlotRepository.renameActiveSlot(context, name)
-            },
-            onNewSlot = newSlot@{ name ->
-                if (dirty && !save()) return@newSlot
-                touchSlots = TouchLayoutSlotRepository.addDefaultSlot(context, name)
-                layout = touchSlots.activeSlot.value
-                pendingRef.value = null
-                selectedType = null
-                selectedIndex = -1
-            },
-            onDuplicateActiveSlot = { name ->
-                touchSlots = TouchLayoutSlotRepository.duplicateActiveSlot(context, name, layout)
-                layout = touchSlots.activeSlot.value
-                pendingRef.value = null
-                selectedType = null
-                selectedIndex = -1
-            },
-            onDeleteActiveSlot = {
-                touchSlots = TouchLayoutSlotRepository.deleteActiveSlot(context)
-                layout = touchSlots.activeSlot.value
-                pendingRef.value = null
-                selectedType = null
-                selectedIndex = -1
-            },
+            repository = TouchLayoutSlotRepository,
+            slots = touchSlots,
+            currentValue = ::currentLayout,
+            onSlotsChanged = { touchSlots = it },
+            onLoad = ::loadLayout,
             onDismiss = { showSlotDialog = false },
         )
     }

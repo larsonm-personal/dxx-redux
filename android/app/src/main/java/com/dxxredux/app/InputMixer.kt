@@ -12,11 +12,8 @@ class InputMixer(
     private val axisCallback: (axis: Int, value: Float, touchActive: Boolean) -> Unit,
     private val axisBatchCallback: ((axes: IntArray, values: FloatArray, touchActive: BooleanArray) -> Unit)? = null,
 ) {
-    // Per-button: actionId -> { sourceTag -> pressed }
-    private val buttonSources = HashMap<Int, HashMap<String, Boolean>>()
-
-    // Per-button combined state
-    private val buttonState = HashMap<Int, Boolean>()
+    // A button stays pressed while any source holds it
+    private val buttonSources = HashMap<Int, MutableSet<String>>()
 
     // Per-axis: axisId -> { sourceTag -> value }
     private val axisSources = HashMap<Int, HashMap<String, Float>>()
@@ -32,15 +29,14 @@ class InputMixer(
         sourceTag: String,
         pressed: Boolean,
     ) {
-        val sources = buttonSources.getOrPut(actionId) { HashMap() }
-        val old = sources[sourceTag] ?: false
-        if (old == pressed) return
-        sources[sourceTag] = pressed
-        val combined = sources.values.any { it }
-        val prev = buttonState[actionId] ?: false
-        if (combined != prev) {
-            buttonState[actionId] = combined
-            buttonCallback(actionId, if (combined) 1 else 0)
+        if (pressed) {
+            val sources = buttonSources.getOrPut(actionId) { HashSet() }
+            if (sources.add(sourceTag) && sources.size == 1) buttonCallback(actionId, 1)
+        } else {
+            val sources = buttonSources[actionId] ?: return
+            if (!sources.remove(sourceTag) || sources.isNotEmpty()) return
+            buttonSources.remove(actionId)
+            buttonCallback(actionId, 0)
         }
     }
 
@@ -74,18 +70,17 @@ class InputMixer(
     @Synchronized
     fun clearSources(prefix: String) {
         val axisChanges = mutableListOf<Triple<Int, Float, Boolean>>()
-        val btnIter = buttonSources.entries.iterator()
-        while (btnIter.hasNext()) {
-            val (actionId, sources) = btnIter.next()
-            sources.keys.removeAll { it.startsWith(prefix) }
-            val combined = sources.values.any { it }
-            val prev = buttonState[actionId] ?: false
-            if (prev && !combined) {
-                buttonState[actionId] = false
-                buttonCallback(actionId, 0)
+        val released = mutableListOf<Int>()
+        val buttons = buttonSources.entries.iterator()
+        while (buttons.hasNext()) {
+            val (action, sources) = buttons.next()
+            sources.removeAll { it.startsWith(prefix) }
+            if (sources.isEmpty()) {
+                buttons.remove()
+                released.add(action)
             }
-            if (sources.isEmpty()) btnIter.remove()
         }
+        released.forEach { buttonCallback(it, 0) }
         val axisIter = axisSources.entries.iterator()
         while (axisIter.hasNext()) {
             val (axisId, sources) = axisIter.next()
@@ -100,14 +95,13 @@ class InputMixer(
     /** Release all mixed input before the activity stops. */
     @Synchronized
     fun releaseAll() {
-        val pressedButtons = buttonState.filterValues { it }.keys.toList()
+        val pressedButtons = buttonSources.keys.toList()
         val activeAxes =
             axisState
                 .filter { (axisId, value) -> value != 0f || axisTouchState[axisId] == true }
                 .keys
                 .toList()
         buttonSources.clear()
-        buttonState.clear()
         axisSources.clear()
         axisState.clear()
         axisTouchState.clear()

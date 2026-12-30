@@ -61,25 +61,55 @@ class StatePersistenceContractsTest(unittest.TestCase):
             self.assertIn("state_android_save_to_path(filename, desc", body)
             self.assertIn("ANDROID_SAVE_META_KIND_MANUAL", body)
 
-        start = self.coop.index("int coop_autosave(void)")
-        body = self.coop[start : self.coop.index("static void coop_write_autosave_history", start)]
-        save = body.index("state_android_save_to_path")
-        notify = body.index("multi_send_save_game")
-        self.assertLess(save, notify)
-        self.assertLess(notify, body.index("coop_write_autosave_history"))
-        self.assertIn("return 0;", body[save:notify])
-
-    def test_coop_inventory_validates_before_mutation(self) -> None:
+        require_order(
+            self, function_body(self.coop, "coop_autosave"), "state_checkpoint_drain()", "coop_save_rotating_slot"
+        )
         require_order(
             self,
-            function_body(self.coop, "coop_write_progress_inventory_file"),
-            '"%s.tmp"',
-            "PHYSFS_flush(fp)",
-            "PHYSFS_close(fp) && write_ok",
-            "state_android_publish_single_file(temporary, filename)",
+            function_body(self.coop, "coop_save_rotating_slot"),
+            "coop_capture_autosave_history",
+            "COOP_AUTOSAVE_CALLSIGN",
+            "state_android_save_to_path",
+            "state_game_id = saved_id",
+            "memcpy(Players[Player_num].callsign, callsign",
+            "if (!accepted)",
+            "return 0;",
+            "++coop_autosave_next_slot",
+            "state_checkpoint_publish_attachments",
         )
+
+    def test_progress_is_saved_only_after_an_ordinary_level_advance(self) -> None:
+        for target, transition in (
+            ("d1/main/gameseq.c", "AdvanceLevel"),
+            ("d2/main/gameseq.c", "AdvanceLevel"),
+            ("d2/main/d1_in_d2/d1_in_d2_levels.c", "advance_native_level"),
+        ):
+            with self.subTest(target=target):
+                source = (ROOT / target).read_text(encoding="utf-8")
+                self.assertEqual(source.count("coop_save_level_progress("), 1)
+                require_order(
+                    self,
+                    function_body(source, transition),
+                    "multi_endlevel(",
+                    "completed_level = Current_level_num",
+                    "StartNewLevel(",
+                    "coop_save_level_progress(completed_level)",
+                )
+
+    def test_coop_inventory_validates_before_mutation(self) -> None:
+        progress = function_body(self.coop, "coop_save_level_progress")
+        require_order(
+            self,
+            progress,
+            "coop_snapshot_playing_players",
+            "coop_progress_inventory_checksum",
+            "rewind_file_close",
+            "coop_publish_progress",
+        )
+        writer = (ROOT / "android/app/src/main/cpp/shared/coop/coop_save_history.cpp").read_text(encoding="utf-8")
+        self.assertIn("checkpoint_file_publish_pair", function_body(writer, "coop_publish_progress"))
         loader = self.coop.index("int coop_load_progress_inventory")
-        body = self.coop[loader : self.coop.index("void coop_write_progress_json", loader)]
+        body = self.coop[loader : self.coop.index("void coop_save_level_progress", loader)]
         apply = body.index("coop_apply_record_to_player")
         self.assertLess(body.index("PHYSFS_fileLength(fp) != expected_length"), apply)
         self.assertLess(body.index("coop_progress_inventory_checksum(records"), apply)
@@ -162,7 +192,8 @@ class StatePersistenceContractsTest(unittest.TestCase):
             self,
             function_body(source, "read_candidate"),
             "file.coop != coop",
-            "android_save_meta_read_path(",
+            "read_save(file, meta, games)",
+            "status.metadata_error || status.header_error",
             "load_error(file, meta, coop)",
             "return {};",
             "return candidate;",
@@ -178,9 +209,10 @@ class StatePersistenceContractsTest(unittest.TestCase):
         require_order(
             self,
             function_body(source, "save_explorer_slot_json"),
-            "android_save_meta_read_path_error(",
+            "read_save(file, meta, games, &preview)",
+            "status.header_error",
             "load_error(file, meta, false)",
-            "const bool loadable = !error || legacy_loadable",
+            "const bool loadable = meta_valid ? !error : legacy_loadable",
             'out["loadable"] = loadable',
             'out["orphan_reason"]',
         )

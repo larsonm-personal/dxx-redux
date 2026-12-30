@@ -29,12 +29,12 @@ class CdPreviewSynchronizationTest(unittest.TestCase):
         require_order(
             self,
             function_body(self.source, "cd_preview_seek"),
-            "pthread_mutex_lock(&s_control_mutex)",
+            "pthread_mutex_lock(&s_output.control_mutex)",
             "pthread_mutex_lock(&s_playback_mutex)",
             "s_read_sector = target",
             "preview_output_seek(&s_output,",
             "pthread_mutex_unlock(&s_playback_mutex)",
-            "pthread_mutex_unlock(&s_control_mutex)",
+            "pthread_mutex_unlock(&s_output.control_mutex)",
         )
         require_order(
             self,
@@ -76,11 +76,11 @@ class CdPreviewSynchronizationTest(unittest.TestCase):
         require_order(
             self,
             function_body(self.source, "cd_preview_get_state"),
-            "pthread_mutex_lock(&s_control_mutex)",
-            "s_num_sectors",
+            "pthread_mutex_lock(&s_output.control_mutex)",
+            "track_sectors()",
             "preview_output_state",
             "preview_output_position_ms",
-            "pthread_mutex_unlock(&s_control_mutex)",
+            "pthread_mutex_unlock(&s_output.control_mutex)",
         )
 
     def test_ui_controls_serialize_with_lifecycle_changes(self) -> None:
@@ -95,8 +95,8 @@ class CdPreviewSynchronizationTest(unittest.TestCase):
             "cd_preview_get_state",
         ):
             body = function_body(self.source, name)
-            self.assertIn("pthread_mutex_lock(&s_control_mutex)", body)
-            self.assertIn("pthread_mutex_unlock(&s_control_mutex)", body)
+            self.assertIn("pthread_mutex_lock(&s_output.control_mutex)", body)
+            self.assertIn("pthread_mutex_unlock(&s_output.control_mutex)", body)
 
     def test_completed_seek_clears_a_callback_that_was_already_in_flight(self) -> None:
         queue_lock = threading.Lock()

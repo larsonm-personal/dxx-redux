@@ -236,10 +236,11 @@ int state_android_save_filename_is_coop(const char *filename)
 static int state_android_last_save_set_path(char *filename, size_t filename_size,
                                             int coop)
 {
-	return snprintf(filename, filename_size, "%s/last_%s.txt",
-	                GameArg.SysUsePlayersDir ? ANDROID_SAVE_SET_ROOT_PLAYERS
-	                                         : ANDROID_SAVE_SET_ROOT_LOCAL,
-	                state_android_current_scope(coop)) < (int) filename_size;
+	const int length = snprintf(filename, filename_size, "%s/last_%s.txt",
+	                            GameArg.SysUsePlayersDir ? ANDROID_SAVE_SET_ROOT_PLAYERS
+	                                                     : ANDROID_SAVE_SET_ROOT_LOCAL,
+	                            state_android_current_scope(coop));
+	return length > 0 && (size_t) length < filename_size;
 }
 
 void state_android_ensure_parent_dirs_for_path(const char *filename)
@@ -300,8 +301,29 @@ static int state_android_read_last_save_set(int coop, char *pilot,
 	return pilot[0] && mission[0];
 }
 
-static int state_android_write_last_save_set(int coop, const char *pilot,
-                                             const char *mission)
+static int state_android_format_last_save_set(int coop, char *filename,
+                                              size_t filename_size, char *text,
+                                              size_t text_size)
+{
+	const char *pilot = Players[Player_num].callsign;
+	const char *mission = state_android_current_mission_filename_or_default();
+	int length;
+
+	if (!filename || !text || !pilot[0] ||
+	    !state_android_last_save_set_path(filename, filename_size, coop))
+		return 0;
+	length = snprintf(text, text_size, "%s\n%s\n", pilot, android_save_set_mission_id(mission));
+	return length > 0 && (size_t) length < text_size ? length : 0;
+}
+
+int state_android_capture_last_save_set(char *filename, size_t filename_size,
+                                        char *text, size_t text_size)
+{
+	return state_android_format_last_save_set(Game_mode & GM_MULTI_COOP, filename,
+	                                          filename_size, text, text_size) != 0;
+}
+
+static int state_android_write_last_save_set(int coop)
 {
 	char filename[PATH_MAX];
 	char temporary[PATH_MAX];
@@ -310,19 +332,10 @@ static int state_android_write_last_save_set(int coop, const char *pilot,
 	int len;
 	int write_ok;
 
-	if (!pilot || !pilot[0])
-		return 0;
-	if (!mission || !mission[0])
-		mission = "default";
-	if (!state_android_last_save_set_path(filename, sizeof(filename), coop))
-		return 0;
-	if (snprintf(temporary, sizeof(temporary), "%s.tmp", filename) >=
-	    (int) sizeof(temporary))
+	len = state_android_format_last_save_set(coop, filename, sizeof(filename), buf, sizeof(buf));
+	if (!len || snprintf(temporary, sizeof(temporary), "%s.tmp", filename) >= (int) sizeof(temporary))
 		return 0;
 	state_android_ensure_parent_dirs_for_path(filename);
-	len = snprintf(buf, sizeof(buf), "%s\n%s\n", pilot, mission);
-	if (len <= 0 || len >= (int) sizeof(buf))
-		return 0;
 	PHYSFS_delete(temporary);
 	fp = PHYSFS_openWrite(temporary);
 	if (!fp)
@@ -335,17 +348,6 @@ static int state_android_write_last_save_set(int coop, const char *pilot,
 		return 0;
 	}
 	return 1;
-}
-
-int state_android_capture_last_save_set(char *filename, size_t filename_size,
-                                        char *text, size_t text_size)
-{
-	const char *mission = state_android_current_mission_filename_or_default();
-	int length;
-	if (!filename || !text || !Players[Player_num].callsign[0] ||
-	    !state_android_last_save_set_path(filename, filename_size, !!(Game_mode & GM_MULTI_COOP))) return 0;
-	length = snprintf(text, text_size, "%s\n%s\n", Players[Player_num].callsign, mission);
-	return length > 0 && (size_t) length < text_size;
 }
 
 int state_android_recover_save_path(const char *filename)
@@ -832,10 +834,9 @@ int state_android_preflight_coop_restore(rewind_file *file, const char *filename
 	version = header[1];
 	if (version & 0xffff0000) version = SWAPINT(version);
 #ifdef DXX_BUILD_DESCENT_II
-	/* Mission selection has not happened yet; both current D2 formats are valid */
-	supported = android_save_version_supported(version, 0, 0) || android_save_version_supported(version, 0, 1);
+	supported = android_save_engine_version_supported(version, 0);
 #else
-	supported = android_save_version_supported(version, 1, 1);
+	supported = android_save_engine_version_supported(version, 1);
 #endif
 	if (!supported) {
 		char title[] = "Incompatible save";
@@ -1053,10 +1054,7 @@ int state_android_save_to_path(const char *filename, const char *desc,
 		    !state_android_publish_single_file(staged_filename, save_filename))
 			result = 0;
 		if (result && !g_state_android_defer_last_save_set &&
-		    !state_android_write_last_save_set(
-		        (Game_mode & GM_MULTI_COOP) ? 1 : 0,
-		        Players[Player_num].callsign,
-		        state_android_current_mission_filename_or_default()))
+		    !state_android_write_last_save_set(Game_mode & GM_MULTI_COOP))
 			result = 0;
 		if (!result)
 			PHYSFS_delete(staged_filename);
@@ -1191,9 +1189,7 @@ static int state_android_save_to_slot_internal(int slotnum, const char *desc,
 	    !state_android_publish_save_slot(temp_filename, filename, slotnum)) {
 		result = 0;
 	}
-	if (result && !state_android_write_last_save_set(
-	                  0, Players[Player_num].callsign,
-	                  state_android_current_mission_filename_or_default()))
+	if (result && !state_android_write_last_save_set(0))
 		result = 0;
 	if (!result)
 		PHYSFS_delete(temp_filename);

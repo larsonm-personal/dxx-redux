@@ -11,6 +11,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.Collections
 import java.util.Locale
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
@@ -90,7 +91,7 @@ class ModManager(
         val addedAt: Long,
         val sizeBytes: Long,
         val game: String, // "d1", "d2", or "both"
-        val order: Int,
+        val order: Int = 0,
         val kind: String = MOD_KIND_DXA,
         val category: String? = null,
         val missionTitle: String? = null,
@@ -366,7 +367,7 @@ class ModManager(
     private var mods: MutableList<ModInfo> = mutableListOf()
 
     init {
-        load()
+        reload()
     }
 
     fun listMods(): List<ModInfo> = mods.sortedBy { it.order }
@@ -430,7 +431,11 @@ class ModManager(
 
     /** Re-read the manifest from disk, e.g. after another ModManager instance wrote it */
     fun reload() {
-        load()
+        try {
+            FileSetContentManager.withContentLock { AtomicFilePublication.transaction { load() } }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to load mod manifest", e)
+        }
     }
 
     fun setEnabled(
@@ -528,7 +533,6 @@ class ModManager(
         val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         val dest = File(modsDir, safeName)
         val temporary = AtomicFilePublication.uniqueSibling(dest, "mod-import.${dest.extension.ifBlank { "dxa" }}")
-        val scan: DxaTextureScanner.ScanResult
         try {
             val total = ImportStorageGuard.queryUriSizeBytes(contentResolver, uri) ?: 0L
             LauncherFileCopy.copyInputToFile(
@@ -540,11 +544,20 @@ class ModManager(
             ) {
                 contentResolver.openInputStream(uri) ?: throw java.io.IOException("Could not open selected mod")
             }
-            scan =
+            val scan =
                 DxaTextureScanner.scan(temporary)
                     ?: throw java.io.IOException("Selected mod is not a valid DXA archive")
             if (!scan.canEnable) throw java.io.IOException(scan.rejectedReason ?: "Selected mod is not safe to enable")
-            AtomicFilePublication.publishFile(temporary, dest)
+            val mod =
+                ModInfo(
+                    filename = safeName,
+                    displayName = generateDisplayName(safeName),
+                    enabled = scan.canEnable,
+                    addedAt = System.currentTimeMillis(),
+                    sizeBytes = temporary.length(),
+                    game = detectGame(safeName),
+                )
+            return publishImportedMod(mod, temporary)
         } catch (e: InsufficientStorageException) {
             Log.e(TAG, "Not enough space to import $displayName", e)
             ImportStorageGuard.recordFailure(filesDir, "DXA import failed for $displayName", e)
@@ -556,25 +569,6 @@ class ModManager(
         } finally {
             temporary.delete()
         }
-
-        // Remove existing entry with same filename
-        mods.removeAll { it.filename == safeName }
-
-        val maxOrder = mods.maxOfOrNull { it.order } ?: -1
-        val mod =
-            ModInfo(
-                filename = safeName,
-                displayName = generateDisplayName(safeName),
-                enabled = scan.canEnable,
-                addedAt = System.currentTimeMillis(),
-                sizeBytes = dest.length(),
-                game = detectGame(safeName),
-                order = maxOrder + 1,
-            )
-        mods.add(mod)
-        save()
-        Log.i(TAG, "Imported mod: ${mod.displayName} (${mod.sizeBytes / 1024 / 1024} MB)")
-        return mod
     }
 
     /** Import into one private resource directory without changing its toggle or ordering */
@@ -612,22 +606,28 @@ class ModManager(
         sizeBytes: Long,
         game: String,
     ) {
-        mods.removeAll { it.filename == filename }
-        val maxOrder = mods.maxOfOrNull { it.order } ?: -1
-        mods.add(
+        val mod =
             ModInfo(
                 filename = filename,
                 displayName = displayName,
-                enabled = DxaTextureScanner.scan(File(modsDir, filename))?.canEnable == true,
+                enabled = DxaTextureScanner.scan(modFile(filename))?.canEnable == true,
                 addedAt = System.currentTimeMillis(),
                 sizeBytes = sizeBytes,
                 game = game,
-                order = maxOrder + 1,
-            ),
-        )
-        save()
-        Log.i(TAG, "Registered downloaded mod: $displayName")
+            )
+        publishImportedMod(mod)
     }
+
+    private fun publishImportedMod(
+        mod: ModInfo,
+        staged: File? = null,
+    ): ModInfo =
+        updateManifest {
+            val ordered = listMods().filterNot { it.filename == mod.filename } + mod
+            saveInOrder(ordered, staged?.let { it to modFile(mod.filename) })
+            logInfo("Imported mod: ${mod.displayName} (${mod.sizeBytes / 1024 / 1024} MB)")
+            mods.last()
+        }
 
     /** Import a mission ZIP from a SAF URI. */
     fun importMissionZip(
@@ -711,14 +711,11 @@ class ModManager(
         }
         val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         val dest = File(modsDir, safeName)
-        val extractionStore = extractionStore()
-        extractionStore.removeOwner(safeName)
         val copiedSource = source.absoluteFile != dest.absoluteFile
         val staged =
             dest.takeIf { copiedSource }?.let {
                 AtomicFilePublication.uniqueSibling(it, "mission-import.${dest.extension.ifBlank { "zip" }}")
             }
-        val workingFile = staged ?: dest
         try {
             if (staged != null) {
                 LauncherFileCopy.copyFileToFile(
@@ -728,24 +725,9 @@ class ModManager(
                     maxBytes = ExtractionLimits.MAX_ZIP_SOURCE_BYTES,
                 )
             }
-            val identity = resolveImportedMissionIdentity(workingFile, acceptedIdentity, copiedSource)
-            if (scan.importMode == "extracted_bundle") {
-                val extractLabel = "Extracting level pack cache for faster launches: $displayName"
-                onProgress(LauncherCopyProgress(extractLabel, 0L, 0L))
-                extractionStore.ensureExtracted(safeName, workingFile, scan) { done, total, path ->
-                    onProgress(LauncherCopyProgress(extractionProgressLabel(extractLabel, path), done, total))
-                }
-                onProgress(LauncherCopyProgress("Cached level pack for faster launches: $displayName", 1L, 1L))
-            }
-            if (scan.importMode != "extracted_bundle") {
-                onProgress(LauncherCopyProgress("Finalizing level pack: $displayName", 0L, 0L))
-            }
-            if (staged != null) AtomicFilePublication.publishFile(staged, dest)
+            val imported = registerMissionZip(safeName, staged, scan, onProgress, acceptedIdentity)
             if (moveDirectSource && copiedSource) source.delete()
-            return registerMissionZip(safeName, identity, scan)
-        } catch (e: Exception) {
-            extractionStore.removeOwner(safeName)
-            throw e
+            return imported
         } finally {
             staged?.delete()
         }
@@ -771,41 +753,25 @@ class ModManager(
         onProgress: (LauncherCopyProgress) -> Unit = {},
     ): ModInfo? =
         try {
-            ZipFile(source).use { zip ->
-                val child = selectNestedPreferredMissionZip(zip) ?: return null
-                val safeName = launcherLeafNameOf(child.name).replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            ArchiveFiles.open(source).use { zip ->
+                val child = MissionZip.preferredNestedZip(zip) ?: return null
+                val safeName = child.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
                 val dest = File(modsDir, safeName)
                 val temporary =
                     AtomicFilePublication.uniqueSibling(dest, "nested-import.${dest.extension.ifBlank { "zip" }}")
                 try {
                     LauncherFileCopy.copyInputToFile(
                         dest = temporary,
-                        expectedBytes = child.size.coerceAtLeast(0),
+                        expectedBytes = child.sizeBytes,
                         label = "Extracting preferred level pack from archive: $safeName",
                         maxBytes = ExtractionLimits.MAX_ZIP_SOURCE_BYTES,
                         onProgress = onProgress,
                     ) {
-                        zip.getInputStream(child)
+                        zip.openInputStream(child)
                     }
                     onProgress(LauncherCopyProgress("Inspecting level pack: $safeName", 0L, 0L))
                     val scan = MissionZip.inspect(temporary) ?: return null
-                    AtomicFilePublication.publishFile(temporary, dest)
-                    val extractionStore = extractionStore()
-                    extractionStore.removeOwner(safeName)
-                    val identity = MissionContentIdentity.compute(dest)
-                    if (scan.importMode == "extracted_bundle") {
-                        val extractLabel = "Extracting level pack cache for faster launches: $safeName"
-                        onProgress(LauncherCopyProgress(extractLabel, 0L, 0L))
-                        extractionStore.ensureExtracted(safeName, dest, scan) { done, total, path ->
-                            onProgress(
-                                LauncherCopyProgress(extractionProgressLabel(extractLabel, path), done, total),
-                            )
-                        }
-                        onProgress(
-                            LauncherCopyProgress("Cached level pack for faster launches: $safeName", 1L, 1L),
-                        )
-                    }
-                    registerMissionZip(safeName, identity, scan)
+                    registerMissionZip(safeName, temporary, scan, onProgress)
                 } finally {
                     temporary.delete()
                 }
@@ -825,88 +791,44 @@ class ModManager(
 
     private fun nestedPreferredChildSize(source: File): Long? =
         try {
-            ZipFile(source).use { zip ->
-                selectNestedPreferredMissionZip(zip)?.size?.coerceAtLeast(0)
-            }
+            ArchiveFiles.open(source).use { zip -> MissionZip.preferredNestedZip(zip)?.sizeBytes }
         } catch (_: Exception) {
             null
         }
 
-    private fun selectNestedPreferredMissionZip(zip: ZipFile): java.util.zip.ZipEntry? {
-        val children = mutableListOf<java.util.zip.ZipEntry>()
-        val entries = zip.entries()
-        while (entries.hasMoreElements()) {
-            val entry = entries.nextElement()
-            if (entry.isDirectory) continue
-            val leaf = launcherLeafNameOf(entry.name)
-            if (GameFileFormats.extensionOf(leaf) == "zip") children += entry
-        }
-        val choice =
-            selectPreferredMissionVariant(children) { child ->
-                missionVariantForArchiveFilename(launcherLeafNameOf(child.name))
-            }
-        return choice?.value?.takeIf { choice.preference.supportedByRedux }
+    // Always start from display order, even when a saved manifest contains tied or sparse ranks
+    private fun saveInOrder(
+        entries: List<ModInfo>,
+        archive: Pair<File, File>? = null,
+    ) {
+        val updated = entries.mapIndexedTo(mutableListOf()) { index, mod -> mod.copy(order = index) }
+        save(updated, archive)
+        mods = updated
     }
 
-    /** Reorder: swap item at [index] with the one above it */
-    fun moveUp(index: Int) {
-        updateManifest {
-            val sorted = mods.sortedBy { it.order }.toMutableList()
-            if (index <= 0 || index >= sorted.size) return@updateManifest
-            val orderA = sorted[index - 1].order
-            val orderB = sorted[index].order
-            mods =
-                mods
-                    .map { m ->
-                        when (m.filename) {
-                            sorted[index].filename -> m.copy(order = orderA)
-                            sorted[index - 1].filename -> m.copy(order = orderB)
-                            else -> m
-                        }
-                    }.toMutableList()
-            save()
-        }
-    }
-
-    /** Reorder: swap item at [index] with the one below it */
-    fun moveDown(index: Int) {
-        updateManifest {
-            val sorted = mods.sortedBy { it.order }.toMutableList()
-            if (index < 0 || index >= sorted.size - 1) return@updateManifest
-            val orderA = sorted[index].order
-            val orderB = sorted[index + 1].order
-            mods =
-                mods
-                    .map { m ->
-                        when (m.filename) {
-                            sorted[index].filename -> m.copy(order = orderB)
-                            sorted[index + 1].filename -> m.copy(order = orderA)
-                            else -> m
-                        }
-                    }.toMutableList()
-            save()
-        }
-    }
-
-    /** Swap two entries while preserving the relative order of every other mod. */
+    /** Swap two visible entries while keeping hidden groups in place */
     fun swapOrder(
         firstFilename: String,
         secondFilename: String,
     ) {
         if (firstFilename == secondFilename) return
         updateManifest {
-            val first = mods.firstOrNull { it.filename == firstFilename } ?: return@updateManifest
-            val second = mods.firstOrNull { it.filename == secondFilename } ?: return@updateManifest
-            mods =
-                mods
-                    .map { mod ->
-                        when (mod.filename) {
-                            firstFilename -> mod.copy(order = second.order)
-                            secondFilename -> mod.copy(order = first.order)
-                            else -> mod
-                        }
-                    }.toMutableList()
-            save()
+            val ordered = listMods().toMutableList()
+            val first = ordered.indexOfFirst { it.filename == firstFilename }
+            val second = ordered.indexOfFirst { it.filename == secondFilename }
+            if (first < 0 || second < 0) return@updateManifest
+            Collections.swap(ordered, first, second)
+            saveInOrder(ordered)
+        }
+    }
+
+    internal fun moveToFront(filename: String) {
+        updateManifest {
+            val ordered = listMods().toMutableList()
+            val index = ordered.indexOfFirst { it.filename == filename }
+            if (index <= 0) return@updateManifest
+            ordered.add(0, ordered.removeAt(index))
+            saveInOrder(ordered)
         }
     }
 
@@ -1180,36 +1102,53 @@ class ModManager(
 
     private fun registerMissionZip(
         filename: String,
-        identity: MissionContentIdentity,
+        staged: File?,
         scan: MissionZip.ScanResult,
+        onProgress: (LauncherCopyProgress) -> Unit,
+        acceptedIdentity: MissionContentIdentity? = null,
     ): ModInfo {
-        mods.removeAll { it.filename == filename }
-        val maxOrder = mods.maxOfOrNull { it.order } ?: -1
-        val mod =
-            ModInfo(
-                filename = filename,
-                displayName = scan.mission.displayName,
-                enabled = true,
-                addedAt = System.currentTimeMillis(),
-                sizeBytes = identity.sizeBytes,
-                game = scan.game,
-                order = maxOrder + 1,
-                kind = MOD_KIND_MISSION_ZIP,
-                category = scan.category,
-                missionTitle = scan.mission.displayName,
-                importMode = scan.importMode,
-                archiveSha256 = identity.sha256,
-                archiveModifiedAtMs = File(modsDir, filename).lastModified(),
-                archiveChunkSizeBytes = identity.chunkSizeBytes,
-                archiveChunkSha256 = identity.chunkSha256,
-            )
-        mods.add(mod)
-        save()
-        if (modHasMissionSoundtrack(mod)) {
-            context?.let { selectBundledMusicForNewMission(filesDir, it, mod.game) }
+        val archive = staged ?: modFile(filename)
+        val identity = resolveImportedMissionIdentity(archive, acceptedIdentity, staged != null)
+        val store = extractionStore()
+        store.removeOwner(filename)
+        val imported =
+            try {
+                if (scan.importMode == "extracted_bundle") {
+                    val label = "Extracting level pack cache for faster launches: $filename"
+                    onProgress(LauncherCopyProgress(label, 0L, 0L))
+                    store.ensureExtracted(filename, archive, scan) { done, total, path ->
+                        onProgress(LauncherCopyProgress(extractionProgressLabel(label, path), done, total))
+                    }
+                    onProgress(LauncherCopyProgress("Cached level pack for faster launches: $filename", 1L, 1L))
+                } else {
+                    onProgress(LauncherCopyProgress("Finalizing level pack: $filename", 0L, 0L))
+                }
+                val mod =
+                    ModInfo(
+                        filename = filename,
+                        displayName = scan.mission.displayName,
+                        enabled = true,
+                        addedAt = System.currentTimeMillis(),
+                        sizeBytes = identity.sizeBytes,
+                        game = scan.game,
+                        kind = MOD_KIND_MISSION_ZIP,
+                        category = scan.category,
+                        missionTitle = scan.mission.displayName,
+                        importMode = scan.importMode,
+                        archiveSha256 = identity.sha256,
+                        archiveModifiedAtMs = archive.lastModified(),
+                        archiveChunkSizeBytes = identity.chunkSizeBytes,
+                        archiveChunkSha256 = identity.chunkSha256,
+                    )
+                publishImportedMod(mod, staged)
+            } catch (failure: Exception) {
+                store.removeOwner(filename)
+                throw failure
+            }
+        if (context != null && modHasMissionSoundtrack(imported)) {
+            selectBundledMusicForNewMission(filesDir, context, imported.game)
         }
-        logInfo("Imported mission zip: ${mod.displayName} (${mod.sizeBytes / 1024 / 1024} MB)")
-        return mod
+        return imported
     }
 
     fun getModDetails(
@@ -2343,54 +2282,51 @@ class ModManager(
             mods = mutableListOf()
             return
         }
-        try {
-            val json = JSONObject(manifestFile.readText())
-            val arr = json.getJSONArray("mods")
-            mods =
-                (0 until arr.length())
-                    .map { i ->
-                        val obj = arr.getJSONObject(i)
-                        val filename = obj.getString("filename")
-                        var size = obj.optLong("sizeBytes", 0)
-                        if (size == 0L) {
-                            val f = File(modsDir, filename)
-                            if (f.exists()) size = f.length()
-                        }
-                        ModInfo(
-                            filename = filename,
-                            displayName =
-                                RECOMMENDED_MODS
-                                    .firstOrNull {
-                                        it.filename.equals(
-                                            filename,
-                                            ignoreCase = true,
-                                        )
-                                    }?.displayName
-                                    ?: obj.getString("displayName"),
-                            enabled = obj.optBoolean("enabled", true),
-                            addedAt = obj.optLong("addedAt", 0),
-                            sizeBytes = size,
-                            game = obj.optString("game", "both"),
-                            order = obj.optInt("order", i),
-                            kind = obj.optString("kind", MOD_KIND_DXA),
-                            category = obj.optString("category").takeIf { it.isNotBlank() },
-                            missionTitle = obj.optString("missionTitle").takeIf { it.isNotBlank() },
-                            importMode = obj.optString("importMode").takeIf { it.isNotBlank() },
-                            archiveSha256 = obj.optString("archiveSha256").takeIf { it.isNotBlank() },
-                            archiveModifiedAtMs = obj.optLong("archiveModifiedAtMs", 0L),
-                            archiveChunkSizeBytes = obj.optInt("archiveChunkSizeBytes", 0),
-                            archiveChunkSha256 = readStringArray(obj.optJSONArray("archiveChunkSha256")),
-                        )
-                    }.toMutableList()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to load mod manifest: ${e.message}")
-            mods = mutableListOf()
-        }
+        val json = JSONObject(manifestFile.readText())
+        val arr = json.getJSONArray("mods")
+        mods =
+            MutableList(arr.length()) { i ->
+                val obj = arr.getJSONObject(i)
+                val filename = obj.getString("filename")
+                var size = obj.optLong("sizeBytes", 0)
+                if (size == 0L) {
+                    val f = File(modsDir, filename)
+                    if (f.exists()) size = f.length()
+                }
+                ModInfo(
+                    filename = filename,
+                    displayName =
+                        RECOMMENDED_MODS
+                            .firstOrNull {
+                                it.filename.equals(
+                                    filename,
+                                    ignoreCase = true,
+                                )
+                            }?.displayName
+                            ?: obj.getString("displayName"),
+                    enabled = obj.optBoolean("enabled", true),
+                    addedAt = obj.optLong("addedAt", 0),
+                    sizeBytes = size,
+                    game = obj.optString("game", "both"),
+                    order = obj.optInt("order", i),
+                    kind = obj.optString("kind", MOD_KIND_DXA),
+                    category = obj.optString("category").takeIf { it.isNotBlank() },
+                    missionTitle = obj.optString("missionTitle").takeIf { it.isNotBlank() },
+                    importMode = obj.optString("importMode").takeIf { it.isNotBlank() },
+                    archiveSha256 = obj.optString("archiveSha256").takeIf { it.isNotBlank() },
+                    archiveModifiedAtMs = obj.optLong("archiveModifiedAtMs", 0L),
+                    archiveChunkSizeBytes = obj.optInt("archiveChunkSizeBytes", 0),
+                    archiveChunkSha256 = readStringArray(obj.optJSONArray("archiveChunkSha256")),
+                )
+            }
     }
 
-    private fun save() {
+    private fun save(
+        entries: List<ModInfo> = mods,
+        archive: Pair<File, File>? = null,
+    ) {
         val arr = JSONArray()
-        for (m in mods) {
+        for (m in entries) {
             arr.put(
                 JSONObject().apply {
                     put("filename", m.filename)
@@ -2413,7 +2349,8 @@ class ModManager(
                 },
             )
         }
-        AtomicFilePublication.writeUtf8(manifestFile, JSONObject().put("mods", arr).toString(2))
+        val manifest = JSONObject().put("mods", arr).toString(2).toByteArray()
+        AtomicFilePublication.writeBytesBatch(listOf(manifestFile to manifest), stagedFiles = listOfNotNull(archive))
     }
 
     private fun <T> updateManifest(block: () -> T): T =

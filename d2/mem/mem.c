@@ -29,11 +29,14 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 
 #define MEMSTATS 0
 #define FULL_MEM_CHECKING 1
-
-#if defined(FULL_MEM_CHECKING) && !defined(NDEBUG)
-
 #define CHECKSIZE 16
 #define CHECKBYTE 0xFC
+
+static int Initialized = 0;
+
+void mem_display_blocks(void);
+
+#if defined(FULL_MEM_CHECKING) && !defined(NDEBUG)
 
 #define MAX_INDEX 10000
 
@@ -49,15 +52,11 @@ static int free_list[MAX_INDEX];
 
 static int num_blocks = 0;
 
-static int Initialized = 0;
-
 static int LargestIndex = 0;
 
 int out_of_memory = 0;
 
-void mem_display_blocks();
-
-void mem_init()
+void mem_init(void)
 {
 	int i;
 
@@ -287,7 +286,7 @@ void *mem_realloc(void * buffer, unsigned int size, const char * var, const char
 	return newbuffer;
 }
 
-void mem_display_blocks()
+void mem_display_blocks(void)
 {
 	int i, numleft;
 
@@ -357,17 +356,11 @@ void mem_print_all()
 
 #else
 
-static int Initialized = 0;
 static unsigned int SmallestAddress = 0xFFFFFFF;
 static unsigned int LargestAddress = 0x0;
 static unsigned int BytesMalloced = 0;
 
-void mem_display_blocks();
-
-#define CHECKSIZE 16
-#define CHECKBYTE 0xFC
-
-void mem_init()
+void mem_init(void)
 {
 	Initialized = 1;
 
@@ -377,7 +370,7 @@ void mem_init()
 	atexit(mem_display_blocks);
 }
 
-void mem_display_blocks()
+void mem_display_blocks(void)
 {
 	if (Initialized==0) return;
 

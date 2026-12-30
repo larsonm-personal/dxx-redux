@@ -29,11 +29,14 @@ int plx_read_visual_prefs(const char *path, int *alpha_effects, int *dynlight_co
 int plx_write_visual_prefs(const char *path, int alpha_effects, int dynlight_color);
 int plx_read_music_prefs(const char *path, int *source, int *prefer_mission, int *play_order, int *volume);
 int plx_write_music_prefs(const char *path, int source, int prefer_mission, int play_order, int volume);
-int playsave_android_read_u16le(FILE *f, int *value);
-int playsave_android_read_u32le(FILE *f, unsigned int *value);
-int playsave_android_patch_keysettings_common(const char *path, long ks_base,
-                                              long control_type_offset, const ubyte *kb, int kb_len, const ubyte *joy,
-                                              int joy_len, const ubyte *mouse, int mouse_len, int control_type);
+struct playsave_binary_layout;
+int playsave_android_get_layout(FILE *f, struct playsave_binary_layout *layout);
+FILE *playsave_android_open_pilot(const char *path, struct playsave_binary_layout *layout);
+int plr_patch_keysettings(const char *path,
+                          const ubyte *kb, int kb_len,
+                          const ubyte *joy, int joy_len,
+                          const ubyte *mouse, int mouse_len,
+                          int control_type);
 int playsave_android_patch_u32le(const char *path, long offset,
                                  unsigned int value);
 int playsave_android_patch_u8_values(const char *path, const long *offsets,

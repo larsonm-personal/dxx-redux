@@ -997,15 +997,9 @@ internal fun SetupActivity.writeIntrospectJson(buttons: List<SetupActivity.Butto
         debugPrefs.put("graphics_debug_logging", graphicsLogEnabled && textureLogEnabled)
         root.put("debug_prefs", debugPrefs)
 
-        val newestResumeCandidate = ResumeSaveBridge.findOptions(dir)?.latestOverall
-        val resumeOfferEnabled =
-            prefs.getBoolean(PREF_SHOW_RESUME_OFFER, true) &&
-                when (newestResumeCandidate?.game) {
-                    "d1" -> d1Ready
-                    "d2", null -> d2Ready
-                    else -> false
-                } &&
-                newestResumeCandidate != null
+        val saveGameData = SaveGameData(d1Ready, d2Ready, d1InD2.ready)
+        val newestResumeCandidate = ResumeSaveBridge.findOptions(dir, saveGameData)?.latestOverall
+        val resumeOfferEnabled = prefs.getBoolean(PREF_SHOW_RESUME_OFFER, true) && newestResumeCandidate != null
         root.put("resume_offer_enabled", resumeOfferEnabled)
         val demoInstallerOfferEnabled = prefs.getBoolean(PREF_SHOW_DEMO_INSTALLER_OFFER, true)
         root.put("demo_installer_offer_enabled", demoInstallerOfferEnabled)

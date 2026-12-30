@@ -1,5 +1,6 @@
 package com.dxxredux.app
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -47,19 +49,19 @@ private enum class SlotPromptMode {
 }
 
 @Composable
-internal fun ConfigSlotDialog(
+internal fun <T : Any> ConfigSlotDialog(
     title: String,
-    slotNames: List<String>,
-    activeIndex: Int,
-    onSelectSlot: (Int) -> Unit,
-    onRenameActiveSlot: (String) -> Unit,
-    onNewSlot: (String) -> Unit,
-    onDuplicateActiveSlot: (String) -> Unit,
-    onDeleteActiveSlot: () -> Unit,
+    repository: ConfigSlotRepository<T>,
+    slots: ConfigSlotSet<T>,
+    currentValue: () -> T,
+    onSlotsChanged: (ConfigSlotSet<T>) -> Unit,
+    onLoad: (T) -> Unit,
     onDismiss: () -> Unit,
+    gameVariant: String = "d2",
 ) {
-    val safeActiveIndex = activeIndex.coerceIn(0, (slotNames.size - 1).coerceAtLeast(0))
-    val activeName = slotNames.getOrElse(safeActiveIndex) { DEFAULT_CONFIG_SLOT_NAME }
+    val context = LocalContext.current
+    val safeActiveIndex = slots.safeActiveIndex
+    val activeName = slots.activeSlot.name
     val activeIsDefault = safeActiveIndex == 0
     val focusManager = LocalFocusManager.current
     var renameText by remember { mutableStateOf(activeName) }
@@ -76,14 +78,30 @@ internal fun ConfigSlotDialog(
         renameFieldHadFocus = false
     }
 
-    fun submitRename() {
-        if (activeIsDefault) return
+    fun update(
+        reload: Boolean = true,
+        change: () -> ConfigSlotSet<T>,
+    ): Boolean {
+        val saved =
+            try {
+                change()
+            } catch (_: Exception) {
+                Toast.makeText(context, "Could not update slots. Please retry", Toast.LENGTH_LONG).show()
+                return false
+            }
+        onSlotsChanged(saved)
+        if (reload) onLoad(saved.activeSlot.value)
+        return true
+    }
+
+    fun submitRename(): Boolean {
+        if (activeIsDefault) return true
         val normalizedName = normalizeConfigSlotName(renameText, activeName)
         renameText = normalizedName
-        if (normalizedName != lastSubmittedName) {
-            lastSubmittedName = normalizedName
-            onRenameActiveSlot(normalizedName)
-        }
+        if (normalizedName == lastSubmittedName) return true
+        if (!update(reload = false) { repository.renameActiveSlot(context, normalizedName) }) return false
+        lastSubmittedName = normalizedName
+        return true
     }
 
     val scrollState = rememberScrollState()
@@ -107,8 +125,7 @@ internal fun ConfigSlotDialog(
                     Box {
                         OutlinedButton(
                             onClick = {
-                                submitRename()
-                                slotDropdownExpanded = true
+                                if (submitRename()) slotDropdownExpanded = true
                             },
                             modifier = Modifier.fillMaxWidth().height(32.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
@@ -129,11 +146,11 @@ internal fun ConfigSlotDialog(
                             expanded = slotDropdownExpanded,
                             onDismissRequest = { slotDropdownExpanded = false },
                         ) {
-                            slotNames.forEachIndexed { slotIndex, slotName ->
+                            slots.slots.forEachIndexed { slotIndex, slot ->
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            "[$slotIndex] $slotName",
+                                            "[$slotIndex] ${slot.name}",
                                             fontSize = slotDialogTextSize,
                                             fontWeight =
                                                 if (slotIndex == safeActiveIndex) {
@@ -144,9 +161,12 @@ internal fun ConfigSlotDialog(
                                         )
                                     },
                                     onClick = {
-                                        submitRename()
-                                        onSelectSlot(slotIndex)
                                         slotDropdownExpanded = false
+                                        if (slotIndex != safeActiveIndex && submitRename()) {
+                                            update {
+                                                repository.selectSlot(context, slotIndex, gameVariant, currentValue())
+                                            }
+                                        }
                                     },
                                 )
                             }
@@ -190,9 +210,10 @@ internal fun ConfigSlotDialog(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                submitRename()
-                                promptName = ""
-                                promptMode = SlotPromptMode.NEW
+                                if (submitRename()) {
+                                    promptName = ""
+                                    promptMode = SlotPromptMode.NEW
+                                }
                             },
                             modifier = Modifier.weight(1f).height(30.dp),
                             contentPadding = slotButtonPadding,
@@ -201,9 +222,10 @@ internal fun ConfigSlotDialog(
                         }
                         OutlinedButton(
                             onClick = {
-                                submitRename()
-                                promptName = ""
-                                promptMode = SlotPromptMode.DUPLICATE
+                                if (submitRename()) {
+                                    promptName = ""
+                                    promptMode = SlotPromptMode.DUPLICATE
+                                }
                             },
                             modifier = Modifier.weight(1f).height(30.dp),
                             contentPadding = slotButtonPadding,
@@ -212,8 +234,7 @@ internal fun ConfigSlotDialog(
                         }
                         OutlinedButton(
                             onClick = {
-                                submitRename()
-                                showDeleteConfirm = true
+                                if (submitRename()) showDeleteConfirm = true
                             },
                             enabled = !activeIsDefault,
                             modifier = Modifier.weight(1f).height(30.dp),
@@ -276,12 +297,16 @@ internal fun ConfigSlotDialog(
             confirmButton = {
                 Button(
                     onClick = {
-                        if (pendingPromptMode == SlotPromptMode.NEW) {
-                            onNewSlot(promptName)
-                        } else {
-                            onDuplicateActiveSlot(promptName)
-                        }
-                        promptMode = null
+                        val saved =
+                            update {
+                                val value = currentValue()
+                                if (pendingPromptMode == SlotPromptMode.NEW) {
+                                    repository.addDefaultSlot(context, promptName, gameVariant, value)
+                                } else {
+                                    repository.duplicateActiveSlot(context, promptName, value, gameVariant)
+                                }
+                            }
+                        if (saved) promptMode = null
                     },
                     enabled = promptHasName,
                     modifier = Modifier.focusRequester(okFocus).tvFocusBorder(),
@@ -310,8 +335,7 @@ internal fun ConfigSlotDialog(
             confirmButton = {
                 Button(
                     onClick = {
-                        onDeleteActiveSlot()
-                        showDeleteConfirm = false
+                        if (update { repository.deleteActiveSlot(context, gameVariant) }) showDeleteConfirm = false
                     },
                     contentPadding = slotTextButtonPadding,
                 ) {

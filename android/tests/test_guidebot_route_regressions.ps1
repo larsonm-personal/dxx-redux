@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path (Split-Path $PSScriptRoot)
 . (Join-Path $PSScriptRoot 'guidebot_route_regression_cases.ps1')
 . (Join-Path $repoRoot 'android/helpers/test_host_platform.ps1')
+. (Join-Path $repoRoot 'android/helpers/test_process_output.ps1')
 . (Join-Path $repoRoot 'android/helpers/atomic_text_file.ps1')
 . (Join-Path $repoRoot 'android/helpers/host_metadata_workspace.ps1')
 . (Join-Path $repoRoot 'android/helpers/headless_process_pool.ps1')
@@ -51,14 +52,11 @@ try {
                 $execution.Result = $result
             }
             $result = $execution.Result
-            if ($result.TimedOut) {
-                $status = 'TIMEOUT'
-            } else {
-                $exitCode = $result.ExitCode
-                if ($exitCode -eq 0) { $status = 'PASS' }
-            }
-            $text = $result.StandardOutput + $result.StandardError
-            if ($exitCode -eq 2 -and $text -match 'RESULT: SKIP \(') { $status = 'SKIP' }
+            if (-not $result.TimedOut) { $exitCode = $result.ExitCode }
+            $outcome = Get-TestProcessOutcome -ExitCode $exitCode -TimedOut $result.TimedOut `
+                -Stdout $result.StandardOutput -Stderr $result.StandardError
+            $status = $outcome.Status
+            $text = $result.StandardOutput + "`n" + $result.StandardError
             Write-Utf8NoBomTextAtomically -Path $logPath -Text $text
             if ($status -eq 'PASS') { Remove-GuidebotTestPayloads -RepoRoot $repoRoot -OutputText $text }
         } catch {

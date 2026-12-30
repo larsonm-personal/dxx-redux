@@ -157,9 +157,21 @@ static void write_json_string(FILE *out, const char *text, enum trace_string_kin
 	fputc('"', out);
 }
 
+static int seek_spool_event(FILE *spool, uint64_t index)
+{
+	if (index > INT64_MAX / sizeof(input_demo_rng_trace_event)) return 0;
+	const int64_t offset = (int64_t) (index * sizeof(input_demo_rng_trace_event));
+#ifdef _WIN32
+	return _fseeki64(spool, offset, SEEK_SET) == 0;
+#else
+	return (int64_t) (off_t) offset == offset && fseeko(spool, (off_t) offset, SEEK_SET) == 0;
+#endif
+}
+
 static int write_trace_file(const char *path, char *error, size_t error_size)
 {
 	FILE *out;
+	FILE *spool = g_input_demo_rng_trace_session.spool;
 	size_t i;
 
 	if (!path || !path[0])
@@ -167,8 +179,7 @@ static int write_trace_file(const char *path, char *error, size_t error_size)
 	out = fopen(path, "wb");
 	if (!out)
 		return copy_error("could not open rng trace file", error, error_size);
-	if (g_input_demo_rng_trace_session.spool &&
-	    (fflush(g_input_demo_rng_trace_session.spool) || fseek(g_input_demo_rng_trace_session.spool, 0, SEEK_SET))) {
+	if (spool && (fflush(spool) || !seek_spool_event(spool, 0))) {
 		fclose(out);
 		return copy_error("could not rewind rng trace spool", error, error_size);
 	}
@@ -179,8 +190,8 @@ static int write_trace_file(const char *path, char *error, size_t error_size)
 	for (i = 0; i < g_input_demo_rng_trace_session.count; ++i) {
 		input_demo_rng_trace_event spooled_event;
 		const input_demo_rng_trace_event *event;
-		if (g_input_demo_rng_trace_session.spool) {
-			if (fread(&spooled_event, sizeof(spooled_event), 1, g_input_demo_rng_trace_session.spool) != 1) {
+		if (spool) {
+			if (fread(&spooled_event, sizeof(spooled_event), 1, spool) != 1) {
 				g_input_demo_rng_trace_session.truncated = 1;
 				g_input_demo_rng_trace_session.active = 0;
 				fclose(out);
@@ -223,7 +234,7 @@ static int write_trace_file(const char *path, char *error, size_t error_size)
 	const int write_failed = ferror(out);
 	const int close_failed = fclose(out);
 	// A non-final export may be followed by more draws on this update stream
-	if (g_input_demo_rng_trace_session.spool && fseek(g_input_demo_rng_trace_session.spool, 0, SEEK_CUR))
+	if (spool && !seek_spool_event(spool, g_input_demo_rng_trace_session.count))
 		return copy_error("could not resume rng trace spool", error, error_size);
 	if (close_failed != 0 || write_failed)
 		return copy_error("could not finish rng trace file", error, error_size);
@@ -410,16 +421,8 @@ int input_demo_rng_trace_truncate(size_t event_count)
 		return 0;
 	if (event_count > g_input_demo_rng_trace_session.count)
 		return 0;
-	if (g_input_demo_rng_trace_session.spool) {
-		if (event_count > INT64_MAX / sizeof(input_demo_rng_trace_event)) return 0;
-		const int64_t offset = (int64_t) event_count * sizeof(input_demo_rng_trace_event);
-#ifdef _WIN32
-		if (_fseeki64(g_input_demo_rng_trace_session.spool, offset, SEEK_SET)) return 0;
-#else
-		if ((int64_t) (off_t) offset != offset) return 0;
-		if (fseeko(g_input_demo_rng_trace_session.spool, offset, SEEK_SET)) return 0;
-#endif
-	}
+	if (g_input_demo_rng_trace_session.spool && !seek_spool_event(g_input_demo_rng_trace_session.spool, event_count))
+		return 0;
 	g_input_demo_rng_trace_session.count = event_count;
 	return 1;
 }

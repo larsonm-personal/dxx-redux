@@ -17,9 +17,6 @@ MUSIC_PANEL = (REPO_ROOT / "android/app/src/main/java/com/dxxredux/app/MusicCont
     encoding="utf-8"
 )
 SETUP_ACTIVITY = (REPO_ROOT / "android/app/src/main/java/com/dxxredux/app/SetupActivity.kt").read_text(encoding="utf-8")
-SETUP_CONFIG = (REPO_ROOT / "android/app/src/main/java/com/dxxredux/app/SetupConfigFiles.kt").read_text(
-    encoding="utf-8"
-)
 MOD_MANAGER = (REPO_ROOT / "android/app/src/main/java/com/dxxredux/app/ModManager.kt").read_text(encoding="utf-8")
 SETUP_SECTIONS = (REPO_ROOT / "android/app/src/main/java/com/dxxredux/app/SetupSections.kt").read_text(encoding="utf-8")
 STATE_SHARED = (REPO_ROOT / "android/app/src/main/cpp/shared/state_android_shared.c").read_text(encoding="utf-8")
@@ -192,6 +189,14 @@ class AndroidAudioLifecycleTest(unittest.TestCase):
             r"nativeNextTrack\(\) != 0\) scheduleMusicStateRefresh\(\)",
         )
 
+    def test_linked_disc_descriptors_are_owned_by_the_game_process(self) -> None:
+        launch = kotlin_function_body(SETUP_ACTIVITY, "prepareGameLaunchFilesBlocking")
+        self.assertNotIn(".writePlaylist(", launch)
+        self.assertIn(".hasPlayableDisc(", launch)
+        self.assertIn(".prepareGamePlaylist(", kotlin_function_body(MAIN_ACTIVITY, "onCreate"))
+        startup = kotlin_function_body(MAIN_ACTIVITY, "surfaceCreated")
+        require_order(self, startup, "playlistPreparation?.await()", "startGame()")
+
     def test_save_music_source_overrides_pilot_and_replays_matching_source(self) -> None:
         for game in ("d1", "d2"):
             state = (REPO_ROOT / game / "main/state.c").read_text(encoding="utf-8")
@@ -208,8 +213,16 @@ class AndroidAudioLifecycleTest(unittest.TestCase):
             "android_music_set_prefer_mission_soundtrack(prefer_mission)",
             "android_music_replay_current()",
         )
-        self.assertIn('"mission",', SETUP_CONFIG)
-        self.assertIn('source == "mission" && missionHasSoundtrack', SETUP_CONFIG)
+        # MusicLaunchPolicyTest covers source selection. Check the actual launcher wiring here.
+        launch = kotlin_function_body(SETUP_ACTIVITY, "prepareGameLaunchFilesBlocking")
+        require_order(
+            self,
+            launch,
+            "readMusicPrefsForLaunch(game)",
+            "resolveMusicLaunchPolicy(",
+            "hasEnabledMissionZipSoundtrack(",
+            "writeMusicConfigForLaunch(",
+        )
         self.assertIn("selectBundledMusicForNewMission", MOD_MANAGER)
         self.assertIn("ModManager(filesDir, context, setDir)", SETUP_SECTIONS)
         self.assertNotIn("PREF_USE_MISSION_SOUNDTRACK_WHEN_AVAILABLE", MAIN_ACTIVITY)

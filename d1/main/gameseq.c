@@ -916,11 +916,6 @@ void DoEndLevelScoreGlitz(int network)
 	char				title[128];
 	int				is_last_level;
 
-#ifdef __ANDROID__
-	/* Android port: record coop level completion for session resume */
-	coop_write_progress_json();
-#endif
-
 	gr_palette_load( gr_palette );
 
 	level_points = Players[Player_num].score-Players[Player_num].last_score;
@@ -1226,12 +1221,15 @@ int AdvanceLevel(int secret_flag)
 		}
 
 #ifdef __ANDROID__
+		const int completed_level = Current_level_num;
 		if (Game_mode & GM_MULTI_COOP)
 			COOPLOG("AdvanceLevel starting next: game=d1 current=%d next=%d players=%d",
 			        Current_level_num, Next_level_num, N_players);
 #endif
 		StartNewLevel(Next_level_num);
 #ifdef __ANDROID__
+		if (Game_wind)
+			coop_save_level_progress(completed_level);
 		if (Game_mode & GM_MULTI_COOP)
 			COOPLOG("AdvanceLevel returned: game=d1 current=%d next=%d game_window=%d",
 			        Current_level_num, Next_level_num, Game_wind != NULL);

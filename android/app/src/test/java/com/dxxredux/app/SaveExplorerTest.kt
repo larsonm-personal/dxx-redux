@@ -7,9 +7,10 @@ import org.junit.Test
 
 class SaveExplorerTest {
     @Test
-    fun modeLabelsPutMostRecentFirstAndDefault() {
+    fun openAllSlotsIfThereAreNoResumeCandidates() {
         assertEquals(listOf("Choose Save", "Most Recent", "Save Set", "All Slots"), saveExplorerModeLabels())
-        assertEquals("Choose Save", saveExplorerDefaultModeLabel())
+        assertEquals("Choose Save", saveExplorerModeLabels()[saveExplorerInitialPage(hasResumeCandidate = true)])
+        assertEquals("All Slots", saveExplorerModeLabels()[saveExplorerInitialPage(hasResumeCandidate = false)])
     }
 
     @Test
@@ -58,14 +59,7 @@ class SaveExplorerTest {
                     ),
             )
 
-        val rows =
-            saveExplorerSaveSetRows(
-                listOf(oldest, newest, middle),
-                selectedGame = "d2",
-                selectedScope = "single",
-                selectedPilot = "test",
-                selectedMission = "d2",
-            )
+        val rows = SaveExplorerSets(listOf(oldest, newest, middle)).rows
 
         assertEquals(listOf(4, 1, 7, 0, 2, 3, 5, 6, 8, 9), rows.map { it.slotIndex })
         assertEquals(listOf(newest, middle, oldest), rows.take(3).map { it.slot })
@@ -95,16 +89,59 @@ class SaveExplorerTest {
                 modifiedUnixSeconds = 1_700_000_300L,
             )
 
-        val rows =
-            saveExplorerSaveSetRows(
-                listOf(datedOlder, undatedNewer),
-                selectedGame = "d2",
-                selectedScope = "single",
-                selectedPilot = "test",
-                selectedMission = "d2",
-            )
+        val rows = SaveExplorerSets(listOf(datedOlder, undatedNewer)).rows
 
         assertEquals(listOf(2, 3), rows.take(2).map { it.slotIndex })
+    }
+
+    @Test
+    fun aDifferentSetCannotHideTheSelectedSaveWithMatchingMetadata() {
+        val selected = slot("pilot", "pilot", "manual", 10, slot = 1)
+        val otherPilot = slot("other", "other", "manual", 20, slot = 1, pilot = "other", loadable = false)
+        val otherMission =
+            slot("misfiled", "misfiled", "manual", 30, slot = 1, missionKey = "other", missionName = "d2")
+        val selection = SaveSetSelection("d2", "single", "test", "d2")
+        val rows = SaveExplorerSets(listOf(otherPilot, otherMission, selected), selection).rows
+        assertEquals(selected, rows.first().slot)
+    }
+
+    @Test
+    fun refreshingKeepsTheSelectedSetAndFallsBackOnlyForMissingChoices() {
+        val first = slot("first", "first", "manual", 30, slot = 0, pilot = "Ace", missionKey = "mine")
+        val second = slot("second", "second", "manual", 20, slot = 1, pilot = "Max", missionKey = "mine")
+        val third = slot("third", "third", "manual", 10, slot = 2, pilot = "Max", missionKey = "escape")
+        val preferred = SaveSetSelection("d2", "single", "Max", "escape")
+        val sets = SaveExplorerSets(listOf(first, second, third), preferred)
+        assertEquals(preferred, sets.selection)
+        assertEquals(listOf("mine", "escape"), sets.missions)
+        assertEquals(third, sets.rows.first().slot)
+
+        val afterDelete = SaveExplorerSets(listOf(first, second), sets.selection)
+        assertEquals(preferred.copy(mission = "mine"), afterDelete.selection)
+        assertEquals(second, afterDelete.rows.first().slot)
+        assertEquals(SaveSetSelection(), SaveExplorerSets(emptyList(), afterDelete.selection).selection)
+    }
+
+    @Test
+    fun unavailableGameDataAndUnsupportedSavesHaveDifferentMessages() {
+        val missing = slot("a", "a", "manual", 30, slot = 1, loadable = false)
+        val old = missing.copy(orphan = true, orphanReason = "incompatible_save_version")
+        assertNull(missing.toResumeCandidate())
+        assertEquals("Game data unavailable in this file set", saveExplorerStatusMessage(missing))
+        assertEquals("This save uses an incompatible format", saveExplorerStatusMessage(old))
+    }
+
+    @Test
+    fun deleteReportsBothAnUnchangedFileAndAnIncompleteCleanup() {
+        assertNull(SaveExplorerBridge.DeleteResult(true, "").message())
+        assertEquals(
+            "Save deleted, but the last save set could not be updated",
+            SaveExplorerBridge.DeleteResult(true, "save_set_cleanup_failed").message(),
+        )
+        assertEquals(
+            "Save changed. Select it again to delete it.",
+            SaveExplorerBridge.DeleteResult(false, "timestamp_changed").message(),
+        )
     }
 
     @Test
@@ -154,7 +191,7 @@ class SaveExplorerTest {
     fun saveSetBreaksTiesWithTheMostRecentlyUpdatedFile() {
         val newer = slot("new", "new", "manual", 100L, modifiedUnixSeconds = 400L, slot = 0)
         val older = slot("old", "old", "manual", 100L, modifiedUnixSeconds = 300L, slot = 0)
-        val rows = saveExplorerSaveSetRows(listOf(older, newer), "d2", "single", "test", "d2")
+        val rows = SaveExplorerSets(listOf(older, newer)).rows
         assertEquals(newer, rows.first().slot)
         assertEquals(10, rows.size)
     }

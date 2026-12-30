@@ -87,16 +87,9 @@ class ParityTests(unittest.TestCase):
         source = self.root / "workspace"
         parity.snapshot_harness(Path(__file__).resolve().parents[2], source)
         harness = parity.snapshot_harness(source, self.root / "frozen")
-        for name in (
-            "android/tests/run_input_demo_replay.ps1",
-            "android/helpers/test_host_platform.ps1",
-            "android/helpers/input_demo_replay_menu.ps1",
-            "android/helpers/input_demo_fixture_catalog.ps1",
-            "android/helpers/headless_process_pool.ps1",
-            "android/helpers/process_lifetime.ps1",
-            "android/helpers/retain-recent-artifacts.ps1",
-        ):
-            (source / name).write_text("throw 'live workspace must not execute'\n")
+        for name in parity.HARNESS_FILES:
+            if name.endswith(".ps1"):
+                (source / name).write_text("throw 'live workspace must not execute'\n")
         demos = self.root / "demos"
         demos.mkdir()
         (demos / "pinned-demo.dximdemo").write_text(json.dumps({"type": "header", **self.header}) + "\n")

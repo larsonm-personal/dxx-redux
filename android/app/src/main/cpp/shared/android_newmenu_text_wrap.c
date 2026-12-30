@@ -7,6 +7,14 @@
 #include "strutil.h"
 #include "u_mem.h"
 
+void android_newmenu_clear_headings(char **title, char **subtitle)
+{
+	if (*title)
+		d_free(*title);
+	if (*subtitle)
+		d_free(*subtitle);
+}
+
 char *android_newmenu_wrap_heading(const char *text, int wrap_width,
                                    android_newmenu_measure_text measure_text)
 {
@@ -17,10 +25,11 @@ char *android_newmenu_wrap_heading(const char *text, int wrap_width,
 		return NULL;
 	length = strlen(text);
 	result = (char *) d_malloc(length * 2 + 1);
+	if (!result)
+		return NULL;
 	line = (char *) d_malloc(length + 1);
-	if (!result || !line) {
+	if (!line) {
 		d_free(result);
-		d_free(line);
 		return NULL;
 	}
 	out = result;

@@ -10,6 +10,7 @@
 #include "gles3_shim.h"
 #include "gles3_shim_array_sources.h"
 #include "ogl_2d_batch.h"
+#include "ogl_pixel_pack.h"
 
 /* We need the real glDrawArrays/glEnable/glDisable, not our macro redirects */
 #undef glDrawArrays
@@ -289,7 +290,8 @@ struct client_array {
 static struct client_array client_arrays[ATTR_COUNT];
 static GLuint external_prog;
 static GLuint current_prog;
-static GLuint shim_vbo;
+static GLuint shim_vbo, shim_vao;
+static int probing_arrays;
 static unsigned char *shim_stream_data;
 static int shim_stream_capacity;
 
@@ -345,6 +347,7 @@ void gles3_shim_init(void)
 	gles3_shim_reset_texture_bindings();
 	glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &binding);
 	current_array_buffer = (GLuint) binding;
+	cur_stack = &mv_stack;
 	mv_stack.top = 0;
 	proj_stack.top = 0;
 	mat4_identity(mv_stack.m[0]);
@@ -411,14 +414,13 @@ void gles3_shim_init(void)
 	glUniform4f(u_flat_color, 1, 1, 1, 1);
 
 	/* GLES 3.0 requires a VAO to be bound for vertex attrib calls */
-	GLuint vao;
-	glGenVertexArrays(1, &vao);
-	glBindVertexArray(vao);
+	glGenVertexArrays(1, &shim_vao);
+	glBindVertexArray(shim_vao);
 
 	/* VBO for streaming client-side vertex data (GLES 3.0 has no client arrays) */
 	glGenBuffers(1, &shim_vbo);
 
-	LOGI("GLES3 shim initialized (prog=%u, vao=%u, vbo=%u)", shim_prog, vao, shim_vbo);
+	LOGI("GLES3 shim initialized (prog=%u, vao=%u, vbo=%u)", shim_prog, shim_vao, shim_vbo);
 }
 
 void gles3_shim_shutdown(void)
@@ -429,6 +431,10 @@ void gles3_shim_shutdown(void)
 	free(shim_stream_data);
 	shim_stream_data = NULL;
 	shim_stream_capacity = 0;
+	if (shim_vao) {
+		glDeleteVertexArrays(1, &shim_vao);
+		shim_vao = 0;
+	}
 	if (shim_vbo) {
 		gles3_shim_delete_buffers(1, &shim_vbo);
 		shim_vbo = 0;
@@ -729,11 +735,11 @@ void gles3_shim_flush_state(void)
 	glUniform1i(u_alpha_test, alpha_test_enabled);
 	glUniform1f(u_alpha_ref, alpha_ref);
 	glUniform1i(u_binary_texture, binary_texture);
-	glUniform1i(u_soft_surface_pass, soft_surface_pass);
+	glUniform1i(u_soft_surface_pass, probing_arrays ? 0 : soft_surface_pass);
 
 	glUniform1i(u_use_color_attr, client_arrays[ATTR_COLOR].enabled);
 	glUniform4fv(u_flat_color, 1, flat_color);
-	glUniform1i(u_debug_mode, gles3_shim_debug_mode);
+	glUniform1i(u_debug_mode, probing_arrays ? 0 : gles3_shim_debug_mode);
 }
 
 /* ------------------------------------------------------------------ */
@@ -810,7 +816,8 @@ static int probe_interleaved_client_arrays(void)
 	float (*vertices)[9] = (float (*)[9])(mapping + page - 6 * 9 * sizeof(float));
 	const float positions[3][2] = { { -0.8f, -0.8f }, { 0.8f, -0.8f }, { 0, 0.8f } };
 	for (int i = 0; i < 6; ++i) {
-		const float vertex[9] = { positions[i % 3][0], positions[i % 3][1], 0, 0, 0, 0, 1, 0, 1 };
+		/* The second draw must start at vertex three to replace red with green */
+		const float vertex[9] = { positions[i % 3][0], positions[i % 3][1], 0, 0, 0, i < 3, i >= 3, 0, 1 };
 		memcpy(vertices[i], vertex, sizeof(vertex));
 	}
 	gles3_shim_bind_buffer(GL_ARRAY_BUFFER, 0);
@@ -849,8 +856,10 @@ int gles3_shim_probe_vbo_arrays(void)
 		{ 0.0f, 0.4f, 0.0f, 0.5f, 1.0f }
 	};
 	struct client_array saved_arrays[ATTR_COUNT];
-	GLint previous_buffer;
-	GLint previous_framebuffer;
+	GLint previous_buffer, previous_array;
+	GLuint probe_array = 0;
+	GLint previous_read, previous_draw;
+	GLboolean previous_mask[4];
 	GLint previous_copy_read_buffer;
 	GLint previous_texture;
 	GLint previous_viewport[4];
@@ -882,8 +891,18 @@ int gles3_shim_probe_vbo_arrays(void)
 	memcpy(saved_mvp, mvp, sizeof(saved_mvp));
 	memcpy(saved_flat_color, flat_color, sizeof(saved_flat_color));
 	while (glGetError() != GL_NO_ERROR);
+	/* Attribute bindings belong to the VAO. Keep the probe's temporary
+	 * buffer offsets out of the caller's array */
+	glGenVertexArrays(1, &probe_array);
+	if (!probe_array)
+		return 0;
+	glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &previous_array);
+	glBindVertexArray(probe_array);
 	glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previous_buffer);
-	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous_framebuffer);
+	glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous_read);
+	glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw);
+	glGetBooleanv(GL_COLOR_WRITEMASK, previous_mask);
+	const struct ogl_pixel_pack previous_pack = ogl_get_pixel_pack();
 	glGetIntegerv(GL_COPY_READ_BUFFER_BINDING, &previous_copy_read_buffer);
 	glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
 	glGetIntegerv(GL_VIEWPORT, previous_viewport);
@@ -906,6 +925,9 @@ int gles3_shim_probe_vbo_arrays(void)
 	error = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE
 	            ? GL_NO_ERROR
 	            : GL_INVALID_FRAMEBUFFER_OPERATION;
+	probing_arrays = 1;
+	ogl_pack_client_pixels();
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 	glViewport(0, 0, 8, 8);
 	glDisable(GL_BLEND);
 	glDisable(GL_CULL_FACE);
@@ -951,10 +973,10 @@ int gles3_shim_probe_vbo_arrays(void)
 	passed = passed && current_array_buffer == (GLuint) observed_buffer &&
 	         current_array_buffer == probe_vbo;
 	gles3_shim_delete_buffers(1, &probe_vbo);
-	probe_vbo = 0;
 	glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &observed_buffer);
 	passed = passed && current_array_buffer == 0 && observed_buffer == 0;
 
+	probing_arrays = 0;
 	memcpy(client_arrays, saved_arrays, sizeof(client_arrays));
 	mv_stack = saved_mv_stack;
 	proj_stack = saved_proj_stack;
@@ -964,10 +986,14 @@ int gles3_shim_probe_vbo_arrays(void)
 	tex2d_enabled = saved_tex2d_enabled;
 	alpha_test_enabled = saved_alpha_test_enabled;
 	memcpy(flat_color, saved_flat_color, sizeof(flat_color));
+	glBindVertexArray((GLuint) previous_array);
+	glDeleteVertexArrays(1, &probe_array);
 	gles3_shim_bind_buffer(GL_ARRAY_BUFFER, (GLuint) previous_buffer);
-	gles3_shim_delete_buffers(1, &probe_vbo);
 	gles3_shim_bind_buffer(GL_COPY_READ_BUFFER, (GLuint) previous_copy_read_buffer);
-	glBindFramebuffer(GL_FRAMEBUFFER, (GLuint) previous_framebuffer);
+	ogl_set_pixel_pack(previous_pack);
+	glColorMask(previous_mask[0], previous_mask[1], previous_mask[2], previous_mask[3]);
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint) previous_read);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint) previous_draw);
 	glDeleteFramebuffers(1, &probe_framebuffer);
 	gles3_shim_bind_texture(GL_TEXTURE_2D, (GLuint) previous_texture);
 	gles3_shim_delete_textures(1, &probe_texture);

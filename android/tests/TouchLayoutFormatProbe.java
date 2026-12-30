@@ -34,8 +34,8 @@ public final class TouchLayoutFormatProbe
 		      "Human-readable codec changed layout");
 		ConfigSlotSet<TouchLayout> slots = new ConfigSlotSet<>(0,
 		                                                       Collections.singletonList(new ConfigSlot<>("default", layout)));
-		check(slots.equals(TouchLayoutSlotRepository.INSTANCE.fromExportJsonArray$app(
-		          TouchLayoutSlotRepository.INSTANCE.toExportJsonArray$app(slots), 0)),
+		TouchLayoutSlotRepository repository = TouchLayoutSlotRepository.INSTANCE;
+		check(slots.equals(repository.fromExportJsonArray(repository.toExportJsonArray(slots), 0)),
 		      "Slot export changed layout");
 	}
 

@@ -1,11 +1,14 @@
 """Discover bounded regression owners from existing checked-in mission baselines."""
 
+from contextlib import ExitStack
 import hashlib
 import json
-import re
+import os
 from pathlib import Path
-import sys
+import re
 import subprocess
+import sys
+import tempfile
 
 CORPUS_COMMIT = "d9fbeaf6eb059fd4504308bfd6364734775b7cba"
 HISTORICAL_CORPUS_COMMIT = "5fb5b199f9f8c670cff7b0b4ea7086c8505bbefa"
@@ -36,9 +39,8 @@ sys.path.insert(0, str(ROOT / "android/helpers"))
 from guidebot_routing_catalog import checkout_exclusions, level_key
 
 
-def baselines(repo=ROOT):
+def _mission_documents(repo):
     root = Path(repo) / "game_data/mission_files"
-    result = {}
     for path in sorted(root.rglob("*.json")):
         if path.name.endswith((".simulation.json", ".tracklist.json")):
             continue
@@ -53,14 +55,17 @@ def baselines(repo=ROOT):
         rows = value if isinstance(value, list) else [value]
         if not rows or not all(isinstance(row, dict) and "levels" in row and "mission_filename" in row for row in rows):
             continue
-        result[hashlib.sha256(relative.encode()).hexdigest()[:20]] = relative
-    return result
+        yield hashlib.sha256(relative.encode()).hexdigest()[:20], relative, rows
+
+
+def baselines(repo=ROOT):
+    return {key: relative for key, relative, _ in _mission_documents(repo)}
 
 
 def suites(repo=ROOT):
     result = []
     excluded = checkout_exclusions(Path(repo))
-    for key, relative in baselines(repo).items():
+    for key, relative, missions in _mission_documents(repo):
         common = {
             "kind": "retail-corpus",
             "baseline": relative,
@@ -78,8 +83,6 @@ def suites(repo=ROOT):
                 "coverage_scope": "Full archive metadata comparison",
             }
         )
-        document = json.loads((Path(repo) / "game_data/mission_files" / relative).read_text(encoding="utf-8-sig"))
-        missions = document if isinstance(document, list) else [document]
         if any("/" in row.get("mission_path", "").replace("\\", "/") for row in missions):
             result[-1]["unavailable_reason"] = "Nested mission variant requires a variant-aware regression stage"
         missing_source = relative.startswith("CD - ") or relative in ("castaway_redux.json", "ewithin-versions.json")
@@ -134,6 +137,23 @@ def policy_suites(repo=ROOT):
     ]
 
 
+def _stage_archive(source, destination, expected_blob, rollback):
+    from retail_ci_assets import file_identity
+
+    with tempfile.TemporaryDirectory(dir=destination.parent) as folder:
+        archive = Path(folder) / "archive"
+        file_identity(source, target=archive)
+        actual_blob = subprocess.check_output(["git", "hash-object", "--no-filters", str(archive)], text=True).strip()
+        if actual_blob != expected_blob:
+            raise ValueError("Mission archive bytes differ from the pinned revision")
+        # Never replace a local file that appeared during verification. POSIX rename would overwrite it
+        if os.name == "nt":
+            archive.rename(destination)
+        else:
+            os.link(archive, destination)
+        rollback.callback(destination.unlink, missing_ok=True)
+
+
 def stage_archives(source, repo, commit):
     """Copy only baseline-matched archives from the reviewed immutable checkout."""
     from xl_private_assets import ASSETS_COMMIT as XL_ASSETS_COMMIT
@@ -144,7 +164,7 @@ def stage_archives(source, repo, commit):
     actual = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
     if actual != commit:
         raise ValueError("Mission corpus checkout revision mismatch")
-    from retail_ci_assets import reject_links, file_identity
+    from retail_ci_assets import reject_links
 
     tree = subprocess.check_output(["git", "-C", str(source), "ls-tree", "-rz", commit, "--", "missions"])
     tracked = {}
@@ -163,28 +183,24 @@ def stage_archives(source, repo, commit):
             key = path.relative_to(source / "missions").with_suffix("").as_posix().casefold()
             candidates.setdefault(key, []).append(path)
     staged = 0
-    for relative in baselines(repo).values():
-        target = repo / "game_data/mission_files" / relative
-        found = candidates.get(Path(relative).with_suffix("").as_posix().casefold(), [])
-        if len(found) > 1:
-            raise ValueError("Ambiguous mission archive basename")
-        if not found:
-            continue
-        destination = target.with_suffix(found[0].suffix.lower())
-        reject_links(destination)
-        if destination.exists():
-            raise ValueError("Refusing to overwrite an existing mission archive")
-        source_key = found[0].relative_to(source).as_posix()
-        if source_key not in tracked:
-            raise ValueError("Mission archive is not a regular tracked file at the pinned revision")
-        file_identity(found[0], target=destination)
-        actual_blob = subprocess.check_output(
-            ["git", "hash-object", "--no-filters", str(destination)], text=True
-        ).strip()
-        if actual_blob != tracked[source_key]:
-            destination.unlink()
-            raise ValueError("Mission archive bytes differ from the pinned revision")
-        staged += 1
+    with ExitStack() as rollback:
+        for relative in baselines(repo).values():
+            target = repo / "game_data/mission_files" / relative
+            found = candidates.get(Path(relative).with_suffix("").as_posix().casefold(), [])
+            if len(found) > 1:
+                raise ValueError("Ambiguous mission archive basename")
+            if not found:
+                continue
+            destination = target.with_suffix(found[0].suffix.lower())
+            reject_links(destination)
+            if destination.exists():
+                raise ValueError("Refusing to overwrite an existing mission archive")
+            source_key = found[0].relative_to(source).as_posix()
+            if source_key not in tracked:
+                raise ValueError("Mission archive is not a regular tracked file at the pinned revision")
+            _stage_archive(found[0], destination, tracked[source_key], rollback)
+            staged += 1
+        rollback.pop_all()
     return staged
 
 

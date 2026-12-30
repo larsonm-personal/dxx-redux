@@ -1,6 +1,7 @@
 #ifdef ANDROID
 
 #include "ogl_msaa_probe_android.h"
+#include "ogl_pixel_pack.h"
 #include "android_graphics_safety.h"
 #include "android_gpu_capabilities.h"
 extern "C" {
@@ -28,7 +29,8 @@ const unsigned char colors[4][4] = {
 };
 
 struct SavedState {
-	GLint read, draw, renderbuffer, pack_buffer, pack_alignment, pack_row_length, pack_skip_rows, pack_skip_pixels;
+	GLint read, draw, renderbuffer;
+	ogl_pixel_pack pack = ogl_get_pixel_pack();
 	GLint scissor_box[4];
 	GLfloat clear_color[4];
 	GLboolean scissor, color_mask[4];
@@ -38,11 +40,6 @@ struct SavedState {
 		glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
 		glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
 		glGetIntegerv(GL_RENDERBUFFER_BINDING, &renderbuffer);
-		glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack_buffer);
-		glGetIntegerv(GL_PACK_ALIGNMENT, &pack_alignment);
-		glGetIntegerv(GL_PACK_ROW_LENGTH, &pack_row_length);
-		glGetIntegerv(GL_PACK_SKIP_ROWS, &pack_skip_rows);
-		glGetIntegerv(GL_PACK_SKIP_PIXELS, &pack_skip_pixels);
 		glGetIntegerv(GL_SCISSOR_BOX, scissor_box);
 		glGetFloatv(GL_COLOR_CLEAR_VALUE, clear_color);
 		glGetBooleanv(GL_COLOR_WRITEMASK, color_mask);
@@ -54,11 +51,7 @@ struct SavedState {
 		glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
 		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
 		glBindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
-		glBindBuffer(GL_PIXEL_PACK_BUFFER, pack_buffer);
-		glPixelStorei(GL_PACK_ALIGNMENT, pack_alignment);
-		glPixelStorei(GL_PACK_ROW_LENGTH, pack_row_length);
-		glPixelStorei(GL_PACK_SKIP_ROWS, pack_skip_rows);
-		glPixelStorei(GL_PACK_SKIP_PIXELS, pack_skip_pixels);
+		ogl_set_pixel_pack(pack);
 		glScissor(scissor_box[0], scissor_box[1], scissor_box[2], scissor_box[3]);
 		if (scissor) glEnable(GL_SCISSOR_TEST);
 		else glDisable(GL_SCISSOR_TEST);
@@ -69,9 +62,9 @@ struct SavedState {
 	bool matches(const SavedState &other) const
 	{
 		return read == other.read && draw == other.draw && renderbuffer == other.renderbuffer &&
-		       pack_buffer == other.pack_buffer && pack_alignment == other.pack_alignment &&
-		       pack_row_length == other.pack_row_length && pack_skip_rows == other.pack_skip_rows &&
-		       pack_skip_pixels == other.pack_skip_pixels && scissor == other.scissor &&
+		       pack.buffer == other.pack.buffer && pack.alignment == other.pack.alignment &&
+		       pack.row_length == other.pack.row_length && pack.skip_rows == other.pack.skip_rows &&
+		       pack.skip_pixels == other.pack.skip_pixels && scissor == other.scissor &&
 		       std::equal(scissor_box, scissor_box + 4, other.scissor_box) &&
 		       std::equal(clear_color, clear_color + 4, other.clear_color) &&
 		       std::equal(color_mask, color_mask + 4, other.color_mask);
@@ -199,11 +192,7 @@ json probe_pixels(const std::vector<ProbePixel> &points, int logical_width = 0, 
 	bool match = readable && !points.empty();
 	if (readable) {
 		glBindFramebuffer(GL_READ_FRAMEBUFFER, capture_fbo);
-		glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-		glPixelStorei(GL_PACK_ALIGNMENT, 1);
-		glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-		glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-		glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+		ogl_pack_client_pixels();
 		for (const auto &point : points) {
 			const int x = logical_width > 0 ? viewport[0] + int((point.x + 0.5) * viewport[2] / logical_width) : point.x;
 			const int y = logical_height > 0 ? viewport[1] + viewport[3] - 1 - int((point.y + 0.5) * viewport[3] / logical_height) : point.y;
@@ -482,11 +471,7 @@ extern "C" void android_ogl_loading_probe_frame(void)
 	eglQuerySurface(display, surface, EGL_SWAP_BEHAVIOR, &behavior);
 	if (width < 64 || height < 64) return;
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-	glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-	glPixelStorei(GL_PACK_ALIGNMENT, 1);
-	glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-	glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-	glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+	ogl_pack_client_pixels();
 	std::vector<unsigned char> pixels((size_t) width * height * 4);
 	glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
 	const auto read_errors = errors();
@@ -524,11 +509,7 @@ extern "C" void android_ogl_graphics_debug_black_frame(void)
 	if (!android_graphics_safety_debug_black_active()) return;
 	const auto prior_errors = errors();
 	SavedState saved;
-	glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-	glPixelStorei(GL_PACK_ALIGNMENT, 1);
-	glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-	glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-	glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+	ogl_pack_client_pixels();
 	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 	sentinel(0);
 	unsigned char pixel[4] = {};
@@ -643,11 +624,7 @@ extern "C" void android_ogl_msaa_probe(int requested_samples, int logical_width,
 		return;
 	}
 	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-	glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-	glPixelStorei(GL_PACK_ALIGNMENT, 1);
-	glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-	glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-	glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+	ogl_pack_client_pixels();
 
 	auto stage = [&](const char *name, GLuint framebuffer) {
 		json operations = errors();

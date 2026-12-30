@@ -809,6 +809,26 @@ static int open_test_chunk(inno_archive_t *arc, inno_file_entry_t *entry,
 	return 0;
 }
 
+static int count_progress(const char *current_file, long long bytes_done,
+                          long long bytes_total, void *user_data)
+{
+	int *calls = (int *) user_data;
+	(void) current_file;
+	(void) bytes_done;
+	(void) bytes_total;
+	(*calls)++;
+	return 0;
+}
+
+static int cancel_at_start(const char *current_file, long long bytes_done,
+                           long long bytes_total, void *user_data)
+{
+	(void) current_file;
+	(void) bytes_total;
+	(void) user_data;
+	return bytes_done == 0;
+}
+
 static int check_galaxy_chunk(inno_compress_method_t method, const uint8_t *chunk,
                               size_t chunk_size, size_t inner_size)
 {
@@ -831,19 +851,26 @@ static int check_galaxy_chunk(inno_compress_method_t method, const uint8_t *chun
 	memcpy(data.checksum, inner_sha1, sizeof(inner_sha1));
 
 	int failures = 0;
-	if (inno_extract_file(&arc, 0, output_path, NULL, NULL) < 0) {
-		fprintf(stderr, "synthetic Galaxy checksum extraction failed\n");
+	if (inno_extract_file(&arc, 0, output_path, cancel_at_start, NULL) != DXX_EXTRACT_CANCELLED ||
+	    inno_test_decode_work_bytes(&arc) != 0 || file_exists(output_path)) {
+		fprintf(stderr, "cancelled Galaxy file was decoded before the first callback\n");
 		failures++;
-	} else if (!file_equals(output_path, "hello", 5)) {
-		fprintf(stderr, "synthetic Galaxy output mismatch\n");
+	}
+
+	/* These tiny files need only start and completion callbacks */
+	int calls = 0;
+	if (inno_extract_file(&arc, 0, output_path, count_progress, &calls) < 0 ||
+	    !file_equals(output_path, "hello", 5) || calls != 2) {
+		fprintf(stderr, "synthetic Galaxy output or progress mismatch (%d callbacks)\n", calls);
 		failures++;
 	}
 	/* A late size mismatch must preserve the last successfully published file */
 	arc.files[0].external_size = 6;
-	if (inno_extract_file(&arc, 0, output_path, NULL, NULL) == 0 ||
+	calls = 0;
+	if (inno_extract_file(&arc, 0, output_path, count_progress, &calls) == 0 || calls != 1 ||
 	    !file_equals(output_path, "hello", 5) ||
 	    arc.extracted_files != 1 || arc.extracted_bytes != 5) {
-		fprintf(stderr, "Galaxy size mismatch changed the previous file or accounting\n");
+		fprintf(stderr, "Galaxy size mismatch reported completion or changed the previous file or accounting\n");
 		failures++;
 	}
 	arc.files[0].external_size = 5;
@@ -901,17 +928,6 @@ static int expect_range_failure(inno_archive_t *arc, const char *output_path,
 		remove(output_path);
 		return 1;
 	}
-	return 0;
-}
-
-static int count_progress(const char *current_file, long long bytes_done,
-                          long long bytes_total, void *user_data)
-{
-	int *calls = (int *) user_data;
-	(void) current_file;
-	(void) bytes_done;
-	(void) bytes_total;
-	(*calls)++;
 	return 0;
 }
 

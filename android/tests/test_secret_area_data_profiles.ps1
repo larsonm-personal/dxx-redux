@@ -10,7 +10,7 @@ $editionParameter = $runner.ParamBlock.Parameters | Where-Object { $_.Name.Varia
 if ($editionParameter.DefaultValue.SafeGetValue() -cne 'retail') {
     throw 'The full retail campaign baseline must remain the default'
 }
-foreach ($name in @('Get-SecretAreaGameConfig', 'Resolve-SecretAreaDataDir', 'Select-SecretAreaBaselineGame', 'Write-CanonicalJsonFile')) {
+foreach ($name in @('Resolve-SecretAreaDataDir', 'Select-SecretAreaBaselineGame', 'Write-CanonicalJsonFile')) {
     $definition = $runner.Find({ param($node)
             $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
         }, $true)

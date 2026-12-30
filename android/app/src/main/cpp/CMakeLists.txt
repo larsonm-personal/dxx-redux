@@ -9,12 +9,11 @@ project(dxx-redux-android LANGUAGES C CXX)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE) # PhysFS 3.2 compat
 
 set(DXX_DEPENDENCY_CACHE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../../.cxx/dependency-cache")
-include(${CMAKE_CURRENT_LIST_DIR}/../../../../../cmake/dxx-verified-dependencies.cmake)
-include(${CMAKE_CURRENT_LIST_DIR}/../../../../../cmake/audio-tag-metadata-deps.cmake)
-include(${CMAKE_CURRENT_LIST_DIR}/../../../../../cmake/input-demo-codec-deps.cmake)
-include(${CMAKE_CURRENT_LIST_DIR}/../../../../../cmake/input-demo-build-metadata.cmake)
-
 get_filename_component(DXX_PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.." ABSOLUTE)
+include(${DXX_PROJECT_ROOT}/cmake/dxx-verified-dependencies.cmake)
+include(${DXX_PROJECT_ROOT}/cmake/audio-tag-metadata-deps.cmake)
+include(${DXX_PROJECT_ROOT}/cmake/input-demo-targets.cmake)
+
 add_subdirectory("${DXX_PROJECT_ROOT}/android/XL_compat/android" xl_compat_metadata)
 if(NOT DEFINED DXX_ANDROID_BUILD_INFO_DIR)
     set(DXX_ANDROID_BUILD_INFO_DIR
@@ -444,106 +443,98 @@ endif() # OPENGL
 add_compile_options("$<$<COMPILE_LANGUAGE:C>:-include>" "$<$<COMPILE_LANGUAGE:C>:stdbool.h>")
 
 set(DXX_ANDROID_GAME_SOURCES
-    ${CMAKE_CURRENT_SOURCE_DIR}/jni_main.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_route_metadata.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_route_metadata_progress_policy.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/net/net_udp_reconnect_jni.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/jni_string.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/utf8_codec.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/jni_saf.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/android_surface.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/android_input.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/android_gamepad_config.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/android_autoselect.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/android_pilot_prefs.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/pilot_pref_transaction.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_level_preview.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/jni_level_metadata.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/jni_resume_save.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/save_catalog.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/jni_engine_query.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/extract/cue_parser.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/extract/cd_read_contract.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/extract/extract_attempt_budget.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/extract/hfs_reader.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/extract/iso9660_reader.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/extract/physical_output_file.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/extract/mac_hfs_extract.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/extract/sti2_extract.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/extract/sow_extract.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/extract/stuffit_extract.c
+    jni_main.c
+    shared/android_route_metadata.c
+    shared/android_route_metadata_progress_policy.c
+    shared/net/net_udp_reconnect_jni.c
+    shared/jni_string.c
+    shared/utf8_codec.c
+    jni_saf.c
+    android_surface.c
+    android_input.c
+    android_gamepad_config.cpp
+    android_autoselect.cpp
+    android_pilot_prefs.cpp
+    shared/pilot_pref_transaction.cpp
+    shared/android_level_preview.cpp
+    jni_level_metadata.cpp
+    jni_resume_save.cpp
+    shared/save_catalog.cpp
+    jni_engine_query.cpp
+    extract/cue_parser.c
+    extract/cd_read_contract.c
+    extract/extract_attempt_budget.c
+    extract/hfs_reader.c
+    extract/iso9660_reader.c
+    extract/physical_output_file.c
+    extract/mac_hfs_extract.c
+    extract/sti2_extract.c
+    extract/sow_extract.c
+    extract/stuffit_extract.c
     ${DXX_DISC_IMPORT_JNI_SOURCE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/extract/game_file_extensions.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/extract/inno_reader.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/extract/sha1.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/extract/pkg_reader.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/extract/jni_gog_import.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_music_control.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/music_track_json.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/songs_android_shared.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/messagebox.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/physfs_archiver_saf.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/saf_io_contract.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/saf_manifest_parser.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/input_demo_rng_mode.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/input_demo_fixture.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/input_demo_controls.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/input_demo_codec.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/input_demo_result.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/input_demo_state_trace.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/input_demo_recorder.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/input_demo_replay.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/input_demo_direct_command_policy.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/game_menu_introspect_accessors.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/game_window_introspect_accessors.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/game_introspect.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_lifecycle_diagnostics.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_pause.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_idle_saver.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/game_automate.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/game_automate_weapon_art.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_axis_mailbox.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_virtual_gamepad.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/console_ringbuf.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/overlay_ringbuf.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_jni_overlay.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_loading_progress.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_meta_actions.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_rewind_policy.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_rewind.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/state_checkpoint.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/checkpoint_file.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_log.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_sound_trace.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_mod_assets.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/mod_save_compat.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_mod_bitmaps.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_d1_mod_patches.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_texture_usage.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_mission_assets.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_mission_asset_reset.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_slowdown_detector.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_network_profile.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_profile.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_render_fov.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_resume_pilot.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_menu_scale.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_menu_touch_log.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_pilot_listbox_hold.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_save_meta.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_save_set.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_file_pair_transaction.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_crash_handler.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_graphics_options.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_graphics_safety.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/coop_indicator_lines.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/track_names.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/music_name_table.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/jni_fingerprint.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/midi_metadata.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/midi_metadata_physfs.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/midi_enumeration.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/shared/pngfile.c)
+    extract/game_file_extensions.c
+    extract/inno_reader.c
+    extract/sha1.c
+    extract/pkg_reader.c
+    extract/jni_gog_import.c
+    shared/android_music_control.c
+    shared/music_track_json.c
+    shared/songs_android_shared.c
+    shared/messagebox.c
+    shared/physfs_archiver_saf.c
+    shared/saf_io_contract.c
+    shared/saf_manifest_parser.c
+    shared/input_demo_rng_mode.c
+    ${DXX_INPUT_DEMO_SOURCES}
+    shared/game_menu_introspect_accessors.c
+    shared/game_window_introspect_accessors.c
+    shared/game_introspect.cpp
+    shared/android_lifecycle_diagnostics.c
+    shared/android_pause.c
+    shared/android_idle_saver.c
+    shared/game_automate.cpp
+    shared/game_automate_weapon_art.cpp
+    shared/android_axis_mailbox.cpp
+    shared/android_virtual_gamepad.c
+    shared/console_ringbuf.cpp
+    shared/overlay_ringbuf.cpp
+    shared/android_jni_overlay.c
+    shared/android_loading_progress.c
+    shared/android_meta_actions.c
+    shared/android_rewind_policy.c
+    shared/android_rewind.c
+    shared/state_checkpoint.cpp
+    shared/checkpoint_file.cpp
+    shared/android_log.c
+    shared/android_sound_trace.c
+    shared/android_mod_assets.cpp
+    shared/mod_save_compat.cpp
+    shared/android_mod_bitmaps.cpp
+    shared/android_d1_mod_patches.cpp
+    shared/android_texture_usage.cpp
+    shared/android_mission_assets.cpp
+    shared/android_mission_asset_reset.c
+    shared/android_slowdown_detector.c
+    shared/android_network_profile.c
+    shared/android_profile.c
+    shared/android_render_fov.c
+    shared/android_resume_pilot.c
+    shared/android_menu_scale.c
+    shared/android_menu_touch_log.c
+    shared/android_pilot_listbox_hold.c
+    shared/android_save_meta.c
+    shared/android_save_set.c
+    shared/android_file_pair_transaction.c
+    shared/android_crash_handler.c
+    shared/android_graphics_options.c
+    shared/android_graphics_safety.cpp
+    shared/coop_indicator_lines.c
+    shared/track_names.c
+    shared/music_name_table.cpp
+    jni_fingerprint.c)
+
+set(DXX_ANDROID_MEDIA_SOURCES shared/midi_metadata.c shared/midi_metadata_physfs.c
+                              shared/midi_enumeration.c shared/pngfile.c)
 
 # Apply the Android platform sources and build options to each engine and its arch libraries
 function(dxx_configure_android_game target game_src)
@@ -640,27 +631,23 @@ endfunction()
 set(DXX_TARGET_PREFIX "d1_")
 add_subdirectory("${D1_SRC}" "${CMAKE_CURRENT_BINARY_DIR}/d1")
 add_subdirectory(hog_reader)
-# Compile the common sources separately for each game and retain their source order
-set(_d1_android_game_sources ${DXX_ANDROID_GAME_SOURCES})
-list(FIND _d1_android_game_sources ${CMAKE_CURRENT_SOURCE_DIR}/shared/midi_metadata.c
-     _d1_midi_source_index)
-list(INSERT _d1_android_game_sources ${_d1_midi_source_index}
-     ${CMAKE_CURRENT_SOURCE_DIR}/shared/mac_d1_audio.c)
-target_sources(dxx-redux-d1 PRIVATE ${_d1_android_game_sources})
+target_sources(dxx-redux-d1 PRIVATE ${DXX_ANDROID_GAME_SOURCES} shared/mac_d1_audio.c
+                                    ${DXX_ANDROID_MEDIA_SOURCES})
 dxx_configure_android_game(dxx-redux-d1 "${D1_SRC}")
 
 set(DXX_TARGET_PREFIX "d2_")
 add_subdirectory("${D2_SRC}" "${CMAKE_CURRENT_BINARY_DIR}/d2")
-target_sources(dxx-redux-d2 PRIVATE ${DXX_ANDROID_GAME_SOURCES})
 # The launcher loads dxx-redux-d2 explicitly. Keep the preview players and their JNI entry points
 # together so they cannot split playback state between libraries.
 target_sources(
     dxx-redux-d2
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/preview_output.c
-            ${CMAKE_CURRENT_SOURCE_DIR}/shared/cd_preview.c
-            ${CMAKE_CURRENT_SOURCE_DIR}/jni_cd_preview.c
-            ${CMAKE_CURRENT_SOURCE_DIR}/shared/midi_preview.c
-            ${CMAKE_CURRENT_SOURCE_DIR}/jni_midi_preview.c)
+    PRIVATE ${DXX_ANDROID_GAME_SOURCES}
+            ${DXX_ANDROID_MEDIA_SOURCES}
+            shared/preview_output.c
+            shared/cd_preview.c
+            jni_cd_preview.c
+            shared/midi_preview.c
+            jni_midi_preview.c)
 dxx_configure_android_game(dxx-redux-d2 "${D2_SRC}")
 target_compile_definitions(dxx-redux-d2 PRIVATE DXX_BUILD_DESCENT_II)
 target_compile_definitions(${DXX_TARGET_PREFIX}arch_sdl PRIVATE DXX_BUILD_DESCENT_II)

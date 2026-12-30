@@ -32,6 +32,8 @@ HARNESS_FILES = (
     "android/tests/input_demo_assets.py",
     "android/helpers/input_demo_assets.ps1",
     "android/tests/input_demo_host_build_guard.ps1",
+    "android/tests/input_demo_game_data.ps1",
+    "android/helpers/standard_game_data.ps1",
     "android/helpers/test_host_platform.ps1",
     "android/helpers/shareware_test_data.ps1",
     "android/helpers/verified_dependencies.ps1",

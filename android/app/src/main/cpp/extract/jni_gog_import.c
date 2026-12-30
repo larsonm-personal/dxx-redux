@@ -333,61 +333,44 @@ static int extract_inno_archive(JNIEnv *env, inno_archive_t *arc,
 	gog_extract_ctx_t ctx;
 	if (!init_gog_extract_ctx(env, progress, &ctx)) return -1;
 
-	long long total = 0;
-	for (uint32_t i = 0; i < arc->file_count; i++) {
-		if (!inno_is_game_content(arc, arc->files[i].destination)) continue;
-		if (!includeAudio && is_audio_extension(arc->files[i].destination)) continue;
+	for (uint32_t i = 0; i < arc->file_count; ++i) {
+		if (!select_inno_output(arc->files[i].destination, &selection)) continue;
 		const inno_data_entry_t *data = inno_file_data_entry(arc, i);
-		if (data)
-			total += (long long) data->chunk_compressed_size;
+		if (!data) return -1;
+		ctx.total_bytes += (long long) data->chunk_compressed_size;
 	}
-	ctx.total_bytes = total;
 
 	int extracted = 0;
 	for (uint32_t i = 0; i < arc->file_count; i++) {
-		if (!inno_is_game_content(arc, arc->files[i].destination)) continue;
-		if (!includeAudio && is_audio_extension(arc->files[i].destination)) continue;
+		const inno_file_entry_t *file = &arc->files[i];
+		if (!select_inno_output(file->destination, &selection)) continue;
 		char fname[INNO_PATH_LEN];
-		if (inno_output_relative_path(arc->files[i].destination, fname, sizeof(fname)) < 0) return -1;
-		int is_audio = is_audio_extension(arc->files[i].destination);
-		char out_path[1024];
-		snprintf(out_path, sizeof(out_path), "%s/%s", out_dir, fname);
-		long long file_comp_size = 0;
-		const inno_data_entry_t *data = inno_file_data_entry(arc, i);
-		if (data)
-			file_comp_size = (long long) data->chunk_compressed_size;
+		if (inno_output_relative_path(file->destination, fname, sizeof(fname)) < 0) return -1;
+		const int is_audio = is_audio_extension(file->destination);
+		const long long file_comp_size = (long long) inno_file_data_entry(arc, i)->chunk_compressed_size;
 		if (is_audio) {
 			launcher_logf(env,
 			              "launcher-gog-native-start file=%s comp_bytes=%lld gog_galaxy=%d",
-			              fname,
-			              file_comp_size,
-			              arc->files[i].gog_galaxy ? 1 : 0);
+			              fname, file_comp_size, file->gog_galaxy ? 1 : 0);
 		}
 		const int file_result = inno_extract_file_to_directory(arc, (int) i, out_dir,
 		                                                       progress ? gog_progress_cb : NULL, &ctx);
-		if (ctx.cancelled) {
-			remove(out_path);
+		/* The reader discards its temporary file on cancellation. The destination
+		 * can still hold a successful earlier import */
+		if (file_result == DXX_EXTRACT_CANCELLED || ctx.cancelled)
 			return DXX_EXTRACT_CANCELLED;
-		}
-		if (file_result == 0) {
-			extracted++;
-			if (is_audio) {
-				launcher_logf(env,
-				              "launcher-gog-native-done file=%s comp_bytes=%lld gog_galaxy=%d",
-				              fname,
-				              file_comp_size,
-				              arc->files[i].gog_galaxy ? 1 : 0);
-			}
-		} else {
-			LOGE("Failed to extract: %s", arc->files[i].destination);
+		if (file_result != 0) {
+			LOGE("Failed to extract: %s", file->destination);
 			launcher_logf(env,
 			              "launcher-gog-native-fail file=%s audio=%d comp_bytes=%lld gog_galaxy=%d",
-			              fname,
-			              is_audio,
-			              file_comp_size,
-			              arc->files[i].gog_galaxy ? 1 : 0);
+			              fname, is_audio, file_comp_size, file->gog_galaxy ? 1 : 0);
 			return -1;
 		}
+		if (is_audio)
+			launcher_logf(env,
+			              "launcher-gog-native-done file=%s comp_bytes=%lld gog_galaxy=%d",
+			              fname, file_comp_size, file->gog_galaxy ? 1 : 0);
+		extracted++;
 		ctx.completed_bytes += file_comp_size;
 	}
 	return extracted;
@@ -396,7 +379,7 @@ static int extract_inno_archive(JNIEnv *env, inno_archive_t *arc,
 /*
  * Extract game files from a GOG installer to outputDir.
  *
- * Returns number of files extracted, or -1 on error.
+ * Returns the file count, DXX_EXTRACT_CANCELLED, or -1 on error
  */
 JNIEXPORT jint JNICALL
 Java_com_dxxredux_app_GogImportBridge_nativeExtractFiles(
@@ -413,19 +396,16 @@ Java_com_dxxredux_app_GogImportBridge_nativeExtractFiles(
 		return -1;
 	}
 
-	/* Set up progress callback */
-	gog_extract_ctx_t ctx;
-	if (!init_gog_extract_ctx(env, progress, &ctx)) {
-		free(p);
-		free(out_dir);
-		return -1;
-	}
-
 	const char *dot = strrchr(p, '.');
-	int is_pkg = dot && ci_cmp(dot, ".pkg") == 0;
 	int extracted;
 
-	if (is_pkg) {
+	if (dot && ci_cmp(dot, ".pkg") == 0) {
+		gog_extract_ctx_t ctx;
+		if (!init_gog_extract_ctx(env, progress, &ctx)) {
+			free(p);
+			free(out_dir);
+			return -1;
+		}
 		pkg_archive_t arc;
 		int n = pkg_open(p, &arc);
 		if (n < 0) {

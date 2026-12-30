@@ -11,6 +11,9 @@ extern int ogl_aniso_level, ogl_msaa_samples, g_texfilt_level;
 #include "android_gamepad_config.h"
 #include "android_menu_navigation.h"
 #include "playsave_android_shared.h"
+#include "digi.h"
+#include "jukebox.h"
+#include "songs_android_shared.h"
 #include "state_android_shared.h"
 #include "text.h"
 #endif
@@ -162,6 +165,31 @@ static void test_config_policy(const char *output)
 		std::strcpy(Players[0].callsign, "longname");
 		new_player_config();
 		require(write_player_file() == 0 && plr_is_selectable(plr.c_str()), "create selectable pilot");
+		// Use the game writer's actual header, including the native player version
+		const auto original = read(plr.c_str());
+		const auto header = original.substr(0, 20);
+		int leveling = -1;
+#ifdef DXX_BUILD_DESCENT_II
+		int cockpit = -1, headlight = -1;
+		const auto load = [&] { return plr_read_cockpit_autolevel(plr.c_str(), &cockpit, &leveling, &headlight); };
+		const auto patch = [&] { return plr_patch_cockpit_autolevel(plr.c_str(), CM_STATUS_BAR, 0, 1); };
+#else
+		const auto load = [&] { return plr_read_autoleveling(plr.c_str(), &leveling); };
+		const auto patch = [&] { return plr_patch_autoleveling(plr.c_str(), 0); };
+#endif
+		write(plr.c_str(), header);
+		require(!patch() && read(plr.c_str()) == header, "refuse preference edits on a header-only pilot");
+		require(!load() && leveling == -1, "a short pilot cannot override launcher defaults");
+		write(plr.c_str(), original);
+		require(patch() && load() && !leveling, "pilot auto-leveling round trip");
+#ifdef DXX_BUILD_DESCENT_II
+		require(cockpit == CM_STATUS_BAR && headlight, "D2 cockpit and headlight round trip");
+#endif
+		const ubyte keyboard = 11, joystick = 8, mouse = 1;
+		require(plr_patch_keysettings(plr.c_str(), &keyboard, 1, &joystick, 1, &mouse, 1, CONTROL_USING_JOYSTICK) &&
+		            read_player_file() == 0 && PlayerCfg.KeySettings[0][0] == keyboard && PlayerCfg.KeySettings[1][0] == joystick &&
+		            PlayerCfg.KeySettings[2][0] == mouse && PlayerCfg.ControlType == CONTROL_USING_JOYSTICK && !PlayerCfg.AutoLeveling,
+		        "game reads patched controls without changing pilot preferences");
 		for (const char *name : { "COOPSAVE.plr", "a.b.plr", "toolonggg.plr", ".plr" }) {
 			const auto invalid = dir + name;
 			require(!std::rename(plr.c_str(), invalid.c_str()) && !plr_is_selectable(invalid.c_str()), "reject invalid pilot filename");
@@ -252,6 +280,25 @@ static void test_config_policy(const char *output)
 		require(PlayerCfg.KeySettings[1][slot] == expected_axes[axis], "new pilot touch axis default");
 	}
 	require(PHYSFS_setWriteDir("."), "restore fixture write directory");
+
+	// A playlist may still contain a file the player cannot open
+	{
+		const auto saved = GameCfg;
+		write("playlist.m3u", "first.ogg\nunavailable\n");
+		GameCfg.MusicType = MUSIC_TYPE_CUSTOM;
+		std::strcpy(GameCfg.CMLevelMusicPath, "playlist.m3u");
+		jukebox_load();
+		require(jukebox_is_loaded() && jukebox_numtracks() == 2, "load custom playlist");
+		require(!songs_next_track(), "reject an unplayable jukebox entry");
+		int type, track, total;
+		char name[32];
+		require(songs_get_track_info(&type, &track, &total, name, sizeof(name)) == 0 &&
+		            type == MUSIC_TYPE_CUSTOM && track == 0 && total == 2 && !std::strcmp(name, "first.ogg"),
+		        "a rejected track leaves the jukebox selection alone");
+		jukebox_unload();
+		GameCfg = saved;
+		require(PHYSFS_delete("playlist.m3u"), "remove custom playlist");
+	}
 
 	// A sentinel in a saved config must never become a selectable pilot
 	write("descent.cfg", "LastPlayer=CoOpSaVe\n");

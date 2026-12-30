@@ -53,6 +53,7 @@ typedef struct {
 #define remove_dir(d)  rmdir(d)
 #endif
 
+#include "cd_read_contract.h"
 #include "cue_parser.h"
 #include "iso9660_reader.h"
 
@@ -1077,30 +1078,13 @@ static void write_test_bin(const char *filename,
 	fclose(f);
 }
 
-/* Read a CUE file from the test/data/ directory relative to cwd.
- * CTest sets working_directory to the extract source dir. */
 static char *read_cue_data_file(const char *filename)
 {
-	char path[512];
-	const char *dirs[] = { "test/data", "../test/data",
-		                   "extract/test/data",
-		                   "app/src/main/cpp/extract/test/data",
-		                   "../app/src/main/cpp/extract/test/data", NULL };
-	for (int i = 0; dirs[i]; i++) {
-		snprintf(path, sizeof(path), "%s/%s", dirs[i], filename);
-		FILE *f = fopen(path, "r");
-		if (f) {
-			fseek(f, 0, SEEK_END);
-			long len = ftell(f);
-			fseek(f, 0, SEEK_SET);
-			char *buf = (char *) malloc(len + 1);
-			fread(buf, 1, len, f);
-			buf[len] = '\0';
-			fclose(f);
-			return buf;
-		}
-	}
-	return NULL;
+	char path[1024];
+	char *text;
+	int size = snprintf(path, sizeof(path), "%s/%s", DXX_CUE_FIXTURE_DIR, filename);
+	if (size < 0 || (size_t) size >= sizeof(path)) return NULL;
+	return cd_read_file_exact(path, CD_CUE_MAX_BYTES, &text, NULL) ? text : NULL;
 }
 
 /* ── Test: Valid CUE parsing ─────────────────────────────────────────── */
@@ -2993,16 +2977,16 @@ static void test_file_based_cue(void)
 
 	TEST(file_bad_empty);
 	{
-		char *cue = read_cue_data_file("bad_empty.cue");
-		if (!cue) {
-			FAIL("cannot read bad_empty.cue");
+		FILE *empty = fopen(DXX_CUE_FIXTURE_DIR "/bad_empty.cue", "rb");
+		if (!empty) {
+			FAIL("cannot open bad_empty.cue");
 			return;
 		}
-		cue_disc_t disc;
-		int n = cue_parse(cue, NULL, 0, &disc);
-		free(cue);
-		if (n != 0) {
-			FAIL("should parse 0 tracks");
+		fclose(empty);
+		char *cue = read_cue_data_file("bad_empty.cue");
+		if (cue) {
+			free(cue);
+			FAIL("the file reader accepted an empty CUE");
 			return;
 		}
 		PASS();
@@ -3626,8 +3610,20 @@ static void test_sector_count_edge_cases(void)
 
 int main(int argc, char *argv[])
 {
-	(void) argc;
-	(void) argv;
+	/* Reuse the same ISO records for the command-line extraction tests */
+	if (argc == 2 && strcmp(argv[1], "--write-cli-fixtures") == 0) {
+		const char *images[] = { "first.iso", "second.iso" };
+		const char *names[] = { "FIRST.HOG", "SECOND.HOG" };
+		for (int i = 0; i < 2; ++i) {
+			int sectors;
+			unsigned char *image = build_minimal_iso_image(
+			    names[i], (const unsigned char *) names[i], (int) strlen(names[i]), &sectors);
+			int result = write_exact_file(images[i], image, (size_t) sectors * USER_DATA_SIZE);
+			free(image);
+			if (result != 0) return 1;
+		}
+		return 0;
+	}
 
 	printf("Creating test fixtures in %s/\n", TEST_DIR);
 	mkdir_p(TEST_DIR);

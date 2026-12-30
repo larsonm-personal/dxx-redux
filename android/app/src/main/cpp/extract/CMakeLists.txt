@@ -85,11 +85,16 @@ set(EXTRACT_SOURCES
 # ── test_cue_iso ─────────────────────────────────────────────────────
 add_executable(
     test_cue_iso
-    ${CMAKE_CURRENT_SOURCE_DIR}/test_cue_iso.c ${CMAKE_CURRENT_SOURCE_DIR}/cue_parser.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_cue_iso.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/cue_parser.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/cd_read_contract.c
     ${CMAKE_CURRENT_SOURCE_DIR}/extract_attempt_budget.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/iso9660_reader.c ${CMAKE_CURRENT_SOURCE_DIR}/physical_output_file.c)
+    ${CMAKE_CURRENT_SOURCE_DIR}/iso9660_reader.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/physical_output_file.c)
 target_include_directories(test_cue_iso PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_definitions(test_cue_iso PRIVATE ISO9660_READER_TESTING)
+target_compile_definitions(
+    test_cue_iso PRIVATE ISO9660_READER_TESTING
+                         DXX_CUE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
 if(MSVC)
     target_link_options(test_cue_iso PRIVATE /STACK:16777216)
 endif()
@@ -207,6 +212,10 @@ add_test(NAME sow_integrity_tests COMMAND test_sow_integrity)
 if(NOT DXX_EXTRACT_DEPENDENCY_LIGHT)
     set(DXX_TEST_GAME_DATA_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../game_data"
         CACHE PATH "Directory containing optional local game data for extraction tests")
+    get_filename_component(cd_images "${DXX_TEST_GAME_DATA_ROOT}/CD images" ABSOLUTE)
+    foreach(target IN ITEMS test_hfs test_sti2)
+        target_compile_definitions(${target} PRIVATE DXX_TEST_CD_IMAGES="${cd_images}")
+    endforeach()
     set(SOW_RETAIL_FIXTURE "${DXX_TEST_GAME_DATA_ROOT}/DESCENT2.SOW")
     set(SOW_SPLIT_FIXTURE_DIR
         "${DXX_TEST_GAME_DATA_ROOT}/CD images/Descent II (USA) (3-Level Interactive Preview)/data_tracks/sowstuff"
@@ -224,12 +233,10 @@ if(NOT DXX_EXTRACT_DEPENDENCY_LIGHT)
                                         "SKIP: SOW real-media fixtures unavailable")
 endif()
 
+# CTest runs in the build tree so generated images stay out of the source checkout
 add_test(NAME cue_iso_tests COMMAND test_cue_iso)
-set_tests_properties(cue_iso_tests PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME hfs_tests COMMAND test_hfs)
-set_tests_properties(hfs_tests PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME sti2_tests COMMAND test_sti2)
-set_tests_properties(sti2_tests PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 if(NOT DXX_EXTRACT_DEPENDENCY_LIGHT)
     add_test(NAME stuffit_corpus_tests COMMAND test_stuffit_corpus)
     set_tests_properties(stuffit_corpus_tests PROPERTIES WORKING_DIRECTORY
@@ -648,7 +655,8 @@ if(NOT DXX_EXTRACT_DEPENDENCY_LIGHT)
         NAME cd_sha1_cli_tests
         COMMAND
             ${CMAKE_COMMAND} "-DEXTRACT_CD=$<TARGET_FILE:extract_cd>"
-            "-DFINGERPRINT_CD=$<TARGET_FILE:fingerprint_cd>" -P
+            "-DFINGERPRINT_CD=$<TARGET_FILE:fingerprint_cd>"
+            "-DCUE_TEST=$<TARGET_FILE:test_cue_iso>" -P
             ${CMAKE_CURRENT_SOURCE_DIR}/test_cd_sha1.cmake)
 
 endif()
@@ -800,6 +808,7 @@ add_executable(
     ${CMAKE_CURRENT_SOURCE_DIR}/test_pilot_pref_transaction.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../shared/pilot_pref_transaction.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../shared/playsave_transaction.c)
+target_compile_features(test_pilot_pref_transaction PRIVATE cxx_std_17)
 target_include_directories(test_pilot_pref_transaction
                            PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../shared)
 if(MSVC)
@@ -864,12 +873,6 @@ if(DXX_EXTRACT_DEPENDENCY_LIGHT)
         set_tests_properties(${_test} PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:" LABELS
                                                  "full-profile-required")
     endforeach()
-    # CUE tests read checked-in fixtures and generate their own large temporary fixtures. Keep both
-    # in the build tree so source checkouts can stay read-only and untouched.
-    file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/test/data"
-         DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/test")
-    set_tests_properties(cue_iso_tests hfs_tests sti2_tests
-                         PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
     list(LENGTH _light_skipped_tests _light_skip_count)
     message(
         STATUS

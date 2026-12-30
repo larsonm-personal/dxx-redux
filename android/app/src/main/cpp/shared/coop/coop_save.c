@@ -12,6 +12,7 @@
 #include <physfs.h>
 
 #include "coop_save.h"
+#include "coop_save_history.h"
 #include "coop_level_restart.h"
 #include "coop_briefing.h"
 #include "coop_travel.h"
@@ -968,15 +969,6 @@ static void coop_auto_restore_log_trigger(int slot, uint32_t gid, fix64 elapsed)
 #endif
 }
 
-/* --- forward declarations for static helpers --- */
-static void coop_write_autosave_history(int slot, int n_connected);
-static int coop_format_autosave_record(int slot, int n_connected, char *buf, size_t buf_size,
-                                       char *info, size_t info_size);
-static void coop_write_text_file(const char *filename, const char *buf);
-static void coop_append_other_slots(char *buf, int *off, int buf_size,
-                                    const char *old_json, int exclude_slot);
-static void coop_write_progress_inventory_file(const char *filename);
-
 /* --- absent player tracking --- */
 
 static coop_player_record coop_absent_list[COOP_MAX_REMEMBERED_PLAYERS];
@@ -1022,6 +1014,18 @@ void coop_snapshot_player(int pnum, coop_player_record *rec)
 	rec->original_slot = (uint8_t) pnum;
 }
 
+static int coop_snapshot_playing_players(coop_player_record *records, int slots)
+{
+	int count = 0;
+	for (int i = 0; i < slots; ++i) {
+		if (Players[i].connected != CONNECT_PLAYING) continue;
+		coop_snapshot_player(i, &records[count]);
+		coop_recovery_departure_record(i, &records[count]);
+		++count;
+	}
+	return count;
+}
+
 static int coop_build_save_metadata(coop_save_metadata *meta)
 {
 	int i;
@@ -1059,14 +1063,7 @@ static int coop_build_save_metadata(coop_save_metadata *meta)
 	}
 	meta->total_robot_score = Coop_total_robot_score;
 
-	meta->num_active_players = 0;
-	for (i = 0; i < MAX_PLAYERS; i++) {
-		if (Players[i].connected == CONNECT_PLAYING) {
-			coop_snapshot_player(i, &meta->active_players[meta->num_active_players]);
-			coop_recovery_departure_record(i, &meta->active_players[meta->num_active_players]);
-			meta->num_active_players++;
-		}
-	}
+	meta->num_active_players = (uint8_t) coop_snapshot_playing_players(meta->active_players, MAX_PLAYERS);
 
 	/* Copy absent player records into the metadata trailer */
 	meta->num_absent_players = 0;
@@ -1609,6 +1606,8 @@ void coop_apply_record_to_player(int pnum, const coop_player_record *rec,
 	p->flags = (p->flags & ~coop_restore_flags_durable()) | (rec->flags & coop_restore_flags_durable());
 	if (same_level)
 		p->flags |= (rec->flags & COOP_RESTORE_FLAGS_KEYS);
+	else
+		p->last_score = rec->score;
 
 	p->net_kills_total = rec->net_kills_total;
 	p->net_killed_total = rec->net_killed_total;
@@ -1639,7 +1638,6 @@ static uint32_t coop_make_autosave_game_id(void)
 	return id;
 }
 
-#ifdef __ANDROID__
 static int coop_async_save_pending;
 static void coop_async_save_complete(uint64_t token, int ok, const rewind_memory_buffer *buffer)
 {
@@ -1648,41 +1646,61 @@ static void coop_async_save_complete(uint64_t token, int ok, const rewind_memory
 	debug_log(DLOG_GAME, "coop checkpoint %s: slot=%u", ok ? "saved" : "failed", (unsigned) token);
 }
 
-int coop_autosave_async(void)
+static int coop_save_rotating_slot(int background)
 {
-	char filename[PATH_MAX], history[PATH_MAX], info_path[PATH_MAX];
-	char entry[2048], info[256], desc[20], callsign[CALLSIGN_LEN + 1];
-	state_checkpoint_attachment attachments[4];
-	int slot, accepted;
-	uint saved_id;
-	if (coop_async_save_pending || !(Game_mode & GM_MULTI_COOP) || !Game_wind ||
-	    !Current_level_num || Player_is_dead || Endlevel_sequence ||
+	char filename[PATH_MAX], desc[20], callsign[CALLSIGN_LEN + 1];
+	coop_autosave_history history;
+	const int slot = COOP_AUTOSAVE_SLOT_FIRST + coop_autosave_next_slot % COOP_AUTOSAVE_SLOT_COUNT;
+	const uint saved_id = state_game_id;
+	int accepted;
+
+	/* Keep the last settled save intact while a replacement world is pending */
+	if (!(Game_mode & GM_MULTI_COOP) || !Game_wind || !Current_level_num || Endlevel_sequence ||
 	    Players[Player_num].connected != CONNECT_PLAYING || coop_briefing_active() ||
 	    coop_travel_blocks_state_actions() || coop_restore_status == 1 ||
-	    multi_save_transfer_busy() || (Control_center_destroyed && !coop_save_countdown_allowed())) return 0;
-	slot = COOP_AUTOSAVE_SLOT_FIRST + coop_autosave_next_slot % COOP_AUTOSAVE_SLOT_COUNT;
+	    multi_save_transfer_busy() || (Control_center_destroyed && !coop_save_countdown_allowed()))
+		return 0;
 	if (!state_android_build_coop_autosave_filename(filename, sizeof(filename), slot) ||
-	    !state_android_build_coop_sidecar_filename(history, sizeof(history), "coop_autosave_history.json") ||
-	    !state_android_build_coop_sidecar_filename(info_path, sizeof(info_path), "coop_autosave_info.json") ||
-	    !coop_format_autosave_record(slot, N_players, entry, sizeof(entry), info, sizeof(info))) return 0;
-	attachments[0] = (state_checkpoint_attachment) { history, entry, slot };
-	attachments[1] = (state_checkpoint_attachment) { "coop_autosave_history.json", entry, slot };
-	attachments[2] = (state_checkpoint_attachment) { info_path, info, -1 };
-	attachments[3] = (state_checkpoint_attachment) { "coop_autosave_info.json", info, -1 };
+	    !coop_capture_autosave_history(slot, &history))
+		return 0;
+
 	snprintf(desc, sizeof(desc), "Auto L%d %dp %dpts", Current_level_num, N_players, Players[Player_num].score);
-	saved_id = state_game_id;
 	memcpy(callsign, Players[Player_num].callsign, sizeof(callsign));
 	state_game_id = coop_make_autosave_game_id();
 	snprintf(Players[Player_num].callsign, sizeof(Players[Player_num].callsign), "%s", COOP_AUTOSAVE_CALLSIGN);
-	accepted = state_checkpoint_submit_disk(desc, ANDROID_SAVE_META_KIND_MANUAL, filename,
-	                                        attachments, 4, (uint64_t) slot, coop_async_save_complete);
+	if (background) {
+		accepted = state_checkpoint_submit_disk(desc, ANDROID_SAVE_META_KIND_MANUAL, filename,
+		                                        history.files, COOP_AUTOSAVE_FILE_COUNT, (uint64_t) slot,
+		                                        coop_async_save_complete);
+	} else {
+		stop_time();
+		accepted = state_android_save_to_path(filename, desc, ANDROID_SAVE_META_KIND_MANUAL, 0);
+	}
 	state_game_id = saved_id;
 	memcpy(Players[Player_num].callsign, callsign, sizeof(callsign));
-	if (accepted) {
-		coop_async_save_pending = 1;
-		++coop_autosave_next_slot;
+	if (!accepted) {
+		COOP_SAVE_LOG(CON_URGENT, "coop_save: auto-save failed for slot %d\n", slot);
+		return 0;
 	}
-	return accepted;
+
+	++coop_autosave_next_slot;
+	if (background)
+		coop_async_save_pending = 1;
+	else if (!state_checkpoint_publish_attachments(history.files, COOP_AUTOSAVE_FILE_COUNT))
+		con_printf(CON_URGENT, "coop_save: failed to publish autosave history for slot %d\n", slot);
+	return 1;
+}
+
+int coop_autosave(void)
+{
+	/* Explicit transition/lifecycle saves must follow older background writes */
+	state_checkpoint_drain();
+	return coop_save_rotating_slot(0);
+}
+
+int coop_autosave_async(void)
+{
+	return !coop_async_save_pending && !Player_is_dead && coop_save_rotating_slot(1);
 }
 
 void coop_maybe_autosave(void)
@@ -1704,354 +1722,37 @@ void coop_maybe_autosave(void)
 	if (GameTime64 >= next)
 		next = GameTime64 + (coop_autosave_async() ? 30 : 1) * F1_0;
 }
-#endif
-
-int coop_autosave(void)
-{
-	char filename[PATH_MAX];
-	char desc[20];
-	int slot;
-	uint32_t autosave_game_id;
-
-#ifdef __ANDROID__
-	/* Explicit transition/lifecycle saves must follow older background writes */
-	state_checkpoint_drain();
-#endif
-
-	/* Keep the last settled save intact while a replacement world is pending */
-	if (coop_briefing_active() || coop_travel_blocks_state_actions() || coop_restore_status == 1 ||
-	    multi_save_transfer_busy())
-		return 0;
-	if (!(Game_mode & GM_MULTI_COOP))
-		return 0;
-	if (!Game_wind || Current_level_num == 0) {
-		COOP_SAVE_LOG(CON_NORMAL,
-		              "coop_save: auto-save skipped without an active level\n");
-		return 0;
-	}
-	if (Players[Player_num].connected != CONNECT_PLAYING || Endlevel_sequence ||
-	    (Control_center_destroyed && !coop_save_countdown_allowed()))
-		return 0;
-
-	slot = COOP_AUTOSAVE_SLOT_FIRST +
-	       (coop_autosave_next_slot % COOP_AUTOSAVE_SLOT_COUNT);
-
-	state_android_build_coop_autosave_filename(filename, PATH_MAX, slot);
-	memset(desc, 0, sizeof(desc));
-	snprintf(desc, sizeof(desc), "Auto L%d %dp %dpts",
-	         Current_level_num, N_players, Players[Player_num].score);
-	autosave_game_id = coop_make_autosave_game_id();
-
-	COOP_SAVE_LOG(CON_NORMAL, "coop_save: auto-saving to slot %d: %s\n",
-	              slot, desc);
-
-	{
-		uint saved_game_id = state_game_id;
-		char saved_callsign[CALLSIGN_LEN + 1];
-		memcpy(saved_callsign, Players[Player_num].callsign, CALLSIGN_LEN + 1);
-
-		state_game_id = autosave_game_id;
-		strncpy(Players[Player_num].callsign, COOP_AUTOSAVE_CALLSIGN, CALLSIGN_LEN + 1);
-
-		stop_time();
-		if (!state_android_save_to_path(filename, desc,
-		                                ANDROID_SAVE_META_KIND_MANUAL, 0)) {
-			state_game_id = saved_game_id;
-			memcpy(Players[Player_num].callsign, saved_callsign,
-			       CALLSIGN_LEN + 1);
-			COOP_SAVE_LOG(CON_URGENT,
-			              "coop_save: auto-save failed for slot %d\n", slot);
-			return 0;
-		}
-
-		state_game_id = saved_game_id;
-		memcpy(Players[Player_num].callsign, saved_callsign, CALLSIGN_LEN + 1);
-	}
-	coop_autosave_next_slot++;
-#ifndef __ANDROID__
-	if (multi_i_am_master())
-		multi_send_save_game(slot, autosave_game_id, desc);
-#endif
-
-	coop_write_autosave_history(slot, N_players);
-
-	return 1;
-}
-
-static int coop_format_autosave_record(int slot, int n_connected, char *buf, size_t buf_size,
-                                       char *info, size_t info_size)
-{
-	int off = 0;
-	int i;
-	unsigned now = (unsigned) time(NULL);
-	char callsigns_json[512] = { 0 };
-	char client_ids_json[512] = { 0 };
-	int cs_off = 0, ci_off = 0;
-	int n = 0;
-
-	for (i = 0; i < N_players; i++) {
-		if (Players[i].connected != CONNECT_PLAYING)
-			continue;
-		if (n > 0) {
-			cs_off += snprintf(callsigns_json + cs_off,
-			                   sizeof(callsigns_json) - cs_off, ", ");
-			ci_off += snprintf(client_ids_json + ci_off,
-			                   sizeof(client_ids_json) - ci_off, ", ");
-		}
-		cs_off += snprintf(callsigns_json + cs_off,
-		                   sizeof(callsigns_json) - cs_off,
-		                   "\"%s\"", Players[i].callsign);
-		ci_off += snprintf(client_ids_json + ci_off,
-		                   sizeof(client_ids_json) - ci_off,
-		                   "\"%.36s\"", Netgame.players[i].client_id);
-		n++;
-	}
-
-	{
-		int total_score = 0;
-		for (i = 0; i < N_players; i++)
-			if (Players[i].connected == CONNECT_PLAYING)
-				total_score += Players[i].score;
-
-		off += snprintf(buf + off, buf_size - off,
-		                "[\n  {\n"
-		                "    \"slot\": %d,\n"
-		                "    \"type\": \"full_save\",\n"
-		                "    \"mission\": \"%s\",\n"
-		                "    \"level\": %d,\n"
-		                "    \"timestamp\": %u,\n"
-		                "    \"level_time_seconds\": %d,\n"
-		                "    \"num_players\": %d,\n"
-		                "    \"difficulty_changed\": %d,\n"
-		                "    \"difficulty_min\": %d,\n"
-		                "    \"difficulty_max\": %d,\n"
-		                "    \"total_score\": %d,\n"
-		                "    \"callsigns\": [%s],\n"
-		                "    \"client_ids\": [%s]\n"
-		                "  }\n",
-		                slot, Current_mission_filename, Current_level_num,
-		                now, f2i(ThisLevelTime), n,
-		                Difficulty_level_changed ? 1 : 0,
-		                Difficulty_level_min_seen, Difficulty_level_max_seen,
-		                total_score, callsigns_json, client_ids_json);
-	}
-
-	off += snprintf(buf + off, buf_size - off, "]\n");
-	snprintf(info, info_size,
-	         "{\n"
-	         "  \"mission\": \"%s\",\n"
-	         "  \"level\": %d,\n"
-	         "  \"timestamp\": %u,\n"
-	         "  \"num_players\": %d\n"
-	         "}\n",
-	         Current_mission_filename,
-	         Current_level_num, now, n_connected);
-
-	return off > 0 && (size_t) off < buf_size;
-}
-
-static void coop_write_autosave_history(int slot, int n_connected)
-{
-	/* Retain all entries from the worker's expanded, pretty-printed history */
-	char buf[COOP_AUTOSAVE_SLOT_COUNT * 4096], info[256], scoped_history[PATH_MAX], scoped_info[PATH_MAX];
-	int off;
-	if (!coop_format_autosave_record(slot, n_connected, buf, sizeof(buf), info, sizeof(info))) return;
-	off = (int) strlen(buf) - 2;
-	buf[off] = '\0';
-
-	{
-		PHYSFS_file *old_fp;
-		char old_buf[sizeof(buf)];
-		PHYSFS_sint64 old_len;
-
-		if (!state_android_build_coop_sidecar_filename(
-		        scoped_history, sizeof(scoped_history),
-		        "coop_autosave_history.json"))
-			scoped_history[0] = '\0';
-		old_fp = scoped_history[0] ? PHYSFS_openRead(scoped_history) : NULL;
-		if (old_fp) {
-			old_len = PHYSFS_fileLength(old_fp);
-			if (old_len > 0 && old_len < (PHYSFS_sint64) sizeof(old_buf) - 1) {
-				PHYSFS_read(old_fp, old_buf, old_len, 1);
-				old_buf[old_len] = '\0';
-				coop_append_other_slots(buf, &off, sizeof(buf), old_buf, slot);
-			}
-			PHYSFS_close(old_fp);
-		}
-	}
-
-	off += snprintf(buf + off, sizeof(buf) - off, "]\n");
-
-	if (scoped_history[0])
-		coop_write_text_file(scoped_history, buf);
-	coop_write_text_file("coop_autosave_history.json", buf);
-
-	if (state_android_build_coop_sidecar_filename(scoped_info, sizeof(scoped_info), "coop_autosave_info.json"))
-		coop_write_text_file(scoped_info, info);
-	coop_write_text_file("coop_autosave_info.json", info);
-}
-
-static void coop_write_text_file(const char *filename, const char *buf)
-{
-	PHYSFS_file *fp;
-
-	if (!filename || !filename[0] || !buf)
-		return;
-	state_android_ensure_parent_dirs_for_path(filename);
-	fp = PHYSFS_openWrite(filename);
-	if (!fp)
-		return;
-	PHYSFS_write(fp, buf, strlen(buf), 1);
-	PHYSFS_close(fp);
-}
-
-static void coop_append_other_slots(char *buf, int *off, int buf_size,
-                                    const char *old_json, int exclude_slot)
-{
-	const char *p = old_json;
-	int count = 0;
-
-	while (*p && count < COOP_AUTOSAVE_SLOT_COUNT - 1) {
-		const char *entry_start = strstr(p, "{");
-		const char *slot_key;
-		const char *num_start;
-		int entry_slot;
-		const char *entry_end;
-		int entry_len;
-
-		if (!entry_start)
-			break;
-
-		slot_key = strstr(entry_start, "\"slot\":");
-		if (!slot_key || slot_key > entry_start + 20)
-			break;
-
-		num_start = slot_key + 7;
-		while (*num_start == ' ')
-			num_start++;
-		entry_slot = atoi(num_start);
-
-		entry_end = strstr(entry_start, "}");
-		if (!entry_end)
-			break;
-		entry_end++;
-
-		if (entry_slot != exclude_slot) {
-			entry_len = (int) (entry_end - entry_start);
-			if (*off + entry_len + 10 < buf_size) {
-				*off += snprintf(buf + *off, buf_size - *off, ",\n  ");
-				memcpy(buf + *off, entry_start, entry_len);
-				*off += entry_len;
-				buf[*off] = '\0';
-				count++;
-			}
-		}
-
-		p = entry_end;
-	}
-}
 
 #define COOP_PROGRESS_INV_TAG 0x43505249
 #define COOP_PROGRESS_INV_VER 5
-#define COOP_PROGRESS_INV_HDR 26
 
-static uint32_t coop_progress_inventory_checksum(const void *data, size_t size)
-{
-	const unsigned char *bytes = data;
-	uint32_t hash = 2166136261u;
-	size_t i;
-
-	for (i = 0; i < size; ++i) {
-		hash ^= bytes[i];
-		hash *= 16777619u;
-	}
-	return hash;
-}
-
-static void coop_write_progress_inventory(void)
-{
-	char scoped_inventory[PATH_MAX];
-
-	if (state_android_build_coop_sidecar_filename(
-	        scoped_inventory, sizeof(scoped_inventory),
-	        "coop_progress_inventory.bin"))
-		coop_write_progress_inventory_file(scoped_inventory);
-	coop_write_progress_inventory_file("coop_progress_inventory.bin");
-}
-
-static void coop_write_progress_inventory_file(const char *filename)
-{
-	PHYSFS_file *fp;
-	coop_player_record records[MAX_PLAYERS + COOP_MAX_REMEMBERED_PLAYERS];
-	uint32_t tag = COOP_PROGRESS_INV_TAG;
-	uint16_t ver = COOP_PROGRESS_INV_VER;
-	uint32_t checksum;
-	uint32_t recovery_count = (uint32_t) coop_recovery_count();
-	const coop_recovery_item *recovery = coop_recovery_data();
-	int16_t level = (int16_t) Current_level_num;
-	uint8_t num = 0;
-	char mission[9];
-	char temporary[PATH_MAX];
-	int i;
-	int write_ok = 1;
-
-	state_android_ensure_parent_dirs_for_path(filename);
-	if (snprintf(temporary, sizeof(temporary), "%s.tmp", filename) >= (int) sizeof(temporary))
-		return;
-	PHYSFS_delete(temporary);
-	fp = PHYSFS_openWrite(temporary);
-	if (!fp) {
-		con_printf(CON_URGENT, "coop_save: failed to write progress inventory\n");
-		return;
-	}
-
-	memset(mission, 0, sizeof(mission));
-	strncpy(mission, Current_mission_filename, 8);
-
-	for (i = 0; i < N_players; i++) {
-		if (Players[i].connected != CONNECT_PLAYING)
-			continue;
-		coop_snapshot_player(i, &records[num]);
-		coop_recovery_departure_record(i, &records[num]);
-		num++;
-	}
-	for (i = 0; i < coop_num_absent; i++) records[num++] = coop_absent_list[i];
-	checksum = coop_progress_inventory_checksum(records, (size_t) num * sizeof(records[0]));
-	checksum = coop_save_checksum(recovery, (size_t) recovery_count * sizeof(*recovery), checksum);
-	write_ok = write_ok && PHYSFS_write(fp, &tag, 4, 1) == 1;
-	write_ok = write_ok && PHYSFS_write(fp, &ver, 2, 1) == 1;
-	write_ok = write_ok && PHYSFS_write(fp, mission, 9, 1) == 1;
-	write_ok = write_ok && PHYSFS_write(fp, &level, 2, 1) == 1;
-	write_ok = write_ok && PHYSFS_write(fp, &num, 1, 1) == 1;
-	write_ok = write_ok && PHYSFS_write(fp, &recovery_count, 4, 1) == 1;
-	write_ok = write_ok && PHYSFS_write(fp, &checksum, 4, 1) == 1;
-	write_ok = write_ok && PHYSFS_write(fp, records, sizeof(records[0]), num) == num;
-	write_ok = write_ok && (!recovery_count || PHYSFS_write(fp, recovery, sizeof(*recovery), recovery_count) == recovery_count);
-	write_ok = write_ok && PHYSFS_flush(fp);
-	write_ok = PHYSFS_close(fp) && write_ok;
-	if (!write_ok || !state_android_publish_single_file(temporary, filename)) {
-		PHYSFS_delete(temporary);
-		con_printf(CON_URGENT, "coop_save: failed to publish progress inventory\n");
-		return;
-	}
-	COOP_SAVE_LOG(CON_NORMAL, "coop_save: wrote progress inventory (L%d, %d players)\n",
-	              Current_level_num, num);
-}
-
-static int coop_progress_restore_attempted_level = 0;
-
-int coop_load_progress_inventory(void)
-{
-	PHYSFS_file *fp;
-	char scoped_inventory[PATH_MAX];
+/* The existing v5 inventory header is byte-packed on disk */
+#pragma pack(push, 1)
+typedef struct coop_progress_header {
 	uint32_t tag;
-	uint16_t ver;
-	uint32_t checksum = 0;
-	uint32_t recovery_count = 0;
-	coop_recovery_item *recovery = NULL;
+	uint16_t version;
 	char mission[9];
 	int16_t level;
-	uint8_t num;
+	uint8_t count;
+	uint32_t recovery_count;
+	uint32_t checksum;
+} coop_progress_header;
+#pragma pack(pop)
+_Static_assert(sizeof(coop_progress_header) == 26, "co-op progress header size");
+
+static uint32_t coop_progress_inventory_checksum(const coop_player_record *records, size_t count,
+                                                 const coop_recovery_item *recovery, size_t recovery_count)
+{
+	const uint32_t checksum = coop_save_checksum(records, count * sizeof(*records), 2166136261u);
+	return coop_save_checksum(recovery, recovery_count * sizeof(*recovery), checksum);
+}
+
+/* Restore the host's own inventory and remember the other players for rejoin */
+static int coop_load_progress_inventory(const char *path)
+{
+	PHYSFS_file *fp = PHYSFS_openRead(path);
+	coop_progress_header header;
+	coop_recovery_item *recovery = NULL;
 	coop_player_record records[MAX_PLAYERS + COOP_MAX_REMEMBERED_PLAYERS];
 	PHYSFS_sint64 expected_length;
 	int i;
@@ -2059,188 +1760,126 @@ int coop_load_progress_inventory(void)
 	int host_record = -1;
 	const char *host_callsign;
 	const char *host_client_id;
-	int host_restored = 0;
+	int valid;
 
-	if (coop_progress_restore_attempted_level == Current_level_num)
-		return 0;
-
-	if (!(Game_mode & GM_MULTI_COOP))
-		return 0;
-	if (!multi_i_am_master())
-		return 0;
-
-	fp = NULL;
-	if (state_android_build_coop_sidecar_filename(
-	        scoped_inventory, sizeof(scoped_inventory),
-	        "coop_progress_inventory.bin"))
-		fp = PHYSFS_openRead(scoped_inventory);
-	if (!fp)
-		fp = PHYSFS_openRead("coop_progress_inventory.bin");
 	if (!fp)
 		return 0;
-
-	if (PHYSFS_read(fp, &tag, 4, 1) != 1 || tag != COOP_PROGRESS_INV_TAG) {
-		PHYSFS_close(fp);
-		return 0;
+	if (PHYSFS_read(fp, &header, sizeof(header), 1) != 1 ||
+	    header.tag != COOP_PROGRESS_INV_TAG || header.version != COOP_PROGRESS_INV_VER ||
+	    !header.count || header.count > MAX_PLAYERS + COOP_MAX_REMEMBERED_PLAYERS ||
+	    header.recovery_count > UINT32_MAX / sizeof(*recovery))
+		goto reject;
+	if (strncasecmp(header.mission, Current_mission_filename, 8) != 0) {
+		COOP_SAVE_LOG(CON_NORMAL, "coop_save: progress inventory mission mismatch ('%.8s' vs '%s')\n",
+		              header.mission, Current_mission_filename);
+		goto reject;
 	}
-	if (PHYSFS_read(fp, &ver, 2, 1) != 1 || ver != COOP_PROGRESS_INV_VER) {
-		PHYSFS_close(fp);
-		return 0;
-	}
-	if (PHYSFS_read(fp, mission, 9, 1) != 1) {
-		PHYSFS_close(fp);
-		return 0;
-	}
-	if (PHYSFS_read(fp, &level, 2, 1) != 1) {
-		PHYSFS_close(fp);
-		return 0;
-	}
-	if (PHYSFS_read(fp, &num, 1, 1) != 1 || num == 0 || num > MAX_PLAYERS + COOP_MAX_REMEMBERED_PLAYERS) {
-		PHYSFS_close(fp);
-		return 0;
-	}
-	if (PHYSFS_read(fp, &recovery_count, 4, 1) != 1 || PHYSFS_read(fp, &checksum, 4, 1) != 1 ||
-	    recovery_count > UINT32_MAX / sizeof(*recovery)) {
-		PHYSFS_close(fp);
-		return 0;
-	}
-	expected_length = COOP_PROGRESS_INV_HDR + (PHYSFS_sint64) num * sizeof(records[0]) +
-	                  (PHYSFS_sint64) recovery_count * sizeof(*recovery);
-	if (PHYSFS_fileLength(fp) != expected_length ||
-	    PHYSFS_read(fp, records, sizeof(records[0]), num) != num) {
-		PHYSFS_close(fp);
-		return 0;
-	}
-	if (recovery_count) {
-		recovery = (coop_recovery_item *) malloc((size_t) recovery_count * sizeof(*recovery));
-		if (!recovery || PHYSFS_read(fp, recovery, sizeof(*recovery), recovery_count) != recovery_count) {
-			free(recovery);
-			PHYSFS_close(fp);
-			return 0;
-		}
-	}
-	int valid = PHYSFS_close(fp) && checksum == coop_save_checksum(recovery,
-	                                                               (size_t) recovery_count * sizeof(*recovery),
-	                                                               coop_progress_inventory_checksum(records, (size_t) num * sizeof(records[0])));
-	/* A progress resume creates a new mine; none of the old spew is present */
-	for (uint32_t n = 0; n < recovery_count; n++) {
-		if (recovery[n].state == COOP_RECOVERY_LIVE || recovery[n].state == COOP_RECOVERY_DORMANT ||
-		    recovery[n].state == COOP_RECOVERY_RECLAIMING) recovery[n].state = COOP_RECOVERY_CREDIT;
-		recovery[n].object_index = recovery[n].remote_index = -1;
-	}
-	if (valid) valid = coop_recovery_set_pending(recovery, recovery_count);
-	free(recovery);
-	if (!valid) return 0;
-
-	if (strncasecmp(mission, Current_mission_filename, 8) != 0) {
-		COOP_SAVE_LOG(CON_NORMAL, "coop_save: progress inventory mission mismatch ('%s' vs '%s')\n",
-		              mission, Current_mission_filename);
-		return 0;
-	}
-	if (level != Current_level_num - 1) {
+	if (header.level != Current_level_num - 1) {
 		COOP_SAVE_LOG(CON_NORMAL, "coop_save: progress inventory level mismatch (L%d vs current L%d)\n",
-		              level, Current_level_num);
-		return 0;
+		              header.level, Current_level_num);
+		goto reject;
 	}
+	expected_length = sizeof(header) + (PHYSFS_sint64) header.count * sizeof(records[0]) +
+	                  (PHYSFS_sint64) header.recovery_count * sizeof(*recovery);
+	if (PHYSFS_fileLength(fp) != expected_length ||
+	    PHYSFS_read(fp, records, sizeof(records[0]), header.count) != header.count)
+		goto reject;
 
 	host_callsign = Players[Player_num].callsign;
 	host_client_id = Netgame.players[Player_num].client_id;
 
-	for (i = 0; i < num; i++) {
+	for (i = 0; i < header.count; i++) {
 		if (!memchr(records[i].callsign, '\0', sizeof(records[i].callsign)) ||
 		    !memchr(records[i].client_id, '\0', sizeof(records[i].client_id)) ||
 		    records[i].original_slot >= MAX_PLAYERS)
-			return 0;
+			goto reject;
 		for (j = 0; j < i; ++j) {
 			if (strncasecmp(records[i].callsign, records[j].callsign, COOP_CALLSIGN_LEN) == 0 ||
 			    (records[i].client_id[0] && records[j].client_id[0] &&
 			     strncmp(records[i].client_id, records[j].client_id, COOP_CLIENT_ID_LEN) == 0))
-				return 0;
+				goto reject;
 		}
 		if ((host_client_id[0] && strncmp(records[i].client_id, host_client_id, COOP_CLIENT_ID_LEN) == 0) ||
 		    strncasecmp(records[i].callsign, host_callsign, COOP_CALLSIGN_LEN) == 0) {
 			if (host_record >= 0)
-				return 0;
+				goto reject;
 			host_record = i;
 		}
 	}
-	if (host_record < 0 || !coop_recovery_apply_pending())
+	if (host_record < 0)
+		goto reject;
+
+	if (header.recovery_count) {
+		recovery = (coop_recovery_item *) malloc((size_t) header.recovery_count * sizeof(*recovery));
+		if (!recovery || PHYSFS_read(fp, recovery, sizeof(*recovery), header.recovery_count) != header.recovery_count)
+			goto reject;
+	}
+	if (!PHYSFS_close(fp) || header.checksum != coop_progress_inventory_checksum(records, header.count, recovery, header.recovery_count)) {
+		free(recovery);
+		return 0;
+	}
+
+	/* A progress resume creates a new mine; none of the old spew is present */
+	for (uint32_t n = 0; n < header.recovery_count; n++) {
+		if (recovery[n].state == COOP_RECOVERY_LIVE || recovery[n].state == COOP_RECOVERY_DORMANT ||
+		    recovery[n].state == COOP_RECOVERY_RECLAIMING) recovery[n].state = COOP_RECOVERY_CREDIT;
+		recovery[n].object_index = recovery[n].remote_index = -1;
+	}
+	valid = coop_recovery_set_pending(recovery, header.recovery_count);
+	free(recovery);
+	if (!valid || !coop_recovery_apply_pending())
 		return 0;
 	coop_recovery_prepare_rejoin(Player_num, &records[host_record]);
 	coop_apply_record_to_player(Player_num, &records[host_record], 0);
-	host_restored = 1;
-	for (i = 0; i < num; ++i) {
+	for (i = 0; i < header.count; ++i) {
 		if (i == host_record)
 			continue;
-		coop_remember_absent_record(&records[i], level);
+		coop_remember_absent_record(&records[i], header.level);
 	}
-	coop_progress_restore_attempted_level = Current_level_num;
-	COOP_SAVE_LOG(CON_NORMAL, "coop_save: loaded progress inventory (L%d, %d records, host_restored=%d, %d absent)\n",
-	              level, (int) num, host_restored, coop_num_absent);
+	COOP_SAVE_LOG(CON_NORMAL, "coop_save: loaded progress inventory (L%d, %d records, host_restored=1, %d absent)\n",
+	              header.level, (int) header.count, coop_num_absent);
 	return 1;
+
+reject:
+	PHYSFS_close(fp);
+	free(recovery);
+	return 0;
 }
 
-void coop_write_progress_json(void)
+void coop_save_level_progress(int completed_level)
 {
-	char buf[1024];
-	char scoped_progress[PATH_MAX];
-	char players[256];
-	char client_ids[512];
-	int i, n, p_off, c_off;
+	coop_player_record records[MAX_PLAYERS + COOP_MAX_REMEMBERED_PLAYERS];
+	const coop_recovery_item *recovery;
+	coop_progress_header header = { .tag = COOP_PROGRESS_INV_TAG, .version = COOP_PROGRESS_INV_VER };
+	rewind_memory_buffer inventory = { 0 };
+	rewind_file file;
+	int playing;
 
-	if (!(Game_mode & GM_MULTI_COOP))
+	/* A level-start save or a secret return is not a completed normal level */
+	if (!(Game_mode & GM_MULTI_COOP) || !Current_mission || !Current_mission_filename ||
+	    completed_level <= 0 || Current_level_num != completed_level + 1 ||
+	    Player_num < 0 || Player_num >= N_players || Players[Player_num].connected != CONNECT_PLAYING)
 		return;
 
-	p_off = 0;
-	c_off = 0;
-	n = 0;
-	for (i = 0; i < N_players; i++) {
-		if (Players[i].connected != CONNECT_PLAYING)
-			continue;
-		if (n > 0) {
-			p_off += snprintf(players + p_off, sizeof(players) - p_off, ", ");
-			c_off += snprintf(client_ids + c_off, sizeof(client_ids) - c_off, ", ");
-		}
-		p_off += snprintf(players + p_off, sizeof(players) - p_off,
-		                  "\"%s\"", Players[i].callsign);
-		c_off += snprintf(client_ids + c_off, sizeof(client_ids) - c_off,
-		                  "\"%.36s\"", Netgame.players[i].client_id);
-		n++;
-	}
+	playing = coop_snapshot_playing_players(records, N_players);
+	memcpy(records + playing, coop_absent_list, coop_num_absent * sizeof(records[0]));
+	recovery = coop_recovery_data();
+	strncpy(header.mission, Current_mission_filename, sizeof(header.mission) - 1);
+	header.level = (int16_t) completed_level;
+	header.count = (uint8_t) (playing + coop_num_absent);
+	header.recovery_count = (uint32_t) coop_recovery_count();
+	header.checksum = coop_progress_inventory_checksum(records, header.count, recovery, header.recovery_count);
 
-	snprintf(buf, sizeof(buf),
-	         "{\n"
-	         "  \"mission\": \"%s\",\n"
-	         "  \"last_completed_level\": %d,\n"
-	         "  \"timestamp\": %u,\n"
-	         "  \"difficulty\": %d,\n"
-	         "  \"difficulty_changed\": %d,\n"
-	         "  \"difficulty_min\": %d,\n"
-	         "  \"difficulty_max\": %d,\n"
-	         "  \"num_players\": %d,\n"
-	         "  \"players\": [%s],\n"
-	         "  \"client_ids\": [%s]\n"
-	         "}\n",
-	         Current_mission_filename,
-	         Current_level_num,
-	         (unsigned) time(NULL),
-	         Difficulty_level,
-	         Difficulty_level_changed ? 1 : 0,
-	         Difficulty_level_min_seen,
-	         Difficulty_level_max_seen,
-	         n,
-	         players,
-	         client_ids);
-
-	if (state_android_build_coop_sidecar_filename(
-	        scoped_progress, sizeof(scoped_progress), "coop_progress.json"))
-		coop_write_text_file(scoped_progress, buf);
-	coop_write_text_file("coop_progress.json", buf);
-
-	COOP_SAVE_LOG(CON_NORMAL, "coop_save: wrote coop_progress.json (L%d, %d players)\n",
-	              Current_level_num, n);
-
-	coop_write_progress_inventory();
+	rewind_file_init_memory_write(&file, &inventory);
+	rewind_file_write(&file, &header, sizeof(header), 1);
+	rewind_file_write(&file, records, sizeof(records[0]), header.count);
+	if (header.recovery_count)
+		rewind_file_write(&file, recovery, sizeof(*recovery), header.recovery_count);
+	if (!rewind_file_close(&file) || !coop_publish_progress(completed_level, records, playing, &inventory))
+		con_printf(CON_URGENT, "coop_save: failed to publish level progress and inventory\n");
+	else
+		COOP_SAVE_LOG(CON_NORMAL, "coop_save: wrote coop_progress.json (L%d, %d players)\n", completed_level, playing);
+	rewind_memory_buffer_discard(&inventory);
 }
 
 static int coop_auto_restore_armed = 0;
@@ -2250,58 +1889,13 @@ static fix64 coop_auto_restore_armed_at = 0;
 static int coop_auto_restore_wait_log_second = -1;
 static int coop_auto_restore_attempted = 0;
 
-static int coop_read_restore_slot_file(void)
-{
-	PHYSFS_file *fp;
-	char buf[128];
-	PHYSFS_sint64 len;
-	int slot;
-	char *end;
-	long parsed;
-
-	fp = PHYSFS_openRead("coop_restore_slot.txt");
-	if (!fp)
-		return -1;
-
-	len = PHYSFS_fileLength(fp);
-	if (len <= 0 || len >= (PHYSFS_sint64) sizeof(buf)) {
-		PHYSFS_close(fp);
-		PHYSFS_delete("coop_restore_slot.txt");
-		return -1;
-	}
-
-	PHYSFS_read(fp, buf, len, 1);
-	PHYSFS_close(fp);
-	PHYSFS_delete("coop_restore_slot.txt");
-
-	buf[len] = '\0';
-	if (strstr(buf, "\"kind\":\"level_start_highest\"") ||
-	    strstr(buf, "\"kind\": \"level_start_highest\""))
-		return -2;
-	if (strstr(buf, "\"kind\":\"fresh\"") ||
-	    strstr(buf, "\"kind\": \"fresh\""))
-		return -1;
-	if (strstr(buf, "\"slot\":"))
-		memmove(buf, strstr(buf, "\"slot\":") + 7,
-		        strlen(strstr(buf, "\"slot\":") + 7) + 1);
-	parsed = strtol(buf, &end, 10);
-	while (*end == ' ' || *end == '}' || *end == '\r' || *end == '\n')
-		end++;
-	if (end == buf || *end != '\0')
-		return -1;
-	slot = (int) parsed;
-	if (slot < -2 || slot > 9)
-		return -1;
-	return slot;
-}
-
 void coop_arm_auto_restore(void)
 {
 	char filename[PATH_MAX];
 	uint gid;
 	int slot;
 
-	if (coop_auto_restore_attempted)
+	if (coop_auto_restore_attempted || !Current_mission || !Current_mission_filename || !Current_level_num)
 		return;
 	coop_auto_restore_attempted = 1;
 
@@ -2320,42 +1914,42 @@ void coop_arm_auto_restore(void)
 		return;
 	}
 
-	slot = coop_read_restore_slot_file();
-	if (slot == -1) {
-		coop_auto_restore_log_no_slot();
-		return;
-	}
-	if (slot == -2) {
-		if (!state_android_build_coop_sidecar_filename(
-		        filename, PATH_MAX, "level_start_highest.sav") ||
-		    !PHYSFSX_exists(filename, 0)) {
-			coop_auto_restore_log_slot_not_viable(slot);
+	slot = coop_read_restore_choice(Current_mission_filename, Current_level_num, filename, sizeof(filename));
+	switch (slot) {
+		case COOP_RESTORE_FRESH:
+			coop_auto_restore_log_no_slot();
 			return;
-		}
-		coop_auto_restore_slot = slot;
-		coop_auto_restore_game_id = COOP_AUTOSAVE_GAME_ID;
-		coop_auto_restore_armed = 1;
-		coop_auto_restore_armed_at = timer_query();
-		coop_restore_status_waiting();
-		coop_auto_restore_log_armed(slot, coop_auto_restore_game_id);
-		return;
-	}
-
-	state_android_build_save_filename(filename, PATH_MAX, slot, 1, 0);
-	if (slot >= COOP_AUTOSAVE_SLOT_FIRST && slot < COOP_AUTOSAVE_SLOT_FIRST + COOP_AUTOSAVE_SLOT_COUNT) {
-		state_android_build_coop_autosave_filename(filename, PATH_MAX, slot);
-		gid = state_get_game_id(filename);
-		coop_auto_restore_trace("try autosave file '%s' game_id=%u", filename, gid);
-	} else
-		gid = 0;
-	if (!gid) {
-		state_android_build_save_filename(filename, PATH_MAX, slot, 1, 0);
-		gid = state_get_game_id(filename);
-		coop_auto_restore_trace("try callsign file '%s' game_id=%u", filename, gid);
-	}
-	if (!gid) {
-		coop_auto_restore_log_slot_not_viable(slot);
-		return;
+		case COOP_RESTORE_INVALID:
+			coop_restore_status_failed();
+			return;
+		case COOP_RESTORE_PROGRESS:
+			if (!coop_load_progress_inventory(filename))
+				coop_restore_status_failed();
+			return;
+		case COOP_RESTORE_LEVEL_START:
+			if (!state_android_build_coop_sidecar_filename(filename, sizeof(filename), "level_start_highest.sav") ||
+			    !PHYSFSX_exists(filename, 0)) {
+				coop_auto_restore_log_slot_not_viable(slot);
+				return;
+			}
+			gid = COOP_AUTOSAVE_GAME_ID;
+			break;
+		default:
+			gid = 0;
+			if (slot >= COOP_AUTOSAVE_SLOT_FIRST && slot < COOP_AUTOSAVE_SLOT_FIRST + COOP_AUTOSAVE_SLOT_COUNT) {
+				state_android_build_coop_autosave_filename(filename, sizeof(filename), slot);
+				gid = state_get_game_id(filename);
+				coop_auto_restore_trace("try autosave file '%s' game_id=%u", filename, gid);
+			}
+			if (!gid) {
+				state_android_build_save_filename(filename, sizeof(filename), slot, 1, 0);
+				gid = state_get_game_id(filename);
+				coop_auto_restore_trace("try callsign file '%s' game_id=%u", filename, gid);
+			}
+			if (!gid) {
+				coop_auto_restore_log_slot_not_viable(slot);
+				return;
+			}
 	}
 
 	coop_auto_restore_slot = slot;
@@ -2417,7 +2011,7 @@ void coop_try_auto_restore(void)
 
 	coop_auto_restore_armed = 0;
 	coop_level_restart_note_restore_begin();
-	if (coop_auto_restore_slot == -2) {
+	if (coop_auto_restore_slot == COOP_RESTORE_LEVEL_START) {
 		if (!coop_level_restart_load_retained_and_request())
 			coop_restore_status_failed();
 		return;
@@ -2450,5 +2044,4 @@ void coop_disarm_auto_restore(void)
 #ifdef __ANDROID__
 	multi_reset_coop_restore_status();
 #endif
-	coop_progress_restore_attempted_level = 0;
 }

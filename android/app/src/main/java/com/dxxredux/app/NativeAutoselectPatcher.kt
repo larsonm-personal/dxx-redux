@@ -101,10 +101,12 @@ object NativeAutoselectPatcher {
         primary: IntArray,
         secondary: IntArray,
     ): Int =
-        if (game == "d1") {
-            nativeWriteAutoselectD1(filesDir, primary, secondary)
-        } else {
-            nativeWriteAutoselectD2(filesDir, primary, secondary)
+        AtomicFilePublication.transaction {
+            if (game == "d1") {
+                nativeWriteAutoselectD1(filesDir, primary, secondary)
+            } else {
+                nativeWriteAutoselectD2(filesDir, primary, secondary)
+            }
         }
 
     fun countAutoselectMismatches(

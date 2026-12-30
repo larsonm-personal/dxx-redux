@@ -18,12 +18,11 @@ internal object CoopSaveCompatibility {
         save: CoopSaveEntry?,
         catalog: MissionCatalog? = null,
     ): String? {
-        if (save == null || save.type == "checkpoint") return null
-        if (save.slot !in 0..9 && save.checkpointId == null) return WARNING
+        if (save == null) return null
         return selectionWarning(
             filesDir,
             game,
-            mission,
+            mission.orEmpty(),
             save.restoreSelection(),
             catalog,
         )
@@ -33,60 +32,83 @@ internal object CoopSaveCompatibility {
         filesDir: File,
         game: String,
         mission: String?,
-    ): String? = readCoopRestoreSelection(filesDir, game)?.let { selectionWarning(filesDir, game, mission, it) }
+    ): String? {
+        val selection =
+            readCoopRestoreSelection(filesDir, game)
+                ?: return if (coopRestoreChoiceFile(filesDir, game).exists()) WARNING else null
+        return selectionWarning(filesDir, game, mission.orEmpty(), selection)
+    }
+
+    // Leave the mission directory and slot naming rules in the engine
+    fun slotFile(
+        root: File,
+        mission: String,
+        slot: Int,
+    ): File? {
+        if (!nativeAvailable) return null
+        return File(nativeSlotPath(root.path, mission, slot))
+    }
 
     private fun selectedPath(
         filesDir: File,
         game: String,
-        mission: String?,
+        mission: String,
         selection: CoopRestoreSelection,
     ): File? {
-        if (selection.slot == null && selection.checkpointId == null) return null
-        val root = File(filesDir, if (game == "d1") "d1x-redux" else "d2x-redux").canonicalFile
-        val path =
-            if (selection.checkpointId != null) {
-                root
-                    .listFiles { file -> file.name.startsWith("coop_level_start_") && file.extension == "json" }
-                    ?.firstNotNullOfOrNull { manifest ->
-                        val json = runCatching { JSONObject(manifest.readText()) }.getOrNull()
-                        if (json?.optString("checkpoint_id") == selection.checkpointId &&
-                            json.optString("mission").equals(mission, ignoreCase = true)
-                        ) {
-                            File(root, json.getString("save_path")).canonicalFile
-                        } else {
-                            null
-                        }
-                    }
-            } else {
-                File(nativeSlotPath(root.path, mission.orEmpty(), checkNotNull(selection.slot))).canonicalFile
-            }
-        return path?.takeIf { it.path.startsWith(root.path + File.separator) }
+        val root = coopGameDirectory(filesDir, game).canonicalFile
+        if (selection is CoopRestoreSelection.Progress) {
+            return coopSidecar(root, mission, "coop_progress.json")
+        }
+        if (selection is CoopRestoreSelection.LevelStart) {
+            return coopLevelStarts(root, mission).firstOrNull { it.id == selection.id }?.file
+        }
+        val slot = selection.slot ?: return null
+        val path = slotFile(root, mission, slot)?.canonicalFile ?: return null
+        return path.takeIf { it.path.startsWith(root.path + File.separator) }
     }
 
-    // No catalog scan or save parsing: poll only the chosen file and selection
+    private fun File.progressInventory(): File = resolveSibling("coop_progress_inventory.bin")
+
+    private fun File.revision(): String = "$path|${length()}|${lastModified()}"
+
+    // Poll files without re-scanning the mission catalog
     fun hostRevision(
         filesDir: File,
         game: String,
-        mission: String?,
+        mission: String,
     ): String =
         runCatching {
             val selection = readCoopRestoreSelection(filesDir, game)
-            val path = selection?.let { selectedPath(filesDir, game, mission, it) }
-            "$selection|${path?.path}|${path?.length()}|${path?.lastModified()}"
+            if (selection == null) return@runCatching coopRestoreChoiceFile(filesDir, game).revision()
+            val path = selectedPath(filesDir, game, mission, selection)
+            val gear = if (selection is CoopRestoreSelection.Progress) path?.progressInventory() else null
+            "$selection|${path?.revision()}|${gear?.revision()}"
         }.getOrDefault("unreadable")
 
     private fun selectionWarning(
         filesDir: File,
         game: String,
-        mission: String?,
+        mission: String,
         selection: CoopRestoreSelection,
         catalog: MissionCatalog? = null,
     ): String? {
-        if (selection.slot == null && selection.checkpointId == null) return null
-        if (!nativeAvailable) return WARNING
+        if (selection == CoopRestoreSelection.Fresh) return null
+        if (selection is CoopRestoreSelection.Slot && selection.number !in 0..9) return WARNING
         return runCatching {
             val path = selectedPath(filesDir, game, mission, selection)
             if (path == null || !path.isFile) return@runCatching WARNING
+            if (selection is CoopRestoreSelection.Progress) {
+                val progress = CoopRestoreSelection.readProgress(JSONObject(path.readText()))
+                val inventory = path.progressInventory()
+                val matches =
+                    progress != null &&
+                        progress.timestamp == selection.timestamp &&
+                        progress.completedLevel == selection.completedLevel &&
+                        progress.mission.equals(mission, ignoreCase = true) &&
+                        selection.mission.equals(mission, ignoreCase = true)
+                return@runCatching if (matches && inventory.isFile && inventory.length() > 0) null else WARNING
+            }
+            if (!nativeAvailable) return@runCatching WARNING
             val contentGame =
                 if (game == "d1") {
                     "d1"
@@ -96,7 +118,7 @@ internal object CoopSaveCompatibility {
                             val fileSets = FileSetManager(filesDir)
                             MissionCatalog.scan(filesDir, fileSets.getSetDir(fileSets.getActive()), game)
                         }
-                    snapshot.find(mission.orEmpty())?.contentGame ?: return@runCatching WARNING
+                    snapshot.find(mission)?.contentGame ?: return@runCatching WARNING
                 }
             val status = nativeCompatibilityStatus(path.path, game == "d1", contentGame == "d1")
             when {

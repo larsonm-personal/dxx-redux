@@ -202,60 +202,50 @@ internal data class MusicLaunchPolicy(
     val useCustomAudioFiles: Boolean,
 )
 
+internal fun NativePilotPreferences.MusicPrefs.sourceForLaunch(saved: String?): String =
+    when (val selected = if (hasPilotFile) source else saved) {
+        "mission", "files", "cd" -> selected
+        else -> "midi"
+    }
+
+internal fun Context.readMusicPrefsForLaunch(game: String): NativePilotPreferences.MusicPrefs {
+    val pilot = NativePilotPreferences.readMusicPrefsForAll(game, filesDir.absolutePath)
+    val saved =
+        if (pilot.hasPilotFile) {
+            null
+        } else {
+            getSharedPreferences(
+                "dxx_prefs",
+                Context.MODE_PRIVATE,
+            ).getString("music_mode", null)
+        }
+    return pilot.copy(source = pilot.sourceForLaunch(saved))
+}
+
 internal fun resolveMusicLaunchPolicy(
     musicSource: String?,
-    missionHasSoundtrack: Boolean,
+    missionHasSoundtrack: () -> Boolean,
 ): MusicLaunchPolicy {
-    val source = musicSource?.takeIf { it in setOf("mission", "midi", "cd", "files") } ?: "midi"
-    val useMissionZipSoundtrack = source == "mission" && missionHasSoundtrack
     val musicType =
-        when (source) {
-            "mission", "midi" -> MUSIC_TYPE_BUILTIN.toString()
-            "cd" -> MUSIC_TYPE_REDBOOK.toString()
-            "files" -> MUSIC_TYPE_CUSTOM.toString()
-            else -> MUSIC_TYPE_BUILTIN.toString()
+        when (musicSource) {
+            "cd" -> MUSIC_TYPE_REDBOOK
+            "files" -> MUSIC_TYPE_CUSTOM
+            else -> MUSIC_TYPE_BUILTIN
         }
 
     return MusicLaunchPolicy(
-        musicType = musicType,
-        useMissionZipSoundtrack = useMissionZipSoundtrack,
-        useCdTrackOrder = source == "cd",
-        useCustomAudioFiles = source == "files",
+        musicType = musicType.toString(),
+        useMissionZipSoundtrack = musicSource == "mission" && missionHasSoundtrack(),
+        useCdTrackOrder = musicSource == "cd",
+        useCustomAudioFiles = musicSource == "files",
     )
 }
 
-internal fun SetupActivity.writeMusicConfigForLaunch(
-    game: String? = null,
-    includeD1MissionZipsForD2: Boolean = true,
+internal fun Context.writeMusicConfigForLaunch(
+    game: String,
+    pilotMusic: NativePilotPreferences.MusicPrefs,
+    policy: MusicLaunchPolicy,
 ): Boolean {
-    val prefs = getSharedPreferences("dxx_prefs", Context.MODE_PRIVATE)
-    val pilotMusic =
-        NativePilotPreferences.readMusicPrefsForAll(
-            preferredGame = game ?: "d2",
-            filesDir = filesDir.absolutePath,
-        )
-    val source =
-        if (pilotMusic.hasPilotFile) {
-            when (pilotMusic.source) {
-                "mission",
-                "files",
-                "cd",
-                "midi",
-                -> pilotMusic.source
-
-                else -> "midi"
-            }
-        } else {
-            prefs.getString("music_mode", "midi") ?: "midi"
-        }
-    val policy =
-        resolveMusicLaunchPolicy(
-            musicSource = source,
-            missionHasSoundtrack =
-                game != null &&
-                    ModManager.forActiveSet(filesDir).hasEnabledMissionZipSoundtrack(game, includeD1MissionZipsForD2),
-        )
-
     if (policy.useMissionZipSoundtrack) {
         Log.i("DXX-Setup", "Using mission zip soundtrack for $game launch")
     }
@@ -277,11 +267,7 @@ internal fun SetupActivity.writeMusicConfigForLaunch(
         }
     }
 
-    if (game == null) {
-        updateAllConfigFiles(filesDir, settings)
-    } else {
-        updateConfigFilesForGame(filesDir, game, settings)
-    }
+    updateConfigFilesForGame(filesDir, game, settings)
     return true
 }
 

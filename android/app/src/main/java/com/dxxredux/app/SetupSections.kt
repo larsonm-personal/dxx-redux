@@ -1118,7 +1118,7 @@ private fun MissionZipMusicDialog(
                     GameFileFormats.isHmpExtension(track.extension),
                     track.sourceRelativeName,
                 ) ?: return@withContext null
-            if (direct.text_events.isNotEmpty() || track.extension != "hmp") return@withContext direct
+            if (direct.text_events.isNotEmpty()) return@withContext direct
             val peer = MissionZipMusic.midiMetadataPeer(catalog, track) ?: return@withContext direct
             val peerBytes = stageManager.readMidiTrackBytes(catalog, peer) ?: return@withContext direct
             MidiMetadataBridge
@@ -1133,7 +1133,6 @@ private fun MissionZipMusicDialog(
     suspend fun identifyTrack(track: MissionZipMusicTrack): MissionZipAudioFingerprintCache.Entry? =
         withContext(Dispatchers.IO) {
             try {
-                stageManager.cleanupOldFiles()
                 val staged = stageManager.stageCompressedAudioTrack(catalog, track) ?: return@withContext null
                 fingerprintCache.identifyLocal(context, catalog, track, staged)
             } catch (e: InsufficientStorageException) {
@@ -1501,7 +1500,6 @@ private fun MissionZipMusicDialog(
                                                 val staged =
                                                     try {
                                                         withContext(Dispatchers.IO) {
-                                                            stageManager.cleanupOldFiles()
                                                             stageManager.stageCompressedAudioTrack(catalog, track)
                                                         }
                                                     } catch (e: InsufficientStorageException) {
@@ -2259,6 +2257,7 @@ private fun contentKindLabel(kind: String): String =
 
 @Composable
 internal fun MusicInfoSection(
+    game: String,
     filesDir: File,
     setDir: File,
     refreshTrigger: Int,
@@ -2272,21 +2271,22 @@ internal fun MusicInfoSection(
     }
     var audioMutationActive by remember { mutableStateOf(false) }
     var pendingAudioSourceRemoval by remember { mutableStateOf<AudioSourceManager.AudioSource?>(null) }
+    var musicMode by remember(game, setDir, refreshTrigger) { mutableStateOf<String?>(null) }
     var hasCustomAudio by remember(setDir, refreshTrigger) { mutableStateOf(false) }
 
-    LaunchedEffect(filesDir, setDir, refreshTrigger) {
+    LaunchedEffect(filesDir, setDir, game, refreshTrigger) {
         val manager = withContext(Dispatchers.IO) { AudioSourceManager(filesDir, setDir) }
         audioSrcManager = manager
         audioSources = manager.getSources()
-        hasCustomAudio =
-            withContext(Dispatchers.IO) {
-                CustomAudioSetManager(filesDir, setDir).hasUsableTrack { uri ->
-                    runCatching {
-                        context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")?.use { true }
-                            ?: false
-                    }.getOrDefault(false)
+        musicMode = withContext(Dispatchers.IO) { context.readMusicPrefsForLaunch(game).source }
+        if (musicMode == "files") {
+            hasCustomAudio =
+                withContext(Dispatchers.IO) {
+                    CustomAudioSetManager(filesDir, setDir).hasUsableTrack { uri ->
+                        canAccessSafUri(context, Uri.parse(uri), useFileDescriptor = true)
+                    }
                 }
-            }
+        }
     }
 
     fun updateAudio(change: AudioSourceManager.() -> Unit) {
@@ -2306,31 +2306,25 @@ internal fun MusicInfoSection(
         }
     }
 
-    val hasCdAudio = audioSources.any { it.enabled }
+    val hasCdAudio by produceState(false, audioSrcManager, audioSources, musicMode) {
+        val manager = audioSrcManager
+        value = musicMode == "cd" && manager != null &&
+            withContext(Dispatchers.IO) { manager.hasPlayableDisc(context) }
+    }
     var expanded by remember { mutableStateOf(false) }
 
-    val prefs = context.getSharedPreferences("dxx_prefs", android.content.Context.MODE_PRIVATE)
-    val musicMode = prefs.getString("music_mode", "midi") ?: "midi"
-    val modeLabel =
+    val (modeLabel, musicReady) =
         when (musicMode) {
-            "midi" -> "MIDI"
-            "cd" -> "CD Audio"
-            "files" -> "Audio Files"
-            else -> "MIDI"
+            "mission" -> "Mission / MIDI" to hasMidiSource
+            "cd" -> "CD Audio" to hasCdAudio
+            "files" -> "Audio Files" to hasCustomAudio
+            null -> "" to false
+            else -> "MIDI" to hasMidiSource
         }
-
-    val musicReady =
-        when (musicMode) {
-            "midi" -> hasMidiSource
-            "cd" -> hasCdAudio
-            "files" -> hasCustomAudio
-            else -> hasCdAudio
-        }
-
     val musicLabel =
         when {
+            musicMode == null -> ""
             musicReady -> "\u2713 Ready"
-            musicMode == "cd" && hasMidiSource -> "\u2717 Missing, will use MIDI"
             else -> "\u2717 Missing"
         }
 
@@ -3808,82 +3802,32 @@ private fun LevelMetadataLevelRow.metadataDataWarning(): String? =
     dataWarnings.joinToString("; ", prefix = "data warning: ").takeIf { dataWarnings.isNotEmpty() }
 
 private fun LevelMetadataLevelRow.metadataNotes(): List<String> {
-    val messages =
-        buildList {
-            addAll(notes)
-            if (routeNote.isNotBlank() && routeNote !in notes) {
-                add(routeNote)
-            }
-            if (guidebotPlacementNote.isNotBlank() && guidebotPlacementNote !in this) {
-                add(guidebotPlacementNote)
-            }
-            if (guidebotNote.isNotBlank() && guidebotNote !in this) {
-                add(guidebotNote)
-            }
-        }
-    return messages.distinct()
+    val extra = listOf(routeNote, guidebotPlacementNote, guidebotNote).filter { it.isNotBlank() }
+    return (notes + extra).distinct()
 }
 
-private fun LevelMetadataRouteStep.routeStepTitle(): String =
+private fun LevelMetadataRouteStep.keyLabel(fallback: String): String =
+    if (key.isBlank()) fallback else key.replaceFirstChar { it.uppercase() } + " key"
+
+private fun LevelMetadataRouteStep.routeStepTitle(): String {
     when (requiredWeapon) {
-        "guided_missile" -> {
-            "Shoot using guided missile"
-        }
-
-        "vulcan" -> {
-            label.ifBlank { "Shoot using the Vulcan cannon" }
-        }
-
-        "phoenix" -> {
-            label.ifBlank { "Shoot using the Phoenix cannon" }
-        }
-
-        else -> {
-            when (activationKind) {
-                "pickup_key" -> {
-                    if (key.isBlank()) {
-                        "Collect key"
-                    } else {
-                        "Collect ${key.replaceFirstChar {
-                            it.uppercase()
-                        }} key"
-                    }
-                }
-
-                "shoot_switch" -> {
-                    "Shoot switch"
-                }
-
-                "fly_through_trigger" -> {
-                    "Fly through trigger"
-                }
-
-                "pass_through_trigger" -> {
-                    "Pass through trigger"
-                }
-
-                "open_hidden_door" -> {
-                    "Open hidden door"
-                }
-
-                "destroy_reactor" -> {
-                    "Destroy reactor"
-                }
-
-                "destroy_boss" -> {
-                    "Destroy boss"
-                }
-
-                "enter_exit" -> {
-                    "Enter exit"
-                }
-
-                else -> {
-                    label.ifBlank { routeStepFallbackLabel() }
-                }
-            }
-        }
+        "guided_missile" -> return "Shoot using guided missile"
+        "vulcan" -> return label.ifBlank { "Shoot using the Vulcan cannon" }
+        "phoenix" -> return label.ifBlank { "Shoot using the Phoenix cannon" }
     }
+
+    return when (activationKind) {
+        "pickup_key" -> "Collect " + keyLabel("key")
+        "shoot_switch" -> "Shoot switch"
+        "fly_through_trigger" -> "Fly through trigger"
+        "pass_through_trigger" -> "Pass through trigger"
+        "open_hidden_door" -> "Open hidden door"
+        "destroy_reactor" -> "Destroy reactor"
+        "destroy_boss" -> "Destroy boss"
+        "enter_exit" -> "Enter exit"
+        else -> label.ifBlank { routeStepFallbackLabel() }
+    }
+}
 
 internal fun levelMetadataRouteStepHeadings(steps: List<LevelMetadataRouteStep>): List<String> {
     var objectiveNumber = 0
@@ -3916,7 +3860,7 @@ private fun LevelMetadataRouteStep.routeStepDetails(): String =
 private fun LevelMetadataRouteStep.routeStepFallbackLabel(): String =
     when (kind) {
         "start" -> "Start"
-        "key" -> key.ifBlank { "Key" }.replaceFirstChar { it.uppercase() } + " key"
+        "key" -> keyLabel("Key")
         "trigger" -> "Trigger"
         "reactor" -> "Reactor"
         "boss" -> "Boss"

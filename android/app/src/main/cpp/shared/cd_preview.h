@@ -2,11 +2,7 @@
  * cd_preview.h -- Standalone CD audio preview player for the launcher.
  *
  * Uses direct file I/O + OpenSL ES (no SDL or PHYSFS dependency).
- * Shares the same sector format constants and PCM decode/resample
- * approach as rbaudio_bin.c so bugs surface in both code paths.
- *
- * Duplicated constants (keep in sync with rbaudio_bin.c):
- *   SECTOR_SIZE, CD_SAMPLE_RATE, FRAMES_PER_SECTOR
+ * Shares the CD sector decoder and resampler in cd_pcm.h with rbaudio_bin.c
  */
 
 #ifndef CD_PREVIEW_H
@@ -57,7 +53,8 @@ int cd_preview_seek(float fraction);
  * Query current playback state.
  * Returns CDP_PLAYING, CDP_PAUSED, or CDP_STOPPED.
  * If out_position_ms / out_duration_ms are non-NULL, they receive the
- * current position and total duration in milliseconds.
+ * current position and total duration in milliseconds. Natural completion
+ * retains the timing until an explicit stop or another start
  */
 int cd_preview_get_state(int *out_position_ms, int *out_duration_ms);
 

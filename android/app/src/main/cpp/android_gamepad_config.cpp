@@ -11,7 +11,7 @@
  * are shared with ControllerConfigModel.kt and android_virtual_gamepad.h
  *
  * The JNI entry point patches .plr files by calling plr_patch_keysettings()
- * in playsave.c -- the single source of truth for the .plr binary format.
+ * with the engine's layout for the current game.
  *
  * Uses nlohmann/json for parsing.
  */
@@ -46,6 +46,7 @@ extern "C" {
 #include "shared/android_axis_mailbox.h"
 #include "shared/kconfig_android_shared.h"
 #include "playsave.h"
+#include "shared/playsave_android_shared.h"
 #include "kconfig.h"
 #include "joy.h"
 
@@ -290,7 +291,7 @@ static int patch_all_plr_files(const pilot_files &files,
 	int total = 0;
 	for (const auto &path : files.plr)
 		total += plr_patch_keysettings(path.c_str(), kb, kb_len, joy, joy_len, mouse, mouse_len, control_type);
-	LOGI("Patched controls in %d pilot file(s) in %s", total, pilot_directory);
+	LOGI("Patched controls in %d of %zu pilot file(s) in %s", total, files.plr.size(), pilot_directory);
 	return total;
 }
 

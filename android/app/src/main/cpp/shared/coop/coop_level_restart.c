@@ -23,7 +23,10 @@
 #include "state_android_shared.h"
 #include "timer.h"
 
-enum { COOP_LEVEL_RESTART_MISSION_LEN = 32 };
+enum {
+	COOP_LEVEL_RESTART_MISSION_LEN = 32,
+	COOP_LEVEL_RESTART_MANIFEST_SIZE = 2048
+};
 
 typedef struct coop_level_restart_session {
 	int pending_capture;
@@ -38,19 +41,6 @@ typedef struct coop_level_restart_session {
 } coop_level_restart_session;
 
 static coop_level_restart_session g_level_restart;
-
-static unsigned int coop_level_restart_checksum(const unsigned char *data,
-                                                size_t size)
-{
-	unsigned int hash = 2166136261u;
-	size_t i;
-
-	for (i = 0; i < size; ++i) {
-		hash ^= data[i];
-		hash *= 16777619u;
-	}
-	return hash ? hash : 1;
-}
 
 static int coop_level_restart_identity_matches(void)
 {
@@ -82,7 +72,7 @@ static int coop_level_restart_build_manifest_filename(char *filename,
 	char mission[32];
 
 	android_save_set_sanitize_component(mission, sizeof(mission),
-	                                    Current_mission_filename, "default");
+	                                    Current_mission_filename, ANDROID_SAVE_SET_DEFAULT_MISSION);
 	return snprintf(filename, filename_size,
 	                "coop_level_start_%s.json", mission) < (int) filename_size;
 }
@@ -90,7 +80,7 @@ static int coop_level_restart_build_manifest_filename(char *filename,
 static int coop_level_restart_read_retained_level(const char *manifest)
 {
 	PHYSFS_file *fp;
-	char data[1024];
+	char data[COOP_LEVEL_RESTART_MANIFEST_SIZE];
 	PHYSFS_sint64 size;
 	char *level;
 
@@ -134,7 +124,7 @@ static int coop_level_restart_write_manifest(const char *filename,
                                              unsigned int checksum)
 {
 	PHYSFS_file *fp;
-	char json[2048];
+	char json[COOP_LEVEL_RESTART_MANIFEST_SIZE];
 	char callsigns[256];
 	char client_ids[512];
 	int callsign_offset = 0;
@@ -177,7 +167,7 @@ static int coop_level_restart_write_manifest(const char *filename,
 	                  "  \"size\": %u,\n"
 	                  "  \"checksum\": %u\n"
 	                  "}\n",
-	                  Current_mission_filename, Current_mission_filename,
+	                  android_save_set_mission_id(Current_mission_filename), Current_mission_filename,
 	                  Current_level_num, Current_level_name, (unsigned int) time(NULL),
 	                  count, Players[Player_num].score, callsigns, client_ids, save_path,
 	                  (unsigned int) g_level_restart.buffer.size, checksum);
@@ -212,10 +202,9 @@ static void coop_level_restart_persist_if_highest(void)
 		return;
 	snprintf(save_temp, sizeof(save_temp), "%s.tmp", save_path);
 	snprintf(manifest_temp, sizeof(manifest_temp), "%s.tmp", manifest);
-	checksum = coop_level_restart_checksum(g_level_restart.buffer.data,
-	                                       g_level_restart.buffer.size);
+	checksum = coop_save_checksum(g_level_restart.buffer.data, g_level_restart.buffer.size, 2166136261u);
 	if (!coop_level_restart_write_buffer(save_temp, &g_level_restart.buffer) ||
-	    !coop_level_restart_write_manifest(manifest_temp, save_path, checksum) ||
+	    !coop_level_restart_write_manifest(manifest_temp, save_path, checksum ? checksum : 1u) ||
 	    !PHYSFSX_rename(save_temp, save_path) ||
 	    !PHYSFSX_rename(manifest_temp, manifest)) {
 		PHYSFS_delete(save_temp);

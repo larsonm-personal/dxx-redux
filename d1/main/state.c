@@ -157,7 +157,7 @@ int state_runtime_version(void)
 
 int sc_last_item= 0;
 
-char dgss_id[4] = "DGSS";
+static const char dgss_id[4] = { 'D', 'G', 'S', 'S' };
 
 uint state_game_id;
 
@@ -3125,7 +3125,7 @@ int state_get_save_file_callsign(char *filename, char *callsign, int callsign_si
 		version = SWAPINT(version);
 	}
 	/* Pilot preparation precedes restore validation; do not parse an obsolete layout */
-	if (!android_save_version_supported(version, 1, 1)) {
+	if (!android_save_engine_version_supported(version, 1)) {
 		PHYSFS_close(fp);
 		return 0;
 	}

@@ -274,10 +274,12 @@ internal fun ControllerConfigPage(
         ) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
             coroutineScope.launch {
-                val msg = ConfigImportExport.importFromUri(context, uri)
-                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                controllerSlots = ControllerConfigSlotRepository.load(context)
-                loadControllerConfigState(controllerSlots.activeSlot.value)
+                val result = ConfigImportExport.importFromUri(context, uri)
+                Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                if (ControllerConfigSlotRepository in result.updatedControls) {
+                    controllerSlots = ControllerConfigSlotRepository.load(context)
+                    loadControllerConfigState(controllerSlots.activeSlot.value)
+                }
             }
         }
 
@@ -459,18 +461,20 @@ internal fun ControllerConfigPage(
         onBack()
     }
 
-    fun saveSelection() {
+    fun save(): Boolean =
         try {
             controllerSlots =
-                ControllerConfigSlotRepository.saveActive(
-                    context,
-                    currentControllerConfigState(),
-                    gameVariant,
-                )
-            Toast.makeText(context, "Saved", Toast.LENGTH_SHORT).show()
-            onBack()
+                ControllerConfigSlotRepository.saveActive(context, currentControllerConfigState(), gameVariant)
+            true
         } catch (_: Exception) {
             Toast.makeText(context, "Could not save controller mapping. Please retry", Toast.LENGTH_LONG).show()
+            false
+        }
+
+    fun saveSelection() {
+        if (save()) {
+            Toast.makeText(context, "Saved", Toast.LENGTH_SHORT).show()
+            onBack()
         }
     }
 
@@ -485,13 +489,7 @@ internal fun ControllerConfigPage(
     val requestBackState by rememberUpdatedState(requestBack)
 
     fun exportSelection() {
-        controllerSlots =
-            ControllerConfigSlotRepository.saveActive(
-                context,
-                currentControllerConfigState(),
-                gameVariant,
-            )
-        if (!ConfigImportExport.exportControllerConfig(context)) {
+        if (save() && !ConfigImportExport.exportControllerConfig(context)) {
             Toast.makeText(context, "Export failed", Toast.LENGTH_SHORT).show()
         }
     }
@@ -1366,11 +1364,7 @@ internal fun ControllerConfigPage(
     }
 
     val infoAndButtons: @Composable ColumnScope.() -> Unit = {
-        val touchlessAndroid =
-            remember(context) {
-                !hasTouchscreen
-            }
-        val missingMenuBinding = touchlessAndroid && !hasControllerMenuBinding(bindings)
+        val missingMenuBinding = !hasTouchscreen && remember(assigned) { !hasControllerMenuBinding(bindings) }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1716,33 +1710,12 @@ internal fun ControllerConfigPage(
     if (showSlotDialog) {
         ConfigSlotDialog(
             title = "Controller Slots",
-            slotNames = controllerSlots.slots.map { slot -> slot.name },
-            activeIndex = controllerSlots.safeActiveIndex,
-            onSelectSlot = { slotIndex ->
-                controllerSlots = ControllerConfigSlotRepository.selectSlot(context, slotIndex, gameVariant)
-                loadControllerConfigState(controllerSlots.activeSlot.value)
-            },
-            onRenameActiveSlot = { name ->
-                controllerSlots = ControllerConfigSlotRepository.renameActiveSlot(context, name)
-            },
-            onNewSlot = { name ->
-                controllerSlots = ControllerConfigSlotRepository.addDefaultSlot(context, name, gameVariant)
-                loadControllerConfigState(controllerSlots.activeSlot.value)
-            },
-            onDuplicateActiveSlot = { name ->
-                controllerSlots =
-                    ControllerConfigSlotRepository.duplicateActiveSlot(
-                        context,
-                        name,
-                        currentControllerConfigState(),
-                        gameVariant,
-                    )
-                loadControllerConfigState(controllerSlots.activeSlot.value)
-            },
-            onDeleteActiveSlot = {
-                controllerSlots = ControllerConfigSlotRepository.deleteActiveSlot(context, gameVariant)
-                loadControllerConfigState(controllerSlots.activeSlot.value)
-            },
+            repository = ControllerConfigSlotRepository,
+            slots = controllerSlots,
+            currentValue = ::currentControllerConfigState,
+            onSlotsChanged = { controllerSlots = it },
+            onLoad = ::loadControllerConfigState,
+            gameVariant = gameVariant,
             onDismiss = { showSlotDialog = false },
         )
     }

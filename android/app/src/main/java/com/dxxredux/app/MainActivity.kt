@@ -742,13 +742,12 @@ class MainActivity :
     external fun nativeGetTeammateStatus(): IntArray
 
     // android port: coop QoL -- warp to player
-    external fun nativeGetCoopWarpStatus(): IntArray
-
     external fun nativeGetCoopWarpTargetName(): String
 
-    external fun nativeCoopWarpExecute(): Int
-
-    external fun nativeCoopWarpCycleTarget()
+    external fun nativeRequestCoopWarp(
+        callsign: String,
+        cycle: Boolean,
+    )
 
     // android port: coop guidebot multiplayer support
     external fun nativeGetEscortOwnerPlayer(): Int
@@ -1069,6 +1068,7 @@ class MainActivity :
     private lateinit var inputMixer: InputMixer
 
     private var mixerButtonMap = mapOf<Int, List<Int>>()
+    private lateinit var controllerAxisButtons: ControllerAxisButtons
 
     // â”€â”€ Left-edge fling detection (â†’ setup screen) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     private lateinit var edgeFlingDetector: android.view.GestureDetector
@@ -1207,12 +1207,11 @@ class MainActivity :
         // Sync C-side per-category enable flags with Kotlin prefs
         syncDebugLogPrefs()
 
-        // Rewrite audio playlist in the game process so SAF fds are valid.
-        // SetupActivity runs in the default process; this activity runs in
-        // :game.  PFDs opened there have fd numbers that don't exist here.
+        // Only the game process can supply its own /proc/self/fd paths.
+        // A restored game may select CD audio even when the current pilot uses MIDI
         playlistPreparation =
             startupScope.async(Dispatchers.IO) {
-                AudioSourceManager.forActiveSet(filesDir).writePlaylist(contentResolver)
+                AudioSourceManager.forActiveSet(filesDir).prepareGamePlaylist(contentResolver)
             }
         // Check for multiplayer auto-join/host from the matchmaking lobby
         val mpMode = intent.getStringExtra("mp_mode")
@@ -1730,10 +1729,8 @@ class MainActivity :
                 }
 
                 TouchOverlayView.ADMIN_WARP -> {
-                    try {
-                        nativeCoopWarpExecute()
-                    } catch (_: Exception) {
-                    }
+                    val target = currentWarpTarget()
+                    if (target.isNotEmpty()) nativeRequestCoopWarp(target, cycle = false)
                 }
 
                 TouchOverlayView.ADMIN_MUSIC -> {
@@ -1826,36 +1823,15 @@ class MainActivity :
             }
         }
         if (gamepadOnlyMode) {
-            touchOverlay.adminTrayWarpLabelProvider = {
-                try {
-                    val st = nativeGetCoopWarpStatus()
-                    if (st.isNotEmpty() && st[0] != 0) {
-                        val name = nativeGetCoopWarpTargetName()
-                        if (name.isNotEmpty()) "Warp: $name" else "Warp"
-                    } else {
-                        "Warp: --"
-                    }
-                } catch (_: Exception) {
-                    "Warp: --"
-                }
-            }
+            touchOverlay.adminTrayWarpLabelProvider = { "Warp: ${currentWarpTarget().ifEmpty { "--" }}" }
             touchOverlay.adminTrayAcceptLabelProvider = {
                 "Accept: ${pendingJoinCallsign().ifEmpty { "--" }}"
             }
             touchOverlay.remainingAdminActionsProvider = {
                 buildList {
-                    try {
-                        val st = nativeGetCoopWarpStatus()
-                        if (st.isNotEmpty() && st[0] != 0) {
-                            val name = nativeGetCoopWarpTargetName()
-                            add(
-                                RemainingTouchAction(
-                                    label = if (name.isNotEmpty()) "Warp: $name" else "Warp",
-                                    adminAction = TouchOverlayView.ADMIN_WARP,
-                                ),
-                            )
-                        }
-                    } catch (_: Exception) {
+                    val target = currentWarpTarget()
+                    if (target.isNotEmpty()) {
+                        add(RemainingTouchAction("Warp: $target", adminAction = TouchOverlayView.ADMIN_WARP))
                     }
                     val callsign = pendingJoinCallsign()
                     if (callsign.isNotEmpty()) {
@@ -2209,35 +2185,8 @@ class MainActivity :
 
         // android port: coop QoL -- warp-to-player button overlay
         val warpOverlay =
-            WarpButtonOverlay(this).apply {
+            WarpButtonOverlay(this, ::currentWarpTarget, ::nativeRequestCoopWarp).apply {
                 visibility = View.GONE
-                warpStatusProvider = {
-                    try {
-                        nativeGetCoopWarpStatus()
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-                warpTargetNameProvider = {
-                    try {
-                        nativeGetCoopWarpTargetName()
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-                warpExecuteCallback = {
-                    try {
-                        nativeCoopWarpExecute()
-                    } catch (_: Exception) {
-                        0
-                    }
-                }
-                warpCycleCallback = {
-                    try {
-                        nativeCoopWarpCycleTarget()
-                    } catch (_: Exception) {
-                    }
-                }
             }
         warpButtonOverlay = warpOverlay
         frame.addView(
@@ -2991,6 +2940,13 @@ class MainActivity :
     private fun resumePausedGameFromOverlay() {
         requestPauseAction(PauseState.RESUME)
     }
+
+    private fun currentWarpTarget(): String =
+        try {
+            nativeGetCoopWarpTargetName()
+        } catch (_: Exception) {
+            ""
+        }
 
     private fun pendingJoinCallsign(): String =
         try {
@@ -3981,6 +3937,7 @@ class MainActivity :
         controllerMapping = ControllerMapping(controllerConfig.bindings, controllerConfig.inverts)
         buttonMetaBindings = controllerMapping.meta
         mixerButtonMap = controllerMapping.mixerButtons(gameVariantId)
+        controllerAxisButtons = ControllerAxisButtons(controllerConfig.thresholds, mixerButtonMap, buttonMetaBindings)
         if (::touchOverlay.isInitialized) updateTouchOverlayLayout()
     }
 
@@ -4475,14 +4432,13 @@ class MainActivity :
             event.action == MotionEvent.ACTION_MOVE
         ) {
             readControllerAxes(event, rawAxisValues)
-            forEachControllerAxisButton(rawAxisValues, controllerConfig.thresholds) { button, active ->
-                val meta = buttonMetaBindings[button] ?: return@forEachControllerAxisButton
+            controllerAxisButtons.dispatchMeta(rawAxisValues) { meta, active ->
                 if (active) {
-                    controllerAxisMetaKeys.press(button, 0, false) {
+                    controllerAxisMetaKeys.press(meta, 0, false) {
                         { pressed -> dispatchMetaAction(meta, pressed) }
                     }
                 } else {
-                    controllerAxisMetaKeys.release(button)
+                    controllerAxisMetaKeys.release(meta)
                 }
             }
             if (gameSurfaceView.keyboardActive) {
@@ -4539,7 +4495,7 @@ class MainActivity :
                 controllerMenuAxes.reset { key, pressed -> dispatchDpad(key, if (pressed) 0 else 1) }
                 controllerMenuAxesActive = false
             }
-            mixControllerAxisButtons(inputMixer, rawAxisValues, controllerConfig.thresholds, mixerButtonMap)
+            controllerAxisButtons.mix(inputMixer, rawAxisValues)
             inputMixer.setAxes("ctrl", controllerAxes(rawAxisValues, controllerConfig, controllerMapping.combiners))
 
             // D-pad reported as HAT axes â†’ synthesize keyboard arrow keys

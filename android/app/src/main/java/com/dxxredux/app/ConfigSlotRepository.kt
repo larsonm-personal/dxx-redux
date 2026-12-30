@@ -6,12 +6,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+/** A decoded import writes only after every section has been checked */
+internal class ConfigSlotImport(
+    val repository: ConfigSlotRepository<*>,
+    val save: (Context) -> String,
+)
+
 /** The editable slots and the generated active file must describe the same selection */
 internal abstract class ConfigSlotRepository<T : Any>(
     private val name: String,
     private val valueKey: String,
 ) {
     private val type = "${name}_slots"
+    private val activeKey = "active_${name}_slot"
+    private val title = name.replace('_', ' ').replaceFirstChar(Char::uppercaseChar)
 
     protected abstract fun defaultValue(context: Context): T
 
@@ -33,99 +41,123 @@ internal abstract class ConfigSlotRepository<T : Any>(
 
     fun slotsFile(filesDir: File) = File(filesDir, "$type.json")
 
-    fun load(context: Context): ConfigSlotSet<T> {
+    private fun activeOnly(context: Context) =
+        ConfigSlotSet(0, listOf(ConfigSlot(DEFAULT_CONFIG_SLOT_NAME, loadActive(context))))
+
+    private fun readSlots(context: Context): ConfigSlotSet<T> {
         val file = slotsFile(context.filesDir)
-        if (file.isFile) {
+        if (!file.exists()) return activeOnly(context)
+        val json = JSONObject(file.readText())
+        return fromExportJsonArray(json.getJSONArray("slots"), json.opt("active") as? Int)
+    }
+
+    // Display the active controls if the list is unreadable. An edit must never save that fallback over other slots
+    fun load(context: Context): ConfigSlotSet<T> =
+        AtomicFilePublication.transaction {
             try {
-                val json = JSONObject(file.readText())
-                val slots = json.getJSONArray("slots")
-                return checkNotNull(fromExportJsonArray(slots, json.optInt("active", 0))) { "Invalid slot list" }
+                readSlots(context)
             } catch (error: Exception) {
                 Log.e("ConfigSlots", "Stored $type is invalid, leaving it unchanged", error)
                 runCatching { LauncherDebugLog.log("Could not load $type: ${error.message}") }
+                activeOnly(context)
             }
         }
-        return ConfigSlotSet(0, listOf(ConfigSlot(DEFAULT_CONFIG_SLOT_NAME, loadActive(context))))
+
+    private fun ConfigSlotSet<T>.withActiveValue(value: T?): ConfigSlotSet<T> {
+        if (value == null) return this
+        val edited = slots.toMutableList()
+        edited[activeIndex] = activeSlot.copy(value = value)
+        return copy(slots = edited)
     }
 
     fun saveActive(
         context: Context,
         value: T,
         gameVariant: String = "d2",
-    ): ConfigSlotSet<T> {
-        val current = load(context)
-        val slots = current.slots.toMutableList()
-        slots[current.safeActiveIndex] = current.activeSlot.copy(value = value)
-        return replaceSlots(context, current.copy(slots = slots), gameVariant)
+    ) = AtomicFilePublication.transaction {
+        replaceSlots(context, readSlots(context).withActiveValue(value), gameVariant)
     }
 
     fun selectSlot(
         context: Context,
         slotIndex: Int,
         gameVariant: String = "d2",
-    ) = replaceSlots(context, load(context).copy(activeIndex = slotIndex), gameVariant)
+        currentValue: T? = null,
+    ) = AtomicFilePublication.transaction {
+        val current = readSlots(context).withActiveValue(currentValue)
+        require(slotIndex in current.slots.indices) { "Missing $name slot $slotIndex" }
+        replaceSlots(context, current.copy(activeIndex = slotIndex), gameVariant)
+    }
 
     fun renameActiveSlot(
         context: Context,
         name: String,
-    ): ConfigSlotSet<T> {
-        val current = load(context)
-        if (current.safeActiveIndex == 0) return current
+    ) = AtomicFilePublication.transaction {
+        val current = readSlots(context)
+        if (current.activeIndex == 0) return@transaction current
         val slots = current.slots.toMutableList()
-        slots[current.safeActiveIndex] = current.activeSlot.copy(name = normalizeConfigSlotName(name))
+        slots[current.activeIndex] = current.activeSlot.copy(name = normalizeConfigSlotName(name))
         val updated = current.copy(slots = slots)
         // A rename must not republish controls or rewrite pilot files
         AtomicFilePublication.writeUtf8(slotsFile(context.filesDir), encodeSlots(updated))
-        return updated
+        updated
     }
 
     fun addDefaultSlot(
         context: Context,
         name: String,
         gameVariant: String = "d2",
-    ) = duplicateActiveSlot(context, name, defaultValue(context), gameVariant)
+        currentValue: T? = null,
+    ) = addSlot(context, name, defaultValue(context), gameVariant, currentValue)
 
     fun duplicateActiveSlot(
         context: Context,
         name: String,
         value: T,
         gameVariant: String = "d2",
-    ): ConfigSlotSet<T> {
-        val slots = load(context).slots + ConfigSlot(normalizeConfigSlotName(name), value)
-        return replaceSlots(context, ConfigSlotSet(slots.lastIndex, slots), gameVariant)
+    ) = addSlot(context, name, value, gameVariant, null)
+
+    // New saves edits in the original slot. Duplicate puts them in the copy only
+    private fun addSlot(
+        context: Context,
+        name: String,
+        value: T,
+        gameVariant: String,
+        currentValue: T?,
+    ) = AtomicFilePublication.transaction {
+        val current = readSlots(context).withActiveValue(currentValue)
+        val slots = current.slots + ConfigSlot(normalizeConfigSlotName(name), value)
+        replaceSlots(context, ConfigSlotSet(slots.lastIndex, slots), gameVariant)
     }
 
     fun deleteActiveSlot(
         context: Context,
         gameVariant: String = "d2",
-    ): ConfigSlotSet<T> {
-        val current = load(context)
-        if (current.safeActiveIndex == 0) return current
+    ) = AtomicFilePublication.transaction {
+        val current = readSlots(context)
+        if (current.activeIndex == 0) return@transaction current
         val slots = current.slots.toMutableList()
-        slots.removeAt(current.safeActiveIndex)
-        return replaceSlots(context, current.copy(slots = slots), gameVariant)
+        slots.removeAt(current.activeIndex)
+        val next = minOf(current.activeIndex, slots.lastIndex)
+        replaceSlots(context, ConfigSlotSet(next, slots), gameVariant)
     }
 
-    fun replaceSlots(
+    private fun replaceSlots(
         context: Context,
-        slotSet: ConfigSlotSet<T>,
+        updated: ConfigSlotSet<T>,
         gameVariant: String = "d2",
     ): ConfigSlotSet<T> {
-        val slots = slotSet.slots.ifEmpty { listOf(ConfigSlot(DEFAULT_CONFIG_SLOT_NAME, defaultValue(context))) }
-        val updated = ConfigSlotSet(slotSet.activeIndex.coerceIn(0, slots.lastIndex), normalizeNames(slots))
         val active = activeJson(updated.activeSlot.value)
         val filesDir = context.filesDir
-        AtomicFilePublication.transaction {
-            AtomicFilePublication.writeUtf8Batch(
-                listOf(slotsFile(filesDir) to encodeSlots(updated), activeFile(filesDir) to active.toString(2)),
-            )
-            afterSave(filesDir, active, gameVariant)
-        }
+        AtomicFilePublication.writeUtf8Batch(
+            listOf(slotsFile(filesDir) to encodeSlots(updated), activeFile(filesDir) to active.toString(2)),
+        )
+        afterSave(filesDir, active, gameVariant)
         return updated
     }
 
     fun clear(context: Context) {
-        slotsFile(context.filesDir).delete()
+        AtomicFilePublication.transaction { slotsFile(context.filesDir).delete() }
     }
 
     private fun encodeSlots(slots: ConfigSlotSet<T>) =
@@ -143,33 +175,72 @@ internal abstract class ConfigSlotRepository<T : Any>(
             }
         }
 
+    private fun readValue(
+        raw: Any?,
+        path: String,
+    ): T {
+        require(raw is JSONObject) { "$path must be an object" }
+        val result = parse(raw)
+        require(result.value != null && result.warnings.isEmpty()) {
+            "$path is invalid: ${result.warnings.joinToString("; ")}"
+        }
+        return result.value
+    }
+
     fun fromExportJsonArray(
         slotsArray: JSONArray,
-        activeIndex: Int,
-    ): ConfigSlotSet<T>? {
-        if (activeIndex !in 0 until slotsArray.length()) return null
-        val slots = mutableListOf<ConfigSlot<T>>()
-        for (index in 0 until slotsArray.length()) {
-            val item = slotsArray.optJSONObject(index) ?: return null
-            if (item.has("name") && item.opt("name") !is String) return null
-            val parsed = parse(item.optJSONObject(valueKey) ?: return null)
-            if (parsed.warnings.isNotEmpty()) return null
-            val name = item.optString("name", "slot ${index + 1}")
-            slots.add(ConfigSlot(name, parsed.value ?: return null))
-        }
+        activeIndex: Int?,
+    ): ConfigSlotSet<T> {
+        require(slotsArray.length() > 0) { "$type must not be empty" }
+        require(activeIndex != null) { "$activeKey must be an integer" }
+        require(activeIndex in 0 until slotsArray.length()) { "$activeKey is outside $type" }
+        val slots =
+            List(slotsArray.length()) { index ->
+                val path = "$type[$index]"
+                val item = requireNotNull(slotsArray.optJSONObject(index)) { "$path must be an object" }
+                require(!item.has("name") || item.opt("name") is String) { "$path.name must be a string" }
+                ConfigSlot(item.optString("name"), readValue(item.opt(valueKey), "$path.$valueKey"))
+            }
         return ConfigSlotSet(activeIndex, normalizeNames(slots))
+    }
+
+    fun prepareActiveImport(raw: Any?): ConfigSlotImport {
+        val value = readValue(raw, name)
+        return ConfigSlotImport(this) { context ->
+            saveActive(context, value)
+            "$title imported successfully."
+        }
+    }
+
+    fun prepareCombinedImport(json: JSONObject): ConfigSlotImport? {
+        if (json.has(name)) {
+            require(!json.has(type)) { "Use either $type or $name" }
+            return prepareActiveImport(json.opt(name))
+        }
+        if (!json.has(type)) return null
+        val array = requireNotNull(json.optJSONArray(type)) { "$type must be an array" }
+        val slots = fromExportJsonArray(array, json.opt(activeKey) as? Int)
+        return ConfigSlotImport(this) { context ->
+            replaceSlots(context, slots)
+            "$title slots: imported ${slots.slots.size} slot(s)"
+        }
+    }
+
+    fun exportInto(
+        json: JSONObject,
+        context: Context,
+    ) {
+        val slots = load(context)
+        json.put(type, toExportJsonArray(slots))
+        json.put(activeKey, slots.safeActiveIndex)
     }
 
     private fun normalizeNames(slots: List<ConfigSlot<T>>) =
         slots.mapIndexed { index, slot ->
-            val label =
-                if (index ==
-                    0
-                ) {
-                    DEFAULT_CONFIG_SLOT_NAME
-                } else {
-                    normalizeConfigSlotName(slot.name, "slot ${index + 1}")
-                }
-            slot.copy(name = label)
+            if (index == 0) {
+                slot.copy(name = DEFAULT_CONFIG_SLOT_NAME)
+            } else {
+                slot.copy(name = normalizeConfigSlotName(slot.name, "slot ${index + 1}"))
+            }
         }
 }

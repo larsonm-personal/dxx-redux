@@ -15,8 +15,13 @@ $priorSerial = $env:ANDROID_SERIAL
 $priorPackage = $env:DXX_TEST_PACKAGE
 $priorAndroidRoot = $script:ANDROID_ROOT
 $emulatorEnvironment = @{}
-foreach ($key in @('DXX_TEST_PRIMARY_SERIAL', 'DXX_TEST_SECONDARY_SERIAL', 'DXX_TEST_PRIMARY_AVD', 'DXX_TEST_SECONDARY_AVD')) {
+foreach ($key in @('DXX_TEST_PRIMARY_SERIAL', 'DXX_TEST_SECONDARY_SERIAL', 'DXX_TEST_PRIMARY_AVD', 'DXX_TEST_SECONDARY_AVD', 'RUST_LOG')) {
     $emulatorEnvironment[$key] = [Environment]::GetEnvironmentVariable($key)
+}
+function Restore-EmulatorEnvironment {
+    foreach ($key in $emulatorEnvironment.Keys) {
+        Set-Item -LiteralPath "Env:$key" -Value $emulatorEnvironment[$key]
+    }
 }
 try {
     # Execute the actual game prelaunch callback without launching a device
@@ -51,6 +56,48 @@ try {
         (Get-Item -LiteralPath $latest).LastWriteTimeUtc = [datetime]'2000-01-02'
         Assert-Equal $latest (Get-AndroidTestApkPath -Instrumentation:($relative.StartsWith('androidTest'))) 'Select fresh APK for base and instrumentation'
     }
+    # An existing game data tree can provision a linked worktree without regenerating either index
+    & {
+        $previousRepo = $script:REPO_ROOT
+        $previousData = $env:DXX_TEST_GAME_DATA_ROOT
+        $previousIndex = $script:GameDataIndex
+        try {
+            $script:REPO_ROOT = $fixture
+            $script:GameDataIndex = $null
+            $env:DXX_TEST_GAME_DATA_ROOT = Join-Path $fixture 'external media'
+            $local = Join-Path $fixture 'game_data'
+            New-Item -ItemType Directory -Path $env:DXX_TEST_GAME_DATA_ROOT, $local | Out-Null
+            $asset = Join-Path $env:DXX_TEST_GAME_DATA_ROOT 'Test mine.hog'
+            Set-Content -LiteralPath $asset -Value 'fixture'
+            $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash
+            $externalIndex = Join-Path $env:DXX_TEST_GAME_DATA_ROOT 'game_data_index.txt'
+            Set-Content -LiteralPath $externalIndex -Value "$hash  game_data/Test mine.hog"
+            $localIndex = Join-Path $local 'game_data_index.txt'
+            Set-Content -LiteralPath $localIndex -Value "$hash  game_data/missing.hog"
+            function Update-StandardGameDataIndex { throw 'External media must not regenerate the local index' }
+            function Try-ExtractLocalGameDataSources { throw 'External media must not run extractors' }
+            $index = Read-GameDataIndex
+            Assert-Equal $asset $index[$hash] 'External game data lookup'
+            $primaryRoot = $env:DXX_TEST_GAME_DATA_ROOT
+            $env:DXX_TEST_GAME_DATA_ROOT = Join-Path $fixture 'second media'
+            New-Item -ItemType Directory -Path $env:DXX_TEST_GAME_DATA_ROOT | Out-Null
+            $second = Join-Path $env:DXX_TEST_GAME_DATA_ROOT 'Test mine.hog'
+            Copy-Item -LiteralPath $asset -Destination $second
+            Copy-Item -LiteralPath $externalIndex -Destination $env:DXX_TEST_GAME_DATA_ROOT
+            Assert-Equal $second (Read-GameDataIndex)[$hash] 'Index follows the selected game data root'
+            $env:DXX_TEST_GAME_DATA_ROOT = $primaryRoot
+            Remove-Item -LiteralPath $asset
+            $deps = @(@{ file = 'Test mine.hog'; sha256 = $hash })
+            Assert-Equal $false (Resolve-GameDataDeps -Deps $deps) 'Do not provision missing external files'
+            Assert-Equal "$hash  game_data/missing.hog" (Get-Content -LiteralPath $localIndex) 'Keep the worktree index intact'
+            Assert-Equal "$hash  game_data/Test mine.hog" (Get-Content -LiteralPath $externalIndex) 'Keep the source index intact'
+        } finally {
+            $script:REPO_ROOT = $previousRepo
+            $script:GameDataIndex = $previousIndex
+            $env:DXX_TEST_GAME_DATA_ROOT = $previousData
+        }
+    }
+
     # Use the real installer and data wrapper. Only the device calls are simulated.
     & {
         $pair = [ordered]@{ 'emulator-1' = 'First'; 'emulator-2' = 'Second' }
@@ -101,6 +148,131 @@ try {
         }
     }
 
+    # Run the manual pair setup against local stand-ins. The second emulator belongs to this run
+    & {
+        $root = Join-Path $fixture 'manual-pair'
+        $scripts = [IO.Directory]::CreateDirectory((Join-Path $root 'android/tests')).FullName
+        $helpers = [IO.Directory]::CreateDirectory((Join-Path $root 'android/helpers')).FullName
+        foreach ($name in @('test_dual_emu_setup.ps1', 'test_dual_emu.ps1')) {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $scripts
+        }
+        Set-Content -LiteralPath (Join-Path $root 'dependency_base.txt') -Value $root
+        Set-Content -LiteralPath (Join-Path $helpers 'test_env.ps1') -Value ''
+        Set-Content -LiteralPath (Join-Path $helpers 'test_helpers.ps1') -Value @'
+$script:REPO_ROOT = Split-Path (Split-Path $PSScriptRoot)
+$script:PRIMARY_EMULATOR_SERIAL = 'emulator-5678'
+$script:SECONDARY_EMULATOR_SERIAL = 'emulator-5680'
+$script:PRIMARY_AVD_NAME = 'First'
+$script:SECONDARY_AVD_NAME = 'Second'
+function Resolve-RegressionAndroidSdkTool { 'unused' }
+function Write-Status {}
+function Test-MatchmakingServer { $false }
+function Initialize-EmulatorPair {
+    param($AvdMap, $Started, [switch]$NoBuild, [switch]$NoData)
+    $events.Add("start $($AvdMap.Keys -join ',') $($AvdMap.Values -join ',') $NoBuild $NoData")
+    if (-not $reuseBoth) { $Started.Add($SECONDARY_EMULATOR_SERIAL) }
+    if ($failPair) { throw 'fixture setup failed' }
+}
+function Start-SetupActivity {
+    if ($launchFails) { throw 'fixture launch failed' }
+    return $true
+}
+function Join-RegressionPath { 'release' }
+function Resolve-RegressionBuildTool { if (-not $missingServer) { 'fixture-server' } }
+function cargo { throw 'NoBuild should not invoke Cargo' }
+function Start-Process {
+    $events.Add("server $env:RUST_LOG")
+    return [pscustomobject]@{ Id = 7 }
+}
+function Wait-MatchmakingServer { $true }
+function Stop-MatchmakingServer { $events.Add('stop server') }
+function Read-Host { '2' }
+function Start-DockerNat { $events.Add('start NAT'); $true }
+function Stop-DockerNat { $events.Add('stop NAT') }
+function Send-MpCommand { param($Serial, $Command); $events.Add("$Command $Serial") }
+function Stop-ManagedEmulator { param($Serial); $events.Add("stop $Serial") }
+'@
+        $events = [Collections.Generic.List[string]]::new()
+        $expected = 'start emulator-5678,emulator-5680 First,Second True True'
+        $reuseBoth = $failPair = $false
+        $launchFails = $true
+        foreach ($kill in @($true, $false)) {
+            $events.Clear()
+            try {
+                & (Join-Path $scripts 'test_dual_emu_setup.ps1') -NoBuild -NoData -NoServer -KillOnExit:$kill
+                throw 'Expected launch failure'
+            } catch { Assert-Equal 'fixture launch failed' $_.Exception.Message 'Propagate app launch failure' }
+            $calls = if ($kill) { "$expected;stop emulator-5680" } else { $expected }
+            Assert-Equal $calls ($events -join ';') 'Honor manual targets and KillOnExit after launch failure'
+        }
+        $events.Clear()
+        $failPair = $true
+        try {
+            & (Join-Path $scripts 'test_dual_emu.ps1') -NoBuild -NoData -KillOnExit
+            throw 'Expected pair failure'
+        } catch { Assert-Equal 'fixture setup failed' $_.Exception.Message 'Propagate interactive setup failure' }
+        Assert-Equal "$expected;stop emulator-5680" ($events -join ';') 'Interactive setup owns only its new emulator'
+
+        $failPair = $launchFails = $false
+        $events.Clear()
+        $reuseBoth = $true
+        & (Join-Path $scripts 'test_dual_emu_setup.ps1') -NoBuild -NoData -NoServer -KillOnExit | Out-Null
+        Assert-Equal $expected ($events -join ';') 'Keep both reused emulators'
+        $reuseBoth = $false
+        $events.Clear()
+        $missingServer = $true
+        try {
+            & (Join-Path $scripts 'test_dual_emu.ps1') -NoBuild -NoData -KillOnExit
+            throw 'Expected missing server failure'
+        } catch {
+            if ($_.Exception.Message -notlike 'No release server found*') { throw }
+        }
+        Assert-Equal "$expected;stop emulator-5680" ($events -join ';') 'NoBuild reports a missing binary and cleans up'
+        $missingServer = $false
+        $expectedEvents = @(
+            $expected, 'server info', 'start NAT', 'stun_override emulator-5678', 'stun_override emulator-5680',
+            'stun_override_clear emulator-5678', 'stun_override_clear emulator-5680', 'stop NAT', 'stop server', 'stop emulator-5680'
+        )
+        foreach ($logLevel in @($null, 'warn')) {
+            $events.Clear()
+            $env:RUST_LOG = $logLevel
+            & (Join-Path $scripts 'test_dual_emu.ps1') -NoBuild -NoData -KillOnExit | Out-Null
+            Assert-Equal $logLevel $env:RUST_LOG 'Leave the parent logging configuration intact'
+            Assert-Equal ($expectedEvents -join ';') ($events -join ';') 'Interactive setup cleans up in reverse order'
+        }
+    }
+
+    & {
+        function docker { throw [Management.Automation.CommandNotFoundException]::new('Docker unavailable') }
+        Assert-Equal $false (Start-DockerNat) 'Missing Docker allows direct play'
+    }
+
+    # Use a noisy child as the suite server. Both redirected pipes must drain before the startup marker
+    & {
+        $worker = Join-Path $fixture 'noisy-server.ps1'
+        $readyPath = Join-Path $fixture 'ready.txt'
+        Set-Content -LiteralPath $worker -Value @'
+param($Marker)
+foreach ($i in 1..256) {
+    [Console]::Out.WriteLine('x' * 2048)
+    [Console]::Error.WriteLine('y' * 2048)
+}
+[IO.File]::WriteAllText($Marker, 'ready')
+Start-Sleep -Seconds 30
+'@
+        function Test-MatchmakingServer { Test-Path -LiteralPath $readyPath }
+        $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $start.RedirectStandardError = $true
+        Set-CompatibleProcessArguments -StartInfo $start -Arguments @('-NoProfile', '-NonInteractive', '-File', $worker, $readyPath)
+        $child = Start-SuiteMatchmakingProcess -StartInfo $start
+        if (-not $child) { throw 'Redirected server output blocked startup' }
+        $childId = $child.Id
+        Stop-MatchmakingServer -Process $child
+        if (Get-Process -Id $childId -ErrorAction SilentlyContinue) { throw 'Owned suite server is still running' }
+    }
+
     $script:ANDROID_ROOT = $priorAndroidRoot
     Assert-Equal 'SingleDevice' (Select-RunAllTestsProfile -ReadChoice { 's' }) 'Single-device suite menu'
     $env:ANDROID_SERIAL = ''
@@ -116,7 +288,7 @@ try {
     Assert-Equal 'emulator-5680' $configured.SecondarySerial 'Configured secondary'
     Assert-Equal 'FixturePrimary' $configured.PrimaryAvd 'Configured primary AVD'
     Assert-Equal 'FixtureSecondary' $configured.SecondaryAvd 'Configured secondary AVD'
-    foreach ($key in $emulatorEnvironment.Keys) { [Environment]::SetEnvironmentVariable($key, $emulatorEnvironment[$key]) }
+    Restore-EmulatorEnvironment
     # A protected fixture must not replace its profile if that emulator disappears
     $script:NoEmulatorRecovery = $true
     $script:fixtureEmulatorReady = $true
@@ -286,7 +458,7 @@ try {
     Assert-Equal $null (Invoke-PrimaryEmulatorPreflight -RequireStandardGameData) 'Failed device provisioning must stop preflight'
     Write-Host 'PASS: Android target selection, child inheritance and physical recovery'
 } finally {
-    foreach ($key in $emulatorEnvironment.Keys) { [Environment]::SetEnvironmentVariable($key, $emulatorEnvironment[$key]) }
+    Restore-EmulatorEnvironment
     $script:ANDROID_ROOT = $priorAndroidRoot
     $env:ANDROID_SERIAL = $priorSerial
     $env:DXX_TEST_PACKAGE = $priorPackage

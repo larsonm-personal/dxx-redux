@@ -363,6 +363,9 @@ function Get-CleanupTreeInfo {
     $latest = [DateTime]::MinValue
     while ($stack.Count) {
         $item = $stack.Pop()
+        # On Windows, directory enumeration can cache a folder's timestamp from
+        # before its last child was created. Read it directly on both scans
+        if ($windowsHost -and $item -is [IO.DirectoryInfo]) { $item.Refresh() }
         if ($count % 512 -eq 0) { Write-CleanupStatus "Inspecting $Path ($count files, $(Format-CleanupBytes $bytes))" }
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
             # Native dependencies on Unix contain file symlinks (for example chromaprint.h)

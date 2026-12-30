@@ -1,6 +1,5 @@
 package com.dxxredux.app
 
-import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -13,8 +12,6 @@ import org.json.JSONObject
  * ("Fire Primary", "Left Stick X") instead of raw integers (0, 1).
  */
 object HumanReadableConfig {
-    private const val TAG = "HumanReadableConfig"
-
     /** Result of a parse operation: the parsed value (if possible) plus any warnings. */
     data class ParseResult<T>(
         val value: T?,
@@ -151,11 +148,6 @@ object HumanReadableConfig {
             return ParseResult(TouchLayout.fromJson(normalized), warnings)
         } catch (e: Exception) {
             warnings.add("Failed to parse touch layout: ${e.message}")
-            try {
-                Log.e(TAG, "Touch layout parse failed", e)
-            } catch (_: RuntimeException) {
-                // android.util.Log is unavailable in local JVM tests
-            }
             return ParseResult(null, warnings)
         }
     }
@@ -330,70 +322,54 @@ object HumanReadableConfig {
         val j = JSONObject()
         j.put("type", "controller_config")
         j.put("version", 1)
-        val bindingsObj = JSONObject()
-        for ((k, v) in bindings) bindingsObj.put(k, v)
-        j.put("bindings", bindingsObj)
+        j.put("bindings", JSONObject(bindings))
         j.put("inverts", JSONArray(inverts.toList()))
-        if (thresholds.isNotEmpty()) {
-            val tObj = JSONObject()
-            for ((k, v) in thresholds) tObj.put(k, v)
-            j.put("thresholds", tObj)
-        }
+        if (thresholds.isNotEmpty()) j.put("thresholds", JSONObject(thresholds))
         if (axisResponses.isNotEmpty()) {
-            val eObj = JSONObject()
-            for ((k, v) in axisResponses) eObj.put(k, v.clamped().toJson())
-            j.put("axis_responses", eObj)
+            j.put("axis_responses", JSONObject(axisResponses.mapValues { it.value.clamped().toJson() }))
         }
         return j
     }
 
-    internal fun humanJsonToControllerConfig(json: JSONObject): ParseResult<ControllerConfigState> {
-        val warnings = mutableListOf<String>()
+    // Android's getString and getInt can silently convert invalid fields
+    internal fun humanJsonToControllerConfig(json: JSONObject): ParseResult<ControllerConfigState> =
         try {
-            if (!json.has("bindings")) {
-                warnings.add("Controller config: missing 'bindings' object")
-                return ParseResult(null, warnings)
-            }
-            val bindingsObj = json.getJSONObject("bindings")
-            val bindings = mutableMapOf<String, String>()
-            for (key in bindingsObj.keys()) {
-                bindings[key] = bindingsObj.getString(key)
-            }
+            val values = json.getJSONObject("bindings")
+            val bindings =
+                values.keys().asSequence().associateWith { key ->
+                    requireNotNull(values.opt(key) as? String) { "bindings.$key must be a string" }
+                }
             val inverts = mutableSetOf<String>()
-            val invertsArr = json.optJSONArray("inverts")
-            if (invertsArr != null) {
-                for (i in 0 until invertsArr.length()) {
-                    inverts.add(invertsArr.getString(i))
+            if (json.has("inverts")) {
+                val array = json.getJSONArray("inverts")
+                for (i in 0 until array.length()) {
+                    inverts.add(requireNotNull(array.opt(i) as? String) { "inverts[$i] must be a string" })
                 }
             }
             val thresholds = defaultThresholds().toMutableMap()
-            json.optJSONObject("thresholds")?.let { values ->
-                for (key in values.keys()) {
-                    if (key in thresholds) thresholds[key] = values.getInt(key).coerceIn(0, 95)
+            if (json.has("thresholds")) {
+                val stored = json.getJSONObject("thresholds")
+                for (key in stored.keys()) {
+                    if (key !in thresholds) continue
+                    val value = stored.opt(key)
+                    require(value is Int && value in 0..95) { "thresholds.$key must be an integer from 0 to 95" }
+                    thresholds[key] = value
                 }
             }
-            val axisResponses = mutableMapOf<String, ControllerAxisResponse>()
-            val eObj = json.optJSONObject("axis_responses")
-            if (eObj != null) {
-                for (key in eObj.keys()) {
-                    axisResponses[key] = ControllerAxisResponse.fromJson(eObj.getJSONObject(key))
+            val active = activeControllerBindings(bindings)
+            val responses = defaultControllerAxisResponses(active).toMutableMap()
+            if (json.has("axis_responses")) {
+                val stored = json.getJSONObject("axis_responses")
+                for (key in stored.keys()) {
+                    if (key !in responses) continue
+                    val response = requireNotNull(stored.optJSONObject(key)) { "axis_responses.$key must be an object" }
+                    responses[key] = ControllerAxisResponse.fromJson(response, "axis_responses.$key")
                 }
             }
-            return ParseResult(
-                ControllerConfigState(
-                    bindings,
-                    inverts,
-                    thresholds,
-                    clampedControllerAxisResponses(axisResponses, bindings),
-                ),
-                warnings,
-            )
+            ParseResult(ControllerConfigState(active, inverts, thresholds, responses), emptyList())
         } catch (e: Exception) {
-            warnings.add("Controller config parse failed: ${e.message}")
-            Log.e(TAG, "Controller config parse failed", e)
-            return ParseResult(null, warnings)
+            ParseResult(null, listOf("Controller config parse failed: ${e.message}"))
         }
-    }
 
     // ── Config type detection ──
 

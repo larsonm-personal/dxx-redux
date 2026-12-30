@@ -41,6 +41,9 @@ cover its version-dependent layouts.
 - `inno_extract_file` extracts one selected entry and returns `0` on success or
   a negative extraction status on failure or cancellation.
 - The progress callback reports compressed-input progress. A nonzero return cancels extraction.
+  The first call precedes any Galaxy size calculation. The final callback runs
+  once after validation and before replacing the destination. Cancelling at
+  either point keeps the previous file intact.
 - Resource ceilings are shared through `extract_limits.h`; integrity and
   compatibility gaps remain tracked by their separate branch-review findings.
 

@@ -118,6 +118,27 @@ class MissionZipMusicStageManagerTest {
     }
 
     @Test
+    fun exactDxaPathWinsOverAnEarlierCaseInsensitiveMatch() {
+        val expected = byteArrayOf(4, 5, 6)
+        val dxa =
+            createZipBytes {
+                writeEntry("SONG.OGG", byteArrayOf(1, 2, 3))
+                writeEntry("song.ogg", expected)
+                writeEntry("TRACK.HMP", byteArrayOf(7, 8, 9))
+                writeEntry("track.hmp", expected)
+            }
+        val archive = createZip("case-dxa") { writeEntry("music.dxa", dxa) }
+        val catalog = requireNotNull(MissionZipMusic.inspect(archive))
+        val tracks = catalog.sources.single().tracks
+        val manager = MissionZipMusicStageManager(temporaryFolder.newFolder())
+        val song = tracks.single { it.nestedEntryPath == "song.ogg" }
+        val midi = tracks.single { it.nestedEntryPath == "track.hmp" }
+
+        assertArrayEquals(expected, manager.stageCompressedAudioTrack(catalog, song)?.readBytes())
+        assertArrayEquals(expected, manager.readMidiTrackBytes(catalog, midi))
+    }
+
+    @Test
     fun stagesHogContainedAudioTrack() {
         val payload = byteArrayOf(9, 7, 5, 3)
         val zip =
@@ -258,11 +279,7 @@ class MissionZipMusicStageManagerTest {
                 .single()
         val cacheDir = temporaryFolder.newFolder("publish-failure")
         val manager =
-            MissionZipMusicStageManager(
-                cacheDir,
-                { _, _ -> throw IOException("injected publication failure") },
-                Unit,
-            )
+            MissionZipMusicStageManager(cacheDir) { _, _ -> throw IOException("injected publication failure") }
 
         assertNull(runCatching { manager.stageCompressedAudioTrack(catalog, track) }.getOrNull())
         assertTrue(cacheDir.walkTopDown().none { it.isFile })

@@ -1750,8 +1750,7 @@ int write_netgame_settings_file(const char *filename, netgame_info *ng, int no_n
 
 #ifdef ANDROID
 /*
- * Binary-patch keyboard, joystick, mouse settings and control_type in a
- * D1 .plr file on disk (outside PhysFS).
+ * Locate keyboard, joystick, mouse settings and control_type in a D1 .plr file.
  *
  * Layout (version 8, registered):
  *   20-byte fixed header
@@ -1765,35 +1764,12 @@ int write_netgame_settings_file(const char *filename, netgame_info *ng, int no_n
  *
  * Returns 1 on success, 0 on failure.
  */
-static int playsave_android_get_layout(FILE *f,
+int playsave_android_get_layout(FILE *f,
 	struct playsave_binary_layout *layout)
 {
 	return playsave_d1_get_layout(f, (unsigned)SAVE_FILE_ID,
 		COMPATIBLE_SAVED_GAME_VERSION, COMPATIBLE_PLAYER_STRUCT_VERSION,
 		MAX_MISSIONS, sizeof(hli), sizeof(saved_games), MAX_CONTROLS, layout);
-}
-
-int plr_patch_keysettings(const char *path,
-			 const ubyte *kb, int kb_len,
-			 const ubyte *joy, int joy_len,
-			 const ubyte *mouse, int mouse_len,
-			 int control_type)
-{
-	struct playsave_binary_layout layout;
-	FILE *f;
-	int result;
-
-	f = fopen(path, "rb");
-	if (!f)
-		return 0;
-
-	result = playsave_android_get_layout(f, &layout);
-	fclose(f);
-	if (result)
-		result = playsave_android_patch_keysettings_common(path,
-			layout.keysettings, layout.control_dos, kb, kb_len, joy, joy_len,
-			mouse, mouse_len, control_type);
-	return result;
 }
 
 /*
@@ -1802,38 +1778,14 @@ int plr_patch_keysettings(const char *path,
  */
 int plr_read_autoleveling(const char *path, int *auto_leveling)
 {
-	unsigned char buf[4];
-	unsigned int id;
-	int saved_game_version, player_struct_version;
-	FILE *f;
-
-	f = fopen(path, "rb");
+	PHYSFS_sint32 value;
+	FILE *f = playsave_android_open_pilot(path, NULL);
 	if (!f) return 0;
-
-	if (fread(buf, 1, 4, f) != 4) { fclose(f); return 0; }
-	id = (unsigned)buf[0] | ((unsigned)buf[1] << 8) |
-	     ((unsigned)buf[2] << 16) | ((unsigned)buf[3] << 24);
-	if (id != (unsigned)SAVE_FILE_ID) { fclose(f); return 0; }
-
-	if (fread(buf, 1, 2, f) != 2) { fclose(f); return 0; }
-	saved_game_version = buf[0] | (buf[1] << 8);
-	if (fread(buf, 1, 2, f) != 2) { fclose(f); return 0; }
-	player_struct_version = buf[0] | (buf[1] << 8);
-	if (saved_game_version < COMPATIBLE_SAVED_GAME_VERSION ||
-	    player_struct_version < COMPATIBLE_PLAYER_STRUCT_VERSION) {
-		fclose(f);
-		return 0;
-	}
-
-	if (fseek(f, 16, SEEK_SET) != 0 || fread(buf, 1, 4, f) != 4) {
-		fclose(f);
-		return 0;
-	}
-	*auto_leveling = (int)((unsigned)buf[0] | ((unsigned)buf[1] << 8) |
-	                      ((unsigned)buf[2] << 16) | ((unsigned)buf[3] << 24));
-
+	int ok = !fseek(f, 16, SEEK_SET) && fread(&value, sizeof(value), 1, f) == 1;
 	fclose(f);
-	return 1;
+	if (ok)
+		*auto_leveling = PHYSFS_swapSLE32(value);
+	return ok;
 }
 
 /*
@@ -1842,29 +1794,8 @@ int plr_read_autoleveling(const char *path, int *auto_leveling)
  */
 int plr_patch_autoleveling(const char *path, int auto_leveling)
 {
-	unsigned char buf[4];
-	unsigned int id;
-	int saved_game_version, player_struct_version;
-	FILE *f;
-
-	f = fopen(path, "rb");
+	FILE *f = playsave_android_open_pilot(path, NULL);
 	if (!f) return 0;
-
-	if (fread(buf, 1, 4, f) != 4) { fclose(f); return 0; }
-	id = (unsigned)buf[0] | ((unsigned)buf[1] << 8) |
-	     ((unsigned)buf[2] << 16) | ((unsigned)buf[3] << 24);
-	if (id != (unsigned)SAVE_FILE_ID) { fclose(f); return 0; }
-
-	if (fread(buf, 1, 2, f) != 2) { fclose(f); return 0; }
-	saved_game_version = buf[0] | (buf[1] << 8);
-	if (fread(buf, 1, 2, f) != 2) { fclose(f); return 0; }
-	player_struct_version = buf[0] | (buf[1] << 8);
-	if (saved_game_version < COMPATIBLE_SAVED_GAME_VERSION ||
-	    player_struct_version < COMPATIBLE_PLAYER_STRUCT_VERSION) {
-		fclose(f);
-		return 0;
-	}
-
 	fclose(f);
 	return playsave_android_patch_u32le(path, 16, (unsigned)auto_leveling);
 }

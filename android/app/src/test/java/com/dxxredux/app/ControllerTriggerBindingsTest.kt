@@ -7,6 +7,41 @@ import java.io.File
 
 class ControllerTriggerBindingsTest {
     @Test
+    fun switchingSourcesInTheSameSampleDoesNotReleaseTheAction() {
+        val events = mutableListOf<Pair<Int, Int>>()
+        val mixer = InputMixer({ action, value -> events.add(action to value) }, { _, _, _ -> })
+        val buttons = ControllerMapping(mapOf("RT" to "Drop Bomb", "GAS" to "Drop Bomb")).mixerButtons("d2")
+        val inputs = ControllerAxisButtons(defaultThresholds(), buttons)
+        val sample = FloatArray(CONTROLLER_SAMPLE_AXIS_COUNT)
+
+        fun update(
+            rt: Float,
+            gas: Float,
+        ) {
+            sample[AXIS_CONTROLS.getValue("RT")] = rt
+            sample[AXIS_CONTROLS.getValue("GAS")] = gas
+            inputs.mix(mixer, sample)
+        }
+        update(1f, 0f)
+        update(0f, 1f)
+        update(1f, 0f)
+        update(0f, 0f)
+        assertEquals(listOf(26 to 1, 26 to 0), events)
+    }
+
+    @Test
+    fun twoTriggerAliasesActivateMenuOnlyOncePerSample() {
+        val mapping = ControllerMapping(mapOf("LT" to "Menu", "BRAKE" to "Menu"))
+        val inputs = ControllerAxisButtons(defaultThresholds(), emptyMap(), mapping.meta)
+        val events = mutableListOf<Pair<Int, Boolean>>()
+        val sample = FloatArray(CONTROLLER_SAMPLE_AXIS_COUNT)
+        sample[AXIS_CONTROLS.getValue("LT")] = 1f
+        sample[AXIS_CONTROLS.getValue("BRAKE")] = 1f
+        inputs.dispatchMeta(sample) { meta, active -> events.add(meta to active) }
+        assertEquals(listOf(TouchBindings.META_MENU_CYCLE to true), events)
+    }
+
+    @Test
     fun joystickLayoutCoversEveryNativeControlExactlyOnce() {
         for ((game, count) in mapOf("d1" to 48, "d2" to 56)) {
             val buttonSlots = joystickButtons(game).values.flatMap { listOf(it.primary, it.secondary) }
@@ -130,6 +165,7 @@ class ControllerTriggerBindingsTest {
             val mapping = ControllerMapping(config.bindings, config.inverts)
             val settings = mapping.joystickSettings(game)
             val buttonMap = mapping.mixerButtons(game)
+            val inputs = ControllerAxisButtons(config.thresholds, buttonMap)
             for ((action, controls) in listOf(0 to listOf("RT", "GAS", "R2"), 1 to listOf("LT", "BRAKE", "L2"))) {
                 assertEquals(TouchBindings.MIXER_BTN_BASE + action, settings.getValue(action))
                 for (control in controls) assertEquals(listOf(action), buttonMap[BUTTON_CONTROLS.getValue(control)])
@@ -139,19 +175,19 @@ class ControllerTriggerBindingsTest {
                 val firstAxis = AXIS_CONTROLS.getValue(controls[0])
                 val secondAxis = AXIS_CONTROLS.getValue(controls[1])
                 values[firstAxis] = 0.29f
-                mixControllerAxisButtons(mixer, values, defaultThresholds(), buttonMap)
+                inputs.mix(mixer, values)
                 assertEquals(emptyList<Pair<Int, Int>>(), events)
                 values[firstAxis] = 1f
-                mixControllerAxisButtons(mixer, values, defaultThresholds(), buttonMap)
+                inputs.mix(mixer, values)
                 values[secondAxis] = 1f
-                mixControllerAxisButtons(mixer, values, defaultThresholds(), buttonMap)
+                inputs.mix(mixer, values)
                 mixer.setButton(action, "ctrl:key", true)
                 values[firstAxis] = 0f
-                mixControllerAxisButtons(mixer, values, defaultThresholds(), buttonMap)
+                inputs.mix(mixer, values)
                 mixer.setButton(action, "ctrl:key", false)
                 assertEquals(listOf(action to 1), events)
                 values[secondAxis] = 0f
-                mixControllerAxisButtons(mixer, values, defaultThresholds(), buttonMap)
+                inputs.mix(mixer, values)
                 assertEquals(listOf(action to 1, action to 0), events)
             }
         }

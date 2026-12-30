@@ -2,7 +2,9 @@ package com.dxxredux.app
 
 import android.content.Context
 import android.content.ContextWrapper
+import com.dxxredux.app.multiplayer.HostGameDefaults
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
@@ -21,6 +23,7 @@ internal fun checkPilotFiles(context: Context) {
                     mode: Int,
                 ) = super.getSharedPreferences(root.name, mode)
             }
+        checkSaveCatalog(File(root, "catalog"))
         checkControllerSlots(privateContext)
         checkConfigImport(privateContext)
         for (game in listOf("d1", "d2")) {
@@ -51,8 +54,10 @@ internal fun checkPilotFiles(context: Context) {
             check(!NativePilotPreferences.readOriginalHomingPrefs(game, root.path).enabled)
             // A malformed binary pilot must roll back any earlier options edits
             val before = options.readBytes()
+            check(options.setLastModified(100000L))
             check(NativePilotPreferences.writeEnginePrefs(game, root.path, 2, true, false, false, false) == -1)
             check(options.readBytes().contentEquals(before))
+            check(options.lastModified() == 100000L) { "$game pilot rollback changed the newest pilot" }
             check(other.delete())
             check(!NativePilotPreferences.readEnginePrefs(game, root.path).hasPotentialConflicts)
         }
@@ -77,10 +82,45 @@ internal fun checkPilotFiles(context: Context) {
         check(orders.readAutoselect("d1", root.path).first() == 3)
         check(orders.writeAutoselect("d1", root.path, intArrayOf(4), secondary) == -1)
         check(orders.readAutoselect("d1", root.path).first() == 3)
+
+        // D2 has a pilot but its binary file is empty. A failed edit must undo the D1 patches
+        val d2Primary = orders.parseWeaponEntries(orders.getPrimaryWeaponEntries("d2")).keys
+        val d2Secondary = orders.parseWeaponEntries(orders.getSecondaryWeaponEntries("d2")).keys
+        val combined =
+            JSONObject()
+                .put("type", "combined_config")
+                .put("version", 3)
+                .put("autoselect_d1", JSONArray((primary + secondary).toList()))
+                .put("autoselect_d2", JSONArray(d2Primary.toList() + d2Secondary))
+        val saved = second.readBytes()
+        val result =
+            runBlocking {
+                ConfigImportExport.importPrepared(privateContext, PreparedConfigImport(combined, "combined_config"))
+            }
+        check(result.message.contains("Could not apply autoselect settings for d2")) { result }
+        check(second.readBytes().contentEquals(saved))
+        check(first.lastModified() == 100000L && second.lastModified() == 102000L)
+        check(orders.readAutoselect("d1", root.path).first() == 3)
     } finally {
         context.deleteSharedPreferences(root.name)
         root.deleteRecursively()
     }
+}
+
+private fun checkSaveCatalog(root: File) {
+    val games = SaveGameData(d1 = true, d2 = true, d1InD2 = true)
+    val file = File(root, "d1x-redux/Players/pilot.sg0")
+    check(file.parentFile!!.mkdirs())
+    check(ResumeSaveBridge.findOptions(root, games) == null)
+
+    // Even if the only slot is unreadable, the launcher must still offer Save Explorer
+    check(file.createNewFile())
+    val choices = checkNotNull(ResumeSaveBridge.findOptions(root, games))
+    check(choices.latestOverall == null)
+    val slot = SaveExplorerBridge.listSlots(root, games).single()
+    check(slot.orphan && !slot.loadable && slot.save.path == file.absolutePath)
+    check(SaveExplorerBridge.deleteSlot(root, slot).deleted)
+    check(!file.exists() && ResumeSaveBridge.findOptions(root, games) == null)
 }
 
 private fun checkControllerSlots(context: Context) {
@@ -113,6 +153,33 @@ private fun checkControllerSlots(context: Context) {
     check(repository.deleteActiveSlot(context).activeIndex == 0)
     check(repository.renameActiveSlot(context, "not allowed").activeSlot.name == DEFAULT_CONFIG_SLOT_NAME)
     check(repository.deleteActiveSlot(context).slots.size == 1 && active.isFile)
+
+    val oneSlot = slots.readBytes()
+    val activeBytes = active.readBytes()
+    val missing = runCatching { repository.selectSlot(context, 2) }
+    val broken = JSONObject(slots.readText()).put("active", "0").toString()
+    slots.writeText(broken)
+    check(repository.load(context).activeSlot.value == defaults.activeSlot.value)
+    val damaged = runCatching { repository.saveActive(context, custom) }
+    check(missing.isFailure && damaged.isFailure) {
+        "Missing slot accepted=${missing.isSuccess}, damaged list overwritten=${damaged.isSuccess}"
+    }
+    check(slots.readText() == broken && active.readBytes().contentEquals(activeBytes))
+    slots.writeBytes(oneSlot)
+
+    // New and switch preserve the outgoing draft, while Duplicate keeps it only in the copy
+    val added = repository.addDefaultSlot(context, "new", currentValue = custom)
+    check(added.activeIndex == 1 && added.slots.first().value == custom)
+    val edited = custom.copy(inverts = setOf("LS_Y"))
+    repository.selectSlot(context, 0, currentValue = edited)
+    val switched = repository.load(context)
+    check(switched.activeSlot.value == custom && switched.slots[1].value == edited)
+    check(readActiveControllerConfig(context) == custom)
+    val copied = repository.duplicateActiveSlot(context, "copied", edited)
+    check(copied.activeSlot.value == edited && copied.slots.first().value == custom)
+    check(readActiveControllerConfig(context) == edited)
+    repository.deleteActiveSlot(context)
+    repository.deleteActiveSlot(context)
 }
 
 private fun checkConfigImport(context: Context) {
@@ -121,12 +188,19 @@ private fun checkConfigImport(context: Context) {
             .put("type", "combined_config")
             .put("version", 3)
             .put("app_settings", JSONObject().put("render_resolution", "640x480"))
-            .put("host_defaults", JSONObject().put("max_players", 3))
+            .put(
+                "host_defaults",
+                JSONObject()
+                    .put("max_players", 3)
+                    .put("offer_mission_download", false)
+                    .put("restrict_noncoop_fov_to_base", true),
+            )
     val prepared = PreparedConfigImport(json, "combined_config")
     val result = runBlocking { ConfigImportExport.importPrepared(context, prepared) }
-    check(!result.contains("failed", ignoreCase = true)) { result }
+    check(result.updatedControls.isEmpty() && !result.message.contains("failed", ignoreCase = true)) { result }
     val prefs = context.getSharedPreferences("dxx_prefs", Context.MODE_PRIVATE)
-    check(prefs.getInt("host_max_players", 0) == 3)
+    val host = HostGameDefaults.load(context)
+    check(host.maxPlayers == 3 && !host.offerMissionDownload && host.restrictNonCoopFovToBase)
     check(prefs.getString("render_resolution", null) == "640x480")
     check(readConfigValueForGame(context.filesDir, "d2", "ResolutionX") == "640") {
         "An imported resolution must reach descent.cfg even without a descent_cfg section"
@@ -157,13 +231,43 @@ private fun checkConfigImport(context: Context) {
         ),
     )
     json.put("active_controller_config_slot", 1)
-    json.put("host_defaults", JSONObject().put("max_players", 5))
-    json.put("app_settings", JSONObject().put("descent_cfg", JSONObject().put("MainViewFov", "120")))
-    check(ConfigImportExport.validateCombinedConfig(json) == null)
+    json.put(
+        "host_defaults",
+        JSONObject()
+            .put("max_players", 5)
+            .put("offer_mission_download", true)
+            .put("restrict_noncoop_fov_to_base", false),
+    )
+    json.put(
+        "app_settings",
+        JSONObject()
+            .put("render_resolution", "800x600")
+            .put("descent_cfg", JSONObject().put("MainViewFov", "120")),
+    )
+    check(ConfigImportExport.prepareCombinedConfig(json).size == 1)
     val failed = runBlocking { ConfigImportExport.importPrepared(context, prepared) }
-    check(failed.contains("Combined config import failed")) { failed }
+    check(failed.updatedControls.isEmpty() && failed.message.contains("Combined config import failed")) { failed }
     check(slots.readBytes().contentEquals(originalSlots) && active.readBytes().contentEquals(originalActive))
     check(blocked.isDirectory && cfg.readBytes().contentEquals(originalCfg))
-    check(prefs.getInt("host_max_players", 0) == 3 && unrelated.lastModified() == 100000L)
+    check(HostGameDefaults.load(context) == host && unrelated.lastModified() == 100000L)
     check(blocked.delete())
+    check(NativeGraphicsSafety.recover(context.filesDir) != 0)
+    check(readConfigResolution(context.filesDir) == "640x480" && cfg.readBytes().contentEquals(originalCfg)) {
+        "Graphics recovery reapplied settings from a failed import"
+    }
+
+    val settings = json.getJSONObject("app_settings")
+    settings.remove("render_resolution")
+    settings.remove("descent_cfg")
+    val saved = runBlocking { ConfigImportExport.importPrepared(context, prepared) }
+    check(saved.updatedControls == listOf(controller)) { saved }
+    check(controller.load(context).activeIndex == 1)
+
+    val malformed = JSONObject().put("bindings", JSONObject().put("A", 123))
+    val rejected =
+        runBlocking {
+            ConfigImportExport.importPrepared(context, PreparedConfigImport(malformed, "controller_config"))
+        }
+    check(rejected.updatedControls.isEmpty() && rejected.message.contains("bindings.A")) { rejected }
+    check(controller.load(context).activeIndex == 1)
 }

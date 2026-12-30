@@ -31,7 +31,7 @@ class FileSetManager(
     )
 
     private val configFile get() = File(filesDir, "file_sets.json")
-    private val setsDir get() = File(importRoot, "sets").also { it.mkdirs() }
+    private val setsDir = File(importRoot, "sets")
 
     /**
      * List all known sets. Always includes "default" even if file_sets.json
@@ -380,6 +380,12 @@ class FileSetManager(
         }
         Log.i(TAG, "Cleared game data from ${currentSets.size} set(s)")
         return currentSets.size
+    }
+
+    // Include on-disk sets even when their names are missing from the launcher list
+    internal fun existingSetDirectories(): List<File> {
+        if (!setsDir.exists()) return emptyList()
+        return checkNotNull(setsDir.listFiles()) { "Could not list file sets" }.filter(File::isDirectory)
     }
 
     internal fun trackedContentUrisForSet(name: String): List<String> {

@@ -10,6 +10,7 @@
 #include <time.h>
 #include <fstream>
 #include <string>
+#include <strings.h>
 #include <vector>
 #include <nlohmann/json.hpp>
 
@@ -101,24 +102,33 @@ bool publish_attachment(const checkpoint_job::attachment &attachment)
 {
 	std::string text = attachment.text;
 	if (attachment.history_slot >= 0) {
-		/* The existing compact history reader expects slot to be the first key */
-		using json = nlohmann::ordered_json;
-		auto entry = json::parse(text, nullptr, false);
-		if (entry.is_array() && entry.size() == 1) entry = json(entry[0]);
-		if (!entry.is_object()) return false;
-		json history = json::array();
-		history.push_back(entry);
+		using nlohmann::json;
+		const auto entry = json::parse(text, nullptr, false);
+		if (!entry.is_object() || !entry.contains("slot") || entry["slot"] != attachment.history_slot ||
+		    !entry.contains("mission") || !entry["mission"].is_string()) return false;
+		auto history = json::array({ entry });
 		std::ifstream stream(attachment.filename, std::ios::binary);
 		std::string old_text(65536, '\0');
 		stream.read(&old_text[0], old_text.size());
 		old_text.resize(static_cast<size_t>(stream.gcount()));
 		const auto old = json::parse(old_text, nullptr, false);
-		if (old.is_array())
+		if (old.is_array()) {
 			for (const auto &item : old) {
-				if (history.size() >= COOP_AUTOSAVE_SLOT_COUNT) break;
-				if (item.is_object() && item.contains("slot") && item["slot"].is_number_integer() &&
-				    item["slot"].get<int>() != attachment.history_slot) history.push_back(item);
+				if (history.size() == COOP_AUTOSAVE_SLOT_COUNT) break;
+				if (!item.is_object() || !item.contains("slot") || !item["slot"].is_number_integer() ||
+				    !item.contains("mission") || !item["mission"].is_string()) continue;
+				const auto &slot = item["slot"];
+				if (slot < COOP_AUTOSAVE_SLOT_FIRST || slot >= COOP_AUTOSAVE_SLOT_FIRST + COOP_AUTOSAVE_SLOT_COUNT)
+					continue;
+				// Different missions rotate through the same numbered slots
+				const auto matches = [&](const json &save) {
+					return save["slot"] == slot &&
+					       !strcasecmp(save["mission"].get_ref<const std::string &>().c_str(),
+					                   item["mission"].get_ref<const std::string &>().c_str());
+				};
+				if (std::none_of(history.begin(), history.end(), matches)) history.push_back(item);
 			}
+		}
 		text = history.dump(2) + "\n";
 	}
 	return checkpoint_file_publish(attachment.filename.c_str(), text.data(), text.size()) != 0;
@@ -198,6 +208,19 @@ struct shutdown_worker {
 	}
 } shutdown;
 } // namespace
+
+int state_checkpoint_publish_attachments(const state_checkpoint_attachment *attachments, unsigned count)
+{
+	const char *root = PHYSFS_getWriteDir();
+	if (!root) return 0;
+	const std::string prefix = std::string(root) + "/";
+	bool ok = true;
+	for (unsigned i = 0; i < count; ++i) {
+		const auto &file = attachments[i];
+		if (!publish_attachment({ prefix + file.filename, file.text, file.history_slot })) ok = false;
+	}
+	return ok;
+}
 
 int state_checkpoint_initialize(void)
 {

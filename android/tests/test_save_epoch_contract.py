@@ -55,7 +55,7 @@ class SaveEpochContractTest(unittest.TestCase):
                     start = source.index("int state_get_save_file_callsign(")
                     reader = source[start : source.index("\n}\n", start) + 3]
                     prefix = definitions + "\n" + record + '\n#include "save_epoch_runtime.h"\n' + thumbnail
-                    prefix += '\nstatic char dgss_id[4] = "DGSS";\n'
+                    prefix += "\n" + re.search(r"^static const char dgss_id\[4\].*?;", source, re.M).group(0) + "\n"
                     header = work / "save_callsign_reader_under_test.h"
                     binary = work / game
 

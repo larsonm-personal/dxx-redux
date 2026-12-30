@@ -16,7 +16,10 @@ set(DXX_PLATFORM_LIBRARIES)
 if(WIN32)
     set(DXX_PLATFORM_LIBRARIES ${DXX_TARGET_PREFIX}arch_win32)
     list(APPEND EXTRA_LIBRARIES glu32 winmm ws2_32 dbghelp)
-    set(CMAKE_EXE_LINKER_FLAGS_DEBUG "${CMAKE_EXE_LINKER_FLAGS_DEBUG} /NODEFAULTLIB:msvcrt.lib")
+    # The MSVC address sanitizer uses the release CRT even in Debug
+    if(MSVC AND NOT DXX_SANITIZERS)
+        set(CMAKE_EXE_LINKER_FLAGS_DEBUG "${CMAKE_EXE_LINKER_FLAGS_DEBUG} /NODEFAULTLIB:msvcrt.lib")
+    endif()
 elseif(APPLE)
     set(DXX_PLATFORM_LIBRARIES ${DXX_TARGET_PREFIX}arch_cocoa)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -53,6 +56,8 @@ function(dxx_add_udp_sources target)
             ${target}
             PRIVATE ${DXX_SHARED_GAME_DIR}/net/auto_net.c
                     ${DXX_SHARED_GAME_DIR}/coop/coop_save.c
+                    ${DXX_SHARED_GAME_DIR}/coop/coop_restore_choice.cpp
+                    ${DXX_SHARED_GAME_DIR}/coop/coop_save_history.cpp
                     ${DXX_SHARED_GAME_DIR}/coop/coop_level_restart.c
                     ${DXX_SHARED_GAME_DIR}/coop/coop_warp.c
                     ${DXX_SHARED_GAME_DIR}/net/net_udp_android_autonet_shared.c)
@@ -67,14 +72,23 @@ function(dxx_configure_windows_game target resource_name)
         # will automatically generate a manifest using this method - which will cause a collision -
         # so we need to tell it not to.
         target_link_options(${target} PRIVATE "/MANIFEST:NO")
-        if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-            # Enable Hot Reload for debug builds
+        # Hot Reload requires incremental linking and conflicts with the address sanitizer
+        if(NOT DXX_SANITIZERS AND NOT DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
             target_link_options(${target} PRIVATE $<$<CONFIG:Debug>:/INCREMENTAL>)
-            target_compile_options(${target} PRIVATE $<$<CONFIG:Debug>:/ZI>)
+            if(POLICY CMP0141)
+                set_property(
+                    TARGET ${target}
+                    PROPERTY
+                        MSVC_DEBUG_INFORMATION_FORMAT
+                        "$<$<CONFIG:Debug>:EditAndContinue>$<$<CONFIG:RelWithDebInfo>:ProgramDatabase>"
+                )
+            else()
+                target_compile_options(${target} PRIVATE $<$<CONFIG:Debug>:/ZI>)
+            endif()
         endif()
     endif()
 
-    set(runtime "${PROJECT_BINARY_DIR}/main")
+    set(runtime "$<TARGET_FILE_DIR:${target}>")
     set(debug_suffix "$<$<CONFIG:Debug>:d>")
     install(FILES "${runtime}/SDL.dll" "${runtime}/physfs.dll" "${runtime}/zlib${debug_suffix}1.dll"
             DESTINATION .)

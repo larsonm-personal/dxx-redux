@@ -2,6 +2,7 @@ package com.dxxredux.app
 
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -256,6 +257,59 @@ class ModManagerMissionZipTest {
         assertTrue(details.categories.any { it.label == "Mission descriptor" })
         assertTrue(details.categories.any { it.label == "Mission assets" })
         assertTrue(details.categories.any { it.label == "Bundled mod archive" })
+    }
+
+    @Test
+    fun importingFromAnOlderManagerKeepsOtherImportsAndToggles() {
+        val root = temporaryFolder.newFolder()
+        val first = ModManager(root)
+        val second = ModManager(root)
+        requireNotNull(first.importMissionZipFile(createMissionZip(), "First.zip"))
+        first.setEnabled("First.zip", false)
+        requireNotNull(second.importMissionZipFile(createMissionZip(), "Second.zip"))
+        val stored = ModManager(root).listMods()
+        assertEquals(listOf("First.zip", "Second.zip"), stored.map { it.filename })
+        assertFalse(stored.first().enabled)
+    }
+
+    @Test
+    fun failedManifestUpdateKeepsThePreviousArchiveAndDownload() {
+        val root = temporaryFolder.newFolder()
+        val manager = ModManager(root)
+        val destination = manager.modFile("Previous.zip")
+        destination.writeText("previous")
+        val incoming = createMissionZip()
+        val original = incoming.readBytes()
+        val manifest = manager.modFile("mod_manifest.json")
+        check(manifest.mkdir())
+
+        val result = runCatching { manager.importMissionZipFileMovingSource(incoming, destination.name) }
+        assertTrue(result.isFailure)
+        assertTrue(manifest.isDirectory)
+        assertTrue(incoming.isFile && incoming.readBytes().contentEquals(original))
+        assertEquals("previous", destination.readText())
+        assertTrue(manager.listMods().isEmpty())
+    }
+
+    @Test
+    fun movingBetweenTiedRanksKeepsHiddenEntriesInPlace() {
+        val root = temporaryFolder.newFolder()
+        val manager = ModManager(root)
+        val names = listOf("First.zip", "Hidden.zip", "Last.zip")
+        for (name in names) requireNotNull(manager.importMissionZipFile(createMissionZip(), name))
+        val manifest = manager.modFile("mod_manifest.json")
+        val json = JSONObject(manifest.readText())
+        for (index in names.indices) json.getJSONArray("mods").getJSONObject(index).put("order", 4)
+        manifest.writeText(json.toString())
+        manager.swapOrder("First.zip", "Last.zip")
+        val ordered = ModManager(root).listMods()
+        assertEquals(names.reversed(), ordered.map { it.filename })
+        assertEquals(listOf(0, 1, 2), ordered.map { it.order })
+
+        manager.moveToFront("First.zip")
+        manager.moveToFront("missing.zip")
+        manager.moveToFront("First.zip")
+        assertEquals(listOf("First.zip", "Last.zip", "Hidden.zip"), ModManager(root).listMods().map { it.filename })
     }
 
     @Test

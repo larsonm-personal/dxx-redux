@@ -9,36 +9,36 @@ static inline int merged_wall_projected_polygon_contains_point(int nv,
                                                                const float *pt_sy,
                                                                float px, float py)
 {
-	float sign = 0.0f;
 	double twice_area = 0;
-	int i;
+	int negative = 0, positive = 0;
 
 	if (!pt_projected || !pt_sx || !pt_sy || nv < 3)
 		return 0;
 
-	for (i = 0; i < nv; i++)
-		if (!pt_projected[i])
+	for (int i = 0; i < nv; i++) {
+		const int next = (i + 1) % nv;
+		if (!pt_projected[i] || !pt_projected[next])
 			return 0;
+		const double dx = (double) pt_sx[next] - pt_sx[i];
+		const double dy = (double) pt_sy[next] - pt_sy[i];
+		const double cross = dx * ((double) py - pt_sy[i]) - dy * ((double) px - pt_sx[i]);
+		twice_area += cross;
 
-	for (i = 0; i < nv; i++) {
-		int next = (i + 1) % nv;
-		float cross = (pt_sx[next] - pt_sx[i]) * (py - pt_sy[i]) -
-		              (pt_sy[next] - pt_sy[i]) * (px - pt_sx[i]);
-
-		/* A collapsed face has no interior. Keep the edge tolerance
-		 * independent of area so tiny nonzero faces can still be hit */
-		twice_area += (double) pt_sx[i] * pt_sy[next] - (double) pt_sy[i] * pt_sx[next];
-		if (fabsf(cross) <= 0.5f)
+		/* Keep the existing edge tolerance, capped at half a pixel even
+		 * for very short edges. The cross product scales with edge length */
+		if (fabs(cross) <= 0.5 && cross * cross <= 0.25 * (dx * dx + dy * dy))
 			continue;
-		if (sign == 0.0f) {
-			sign = cross;
-			continue;
-		}
-		if ((sign < 0.0f && cross > 0.0f) || (sign > 0.0f && cross < 0.0f))
+		if (cross < 0)
+			negative = 1;
+		else
+			positive = 1;
+		if (negative && positive)
 			return 0;
 	}
 
-	return twice_area != 0;
+	/* Check against the actual winding even if only one edge was far
+	 * enough to count. A face projected to a point or line has no area */
+	return twice_area > 0 ? !negative : twice_area < 0 && !positive;
 }
 
 enum merged_wall_geometry_outcome {

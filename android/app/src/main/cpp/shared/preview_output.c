@@ -34,10 +34,16 @@ static void finish_if_drained(struct preview_output *output)
 	for (int i = 0; i < PREVIEW_BUFFER_COUNT; ++i)
 		if (output->queued_frames[i]) return;
 
-	/* Leave a paused preview paused until the user resumes */
-	int playing = PREVIEW_PLAYING;
-	__atomic_compare_exchange_n(&output->state, &playing, PREVIEW_STOPPED, 0,
-	                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+	/* A seek can arrive after EOF but before the device plays the last
+	 * buffer. Never wait on the UI here. A silent buffer is already queued,
+	 * so its callback can retry completion if a control is in progress */
+	if (pthread_mutex_trylock(&output->control_mutex) != 0) return;
+	if (__atomic_load_n(&output->seek_target_ms, __ATOMIC_ACQUIRE) < 0) {
+		int playing = PREVIEW_PLAYING;
+		__atomic_compare_exchange_n(&output->state, &playing, PREVIEW_STOPPED, 0,
+		                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+	}
+	pthread_mutex_unlock(&output->control_mutex);
 }
 
 void preview_output_callback(SLAndroidSimpleBufferQueueItf queue, void *context)
@@ -149,6 +155,7 @@ void preview_output_stop(struct preview_output *output)
 	destroy_device(&output->device);
 	pcm_ring_reset(&output->ring);
 	__atomic_store_n(&output->played_frames, 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&output->seek_target_ms, -1, __ATOMIC_RELEASE);
 	__atomic_store_n(&output->source_finished, 0, __ATOMIC_RELEASE);
 }
 

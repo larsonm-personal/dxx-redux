@@ -19,13 +19,16 @@ function Get-BrowserResults {
     $arguments = @('-NoProfile', '-File', $browser, '-ListOnly')
     if ($Query) { $arguments += @('-Query', $Query) }
     if ($MissionJson) { $arguments += @('-MissionJson') + $MissionJson }
-    if ($Level) { $arguments += @('-Level') + @($Level | ForEach-Object { [string]$_ }) }
+    if ($null -ne $Level -and $Level.Count) { $arguments += @('-Level') + @($Level | ForEach-Object { [string]$_ }) }
     $json = (& $pwsh @arguments) | Out-String
     if ($LASTEXITCODE -ne 0) { throw "Browser list failed for query $Query" }
     if (-not $json.Trim()) { return @() }
     return @($json | ConvertFrom-Json)
 }
 
+if (@(Get-BrowserResults -MissionJson Counterstrike.json -Level 0).Count) {
+    throw 'Level zero matched numbered campaign levels'
+}
 $castaway = @(Get-BrowserResults -Query 'castaway 2')
 if ($castaway.Count -ne 1 -or $castaway[0].MissionJson -ne 'castaway_redux.json' -or $castaway[0].Level -ne 2) {
     throw 'castaway 2 did not select the expected level'
@@ -72,7 +75,8 @@ foreach ($suffix in @('json', 'simulation.json')) {
 }
 Write-Host 'Original D1 and fan conversion identity and search priority passed'
 
-$archivePath = Join-Path $repoRoot 'game_data/mission_files/descent.fan_d2_conversion.zip'
+. (Join-Path $repoRoot 'android/helpers/standard_game_data.ps1')
+$archivePath = Join-Path (Get-TestGameDataRoot -RepoRoot $repoRoot) 'mission_files/descent.fan_d2_conversion.zip'
 if (-not (Test-Path -LiteralPath $archivePath -PathType Leaf)) {
     Write-Host 'RESULT: SKIP (browser checks passed; paired archive validation requires descent.fan_d2_conversion.zip)'
     exit 2

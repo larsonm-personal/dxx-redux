@@ -25,7 +25,7 @@ try {
     } else { New-GuidebotNavigationData -RepoRoot $repoRoot -OutputRoot $outputRoot -HogDir $HogDir }
     $extraDir = Join-Path $outputRoot 'maximum'
     New-Item -ItemType Directory -Path $extraDir | Out-Null
-    $maximumArchive = Join-Path $repoRoot 'game_data/mission_files/descent_maximum_fixed.zip'
+    $maximumArchive = Join-Path (Get-TestGameDataRoot -RepoRoot $repoRoot) 'mission_files/descent_maximum_fixed.zip'
     $hasMaximum = -not $PublicDemo -and (Test-Path -LiteralPath $maximumArchive -PathType Leaf)
     if ($hasMaximum) {
         Expand-Archive -LiteralPath $maximumArchive -DestinationPath (Join-Path $extraDir 'missions') -Force

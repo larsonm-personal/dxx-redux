@@ -1,48 +1,20 @@
 # TEST-SUPPORT: owner=test_guidebot_route_regressions
-param(
-    [switch] $NoBuild
-)
+param([switch]$NoBuild)
 
 $ErrorActionPreference = 'Stop'
-$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$runner = Join-Path $repoRoot 'android\helpers\regenerate_all_guidebot_simulations.ps1'
-$outputRoot = Join-Path $repoRoot 'android\temp\counterstrike_level10_key_carriers_test'
-
-if (Test-Path -LiteralPath $outputRoot) {
-    Remove-Item -LiteralPath $outputRoot -Recurse -Force
-}
-
-& $runner -Mode Headless -MissionJson Counterstrike.json -Level 10 -Repeat 2 `
-    -OutputRoot $outputRoot -NoBuild:$NoBuild
-
-$resultFile = Get-ChildItem -LiteralPath (Join-Path $outputRoot 'results') `
-    -Filter '*_run_1.json' -File | Select-Object -First 1
-if (-not $resultFile) {
-    throw 'Counterstrike level 10 route artifact is missing'
-}
-
-$result = Get-Content -LiteralPath $resultFile.FullName -Raw | ConvertFrom-Json
-$labels = @($result.objectives.label)
-foreach ($expected in @(
-        'Destroy robot carrying blue key',
-        'Destroy robot carrying gold key',
-        'Destroy robot carrying red key',
-        'Open hidden door',
-        'Reactor',
-        'Exit'
-    )) {
-    if ($expected -notin $labels) {
-        throw "Counterstrike level 10 did not complete $expected`: status=$($result.status), labels=$($labels -join ', ')"
+& (Join-Path $PSScriptRoot 'counterstrike_route.ps1') -Level 10 -NoBuild:$NoBuild -ExpectedObjectives @(
+    'Destroy robot carrying blue key',
+    'Destroy robot carrying gold key',
+    'Destroy robot carrying red key',
+    'Shoot switch trigger 18',
+    'Fly-through trigger 1',
+    'Shoot switch trigger 25',
+    'Reactor',
+    'Exit'
+) -CheckRun {
+    param($result, $log)
+    $access = @($result.objectives | Where-Object { $null -ne $_.access_for_route_step })
+    if ($access.Count -ne 1 -or $access[0].trigger -ne 1 -or $access[0].access_for_route_step -ne 5) {
+        throw 'Trigger 1 must give access to switch 25 without replacing it'
     }
 }
-if ($result.status -ne 'confirmed') {
-    throw "Counterstrike level 10 route was not confirmed: status=$($result.status), problem=$($result.problem)"
-}
-$simulationFile = Join-Path $outputRoot 'results\Counterstrike.simulation.json'
-$simulation = Get-Content -LiteralPath $simulationFile -Raw | ConvertFrom-Json
-$level = @($simulation.levels | Where-Object { $_.level_num -eq 10 })[0]
-if ($level.status -ne 'ok') {
-    throw "Counterstrike level 10 normalized regression result is $($level.status): $($level.problem)"
-}
-
-Write-Host "Counterstrike level 10 key-carrier route passed: frames=$($result.frames)"

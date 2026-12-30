@@ -59,8 +59,11 @@
 
     { "action": "reset_state" },
 
-    // Clear any existing game data set
-    { "action": "setup_command", "command": "clear_set", "args": { "name": "default" }, "post_delay_ms": 1000 },
+    // Remove any interrupted import without clearing the default file set
+    { "action": "setup_command", "command": "delete_set", "args": { "name": "gog_d1_test" } },
+    { "action": "setup_command", "command": "create_set", "args": { "name": "gog_d1_test" } },
+    { "action": "setup_command", "command": "switch_set", "args": { "name": "gog_d1_test" } },
+    { "action": "wait_for", "field": "active_set", "value": "gog_d1_test", "timeout_ms": 10000 },
 
     { "action": "log", "message": "Importing ${INSTALLER_LABEL}" },
 
@@ -100,8 +103,8 @@
     { "action": "assert_button", "text": "Launch Descent 1", "enabled": true },
     { "action": "log", "message": "D1 files verified -- switching to game" },
 
-    // Ensure default set is still active before launch.
-    { "action": "setup_command", "command": "switch_set", "args": { "name": "default" }, "post_delay_ms": 500 },
+    // Ensure the test-owned import set is active before launch
+    { "action": "setup_command", "command": "switch_set", "args": { "name": "gog_d1_test" }, "post_delay_ms": 500 },
 
     { "action": "enter_game", "game": "d1" },
 

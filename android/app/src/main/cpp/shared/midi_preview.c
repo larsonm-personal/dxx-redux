@@ -45,6 +45,8 @@
 static struct preview_output s_output = {
 	.tag = TAG,
 	.volume = MUSIC_MIDI_PREVIEW_VOLUME_SCALE,
+	.control_mutex = PTHREAD_MUTEX_INITIALIZER,
+	.seek_target_ms = -1,
 	.queue_mutex = PTHREAD_MUTEX_INITIALIZER,
 };
 
@@ -57,7 +59,6 @@ static int s_renderer_snapshot;
 static tml_message *s_midi = NULL; /* parsed MIDI message list        */
 static struct midi_seek_timeline s_timeline;
 
-static int s_seek_target_ms = -1;
 static int s_duration_ms = 0;
 static double s_hmp_end_ms;
 static struct hmp_tsf_state s_hmp_saved_state;
@@ -65,7 +66,6 @@ static struct hmp_tsf_state s_hmp_initial_state;
 static int s_output_rate = 48000;
 static float s_gain_db = MUSIC_MIDI_PREVIEW_GAIN_DB;
 static int s_max_voices = 128;
-static pthread_mutex_t s_control_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 /* Android music diagnostics: no synth work or logging on the audio callback */
 static unsigned int s_callback_count, s_underrun_count, s_consumed_frames, s_first_audio_ms;
@@ -327,12 +327,12 @@ static void *render_thread_func(void *data)
 
 	while (preview_output_state(&s_output) != PREVIEW_STOPPED) {
 		int sleep_usec = 0;
-		int target_ms = __atomic_load_n(&s_seek_target_ms, __ATOMIC_ACQUIRE);
+		int target_ms = __atomic_load_n(&s_output.seek_target_ms, __ATOMIC_ACQUIRE);
 		if (target_ms >= 0) {
 			approximate_seek(target_ms);
 			/* Keep the requested position visible until the new queue is ready.
 			 * A newer seek during reconstruction takes precedence. */
-			__atomic_compare_exchange_n(&s_seek_target_ms, &target_ms, -1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+			__atomic_compare_exchange_n(&s_output.seek_target_ms, &target_ms, -1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 		}
 		if (preview_output_state(&s_output) != PREVIEW_PLAYING || preview_output_draining(&s_output)) {
 			sleep_usec = 20000;
@@ -389,16 +389,16 @@ int midi_preview_init(AAssetManager *mgr, const char *soundfont_path, int prefer
 	music_synth *replacement;
 	char *path;
 	if (!soundfont_path) return 0;
-	pthread_mutex_lock(&s_control_mutex);
+	pthread_mutex_lock(&s_output.control_mutex);
 	if (s_tsf && s_soundfont_path && s_prefer_fm == prefer_fm && s_reverb == reverb && s_chorus == chorus && s_equalizer == equalizer && !strcmp(s_soundfont_path, soundfont_path)) {
-		pthread_mutex_unlock(&s_control_mutex);
+		pthread_mutex_unlock(&s_output.control_mutex);
 		return 1;
 	}
 	path = strdup(soundfont_path);
 	replacement = path ? music_synth_load(mgr, path, prefer_fm) : NULL;
 	if (!replacement) {
 		free(path);
-		pthread_mutex_unlock(&s_control_mutex);
+		pthread_mutex_unlock(&s_output.control_mutex);
 		return 0;
 	}
 	/* Stop/join rendering before replacing its synth or freeing old samples */
@@ -416,15 +416,15 @@ int midi_preview_init(AAssetManager *mgr, const char *soundfont_path, int prefer
 	s_soundfont_path = path;
 	s_prefer_fm = prefer_fm;
 	LOGI("SoundFont loaded (%d presets)", music_synth_get_presetcount(s_tsf));
-	pthread_mutex_unlock(&s_control_mutex);
+	pthread_mutex_unlock(&s_output.control_mutex);
 	return 1;
 }
 
 int midi_preview_get_eq(void)
 {
-	pthread_mutex_lock(&s_control_mutex);
+	pthread_mutex_lock(&s_output.control_mutex);
 	int result = music_synth_get_eq(s_tsf);
-	pthread_mutex_unlock(&s_control_mutex);
+	pthread_mutex_unlock(&s_output.control_mutex);
 	return result;
 }
 
@@ -435,7 +435,7 @@ int midi_preview_start(const unsigned char *data, int len,
 	int midi_len = len;
 	struct hmp_playback_info hmp_info;
 	char timing[PROP_VALUE_MAX];
-	pthread_mutex_lock(&s_control_mutex);
+	pthread_mutex_lock(&s_output.control_mutex);
 
 	/* Stop any existing preview */
 	midi_preview_stop_internal();
@@ -448,12 +448,12 @@ int midi_preview_start(const unsigned char *data, int len,
 
 	if (!data || len <= 0 || sample_rate < 8000 || sample_rate > 96000) {
 		LOGE("Invalid args");
-		pthread_mutex_unlock(&s_control_mutex);
+		pthread_mutex_unlock(&s_output.control_mutex);
 		return 0;
 	}
 	if (!s_tsf) {
 		LOGE("Not initialized -- call midi_preview_init first");
-		pthread_mutex_unlock(&s_control_mutex);
+		pthread_mutex_unlock(&s_output.control_mutex);
 		return 0;
 	}
 
@@ -464,7 +464,7 @@ int midi_preview_start(const unsigned char *data, int len,
 	if (is_hmp) {
 		if (!music_synth_convert_hmp(s_tsf, data, len, 0, &midi_data, &midi_len, &hmp_info)) {
 			LOGE("HMP -> MIDI conversion failed");
-			pthread_mutex_unlock(&s_control_mutex);
+			pthread_mutex_unlock(&s_output.control_mutex);
 			return 0;
 		}
 		__atomic_store_n(&s_renderer_snapshot, music_synth_is_fm(s_tsf), __ATOMIC_RELEASE);
@@ -479,7 +479,7 @@ int midi_preview_start(const unsigned char *data, int len,
 	if (midi_data) d_free(midi_data);
 	if (!s_midi) {
 		LOGE("tml_load_memory failed");
-		pthread_mutex_unlock(&s_control_mutex);
+		pthread_mutex_unlock(&s_output.control_mutex);
 		return 0;
 	}
 	int duration_ms = is_hmp ? (int) (s_hmp_end_ms + 0.999999) : midi_message_duration_ms(s_midi);
@@ -496,7 +496,6 @@ int midi_preview_start(const unsigned char *data, int len,
 	}
 	music_synth_set_max_voices(s_tsf, s_max_voices);
 	reset_midi_timeline();
-	__atomic_store_n(&s_seek_target_ms, -1, __ATOMIC_RELEASE);
 
 	LOGI("Starting MIDI playback (%d bytes, duration=%dms, rate=%d)",
 	     midi_len, s_duration_ms, sample_rate);
@@ -506,10 +505,10 @@ int midi_preview_start(const unsigned char *data, int len,
 
 	if (!preview_output_start(&s_output, sample_rate, render_thread_func)) {
 		midi_preview_stop_internal();
-		pthread_mutex_unlock(&s_control_mutex);
+		pthread_mutex_unlock(&s_output.control_mutex);
 		return 0;
 	}
-	pthread_mutex_unlock(&s_control_mutex);
+	pthread_mutex_unlock(&s_output.control_mutex);
 	return 1;
 }
 
@@ -517,7 +516,6 @@ static void midi_preview_stop_internal(void)
 {
 	/* The renderer is the sole owner of the running synth and timeline */
 	preview_output_stop(&s_output);
-	__atomic_store_n(&s_seek_target_ms, -1, __ATOMIC_RELEASE);
 	if (s_midi) {
 		if (s_hmp_end_ms > 0 && s_tsf)
 			music_synth_hmp_capture(s_tsf, &s_hmp_saved_state);
@@ -531,38 +529,38 @@ static void midi_preview_stop_internal(void)
 
 void midi_preview_stop(void)
 {
-	pthread_mutex_lock(&s_control_mutex);
+	pthread_mutex_lock(&s_output.control_mutex);
 	midi_preview_stop_internal();
-	pthread_mutex_unlock(&s_control_mutex);
+	pthread_mutex_unlock(&s_output.control_mutex);
 }
 
 void midi_preview_pause(void)
 {
-	pthread_mutex_lock(&s_control_mutex);
+	pthread_mutex_lock(&s_output.control_mutex);
 	preview_output_set_paused(&s_output, 1);
-	pthread_mutex_unlock(&s_control_mutex);
+	pthread_mutex_unlock(&s_output.control_mutex);
 }
 
 void midi_preview_resume(void)
 {
-	pthread_mutex_lock(&s_control_mutex);
+	pthread_mutex_lock(&s_output.control_mutex);
 	preview_output_set_paused(&s_output, 0);
-	pthread_mutex_unlock(&s_control_mutex);
+	pthread_mutex_unlock(&s_output.control_mutex);
 }
 
 int midi_preview_seek(float fraction)
 {
 	int target_ms;
-	pthread_mutex_lock(&s_control_mutex);
+	pthread_mutex_lock(&s_output.control_mutex);
 	if (preview_output_state(&s_output) == PREVIEW_STOPPED || isnan(fraction)) {
-		pthread_mutex_unlock(&s_control_mutex);
+		pthread_mutex_unlock(&s_output.control_mutex);
 		return 0;
 	}
 	if (fraction < 0.0f) fraction = 0.0f;
 	if (fraction > 1.0f) fraction = 1.0f;
 	target_ms = (int) ((double) fraction * s_duration_ms);
-	__atomic_store_n(&s_seek_target_ms, target_ms, __ATOMIC_RELEASE);
-	pthread_mutex_unlock(&s_control_mutex);
+	__atomic_store_n(&s_output.seek_target_ms, target_ms, __ATOMIC_RELEASE);
+	pthread_mutex_unlock(&s_output.control_mutex);
 	return 1;
 }
 
@@ -571,7 +569,7 @@ int midi_preview_get_state(int *out_position_ms, int *out_duration_ms)
 	int state = preview_output_state(&s_output);
 	int duration_ms = __atomic_load_n(&s_duration_ms, __ATOMIC_ACQUIRE);
 	if (out_position_ms) {
-		int target_ms = __atomic_load_n(&s_seek_target_ms, __ATOMIC_ACQUIRE);
+		int target_ms = __atomic_load_n(&s_output.seek_target_ms, __ATOMIC_ACQUIRE);
 		int rate = __atomic_load_n(&s_output_rate, __ATOMIC_ACQUIRE);
 		*out_position_ms = target_ms >= 0 && state != PREVIEW_STOPPED
 		                       ? target_ms

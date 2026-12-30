@@ -21,17 +21,19 @@ internal object ControllerConfigSlotRepository : ConfigSlotRepository<Controller
 
     /** Refresh generated tables after an upgrade without resetting bindings or patching pilots */
     fun ensureActiveConfig(context: Context) {
-        val file = activeFile(context.filesDir)
-        if (file.isFile) {
-            try {
-                if (isNativeControllerConfigValid(JSONObject(file.readText()))) return
-            } catch (error: Exception) {
-                Log.w("ControllerConfig", "Could not read active config, rebuilding from slots", error)
+        AtomicFilePublication.transaction {
+            val file = activeFile(context.filesDir)
+            if (file.isFile) {
+                try {
+                    if (isNativeControllerConfigValid(JSONObject(file.readText()))) return@transaction
+                } catch (error: Exception) {
+                    Log.w("ControllerConfig", "Could not read active config, rebuilding from slots", error)
+                }
             }
+            val active = load(context).activeSlot.value
+            AtomicFilePublication.writeUtf8(file, activeJson(active).toString(2))
+            Log.i("ControllerConfig", "Rebuilt controller config (version $CONTROLLER_CONFIG_VERSION)")
         }
-        val active = load(context).activeSlot.value
-        AtomicFilePublication.writeUtf8(file, activeJson(active).toString(2))
-        Log.i("ControllerConfig", "Rebuilt controller config (version $CONTROLLER_CONFIG_VERSION)")
     }
 
     override fun afterSave(

@@ -45,6 +45,13 @@ if [[ ${#SCRIPTS[@]} == 0 ]]; then
     SCRIPTS=("$SCRIPT_DIR/live_game_probe.jsonc")
 fi
 
+for script in "${SCRIPTS[@]}"; do
+    if [[ ! -f $script || ! -r $script ]]; then
+        echo "ERROR: Cannot read script: $script" >&2
+        exit 1
+    fi
+done
+
 source "$SCRIPT_DIR/adb.sh"
 python=$(find_python3) || {
     echo "ERROR: Python 3 is needed to check automation result files" >&2
@@ -69,13 +76,8 @@ else:
 
 run_single_test() (
     local script=$1 run_id="shell-$$-$RANDOM-$RANDOM"
-    local remote="files/$run_id.jsonc" report status start
+    local remote="files/$run_id.jsonc" report status start running
     echo "TEST: ${script##*/}"
-    if [[ ! -f $script ]]; then
-        echo "ERROR: Script not found: $script" >&2
-        return 1
-    fi
-
     # Use a unique file inside this installation. No intermediate shared copy.
     trap '"$ADB" shell run-as "$PACKAGE" rm -f "$remote" >/dev/null 2>&1 || true' EXIT
     if ! "$ADB" shell -T run-as "$PACKAGE" tee "$remote" <"$script" >/dev/null; then
@@ -89,6 +91,9 @@ run_single_test() (
 
     start=$SECONDS
     while ((SECONDS - start < TIMEOUT_SEC)); do
+        # Read the saved result after checking the process. The game can finish between ADB calls
+        running=true
+        "$ADB" shell pidof "$PACKAGE:game" >/dev/null 2>&1 || running=false
         report=$(app_file automation_result.json 2>/dev/null) || report=
         if [[ $report == *"$run_id"* ]]; then
             status=$(result_status "$run_id" <<<"$report") || status=FAIL
@@ -103,7 +108,7 @@ run_single_test() (
                 ;;
             esac
         fi
-        if ! "$ADB" shell pidof "$PACKAGE:game" >/dev/null 2>&1; then
+        if ! $running; then
             echo "  Game exited without a matching result" >&2
             break
         fi

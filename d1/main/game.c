@@ -1169,6 +1169,9 @@ window *game_setup(void)
 		game_wind = window_create(&grd_curscreen->sc_canvas, 0, 0, SWIDTH, SHEIGHT, game_handler, NULL);
 		if (!game_wind)
 			return NULL;
+	} else if (grd_curscreen) {
+		// Without a window, no activation event selects the gameplay canvas
+		set_screen_mode(SCREEN_GAME);
 	}
 
 	reset_palette_add();

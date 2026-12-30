@@ -1,4 +1,42 @@
 // Actual native glyph and automap-style ordered line integration
+static void check_array_probe_state()
+{
+	// A caller can read through a different framebuffer with packing enabled
+	GLuint read_fbo = 0, pack = 0;
+	glGenFramebuffers(1, &read_fbo);
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, read_fbo);
+	glGenBuffers(1, &pack);
+	glBindBuffer(GL_PIXEL_PACK_BUFFER, pack);
+	glBufferData(GL_PIXEL_PACK_BUFFER, 32, nullptr, GL_STREAM_READ);
+	glPixelStorei(GL_PACK_ALIGNMENT, 8);
+	glColorMask(GL_TRUE, GL_FALSE, GL_FALSE, GL_TRUE);
+	gles3_shim_debug_mode = 3;
+	gles3_shim_set_soft_surface_pass(2);
+	require(glGetError() == GL_NO_ERROR, "configure nondefault readback state");
+
+	const bool passed = gles3_shim_probe_vbo_arrays();
+	GLint read, draw, buffer, alignment, vertex_enabled;
+	GLboolean mask[4];
+	glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+	glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+	glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &buffer);
+	glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
+	glGetBooleanv(GL_COLOR_WRITEMASK, mask);
+	glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &vertex_enabled);
+	require(read == static_cast<GLint>(read_fbo) && draw == 0, "array probe restores independent read and draw framebuffers");
+	require(buffer == static_cast<GLint>(pack) && alignment == 8, "array probe restores pixel packing");
+	require(mask[0] && !mask[1] && !mask[2] && mask[3], "array probe restores the color mask");
+	require(gles3_shim_debug_mode == 3 && gles3_shim_set_soft_surface_pass(0) == 2, "array probe restores shader overrides");
+	require(!vertex_enabled, "array probe leaves the caller vertex array alone");
+	require(passed, "array probe draws and reads its own pixels");
+
+	gles3_shim_debug_mode = 0;
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+	glPixelStorei(GL_PACK_ALIGNMENT, 4);
+	glDeleteBuffers(1, &pack);
+	glDeleteFramebuffers(1, &read_fbo);
+}
+
 static void batch_clear()
 {
 	g3_start_frame();

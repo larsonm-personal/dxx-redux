@@ -8,14 +8,20 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import com.dxxredux.app.multiplayer.CreateGameDialog
 import com.dxxredux.app.multiplayer.MissionCatalog
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.io.File
+import java.nio.charset.Charset
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 internal class MissionLoadingChecks(
     private val instrumentation: Instrumentation,
@@ -50,7 +56,32 @@ internal class MissionLoadingChecks(
         }
     }
 
+    private fun checkMissionImport() {
+        val root = File(instrumentation.targetContext.cacheDir, "mission-check-${UUID.randomUUID()}")
+        check(root.mkdir())
+        try {
+            val source = File(root, "level.zip")
+            ZipOutputStream(source.outputStream(), Charset.forName("IBM437")).use { zip ->
+                zip.putNextEntry(ZipEntry("caf\u00e9/level.mn2"))
+                zip.write("name = Cafe\nnum_levels = 1\nlevel.rl2\n".toByteArray())
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("caf\u00e9/level.rl2"))
+                zip.write(1)
+                zip.closeEntry()
+            }
+            check(source.inputStream().use { MissionZip.isImportCandidate(it, root) })
+            val manager = ModManager(root)
+            val imported = checkNotNull(manager.importMissionZipFileMovingSource(source))
+            check(!source.exists() && imported.displayName == "Cafe")
+            val file = ModManager(root).modFile(imported.filename)
+            check(MissionZip.inspect(file)?.mission?.path == "caf\u00e9/level.mn2")
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     fun run() {
+        checkMissionImport()
         val activity =
             instrumentation.startActivitySync(
                 Intent(
@@ -63,14 +94,13 @@ internal class MissionLoadingChecks(
         val release = CountDownLatch(1)
         val calls = AtomicInteger()
         val cancelled = CountDownLatch(1)
-        val failNext =
-            java.util.concurrent.atomic
-                .AtomicBoolean(false)
+        val dismissed = CountDownLatch(1)
         try {
             instrumentation.runOnMainSync {
                 activity.setContent {
                     MaterialTheme {
                         if (visible.value) {
+                            DisposableEffect(Unit) { onDispose { dismissed.countDown() } }
                             CreateGameDialog(
                                 title = "Host LAN Game",
                                 confirmLabel = "Host",
@@ -81,12 +111,17 @@ internal class MissionLoadingChecks(
                                 },
                                 loadCatalog = { context, game ->
                                     check(Looper.myLooper() != Looper.getMainLooper()) { "Catalog loaded on UI thread" }
-                                    if (calls.incrementAndGet() == 1) {
-                                        opened.countDown()
-                                        check(release.await(15, TimeUnit.SECONDS)) { "Fixture was never released" }
+                                    when (calls.incrementAndGet()) {
+                                        1 -> {
+                                            opened.countDown()
+                                            check(release.await(15, TimeUnit.SECONDS)) { "Fixture was never released" }
+                                            currentCoroutineContext().ensureActive()
+                                        }
+
+                                        2 -> {
+                                            error("Injected catalog read failure")
+                                        }
                                     }
-                                    currentCoroutineContext().ensureActive()
-                                    if (failNext.getAndSet(false)) error("Injected catalog read failure")
                                     MissionCatalog.load(context, game)
                                 },
                             )
@@ -101,9 +136,9 @@ internal class MissionLoadingChecks(
             check(heartbeat.await(1, TimeUnit.SECONDS)) { "Blocked catalog scan froze UI" }
             click("Cancel")
             check(cancelled.await(1, TimeUnit.SECONDS)) { "Cancel blocked on catalog scan" }
-            waitFor("Dialog did not dismiss") { textNode("Host LAN Game") == null }
+            // The active accessibility window can disappear before Compose cancels the first loader
+            check(dismissed.await(5, TimeUnit.SECONDS)) { "Dialog did not dismiss" }
             release.countDown()
-            failNext.set(true)
             instrumentation.runOnMainSync { visible.value = true }
             waitFor("Catalog failure was not visible") { textNode("Could not load missions") != null }
             click("Retry")

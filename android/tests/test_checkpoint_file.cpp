@@ -96,21 +96,25 @@ int main()
 	std::filesystem::remove(path);
 	/* Launcher discovery starts with a directory, even when the primary is
 	 * missing because a process stopped during publication */
-	const auto slot = folder / "pilot.sg4", secret_slot = folder / "4secret.sgc";
-	CHECK(checkpoint_file_publish_pair(slot.u8string().c_str(), "old", 3, secret_slot.u8string().c_str(), "old-secret", 10));
-	CHECK(checkpoint_file_publish((slot.u8string() + ".pair.pending").c_str(), "bad", 3));
-	CHECK(!checkpoint_file_recover_save(slot.u8string().c_str()));
-	CHECK(read(slot) == "old" && read(secret_slot) == "old-secret");
-	CHECK(checkpoint_file_publish((slot.u8string() + ".pair.pending").c_str(), journal, sizeof(journal)));
-	std::filesystem::rename(slot, slot.u8string() + ".bak");
-	std::filesystem::rename(secret_slot, secret_slot.u8string() + ".bak");
-	checkpoint_file_recover_directory(folder.u8string().c_str());
-	CHECK(read(slot) == "old" && read(secret_slot) == "old-secret");
-	CHECK(!std::filesystem::exists(slot.u8string() + ".pair.pending"));
-	CHECK(checkpoint_file_publish_pair(slot.u8string().c_str(), "next", 4, secret_slot.u8string().c_str(), nullptr, 0));
-	CHECK(read(slot) == "next" && !std::filesystem::exists(secret_slot));
-	std::filesystem::remove(slot);
-	std::filesystem::remove(slot.u8string() + ".pair.lock");
+	const auto verify_recovery = [&](const char *primary_name, const char *companion_name) {
+		const auto slot = folder / primary_name, paired = folder / companion_name;
+		CHECK(checkpoint_file_publish_pair(slot.u8string().c_str(), "old", 3, paired.u8string().c_str(), "old-paired", 10));
+		CHECK(checkpoint_file_publish((slot.u8string() + ".pair.pending").c_str(), "bad", 3));
+		CHECK(!checkpoint_file_recover_save(slot.u8string().c_str()));
+		CHECK(read(slot) == "old" && read(paired) == "old-paired");
+		CHECK(checkpoint_file_publish((slot.u8string() + ".pair.pending").c_str(), journal, sizeof(journal)));
+		std::filesystem::rename(slot, slot.u8string() + ".bak");
+		std::filesystem::rename(paired, paired.u8string() + ".bak");
+		checkpoint_file_recover_directory(folder.u8string().c_str());
+		CHECK(read(slot) == "old" && read(paired) == "old-paired");
+		CHECK(!std::filesystem::exists(slot.u8string() + ".pair.pending"));
+		CHECK(checkpoint_file_publish_pair(slot.u8string().c_str(), "next", 4, paired.u8string().c_str(), nullptr, 0));
+		CHECK(read(slot) == "next" && !std::filesystem::exists(paired));
+		std::filesystem::remove(slot);
+		std::filesystem::remove(slot.u8string() + ".pair.lock");
+	};
+	verify_recovery("pilot.sg4", "4secret.sgc");
+	verify_recovery("coop_progress.json", "coop_progress_inventory.bin");
 	std::filesystem::remove(folder);
 	std::puts("PASS: checkpoint replacement and failed publication preserve existing data");
 }

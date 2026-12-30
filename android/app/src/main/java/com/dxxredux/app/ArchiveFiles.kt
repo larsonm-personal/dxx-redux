@@ -193,10 +193,20 @@ private fun zipFileEntry(
     )
 }
 
+// ZipFile does not promise the checksum verification provided by ZipInputStream
+private fun ZipEntry.checkedStream(input: InputStream): InputStream =
+    ChecksumInputStream
+        .builder()
+        .setInputStream(input)
+        .setChecksum(CRC32())
+        .setCountThreshold(size)
+        .setExpectedChecksumValue(crc)
+        .get()
+
 private class ZipReadableArchive(
     file: File,
 ) : ReadableArchiveFile {
-    private val zip = ZipFile(file)
+    private val zip = ZipFile(file, legacyZipCharset)
     override val format: String = "zip"
     override val entries: List<ArchiveFileEntry> =
         try {
@@ -204,15 +214,21 @@ private class ZipReadableArchive(
                 zip
                     .entries()
                     .asSequence()
-                    .map { entry -> zipFileEntry(entry, budget) }
-                    .toList()
+                    .map { entry ->
+                        // Some ZIP readers expose the directory but only reject the entry when opened
+                        if (entry.method == ZipMethod.ENHANCED_DEFLATED.code) throw ZipException("Deflate64 entry")
+                        zipFileEntry(entry, budget)
+                    }.toList()
             }
         } catch (error: Exception) {
             zip.close()
             throw error
         }
 
-    override fun openInputStream(entry: ArchiveFileEntry): InputStream = zip.getInputStream(entry.handle as ZipEntry)
+    override fun openInputStream(entry: ArchiveFileEntry): InputStream {
+        val member = entry.handle as ZipEntry
+        return member.checkedStream(zip.getInputStream(member))
+    }
 
     override fun close() = zip.close()
 }
@@ -223,7 +239,11 @@ private class Deflate64ReadableArchive(
 ) : ReadableArchiveFile {
     private val zip =
         try {
-            CommonsZipFile.builder().setFile(file).get()
+            CommonsZipFile
+                .builder()
+                .setFile(file)
+                .setCharset(legacyZipCharset)
+                .get()
         } catch (_: IOException) {
             throw originalError
         }
@@ -258,13 +278,7 @@ private class Deflate64ReadableArchive(
 
     override fun openInputStream(entry: ArchiveFileEntry): InputStream {
         val member = entry.handle as ZipArchiveEntry
-        return ChecksumInputStream
-            .builder()
-            .setInputStream(zip.getInputStream(member))
-            .setChecksum(CRC32())
-            .setCountThreshold(member.size)
-            .setExpectedChecksumValue(member.crc)
-            .get()
+        return member.checkedStream(zip.getInputStream(member))
     }
 
     override fun close() = zip.close()

@@ -8,7 +8,10 @@ function New-GuidebotNavigationData {
     $candidates = if ($HogDir) {
         if (-not [IO.Path]::IsPathRooted($HogDir)) { $HogDir = Join-Path $RepoRoot $HogDir }
         @($HogDir)
-    } else { @(Get-StandardGameDataCandidates -RepoRoot $RepoRoot -Game d2) }
+    } else {
+        Get-StandardGameDataCandidates -RepoRoot $RepoRoot -Game d2
+        if ($IncludeD1) { Get-StandardGameDataCandidates -RepoRoot $RepoRoot -Game d1 }
+    }
     $dependencies = @(Get-StandardGameDataDeps | Where-Object { $IncludeD1 -or $_.file -notin @('descent.hog', 'descent.pig') })
     return (New-StandardGameDataStage -Destination (Join-Path $OutputRoot 'base-data') -Candidates $candidates -Dependencies $dependencies).Path
 }
@@ -19,7 +22,8 @@ function Invoke-GuidebotNavigationProcess {
         [string[]]$Arguments,
         [string]$RepoRoot,
         [string]$LogPath,
-        [ValidateRange(1, 300)][int]$TimeoutSeconds = 90
+        [ValidateRange(1, 300)][int]$TimeoutSeconds = 90,
+        [int]$ExpectedExitCode = 0
     )
     $execution = @{ Result = $null }
     $task = [pscustomobject]@{ FilePath = $Exe; Arguments = $Arguments; WorkingDirectory = $RepoRoot; TimeoutSeconds = $TimeoutSeconds }
@@ -28,7 +32,7 @@ function Invoke-GuidebotNavigationProcess {
         Write-Utf8NoBomTextAtomically -Path $LogPath -Text ($result.StandardOutput + "`n" + $result.StandardError)
         $execution.Result = $result
     }
-    if (-not $execution.Result -or $execution.Result.TimedOut -or $execution.Result.ExitCode -ne 0) {
-        throw "Navigation process failed (exit=$($execution.Result.ExitCode), timeout=$($execution.Result.TimedOut)); see $LogPath"
+    if (-not $execution.Result -or $execution.Result.TimedOut -or $execution.Result.ExitCode -ne $ExpectedExitCode) {
+        throw "Navigation process failed (exit=$($execution.Result.ExitCode), expected=$ExpectedExitCode, timeout=$($execution.Result.TimedOut)). See $LogPath"
     }
 }

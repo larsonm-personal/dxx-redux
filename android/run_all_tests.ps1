@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Discovers all jsonc and ps1 tests, automatically provisions required
-    infrastructure (emulators, matchmaking server, Docker NAT containers),
+    infrastructure (emulators and a matchmaking server),
     runs tests sequentially, and produces a summary report. Interactive runs
     without parameters show a profile menu. Interactive Android runs offer a
     target picker unless a serial is set. Redirected runs remain unattended.
@@ -67,7 +67,8 @@
     Maximum wall-clock seconds per test before killing it (default: 120).
 
 .PARAMETER SkipDocker
-    Skip Docker NAT tests even if Docker is available.
+    Accepted for existing scripts. This runner does not provision Docker.
+    Use tests/test_dual_emu.ps1 to run the interactive Docker NAT setup.
 
 .PARAMETER FullExtracts
     Run every CD extraction regression spec. By default, sample one spec using the suite seed.
@@ -109,7 +110,6 @@
     .\run_all_tests.ps1
     .\run_all_tests.ps1 -Filter "test_death*"
     .\run_all_tests.ps1 -StopOnFail
-    .\run_all_tests.ps1 -SkipDocker
     .\run_all_tests.ps1 -Target45Minutes
     .\run_all_tests.ps1 -ReplayDemo
 #>
@@ -162,7 +162,6 @@ $routeSampleSeed = if ($SampleSeed -gt 0) { $SampleSeed } else { [int]([DateTime
 
 . "$helpersDir\run_all_tests_profile_menu.ps1"
 . "$helpersDir\test_helpers.ps1"
-. "$helpersDir\test_process_output.ps1"
 . "$helpersDir\test_suite_progress.ps1"
 . "$helpersDir\runtime_targeted_sampling.ps1"
 . "$helpersDir\test_suite_coverage.ps1"
@@ -237,7 +236,6 @@ $script:threeEmulatorTestActive = $false
 $script:autoServerProc = $null
 $script:startedEmu1 = $false
 $script:startedEmu2 = $false
-$script:startedDocker = $false
 
 function Stop-ChildProcessTree {
     param([int]$ParentProcessId)
@@ -259,6 +257,7 @@ function Request-TestSuiteCancel {
     $script:cancelCleanupStarted = $true
     Write-Host ""
     Write-Host "Ctrl-C received; stopping test runner children" -ForegroundColor Yellow
+    Stop-TestSuiteInfrastructure
     Stop-ChildProcessTree -ParentProcessId $PID
     if ($script:threeEmulatorTestActive) { Stop-ThreeEmulatorTestState }
     Stop-AndroidTestPowerSession -Session $script:activePowerSession
@@ -316,25 +315,8 @@ function Stop-ThreeEmulatorTestState {
     }
 }
 
-function Test-MatchmakingServer {
-    try {
-        $tcp = [System.Net.Sockets.TcpClient]::new()
-        $tcp.Connect("127.0.0.1", 9000)
-        $tcp.Close()
-        return $true
-    } catch { return $false }
-}
-
 function Test-GameDataAvailable {
     return (Ensure-ExtractRegressionOracles -RepoRoot $repoRoot -Context "Full test suite extract tier")
-}
-
-function Test-DockerAvailable {
-    if ($SkipDocker) { return $false }
-    try {
-        $null = docker version --format '{{.Server.Version}}' 2>&1
-        return ($LASTEXITCODE -eq 0)
-    } catch { return $false }
 }
 
 function Test-AnyCommandAvailable {
@@ -688,6 +670,7 @@ function Get-RunAllJsoncTimeoutSeconds {
 $extractTests = @(
     "test_all_extracts",
     "test_mac_extract_saf",
+    "test_gog_import_cancellation",
     "test_gog_installer_d1_unified",
     "test_gog_installer_redbook_unified"
 )  # single emulator + game data, run before the dual-emulator tier
@@ -1623,15 +1606,23 @@ function Invoke-AutomaticStaleEmulatorCleanup {
     }
 }
 
-function Stop-TestSuiteEmulators {
+function Stop-TestSuiteInfrastructure {
+    # Leave servers and emulators that were already running alone
+    if ($script:autoServerProc) {
+        Stop-MatchmakingServer -Process $script:autoServerProc
+        $script:autoServerProc = $null
+    }
     $targetSerials = @()
     if ($script:startedEmu1) { $targetSerials += $script:PRIMARY_EMULATOR_SERIAL }
     if ($script:startedEmu2) { $targetSerials += $script:SECONDARY_EMULATOR_SERIAL }
+    $script:startedEmu1 = $script:startedEmu2 = $false
     foreach ($serial in $targetSerials) {
-        Write-Status "Stopping emulator $serial" "Yellow"
-        if (-not (Stop-ManagedEmulator -Serial $serial)) {
-            Write-Status "Emulator shutdown did not complete for $serial" "Yellow"
-        }
+        try {
+            Write-Status "Stopping emulator $serial" "Yellow"
+            if (-not (Stop-ManagedEmulator -Serial $serial)) {
+                Write-Status "Emulator shutdown did not complete for $serial" "Yellow"
+            }
+        } catch { Write-Warning $_ }
     }
 }
 
@@ -1712,9 +1703,8 @@ function Recover-DualEmulatorEnvironment {
     Invoke-AutomaticStaleEmulatorCleanup
     Reconnect-AdbDevice
 
-    if ($script:autoServerProc -and -not $script:autoServerProc.HasExited) {
-        try { $script:autoServerProc.Kill() } catch {}
-        try { $script:autoServerProc.WaitForExit(5000) } catch {}
+    if ($script:autoServerProc) {
+        Stop-MatchmakingServer -Process $script:autoServerProc
         $script:autoServerProc = $null
     }
 
@@ -2140,7 +2130,16 @@ if ($runnableTests.Count -gt 0 -and $needsApk) {
     Write-Host ""
 }
 
+# Setup, execution and report writing can all fail after starting a process
+trap {
+    if ($script:autoServerProc -or $script:startedEmu1 -or $script:startedEmu2) {
+        Stop-TestSuiteInfrastructure
+    }
+    break
+}
+
 if ($runnableTests.Count -gt 0 -and -not (Invoke-SuitePreflight)) {
+    Stop-TestSuiteInfrastructure
     exit 1
 }
 
@@ -2791,7 +2790,7 @@ if ($runtimeSample) {
     $md += "  - Start target: $($runtimeSample.StartTarget)"
     $md += "  - Last target: $($runtimeSample.LastTarget)"
 }
-$md += "- Auto-provisioned: emu1=$($script:startedEmu1) emu2=$($script:startedEmu2) server=$(($null -ne $script:autoServerProc)) docker=$($script:startedDocker)"
+$md += "- Auto-provisioned: emu1=$($script:startedEmu1) emu2=$($script:startedEmu2) server=$(($null -ne $script:autoServerProc))"
 if ($selectedRegressionDemoSections.Count -gt 0) {
     $md += "- Demo profile: full headless corpus + $demoGraphicsProfile; $selectedRegressionDemoReplayCount replay runs; graphics results compared with their primary headless result"
 }
@@ -2852,17 +2851,6 @@ Write-Host "  Report: $reportFile" -ForegroundColor Cyan
 Write-Host "  Execution evidence: $($evidenceContext.Path)" -ForegroundColor Cyan
 Write-Host ""
 
-
-# -- Cleanup auto-provisioned infrastructure (reverse order) --
-
-if ($script:startedDocker) {
-    Write-Host "Stopping Docker NAT containers..." -ForegroundColor Yellow
-    Stop-DockerNat
-}
-
-# Overnight unattended runs should not leave emulator processes burning CPU/GPU
-Stop-TestSuiteEmulators
-
-# Note: tests that own a server lifecycle clean it up themselves
+Stop-TestSuiteInfrastructure
 
 if ($evidenceFailed -or $failCount -gt 0 -or $timeoutCount -gt 0 -or $notRun.Count -gt 0) { exit 1 } else { exit 0 }

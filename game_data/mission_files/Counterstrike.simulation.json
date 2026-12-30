@@ -80,29 +80,29 @@
         },
         {
           "n": "fly-through 20",
-          "s": 53
+          "s": 54
         },
         {
           "n": "switch 3",
-          "s": 54
+          "s": 55
         },
         {
           "n": "reactor",
-          "s": 54
+          "s": 55
         },
         {
           "n": "exit",
-          "s": 61
+          "s": 62
         }
       ],
-      "total_frames": 3656,
+      "total_frames": 3733,
       "rng_end": {
-        "state": 1670572519,
-        "calls": 5890
+        "state": 473089150,
+        "calls": 6153
       },
       "reactor_escape": {
         "countdown_seconds": 45.0,
-        "simulated_seconds": 6.633331,
+        "simulated_seconds": 7.03334,
         "difficulty": 2
       }
     },
@@ -200,21 +200,21 @@
         },
         {
           "n": "boss",
-          "s": 58
+          "s": 59
         },
         {
           "n": "exit",
-          "s": 65
+          "s": 66
         }
       ],
-      "total_frames": 3879,
+      "total_frames": 3933,
       "rng_end": {
-        "state": 1090630859,
-        "calls": 10814
+        "state": 3594226994,
+        "calls": 10757
       },
       "reactor_escape": {
         "countdown_seconds": 45.0,
-        "simulated_seconds": 6.166672,
+        "simulated_seconds": 6.21666,
         "difficulty": 2
       }
     },
@@ -279,7 +279,7 @@
     {
       "level_num": 6,
       "level_file": "d2levb-2.rl2",
-      "route_input_sha256": "8C42DE5AB515B47EC8CFC9528B900AAC105CB909C629E313BAA989529CD57758",
+      "route_input_sha256": "78BE7371392B04BE7632351F30DD2B6040130F0FA7734B88D2F5635398673105",
       "status": "ok",
       "rng_start": {
         "state": 1,
@@ -299,26 +299,22 @@
           "s": 27
         },
         {
-          "n": "fly-through 4",
-          "s": 34
-        },
-        {
           "n": "reactor",
           "s": 35
         },
         {
           "n": "exit",
-          "s": 43
+          "s": 42
         }
       ],
-      "total_frames": 2562,
+      "total_frames": 2539,
       "rng_end": {
-        "state": 2478466359,
-        "calls": 2738
+        "state": 455709867,
+        "calls": 2654
       },
       "reactor_escape": {
         "countdown_seconds": 45.0,
-        "simulated_seconds": 8.03334,
+        "simulated_seconds": 7.566666,
         "difficulty": 2
       }
     },
@@ -396,21 +392,21 @@
         },
         {
           "n": "boss",
-          "s": 38
+          "s": 40
         },
         {
           "n": "exit",
           "s": 53
         }
       ],
-      "total_frames": 3155,
+      "total_frames": 3195,
       "rng_end": {
-        "state": 4288631289,
-        "calls": 6728
+        "state": 2539002353,
+        "calls": 5520
       },
       "reactor_escape": {
         "countdown_seconds": 45.0,
-        "simulated_seconds": 14.216675,
+        "simulated_seconds": 13.716675,
         "difficulty": 2
       }
     },
@@ -475,7 +471,7 @@
     {
       "level_num": 10,
       "level_file": "d2levc-2.rl2",
-      "route_input_sha256": "FFD93F651212EE0DEA0F810B17F9A64176DE094C819E9D599B4E7F2532617283",
+      "route_input_sha256": "2360647341543F41A94C550378FC9DE63E5ED5CA3AF910F817DD2D39AD64FFEF",
       "status": "ok",
       "rng_start": {
         "state": 1,
@@ -499,8 +495,8 @@
           "s": 89
         },
         {
-          "n": "hidden door",
-          "s": 89
+          "n": "fly-through 1",
+          "s": 90
         },
         {
           "n": "switch 25",
@@ -508,21 +504,21 @@
         },
         {
           "n": "reactor",
-          "s": 127
+          "s": 141
         },
         {
           "n": "exit",
-          "s": 135
+          "s": 152
         }
       ],
-      "total_frames": 8071,
+      "total_frames": 9127,
       "rng_end": {
-        "state": 2767156354,
-        "calls": 14581
+        "state": 1975391211,
+        "calls": 15134
       },
       "reactor_escape": {
         "countdown_seconds": 45.0,
-        "simulated_seconds": 7.633331,
+        "simulated_seconds": 10.683334,
         "difficulty": 2
       }
     },
@@ -620,7 +616,7 @@
         },
         {
           "n": "red key",
-          "s": 130
+          "s": 131
         },
         {
           "n": "boss",
@@ -628,17 +624,17 @@
         },
         {
           "n": "exit",
-          "s": 180
+          "s": 181
         }
       ],
-      "total_frames": 10827,
+      "total_frames": 10835,
       "rng_end": {
         "state": 1859789625,
         "calls": 13064
       },
       "reactor_escape": {
         "countdown_seconds": 45.0,
-        "simulated_seconds": 34.633331,
+        "simulated_seconds": 34.416672,
         "difficulty": 2
       }
     },
@@ -658,11 +654,11 @@
         },
         {
           "n": "gold key",
-          "s": 41
+          "s": 40
         },
         {
           "n": "red key",
-          "s": 52
+          "s": 51
         },
         {
           "n": "reactor",
@@ -673,14 +669,14 @@
           "s": 95
         }
       ],
-      "total_frames": 5674,
+      "total_frames": 5709,
       "rng_end": {
-        "state": 3933462589,
-        "calls": 4868
+        "state": 3989632324,
+        "calls": 5011
       },
       "reactor_escape": {
         "countdown_seconds": 45.0,
-        "simulated_seconds": 14.650009,
+        "simulated_seconds": 14.933334,
         "difficulty": 2
       }
     },
@@ -878,33 +874,33 @@
         },
         {
           "n": "switch 16",
-          "s": 30
+          "s": 31
         },
         {
           "n": "red key",
-          "s": 45
+          "s": 46
         },
         {
           "n": "pass-through 22",
-          "s": 51
+          "s": 52
         },
         {
           "n": "reactor",
-          "s": 61
+          "s": 62
         },
         {
           "n": "exit",
-          "s": 74
+          "s": 75
         }
       ],
-      "total_frames": 4458,
+      "total_frames": 4490,
       "rng_end": {
-        "state": 3000052405,
-        "calls": 5196
+        "state": 3452332802,
+        "calls": 5237
       },
       "reactor_escape": {
         "countdown_seconds": 45.0,
-        "simulated_seconds": 13.299988,
+        "simulated_seconds": 13.28334,
         "difficulty": 2
       }
     },
@@ -1019,10 +1015,6 @@
           "s": 23
         },
         {
-          "n": "switch 12",
-          "s": 33
-        },
-        {
           "n": "fly-through 16",
           "s": 36
         },
@@ -1031,54 +1023,42 @@
           "s": 40
         },
         {
-          "n": "switch 31",
-          "s": 42
-        },
-        {
           "n": "switch 18",
-          "s": 49
-        },
-        {
-          "n": "switch 21",
-          "s": 56
-        },
-        {
-          "n": "switch 11",
-          "s": 64
+          "s": 47
         },
         {
           "n": "switch 12",
-          "s": 76
+          "s": 51
         },
         {
           "n": "fly-through 35",
-          "s": 86
+          "s": 61
         },
         {
           "n": "switch 34",
-          "s": 87
+          "s": 61
         },
         {
           "n": "red key",
-          "s": 90
+          "s": 64
         },
         {
           "n": "boss",
-          "s": 104
+          "s": 78
         },
         {
           "n": "exit",
-          "s": 129
+          "s": 103
         }
       ],
-      "total_frames": 7713,
+      "total_frames": 6189,
       "rng_end": {
-        "state": 2049978194,
-        "calls": 9829
+        "state": 435615542,
+        "calls": 6577
       },
       "reactor_escape": {
         "countdown_seconds": 45.0,
-        "simulated_seconds": 24.899994,
+        "simulated_seconds": 24.933334,
         "difficulty": 2
       }
     },
@@ -1163,29 +1143,33 @@
           "s": 97
         },
         {
+          "n": "fly-through 4",
+          "s": 114
+        },
+        {
           "n": "switch 10",
-          "s": 98
+          "s": 129
         },
         {
           "n": "exit",
-          "s": 109
+          "s": 139
         }
       ],
-      "total_frames": 6547,
+      "total_frames": 8341,
       "rng_end": {
-        "state": 2680633618,
-        "calls": 10149
+        "state": 1564627250,
+        "calls": 13829
       },
       "reactor_escape": {
         "countdown_seconds": 45.0,
-        "simulated_seconds": 13.333328,
+        "simulated_seconds": 43.233337,
         "difficulty": 2
       }
     },
     {
       "level_num": 23,
       "level_file": "d2levf-3.rl2",
-      "route_input_sha256": "D0687B13BD396AA5AA885E0CAD28058579C4C72FCA88F7B02F959B7A01291882",
+      "route_input_sha256": "CDC1389318B6F2062DDD65751166E6EE34A654BCC125E8200A882B849E563A84",
       "status": "ok",
       "rng_start": {
         "state": 1,
@@ -1194,10 +1178,6 @@
       "objectives": [
         {
           "n": "fly-through 10",
-          "s": 4
-        },
-        {
-          "n": "hidden door",
           "s": 4
         },
         {
@@ -1249,7 +1229,7 @@
           "s": 70
         }
       ],
-      "total_frames": 4179,
+      "total_frames": 4183,
       "rng_end": {
         "state": 1352707254,
         "calls": 2609
@@ -1358,14 +1338,14 @@
           "s": 20
         }
       ],
-      "total_frames": 1190,
+      "total_frames": 1189,
       "rng_end": {
         "state": 4285726105,
         "calls": 936
       },
       "reactor_escape": {
         "countdown_seconds": 45.0,
-        "simulated_seconds": 3.516663,
+        "simulated_seconds": 3.516678,
         "difficulty": 2
       }
     },

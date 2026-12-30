@@ -5,6 +5,24 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/../helpers/shareware_test_data.ps1"
 Set-StrictMode -Off
 
+# Resolve only the inputs in the shared tree. Metadata still comes from this checkout
+& {
+    function Assert-SharewareTestDataDirectory($Config, $DataDir) { return $DataDir }
+    $previousRoot = $env:DXX_TEST_GAME_DATA_ROOT
+    try {
+        $env:DXX_TEST_GAME_DATA_ROOT = Join-Path $script:REPO_ROOT 'shared media'
+        $expected = Join-Path $env:DXX_TEST_GAME_DATA_ROOT 'shareware/d1'
+        if ((Resolve-SharewareTestData -RepoRoot $script:REPO_ROOT -Game d1) -cne $expected) {
+            throw 'Shareware tests did not use the external game data root'
+        }
+        if ((Resolve-SharewareTestData -RepoRoot $script:REPO_ROOT -Game d2 -DataDir 'explicit') -cne 'explicit') {
+            throw 'The external game data root overrode an explicit fixture directory'
+        }
+    } finally {
+        $env:DXX_TEST_GAME_DATA_ROOT = $previousRoot
+    }
+}
+
 $names = @(
     'idle_screen_saver', 'independent_trigger_axes', 'pilot_long_hold_delete_unified',
     'gles3_shim_vbo_arrays', 'abort_game_to_main_menu_d2',

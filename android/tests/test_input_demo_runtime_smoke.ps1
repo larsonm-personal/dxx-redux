@@ -25,54 +25,6 @@ $repoRoot = Split-Path (Split-Path $PSScriptRoot)
 
 $outRoot = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $repoRoot "temp/input_demo_runtime_smoke/$DataEdition" }
 
-function Get-GameConfig {
-    param([string]$Name)
-
-    if ($DataEdition -eq 'shareware') {
-        $config = Get-SharewareTestGameConfig -RepoRoot $repoRoot -Game $Name
-        $config.Exe = Get-InputDemoExecutablePath -RepoRoot $repoRoot -GameName $Name
-        return $config
-    }
-
-    switch ($Name) {
-        'd1' {
-            return @{
-                Exe = Get-InputDemoExecutablePath -RepoRoot $repoRoot -GameName 'd1'
-                Name = 'd1'
-                Mission = 'd1'
-                RequiredFiles = @('DESCENT.HOG', 'DESCENT.PIG')
-                RequiredHashes = @(
-                    @{ File = 'DESCENT.HOG'; Sha256 = '83d76ff0c46bb2e7348a49bdd287ad764abeda0d851bfb16b42c1ede93b21052' },
-                    @{ File = 'DESCENT.PIG'; Sha256 = '093f9cc029200e9d71d5e14f2f06e5e876a658dd64dc664d6911c5d24d7b64fe' }
-                )
-                DefaultDataDirs = @(
-                    (Join-RegressionPath $repoRoot 'game_data' 'extracted' 'd1 mac extracted'),
-                    (Join-RegressionPath $repoRoot 'game_data_to_copy_to_emulator' 'temp')
-                )
-            }
-        }
-        'd2' {
-            return @{
-                Exe = Get-InputDemoExecutablePath -RepoRoot $repoRoot -GameName 'd2'
-                Name = 'd2'
-                Mission = 'd2'
-                RequiredFiles = @('DESCENT2.HOG', 'DESCENT2.HAM', 'GROUPA.PIG')
-                RequiredHashes = @(
-                    @{ File = 'DESCENT2.HOG'; Sha256 = 'f1abf516512739c97b43e2e93611a2398fc9f8bc7a014095ebc2b6b2fd21b703' },
-                    @{ File = 'DESCENT2.HAM'; Sha256 = '5233242206c677d65db7f075dd61f2b0a1b7bbe8cd65f56d769efaee1cc38b4d' },
-                    @{ File = 'GROUPA.PIG'; Sha256 = 'facdde6cf8a2cab99ea39ba06931872a1fe5636fe211e61fb58c57d706bf627b' }
-                )
-                DefaultDataDirs = @(
-                    (Join-RegressionPath $repoRoot 'game_data_to_copy_to_emulator' 'temp'),
-                    (Join-RegressionPath $repoRoot 'game_data' 'extracted' 'descent 2 demo 1-0_extracted')
-                )
-            }
-        }
-    }
-
-    throw "Unsupported game: $Name"
-}
-
 function Resolve-SmokeDataDir {
     param([hashtable]$Config)
 
@@ -156,9 +108,11 @@ function Assert-SmokeTraces {
 function Invoke-ReplaySmoke {
     param([string]$GameName, [hashtable]$Recording)
 
-    $config = Get-GameConfig $GameName
+    $config = Get-InputDemoGameConfig -RepoRoot $repoRoot -Game $GameName -DataEdition $DataEdition
     $override = if ($GameName -eq 'd1') { $D1Exe } else { $D2Exe }
-    if ($override) { $config.Exe = (Resolve-Path -LiteralPath $override).Path }
+    $config.Exe = if ($override) { (Resolve-Path -LiteralPath $override).Path } else {
+        Get-InputDemoExecutablePath -RepoRoot $repoRoot -GameName $GameName
+    }
     if (-not (Test-Path -LiteralPath $config.Exe -PathType Leaf)) { throw "Built executable not found: $($config.Exe)" }
     $resolvedDataDir = Resolve-SmokeDataDir -Config $config
     $resultDir = Join-Path $outRoot "results/$GameName"

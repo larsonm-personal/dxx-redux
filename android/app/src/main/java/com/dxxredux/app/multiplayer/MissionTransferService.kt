@@ -649,7 +649,7 @@ internal object MissionTransferService {
             )
         require(imported != null)
         reportFinalizing(wrapperSize, force = true)
-        promoteImportedMission(manager, imported.filename)
+        manager.moveToFront(imported.filename)
         files.sidecar.delete()
         val resolved = MissionCompatibilityResolver.resolve(context, requirement, "coop")
         require(resolved.status == MissionCompatibilityStatus.MATCH)
@@ -917,18 +917,6 @@ internal object MissionTransferService {
         val stem = if (dot > 0) original.substring(0, dot) else original
         val suffix = if (dot > 0) original.substring(dot) else ".zip"
         return "${stem}_${requirement.sha256?.take(8)}$suffix"
-    }
-
-    private fun promoteImportedMission(
-        manager: ModManager,
-        filename: String,
-    ) {
-        while (true) {
-            val ordered = manager.listMods().sortedBy { it.order }
-            val index = ordered.indexOfFirst { it.filename == filename }
-            if (index <= 0) return
-            manager.moveUp(index)
-        }
     }
 
     internal fun transferReport(

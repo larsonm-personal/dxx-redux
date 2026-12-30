@@ -2,6 +2,7 @@ package com.dxxredux.app
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -66,8 +67,43 @@ class CustomAudioSetManagerTest {
 
         manager.removeSet("album")
         manager.addSet(CustomAudioSetManager.AudioSet("movies", "Movies", listOf("(mov) INTRO.mp3")))
+        File(manager.setDir("movies").apply { mkdirs() }, "(mov) INTRO.mp3").writeText("fixture")
+        assertFalse(manager.hasUsableTrack())
         assertNull(manager.writeM3U())
         assertTrue(manager.getDetailedTrackList().isEmpty())
+    }
+
+    @Test
+    fun aLinkedTrackDoesNotFallBackToAnUnrelatedLocalCopy() {
+        val manager = CustomAudioSetManager(temporaryFolder.root)
+        val name = "track.ogg"
+        manager.addSet(
+            CustomAudioSetManager.AudioSet(
+                "set",
+                "Linked",
+                listOf(name),
+                referencedUris = mapOf(name to "content://test/track"),
+            ),
+        )
+        File(manager.setDir("set").apply { mkdirs() }, name).writeText("old track")
+        assertFalse(manager.hasUsableTrack())
+        assertTrue(manager.hasUsableTrack { true })
+        assertNull(manager.writeM3U())
+    }
+
+    @Test
+    fun playlistAndEmptyTrackNamesArePublishedTogether() {
+        val root = temporaryFolder.root
+        val manager = CustomAudioSetManager(root)
+        manager.addSet(CustomAudioSetManager.AudioSet("set", "Untitled", listOf("track.ogg")))
+        File(manager.setDir("set").apply { mkdirs() }, "track.ogg").writeText("fixture")
+        val playlist = File(root, CustomAudioSetManager.PLAYLIST_FILE).apply { writeText("previous") }
+        val blocked = temporaryFolder.newFolder(CustomAudioSetManager.NAMES_FILE)
+        assertTrue(runCatching { manager.writeM3U() }.isFailure)
+        assertEquals("previous", playlist.readText())
+        check(blocked.delete())
+        assertEquals(playlist.absolutePath, manager.writeM3U())
+        assertEquals(0, JSONObject(blocked.readText()).getJSONArray("records").length())
     }
 
     @Test

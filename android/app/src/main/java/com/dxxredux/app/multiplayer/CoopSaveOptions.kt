@@ -8,7 +8,6 @@ import kotlinx.coroutines.withContext
 internal data class CoopSaveOptions(
     val saves: List<CoopSaveEntry> = emptyList(),
     val warnings: Map<CoopSaveEntry, String?> = emptyMap(),
-    val resumeLevel: Int? = null,
 ) {
     companion object {
         suspend fun load(
@@ -23,9 +22,8 @@ internal data class CoopSaveOptions(
                 val started = System.nanoTime()
                 try {
                     val clientId = ClientIdentity.getInstallationId(context)
-                    val restorable = readRestorableCoopSaves(context.filesDir, game, mission, clientId)
-                    val progress = readCoopProgressAsEntry(context.filesDir, game, mission, clientId)
-                    val saves = restorable + listOfNotNull(progress)
+                    val lastLevel = catalog.find(mission)?.levelCount ?: 0
+                    val saves = readRestorableCoopSaves(context.filesDir, game, mission, clientId, lastLevel)
                     CoopSaveOptions(
                         saves,
                         saves.associateWith {
@@ -37,7 +35,6 @@ internal data class CoopSaveOptions(
                                 catalog,
                             )
                         },
-                        resumeLevel = progress?.level?.takeIf { restorable.isEmpty() },
                     )
                 } finally {
                     LauncherDebugLog.log(

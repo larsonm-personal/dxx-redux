@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "physfs.h"
 #include "coop_level_restart.h"
 #include "coop_campaign.h"
 #include "game.h"
@@ -89,10 +90,7 @@ void coop_restore_status_complete(void) {}
 void coop_restore_status_failed(void) {}
 int state_android_build_coop_sidecar_filename(char *path, size_t size, const char *name)
 {
-	(void) path;
-	(void) size;
-	(void) name;
-	return 0;
+	return snprintf(path, size, "test-%s", name) < (int) size;
 }
 void state_android_ensure_parent_dirs_for_path(const char *path)
 {
@@ -100,14 +98,11 @@ void state_android_ensure_parent_dirs_for_path(const char *path)
 }
 void android_save_set_sanitize_component(char *dst, size_t size, const char *src, const char *fallback)
 {
-	(void) fallback;
-	snprintf(dst, size, "%s", src);
+	snprintf(dst, size, "%s", *src ? src : fallback);
 }
 int PHYSFSX_rename(const char *a, const char *b)
 {
-	(void) a;
-	(void) b;
-	return 0;
+	return rename(a, b) == 0;
 }
 int PHYSFSX_exists(const char *path, int ignorecase)
 {
@@ -122,9 +117,31 @@ static void frames_until(int seconds)
 		coop_level_restart_maybe_capture_ready();
 }
 
-int main(void)
+static void test_builtin_checkpoint(const char *program)
+{
+	const char *manifest = "coop_level_start_default.json";
+	char text[2048] = { 0 };
+	PHYSFS_File *file;
+
+	CHECK(PHYSFS_init(program) && PHYSFS_setWriteDir(".") && PHYSFS_mount(".", NULL, 1));
+	CHECK(!PHYSFS_exists(manifest) && !PHYSFS_exists("test-level_start_highest.sav"));
+	Current_mission_filename = "";
+	Current_level_num = 3;
+	coop_level_restart_note_natural_level(Current_level_num);
+	coop_level_restart_maybe_capture_ready();
+	file = PHYSFS_openRead(manifest);
+	CHECK(file && PHYSFS_readBytes(file, text, sizeof(text) - 1) > 0 && PHYSFS_close(file));
+	CHECK(PHYSFS_delete(manifest) && PHYSFS_delete("test-level_start_highest.sav") && PHYSFS_deinit());
+	CHECK(strstr(text, "\"mission\": \"\""));
+	CHECK(strstr(text, "\"checkpoint_id\": \"default\""));
+	/* The serializer's sixth capture is one byte with value 6 */
+	CHECK(strstr(text, "\"checksum\": 51141113"));
+}
+
+int main(int argc, char **argv)
 {
 	Mission mission = { 0 };
+	(void) argc;
 	mission.filename = "descent";
 	Current_mission = &mission;
 	Players[0].connected = CONNECT_PLAYING;
@@ -155,6 +172,7 @@ int main(void)
 	coop_level_restart_note_restore_begin();
 	frames_until(35);
 	CHECK(attempts == 5);
+	test_builtin_checkpoint(argv[0]);
 	coop_level_restart_clear();
 	CHECK(!coop_level_restart_buffer());
 	puts("PASS: level-start rejected captures are bounded, recover and retain previous bytes");
