@@ -93,6 +93,28 @@ static int check_sections(const char *path)
 	    playsave_text_read_section(path, "[observer]", &field, 1) || value != -1)
 		return 0;
 
+	// Match the engine's Mac, DOS and Unix line endings without moving unrelated text
+	const char classic[] = "[D2X Options]\r[cockpit]\rkeep=7\rmode=3\r[end]\r[end]\r";
+	if (!write_fixture(path, (const unsigned char *) classic, sizeof(classic) - 1) ||
+	    !playsave_text_read_section(path, "[cockpit]", &field, 1) || value != 3 ||
+	    !playsave_text_update_section(path, header, "[cockpit]", &mode, 1) ||
+	    !expect_contents(path, "[D2X Options]\r[cockpit]\rkeep=7\rmode=2\n[end]\r[end]\r")) {
+		fprintf(stderr, "Classic Mac pilot options failed\n");
+		return 0;
+	}
+
+	// Only top-level settings inside the options block are visible to the game
+	const char scoped[] = "[D2X Options]\n[observer]\n[cockpit]\nmode=9\n[end]\n[end]\n"
+	                      "[cockpit]\nmode=0\n[end]\n[CoCkPiT]\nmode=3\n[end]\n[end]\n"
+	                      "[cockpit]\nmode=5\n[end]\n";
+	if (!write_fixture(path, (const unsigned char *) scoped, sizeof(scoped) - 1) ||
+	    !playsave_text_read_section(path, "[cockpit]", &field, 1) || value != 3 ||
+	    !playsave_text_update_section(path, header, "[cockpit]", &mode, 1) ||
+	    !playsave_text_read_section(path, "[cockpit]", &field, 1) || value != 2) {
+		fprintf(stderr, "Pilot section scope failed, read mode %d\n", value);
+		return 0;
+	}
+
 	const char duplicates[] = "[D2X Options]\n[music]\nVOLUME=0\nvolume=3\n[end]\n[music]\nname=keep\n[end]\n[end]\n";
 	return write_fixture(path, (const unsigned char *) duplicates, sizeof(duplicates) - 1) &&
 	       playsave_text_update_section(path, header, "[music]", &volume, 1) &&

@@ -20,10 +20,15 @@ struct text_buffer {
 // Keep the original line ending when copying through untouched settings.
 static size_t line_size(const unsigned char *line, size_t available, size_t *length)
 {
-	const unsigned char *newline = memchr(line, '\n', available);
-	const size_t content = newline ? (size_t) (newline - line) : available;
-	*length = content && line[content - 1] == '\r' ? content - 1 : content;
-	return content + (newline != NULL);
+	size_t size = 0;
+	while (size < available && line[size] != '\r' && line[size] != '\n')
+		++size;
+	*length = size;
+	if (size < available && line[size] == '\r')
+		++size;
+	if (size < available && line[size] == '\n')
+		++size;
+	return size;
 }
 
 static int is_header(const unsigned char *line, size_t length)
@@ -47,6 +52,11 @@ static int line_starts_with(const unsigned char *line, size_t length,
 static int line_equals(const unsigned char *line, size_t length, const char *expected)
 {
 	return length == strcspn(expected, "\r\n") && line_starts_with(line, length, expected, length);
+}
+
+static int is_options_header(const unsigned char *line, size_t length)
+{
+	return line_equals(line, length, "[D1X Options]") || line_equals(line, length, "[D2X Options]");
 }
 
 static int append(struct text_buffer *buffer, const void *data, size_t size)
@@ -79,6 +89,7 @@ static int append(struct text_buffer *buffer, const void *data, size_t size)
 static int finish_line(struct text_buffer *output)
 {
 	return !output->size || output->data[output->size - 1] == '\n' ||
+	       output->data[output->size - 1] == '\r' ||
 	       append(output, "\n", 1);
 }
 
@@ -132,6 +143,7 @@ int playsave_text_read_section(const char *path, const char *section_header,
 	unsigned char *input;
 	size_t size;
 	int in_section = 0, found = 0;
+	unsigned depth = 0;
 
 	if (!path || !section_header || !fields || !read_file(path, &input, &size))
 		return 0;
@@ -139,10 +151,17 @@ int playsave_text_read_section(const char *path, const char *section_header,
 		unsigned char *line = input + position;
 		size_t length;
 		position += line_size(line, size - position, &length);
+		// Match the writer's scope and let later top-level settings override earlier ones
 		if (is_header(line, length)) {
-			if (in_section)
-				break;
-			in_section = line_equals(line, length, section_header);
+			if (line_equals(line, length, "[end]")) {
+				if (!depth)
+					break;
+				--depth;
+				in_section = 0;
+			} else if (depth || !is_options_header(line, length)) {
+				in_section = !depth && line_equals(line, length, section_header);
+				++depth;
+			}
 			continue;
 		}
 		if (!in_section)
@@ -208,7 +227,7 @@ int playsave_text_update_section(const char *path, const char *options_header,
 				--depth;
 				in_section = 0;
 			}
-			if (!depth && line_equals(line, length, options_header)) {
+			if (!depth && is_options_header(line, length)) {
 				has_options = 1;
 			} else {
 				in_section = !depth && line_equals(line, length, section_header);
