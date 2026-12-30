@@ -1955,17 +1955,11 @@ static void coop_append_other_slots(char *buf, int *off, int buf_size,
 #define COOP_PROGRESS_INV_VER 5
 #define COOP_PROGRESS_INV_HDR 26
 
-static uint32_t coop_progress_inventory_checksum(const void *data, size_t size)
+static uint32_t coop_progress_inventory_checksum(const coop_player_record *records, size_t count,
+                                                 const coop_recovery_item *recovery, size_t recovery_count)
 {
-	const unsigned char *bytes = data;
-	uint32_t hash = 2166136261u;
-	size_t i;
-
-	for (i = 0; i < size; ++i) {
-		hash ^= bytes[i];
-		hash *= 16777619u;
-	}
-	return hash;
+	const uint32_t checksum = coop_save_checksum(records, count * sizeof(*records), 2166136261u);
+	return coop_save_checksum(recovery, recovery_count * sizeof(*recovery), checksum);
 }
 
 static void coop_write_progress_inventory(void)
@@ -2016,8 +2010,7 @@ static void coop_write_progress_inventory_file(const char *filename)
 		num++;
 	}
 	for (i = 0; i < coop_num_absent; i++) records[num++] = coop_absent_list[i];
-	checksum = coop_progress_inventory_checksum(records, (size_t) num * sizeof(records[0]));
-	checksum = coop_save_checksum(recovery, (size_t) recovery_count * sizeof(*recovery), checksum);
+	checksum = coop_progress_inventory_checksum(records, num, recovery, recovery_count);
 	write_ok = write_ok && PHYSFS_write(fp, &tag, 4, 1) == 1;
 	write_ok = write_ok && PHYSFS_write(fp, &ver, 2, 1) == 1;
 	write_ok = write_ok && PHYSFS_write(fp, mission, 9, 1) == 1;
@@ -2059,7 +2052,7 @@ int coop_load_progress_inventory(void)
 	int host_record = -1;
 	const char *host_callsign;
 	const char *host_client_id;
-	int host_restored = 0;
+	int valid;
 
 	if (coop_progress_restore_attempted_level == Current_level_num)
 		return 0;
@@ -2079,69 +2072,29 @@ int coop_load_progress_inventory(void)
 	if (!fp)
 		return 0;
 
-	if (PHYSFS_read(fp, &tag, 4, 1) != 1 || tag != COOP_PROGRESS_INV_TAG) {
-		PHYSFS_close(fp);
-		return 0;
-	}
-	if (PHYSFS_read(fp, &ver, 2, 1) != 1 || ver != COOP_PROGRESS_INV_VER) {
-		PHYSFS_close(fp);
-		return 0;
-	}
-	if (PHYSFS_read(fp, mission, 9, 1) != 1) {
-		PHYSFS_close(fp);
-		return 0;
-	}
-	if (PHYSFS_read(fp, &level, 2, 1) != 1) {
-		PHYSFS_close(fp);
-		return 0;
-	}
-	if (PHYSFS_read(fp, &num, 1, 1) != 1 || num == 0 || num > MAX_PLAYERS + COOP_MAX_REMEMBERED_PLAYERS) {
-		PHYSFS_close(fp);
-		return 0;
-	}
-	if (PHYSFS_read(fp, &recovery_count, 4, 1) != 1 || PHYSFS_read(fp, &checksum, 4, 1) != 1 ||
-	    recovery_count > UINT32_MAX / sizeof(*recovery)) {
-		PHYSFS_close(fp);
-		return 0;
-	}
-	expected_length = COOP_PROGRESS_INV_HDR + (PHYSFS_sint64) num * sizeof(records[0]) +
-	                  (PHYSFS_sint64) recovery_count * sizeof(*recovery);
-	if (PHYSFS_fileLength(fp) != expected_length ||
-	    PHYSFS_read(fp, records, sizeof(records[0]), num) != num) {
-		PHYSFS_close(fp);
-		return 0;
-	}
-	if (recovery_count) {
-		recovery = (coop_recovery_item *) malloc((size_t) recovery_count * sizeof(*recovery));
-		if (!recovery || PHYSFS_read(fp, recovery, sizeof(*recovery), recovery_count) != recovery_count) {
-			free(recovery);
-			PHYSFS_close(fp);
-			return 0;
-		}
-	}
-	int valid = PHYSFS_close(fp) && checksum == coop_save_checksum(recovery,
-	                                                               (size_t) recovery_count * sizeof(*recovery),
-	                                                               coop_progress_inventory_checksum(records, (size_t) num * sizeof(records[0])));
-	/* A progress resume creates a new mine; none of the old spew is present */
-	for (uint32_t n = 0; n < recovery_count; n++) {
-		if (recovery[n].state == COOP_RECOVERY_LIVE || recovery[n].state == COOP_RECOVERY_DORMANT ||
-		    recovery[n].state == COOP_RECOVERY_RECLAIMING) recovery[n].state = COOP_RECOVERY_CREDIT;
-		recovery[n].object_index = recovery[n].remote_index = -1;
-	}
-	if (valid) valid = coop_recovery_set_pending(recovery, recovery_count);
-	free(recovery);
-	if (!valid) return 0;
-
+	if (PHYSFS_read(fp, &tag, 4, 1) != 1 || tag != COOP_PROGRESS_INV_TAG ||
+	    PHYSFS_read(fp, &ver, 2, 1) != 1 || ver != COOP_PROGRESS_INV_VER ||
+	    PHYSFS_read(fp, mission, sizeof(mission), 1) != 1 ||
+	    PHYSFS_read(fp, &level, 2, 1) != 1 ||
+	    PHYSFS_read(fp, &num, 1, 1) != 1 || !num || num > MAX_PLAYERS + COOP_MAX_REMEMBERED_PLAYERS ||
+	    PHYSFS_read(fp, &recovery_count, 4, 1) != 1 || PHYSFS_read(fp, &checksum, 4, 1) != 1 ||
+	    recovery_count > UINT32_MAX / sizeof(*recovery))
+		goto reject;
 	if (strncasecmp(mission, Current_mission_filename, 8) != 0) {
-		COOP_SAVE_LOG(CON_NORMAL, "coop_save: progress inventory mission mismatch ('%s' vs '%s')\n",
+		COOP_SAVE_LOG(CON_NORMAL, "coop_save: progress inventory mission mismatch ('%.8s' vs '%s')\n",
 		              mission, Current_mission_filename);
-		return 0;
+		goto reject;
 	}
 	if (level != Current_level_num - 1) {
 		COOP_SAVE_LOG(CON_NORMAL, "coop_save: progress inventory level mismatch (L%d vs current L%d)\n",
 		              level, Current_level_num);
-		return 0;
+		goto reject;
 	}
+	expected_length = COOP_PROGRESS_INV_HDR + (PHYSFS_sint64) num * sizeof(records[0]) +
+	                  (PHYSFS_sint64) recovery_count * sizeof(*recovery);
+	if (PHYSFS_fileLength(fp) != expected_length ||
+	    PHYSFS_read(fp, records, sizeof(records[0]), num) != num)
+		goto reject;
 
 	host_callsign = Players[Player_num].callsign;
 	host_client_id = Netgame.players[Player_num].client_id;
@@ -2150,34 +2103,59 @@ int coop_load_progress_inventory(void)
 		if (!memchr(records[i].callsign, '\0', sizeof(records[i].callsign)) ||
 		    !memchr(records[i].client_id, '\0', sizeof(records[i].client_id)) ||
 		    records[i].original_slot >= MAX_PLAYERS)
-			return 0;
+			goto reject;
 		for (j = 0; j < i; ++j) {
 			if (strncasecmp(records[i].callsign, records[j].callsign, COOP_CALLSIGN_LEN) == 0 ||
 			    (records[i].client_id[0] && records[j].client_id[0] &&
 			     strncmp(records[i].client_id, records[j].client_id, COOP_CLIENT_ID_LEN) == 0))
-				return 0;
+				goto reject;
 		}
 		if ((host_client_id[0] && strncmp(records[i].client_id, host_client_id, COOP_CLIENT_ID_LEN) == 0) ||
 		    strncasecmp(records[i].callsign, host_callsign, COOP_CALLSIGN_LEN) == 0) {
 			if (host_record >= 0)
-				return 0;
+				goto reject;
 			host_record = i;
 		}
 	}
-	if (host_record < 0 || !coop_recovery_apply_pending())
+	if (host_record < 0)
+		goto reject;
+
+	if (recovery_count) {
+		recovery = (coop_recovery_item *) malloc((size_t) recovery_count * sizeof(*recovery));
+		if (!recovery || PHYSFS_read(fp, recovery, sizeof(*recovery), recovery_count) != recovery_count)
+			goto reject;
+	}
+	if (!PHYSFS_close(fp) || checksum != coop_progress_inventory_checksum(records, num, recovery, recovery_count)) {
+		free(recovery);
+		return 0;
+	}
+
+	/* A progress resume creates a new mine; none of the old spew is present */
+	for (uint32_t n = 0; n < recovery_count; n++) {
+		if (recovery[n].state == COOP_RECOVERY_LIVE || recovery[n].state == COOP_RECOVERY_DORMANT ||
+		    recovery[n].state == COOP_RECOVERY_RECLAIMING) recovery[n].state = COOP_RECOVERY_CREDIT;
+		recovery[n].object_index = recovery[n].remote_index = -1;
+	}
+	valid = coop_recovery_set_pending(recovery, recovery_count);
+	free(recovery);
+	if (!valid || !coop_recovery_apply_pending())
 		return 0;
 	coop_recovery_prepare_rejoin(Player_num, &records[host_record]);
 	coop_apply_record_to_player(Player_num, &records[host_record], 0);
-	host_restored = 1;
 	for (i = 0; i < num; ++i) {
 		if (i == host_record)
 			continue;
 		coop_remember_absent_record(&records[i], level);
 	}
 	coop_progress_restore_attempted_level = Current_level_num;
-	COOP_SAVE_LOG(CON_NORMAL, "coop_save: loaded progress inventory (L%d, %d records, host_restored=%d, %d absent)\n",
-	              level, (int) num, host_restored, coop_num_absent);
+	COOP_SAVE_LOG(CON_NORMAL, "coop_save: loaded progress inventory (L%d, %d records, host_restored=1, %d absent)\n",
+	              level, (int) num, coop_num_absent);
 	return 1;
+
+reject:
+	PHYSFS_close(fp);
+	free(recovery);
+	return 0;
 }
 
 void coop_write_progress_json(void)

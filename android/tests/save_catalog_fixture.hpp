@@ -5,6 +5,10 @@ extern "C" {
 #include "android_save_format.h"
 #include "android_save_meta.h"
 #include "android_save_set.h"
+#include "coop/coop_recovery.h"
+#include "gameseq.h"
+#include "mission.h"
+#include "multi.h"
 }
 
 namespace catalog_fixture
@@ -82,6 +86,43 @@ static void test_last_save_set()
 	            std::string(path) == "save_sets/last_coop.txt" && std::string(text) == "Pilot\ndefault\n",
 	        "checkpoint uses the active scope and save root");
 	Game_mode = 0;
+}
+
+static void test_coop_progress()
+{
+	Mission mission{};
+	char name[] = "Mine";
+	mission.filename = name;
+	Current_mission = &mission;
+	Current_level_num = 2;
+	Player_num = Multi_master_playernum = 0;
+	N_players = 1;
+	Game_mode = GM_MULTI_COOP; // Exercise the host side without a live transport
+	auto &host = Players[0];
+	host.connected = CONNECT_PLAYING;
+	std::strcpy(host.callsign, "Pilot");
+	host.score = 7200;
+	coop_write_progress_json();
+	require(PHYSFS_exists("coop_progress_inventory.bin"), "save the host's completed level inventory");
+	host.score = 0;
+
+	// An unrelated pending restore must survive rejection of this level's inventory
+	coop_recovery_item item{};
+	item.id = 42;
+	item.world_level = 2;
+	item.state = COOP_RECOVERY_CREDIT;
+	std::strcpy(item.callsign, "Wing");
+	require(coop_recovery_set_pending(&item, 1), "stage another restore's gear");
+	require(!coop_load_progress_inventory() && !host.score, "progress cannot resume on the completed level");
+	require(coop_recovery_apply_pending() && coop_recovery_count() == 1 && coop_recovery_data()[0].id == 42,
+	        "rejected progress leaves pending gear alone");
+
+	Current_level_num = 3;
+	require(coop_load_progress_inventory() && host.score == 7200, "apply progress on the following level");
+	host.score++;
+	require(!coop_load_progress_inventory() && host.score == 7201, "progress cannot replace later gameplay");
+	Game_mode = 0;
+	Current_mission = nullptr;
 }
 
 static void test_choices()
@@ -230,4 +271,5 @@ static void test_save_catalog()
 	catalog_fixture::test_game_data();
 	catalog_fixture::test_repair(false);
 	catalog_fixture::test_repair(true);
+	catalog_fixture::test_coop_progress();
 }
