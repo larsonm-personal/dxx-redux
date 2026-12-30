@@ -694,7 +694,8 @@ int mission_owns_resource_directory(const char *source)
 void free_mission(void)
 {
 #ifdef DXX_XL_RUNTIME
-	d_free(Current_mission_descriptor);
+	if (Current_mission_descriptor)
+		d_free(Current_mission_descriptor);
 	Current_mission_descriptor_root[0] = '\0';
 	xl_preview_clear_mission();
 	xl_resource_select_mission(0);

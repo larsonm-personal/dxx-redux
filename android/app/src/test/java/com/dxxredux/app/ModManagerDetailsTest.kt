@@ -226,6 +226,39 @@ class ModManagerDetailsTest {
     }
 
     @Test
+    fun unavailableArchivesKeepTheirIdentityAndExplainTheProblem() {
+        val files = createTempDirectory("mod-details-unavailable").toFile()
+        try {
+            val manager = ModManager(files)
+            val archive = manager.modFile("broken.zip")
+            val mod =
+                ModManager.ModInfo(
+                    filename = archive.name,
+                    displayName = "Broken",
+                    enabled = false,
+                    addedAt = 0,
+                    sizeBytes = 1234,
+                    game = "d2",
+                    order = 0,
+                    kind = ModManager.MOD_KIND_MISSION_ZIP,
+                )
+            val missing = manager.getModDetails(mod, files)
+            assertEquals(archive.absolutePath, missing.archivePath)
+            assertEquals(0L, missing.archiveSizeBytes)
+            assertTrue(missing.problems.single().contains("missing"))
+
+            ZipOutputStream(archive.outputStream()).use { it.writeEntry("readme.txt", "No mission") }
+            val empty = manager.getModDetails(mod, files)
+            assertEquals(archive.absolutePath, empty.archivePath)
+            assertEquals(archive.length(), empty.archiveSizeBytes)
+            assertEquals(0, empty.fileCount)
+            assertTrue(empty.problems.single().contains("mission descriptor"))
+        } finally {
+            files.deleteRecursively()
+        }
+    }
+
+    @Test
     fun detailsRejectArchivePastAdmissionEntryLimit() {
         val filesDir = createTempDirectory("mod-detail-entry-cap").toFile()
         val setDir = File(filesDir, "sets/default").also { it.mkdirs() }

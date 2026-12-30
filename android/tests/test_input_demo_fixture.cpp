@@ -11,40 +11,7 @@
 #include "input_demo_fixture.h"
 #include "input_demo_limits.h"
 #include "input_demo_rng_mode.h"
-
-#ifndef DXX_INPUT_DEMO_BUILD_NUMBERi
-#define DXX_INPUT_DEMO_BUILD_NUMBERi 0
-#endif
-
-#ifndef DXX_INPUT_DEMO_GIT_VERSION
-#define DXX_INPUT_DEMO_GIT_VERSION "unknown"
-#endif
-
-static int report_failure(const char *message)
-{
-	fprintf(stderr, "%s\n", message);
-	return 1;
-}
-
-static int report_failure_string(const std::string &message)
-{
-	return report_failure(message.c_str());
-}
-
-static bool read_text_file(const char *path, std::string *text)
-{
-	FILE *f = fopen(path, "rb");
-	char buffer[256];
-	size_t bytes;
-
-	if (!f)
-		return false;
-	text->clear();
-	while ((bytes = fread(buffer, 1, sizeof(buffer), f)) != 0)
-		text->append(buffer, bytes);
-	fclose(f);
-	return true;
-}
+#include "input_demo_test_state.hpp"
 
 static int expect_streaming_demo(const std::string &text, const std::string &expected,
                                  bool valid)
@@ -55,7 +22,7 @@ static int expect_streaming_demo(const std::string &text, const std::string &exp
 	for (int from_file = 0; from_file != 2; ++from_file) {
 		// Failed ingestion must not replace a previously loaded recording
 		if (!input_demo_file_parse_text(expected, &parsed, &error))
-			return report_failure_string("stream test reference failed: " + error);
+			return report_failure("stream test reference failed: " + error);
 		bool success;
 		if (from_file) {
 			FILE *file = fopen(path, "wb");
@@ -70,7 +37,7 @@ static int expect_streaming_demo(const std::string &text, const std::string &exp
 		} else
 			success = input_demo_file_parse_text(text, &parsed, &error);
 		if (success != valid)
-			return report_failure_string("streaming fixture admission mismatch: " + error);
+			return report_failure("streaming fixture admission mismatch: " + error);
 		if (!input_demo_file_to_text(parsed, &actual, &error) || actual != expected)
 			return report_failure("streaming fixture changed recording contents");
 	}
@@ -101,115 +68,15 @@ static int expect_streaming_boundaries(const std::string &expected)
 	input_demo_file demo;
 	std::string error, large;
 	if (!input_demo_file_parse_text(expected, &demo, &error))
-		return report_failure_string(error);
+		return report_failure(error);
 	demo.frames[0].has_diag = true;
 	demo.frames[0].diag_json = "{\"padding\":\"" + std::string(2 * 65536, 'x') + "\"}";
 	if (!input_demo_file_to_text(demo, &large, &error))
-		return report_failure_string(error);
+		return report_failure(error);
 	if (expect_streaming_demo(large, large, true))
 		return 1;
 	if (input_demo_file_read(nullptr, &demo, &error))
 		return report_failure("missing stream path unexpectedly accepted");
-	return 0;
-}
-
-static const char *input_demo_test_game_name(void)
-{
-#if defined(INPUT_DEMO_TEST_D2)
-	return "d2";
-#else
-	return "d1";
-#endif
-}
-
-static int input_demo_test_build_number(void)
-{
-	return DXX_INPUT_DEMO_BUILD_NUMBERi;
-}
-
-static const char *input_demo_test_git_version(void)
-{
-	return DXX_INPUT_DEMO_GIT_VERSION;
-}
-
-static const char *input_demo_test_arch(void)
-{
-#if defined(__aarch64__) || defined(_M_ARM64)
-	return "arm64";
-#elif defined(__arm__) || defined(_M_ARM)
-	return "arm";
-#elif defined(__x86_64__) || defined(_M_X64)
-	return "x86_64";
-#elif defined(__i386__) || defined(_M_IX86)
-	return "x86";
-#else
-	return "unknown";
-#endif
-}
-
-static void fill_test_checkpoint_escort_state(input_demo_checkpoint_escort_state *escort_state)
-{
-	input_demo_checkpoint_escort_state_clear(escort_state);
-	escort_state->valid = 1;
-	escort_state->buddy_allowed_to_talk = 0;
-	escort_state->buddy_last_seen_player = 1077412;
-	escort_state->buddy_last_player_path_created = 899154;
-	escort_state->escort_kill_object = 42;
-	escort_state->escort_last_path_created = 1077412;
-	escort_state->escort_goal_object = 11;
-	escort_state->escort_special_goal = -1;
-	escort_state->escort_goal_index = 31;
-	escort_state->buddy_messages_suppressed = 1;
-	escort_state->buddy_sorry_time = 262144;
-	escort_state->looking_for_marker = -1;
-	escort_state->last_buddy_key = 7;
-	escort_state->last_buddy_message_time = 65536;
-	escort_state->last_come_back_message_time = 899154;
-	escort_state->buddy_last_missile_time = 524288;
-	escort_state->escort_owner_player = -1;
-}
-
-static int expect_test_checkpoint_escort_state(const input_demo_checkpoint_escort_state *escort_state)
-{
-	if (!escort_state || !escort_state->valid)
-		return report_failure("fixture checkpoint escort state missing");
-	if (escort_state->buddy_allowed_to_talk != 0 ||
-	    escort_state->buddy_last_seen_player != 1077412 ||
-	    escort_state->buddy_last_player_path_created != 899154 ||
-	    escort_state->escort_kill_object != 42 ||
-	    escort_state->escort_last_path_created != 1077412 ||
-	    escort_state->escort_goal_object != 11 ||
-	    escort_state->escort_special_goal != -1 ||
-	    escort_state->escort_goal_index != 31 ||
-	    escort_state->buddy_messages_suppressed != 1 ||
-	    escort_state->buddy_sorry_time != 262144 ||
-	    escort_state->looking_for_marker != -1 ||
-	    escort_state->last_buddy_key != 7 ||
-	    escort_state->last_buddy_message_time != 65536 ||
-	    escort_state->last_come_back_message_time != 899154 ||
-	    escort_state->buddy_last_missile_time != 524288 ||
-	    escort_state->escort_owner_player != -1)
-		return report_failure("fixture checkpoint escort state mismatch");
-	return 0;
-}
-
-static void fill_test_checkpoint_thief_state(input_demo_checkpoint_thief_state *thief_state)
-{
-	input_demo_checkpoint_thief_state_clear(thief_state);
-	thief_state->valid = 1;
-	thief_state->stolen_item_index = 5;
-	thief_state->re_init_thief_time = 1703936;
-	thief_state->last_thief_hit_time = 1507328;
-}
-
-static int expect_test_checkpoint_thief_state(const input_demo_checkpoint_thief_state *thief_state)
-{
-	if (!thief_state || !thief_state->valid)
-		return report_failure("fixture checkpoint thief state missing");
-	if (thief_state->stolen_item_index != 5 ||
-	    thief_state->re_init_thief_time != 1703936 ||
-	    thief_state->last_thief_hit_time != 1507328)
-		return report_failure("fixture checkpoint thief state mismatch");
 	return 0;
 }
 
@@ -236,19 +103,19 @@ static int expect_rng_coalescer(void)
 	frames[4].state = 305420112u;
 	frames[5].state = 305420112u;
 	if (!input_demo_rng_records_coalesce_frames(frames, &records, &error))
-		return report_failure_string(std::string("rng coalescer failed: ") + error);
+		return report_failure(std::string("rng coalescer failed: ") + error);
 	if (records.size() != 3)
 		return report_failure("rng coalescer did not produce three records");
 	if (!input_demo_rng_record_to_json_line(records[0], &line0, &error) ||
 	    !input_demo_rng_record_to_json_line(records[1], &line1, &error) ||
 	    !input_demo_rng_record_to_json_line(records[2], &line2, &error))
-		return report_failure_string(std::string("rng line write failed: ") + error);
+		return report_failure(std::string("rng line write failed: ") + error);
 	if (line0 != "{\"f\":0,\"n\":3,\"s\":305419896}")
-		return report_failure_string(std::string("unexpected rng line 0: ") + line0);
+		return report_failure(std::string("unexpected rng line 0: ") + line0);
 	if (line1 != "{\"f\":3,\"s\":305420112,\"c\":3}")
-		return report_failure_string(std::string("unexpected rng line 1: ") + line1);
+		return report_failure(std::string("unexpected rng line 1: ") + line1);
 	if (line2 != "{\"f\":4,\"n\":2,\"s\":305420112}")
-		return report_failure_string(std::string("unexpected rng line 2: ") + line2);
+		return report_failure(std::string("unexpected rng line 2: ") + line2);
 	return 0;
 }
 
@@ -273,10 +140,10 @@ static int expect_rng_file_round_trip(void)
 	records.push_back(record0);
 	records.push_back(record1);
 	if (!input_demo_rng_records_write_jsonl_file(path, records, &error))
-		return report_failure_string(std::string("rng file write failed: ") + error);
+		return report_failure(std::string("rng file write failed: ") + error);
 	if (!input_demo_rng_records_read_jsonl_file(path, &parsed_records, &error)) {
 		remove(path);
-		return report_failure_string(std::string("rng file read failed: ") + error);
+		return report_failure(std::string("rng file read failed: ") + error);
 	}
 	remove(path);
 	if (parsed_records.size() != 2)
@@ -341,7 +208,7 @@ static int expect_demo_file_output(void)
 	demo.result.difficulty = 2;
 	demo.result.frame_count = 2;
 	if (!input_demo_file_to_text(demo, &text, &error))
-		return report_failure_string(std::string("demo file text failed: ") + error);
+		return report_failure(std::string("demo file text failed: ") + error);
 	expected =
 	    std::string("{\"type\":\"header\",\"version\":2,\"game\":\"") + input_demo_test_game_name() +
 	    "\",\"mission\":\"" + input_demo_test_game_name() +
@@ -355,27 +222,27 @@ static int expect_demo_file_output(void)
 	    "{\"type\":\"result\",\"result\":{\"version\":2,\"game\":\"" + input_demo_test_game_name() +
 	    "\",\"mission\":\"" + input_demo_test_game_name() + "\",\"level\":1,\"difficulty\":2,\"frame_count\":2}}\n";
 	if (text != expected)
-		return report_failure_string(std::string("unexpected demo file text: ") + text);
+		return report_failure(std::string("unexpected demo file text: ") + text);
 	if (expect_streaming_boundaries(expected))
 		return 1;
 	if (!input_demo_file_write(path, demo, &error))
-		return report_failure_string(std::string("demo file write failed: ") + error);
+		return report_failure(std::string("demo file write failed: ") + error);
 	if (!read_text_file(path, &file_text)) {
 		remove(path);
 		return report_failure("could not read demo file");
 	}
 	if (file_text != expected)
-		return report_failure_string(std::string("unexpected demo file text from disk: ") + file_text);
+		return report_failure(std::string("unexpected demo file text from disk: ") + file_text);
 	if (!input_demo_file_read(path, &parsed, &error)) {
 		remove(path);
-		return report_failure_string(std::string("demo file read failed: ") + error);
+		return report_failure(std::string("demo file read failed: ") + error);
 	}
 	remove(path);
 	if (parsed.frames.size() != 2 || parsed.frames[1].rng.state != 101 || !parsed.has_result)
 		return report_failure("demo file round trip corrupted content");
 	commented = "// fixture smoke test\n  // comments before the header are allowed\n" + expected;
 	if (!input_demo_file_parse_text(commented, &parsed, &error))
-		return report_failure_string(std::string("commented demo file read failed: ") + error);
+		return report_failure(std::string("commented demo file read failed: ") + error);
 	if (parsed.frames.size() != 2 || parsed.frames[0].input.frame_time != 3276 || !parsed.has_result)
 		return report_failure("commented demo file round trip corrupted content");
 	return 0;
@@ -394,7 +261,7 @@ static int expect_legacy_player_cfg_defaults_to_redux_homing(void)
 	header += "\"primary_order\":[4,3,2,1,0,255,16],\"secondary_order\":[4,3,1,0,255,2]}}";
 #endif
 	if (!input_demo_metadata_parse_header_line(header, &metadata, &error))
-		return report_failure_string(std::string("legacy player_cfg parse failed: ") + error);
+		return report_failure(std::string("legacy player_cfg parse failed: ") + error);
 	if (!metadata.has_player_cfg || metadata.player_cfg.original_homing != 0)
 		return report_failure("legacy player_cfg did not default to Redux homing");
 	return 0;
@@ -419,7 +286,7 @@ static int expect_metadata_difficulty_validation(void)
 		    std::to_string(valid_values[i]) +
 		    ",\"start_mode\":\"new_level\",\"rng_mode\":\"lcg_state\",\"frame_count\":1}";
 		if (!input_demo_metadata_parse_header_line(header, &metadata, &error))
-			return report_failure_string(std::string("valid metadata difficulty failed: ") + error);
+			return report_failure(std::string("valid metadata difficulty failed: ") + error);
 		if (metadata.difficulty != valid_values[i])
 			return report_failure("valid metadata difficulty changed during parsing");
 	}
@@ -462,7 +329,7 @@ static int expect_player_cfg_order_validation(void)
 
 	if (!input_demo_metadata_parse_header_line(
 	        player_cfg_header_with_orders(valid_primary, valid_secondary), &metadata, &error))
-		return report_failure_string(std::string("valid player_cfg permutation failed: ") + error);
+		return report_failure(std::string("valid player_cfg permutation failed: ") + error);
 	metadata.player_cfg.autoselect_only_once = 1;
 	if (metadata.player_cfg.guidebot_routing_mode != 1)
 		return report_failure("legacy replay did not default to Enhanced routing");
@@ -516,7 +383,7 @@ static int expect_imported_d1_weapon_orders(void)
 	if (!input_demo_metadata_parse_header_line(prefix + orders + "}}", &metadata, &error) ||
 	    !input_demo_metadata_to_header_line(metadata, &serialized, &error) ||
 	    !input_demo_metadata_parse_header_line(serialized, &restored, &error))
-		return report_failure_string("imported native order roundtrip failed: " + error);
+		return report_failure("imported native order roundtrip failed: " + error);
 	if (restored.player_cfg.primary_order_count != 11 || restored.player_cfg.primary_order[0] != 9 ||
 	    restored.player_cfg.d1_primary_order_count != 7 || restored.player_cfg.d1_primary_order[0] != 16 ||
 	    restored.player_cfg.d1_secondary_order_count != 6 || restored.player_cfg.d1_secondary_order[0] != 4)
@@ -590,7 +457,7 @@ static int expect_checkpoint_demo_file_output(void)
 	demo.result.difficulty = 2;
 	demo.result.frame_count = 1;
 	if (!input_demo_file_to_text(demo, &text, &error))
-		return report_failure_string(std::string("checkpoint demo file text failed: ") + error);
+		return report_failure(std::string("checkpoint demo file text failed: ") + error);
 	expected =
 	    std::string("{\"type\":\"header\",\"version\":2,\"game\":\"") + input_demo_test_game_name() +
 	    "\",\"mission\":\"" + input_demo_test_game_name() +
@@ -604,29 +471,29 @@ static int expect_checkpoint_demo_file_output(void)
 	    "{\"type\":\"result\",\"result\":{\"version\":2,\"game\":\"" + input_demo_test_game_name() +
 	    "\",\"mission\":\"" + input_demo_test_game_name() + "\",\"level\":1,\"difficulty\":2,\"frame_count\":1}}\n";
 	if (text != expected)
-		return report_failure_string(std::string("unexpected checkpoint demo file text: ") + text);
+		return report_failure(std::string("unexpected checkpoint demo file text: ") + text);
 	if (!input_demo_file_write(path, demo, &error))
-		return report_failure_string(std::string("checkpoint demo file write failed: ") + error);
+		return report_failure(std::string("checkpoint demo file write failed: ") + error);
 	if (!read_text_file(path, &file_text)) {
 		remove(path);
 		return report_failure("could not read checkpoint demo file");
 	}
 	if (file_text != expected) {
 		remove(path);
-		return report_failure_string(std::string("unexpected checkpoint demo file text from disk: ") + file_text);
+		return report_failure(std::string("unexpected checkpoint demo file text from disk: ") + file_text);
 	}
 	if (!input_demo_file_read(path, &parsed, &error)) {
 		remove(path);
-		return report_failure_string(std::string("checkpoint demo file read failed: ") + error);
+		return report_failure(std::string("checkpoint demo file read failed: ") + error);
 	}
 	remove(path);
 	if (!parsed.has_checkpoint || parsed.frames.size() != 1 || parsed.checkpoint.size != 8 ||
 	    parsed.checkpoint.compression != "none" || parsed.checkpoint.data != "REdTUxgAAAA=" || !parsed.checkpoint.has_start_gt ||
 	    parsed.checkpoint.start_gt != 124125)
 		return report_failure("checkpoint demo file round trip corrupted content");
-	if (expect_test_checkpoint_escort_state(&parsed.checkpoint.escort_state))
+	if (expect_test_checkpoint_escort_state("fixture", &parsed.checkpoint.escort_state))
 		return 1;
-	if (expect_test_checkpoint_thief_state(&parsed.checkpoint.thief_state))
+	if (expect_test_checkpoint_thief_state("fixture", &parsed.checkpoint.thief_state))
 		return 1;
 	reordered =
 	    std::string("{\"type\":\"header\",\"version\":2,\"game\":\"") + input_demo_test_game_name() +
@@ -670,7 +537,7 @@ static int expect_checkpoint_demo_file_output(void)
 			invalid = demo;
 			invalid.checkpoint.thief_state.stolen_item_index = valid_indices[i];
 			if (!input_demo_file_to_text(invalid, &text, &error))
-				return report_failure_string(std::string("valid thief cursor failed: ") + error);
+				return report_failure(std::string("valid thief cursor failed: ") + error);
 		}
 		for (i = 0; i != sizeof(invalid_indices) / sizeof(invalid_indices[0]); ++i) {
 			invalid = demo;
@@ -686,7 +553,7 @@ static int expect_checkpoint_demo_file_output(void)
 	invalid = demo;
 	invalid.checkpoint.size = INPUT_DEMO_CHECKPOINT_MAX_BYTES;
 	if (!input_demo_file_to_text(invalid, &text, &error))
-		return report_failure_string(std::string("maximum checkpoint size failed: ") + error);
+		return report_failure(std::string("maximum checkpoint size failed: ") + error);
 	invalid.checkpoint.size = INPUT_DEMO_CHECKPOINT_MAX_BYTES + 1u;
 	if (input_demo_file_to_text(invalid, &text, &error))
 		return report_failure("oversized checkpoint unexpectedly validated");
@@ -712,7 +579,7 @@ static int expect_metadata_level_validation(void)
 		    std::to_string(valid_values[i]) +
 		    ",\"difficulty\":2,\"start_mode\":\"new_level\",\"rng_mode\":\"lcg_state\",\"frame_count\":1}";
 		if (!input_demo_metadata_parse_header_line(header, &metadata, &error))
-			return report_failure_string(std::string("nonzero metadata level failed: ") + error);
+			return report_failure(std::string("nonzero metadata level failed: ") + error);
 	}
 	const std::string zero_header =
 	    std::string("{\"type\":\"header\",\"version\":3,\"game\":\"") +
@@ -761,7 +628,7 @@ static int expect_level_start_metadata(void)
 	metadata.level_start.wiggle_phase = 65001;
 	if (!input_demo_metadata_to_header_line(metadata, &text, &error) ||
 	    !input_demo_metadata_parse_header_line(text, &parsed, &error))
-		return report_failure_string("level-start round trip: " + error);
+		return report_failure("level-start round trip: " + error);
 	if (!parsed.has_level_start || parsed.level_start.cheats_enabled != 1 ||
 	    parsed.level_start.primary_weapon_flags != metadata.level_start.primary_weapon_flags ||
 	    parsed.level_start.secondary_weapon_flags != metadata.level_start.secondary_weapon_flags || parsed.level_start.energy != 123 * 65536 ||
@@ -786,7 +653,7 @@ static int expect_level_start_metadata(void)
 		    !input_demo_metadata_parse_header_line(encoded, &parsed, &error) ||
 		    !parsed.level_start.has_xl_clock || parsed.level_start.xl_last_omega_frame != UINT32_MAX ||
 		    parsed.level_start.xl_camera_ticks != 1230 ||
-		    parsed.level_start.flags != xl.level_start.flags) return report_failure_string("XL initial clock round trip: " + error);
+		    parsed.level_start.flags != xl.level_start.flags) return report_failure("XL initial clock round trip: " + error);
 		auto missing_clock = nlohmann::ordered_json::parse(encoded);
 		missing_clock["level_start"].erase("xl_last_omega_frame");
 		if (input_demo_metadata_parse_header_line(missing_clock.dump(), &parsed, &error)) return report_failure("XL initial clock omission accepted");
@@ -851,12 +718,12 @@ static int expect_asset_fingerprints(void)
 	input_demo_metadata parsed;
 	std::string error, line;
 	if (!input_demo_metadata_parse_header_line(header.dump(), &parsed, &error) || !input_demo_metadata_to_header_line(parsed, &line, &error) || json::parse(line)["asset_fingerprints"] != assets)
-		return report_failure_string("asset fingerprint round trip failed: " + error);
+		return report_failure("asset fingerprint round trip failed: " + error);
 	auto member = assets;
 	member["files"][1]["container"] = d1 ? "d1_hog" : "d2_hog";
 	header["asset_fingerprints"] = member;
 	if (!input_demo_metadata_parse_header_line(header.dump(), &parsed, &error) || !input_demo_metadata_to_header_line(parsed, &line, &error) || json::parse(line)["asset_fingerprints"] != member)
-		return report_failure_string("container member round trip failed: " + error);
+		return report_failure("container member round trip failed: " + error);
 	std::vector<json> invalid;
 	auto supplemental = assets;
 	supplemental["files"].push_back({ { "role", "d2_extra_0_hog" }, { "name", "extra.hog" }, { "size", 100 }, { "sha256", std::string(64, 'b') } });
@@ -865,7 +732,7 @@ static int expect_asset_fingerprints(void)
 	else {
 		header["asset_fingerprints"] = supplemental;
 		if (!input_demo_metadata_parse_header_line(header.dump(), &parsed, &error) || !input_demo_metadata_to_header_line(parsed, &line, &error) || json::parse(line)["asset_fingerprints"] != supplemental)
-			return report_failure_string("supplemental HAM fingerprint round trip failed: " + error);
+			return report_failure("supplemental HAM fingerprint round trip failed: " + error);
 		for (const char *role : { "d2_extra_1_ham", "d2_extra_16_ham", "d2_extra_00_ham" }) {
 			auto bad = supplemental;
 			bad["files"].back()["role"] = role;
@@ -918,7 +785,7 @@ static int expect_asset_fingerprints(void)
 		if (input_demo_metadata_parse_header_line(header.dump(), &parsed, &error)) return report_failure("malformed asset fingerprint accepted");
 	}
 	header["asset_fingerprints"] = { { "status", "unknown" }, { "mode", d1 ? "native_d1" : "native_d2" }, { "files", json::array() }, { "error", "source unreadable" } };
-	if (!input_demo_metadata_parse_header_line(header.dump(), &parsed, &error)) return report_failure_string(error);
+	if (!input_demo_metadata_parse_header_line(header.dump(), &parsed, &error)) return report_failure(error);
 	header.erase("asset_fingerprints");
 	if (!input_demo_metadata_parse_header_line(header.dump(), &parsed, &error) || !parsed.asset_fingerprints.empty()) return report_failure("legacy asset absence changed");
 	parsed.asset_fingerprints = "{";
@@ -980,7 +847,7 @@ static int expect_environment_timeline(void)
 	demo.result.level = 1;
 	demo.result.frame_count = 1;
 	std::string text, error;
-	if (!input_demo_file_to_text(demo, &text, &error)) return report_failure_string("environment fixture: " + error);
+	if (!input_demo_file_to_text(demo, &text, &error)) return report_failure("environment fixture: " + error);
 	if (expect_streaming_demo(text, text, true)) return 1;
 	std::vector<json> rows;
 	std::istringstream stream(text);
@@ -1051,7 +918,7 @@ static int expect_environment_timeline(void)
 		item->environment.clear();
 	}
 	if (!input_demo_file_to_text(demo, &text, &error) || expect_streaming_demo(text, text, true))
-		return report_failure_string("stock ordered-input compatibility: " + error);
+		return report_failure("stock ordered-input compatibility: " + error);
 	return 0;
 }
 

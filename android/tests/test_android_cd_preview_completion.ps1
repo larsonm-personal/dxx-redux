@@ -1,5 +1,5 @@
 #!/usr/bin/env pwsh
-# Actual preview producer, callback and public state with controlled OpenSL FIFO
+# Actual CD and MIDI preview producers, callback and public state with controlled OpenSL FIFO
 [CmdletBinding()]
 param(
     [string]$Serial = $env:ANDROID_SERIAL,
@@ -7,4 +7,4 @@ param(
     [string]$OutputDirectory,
     [switch]$NoEngineBuild
 )
-& (Join-Path $PSScriptRoot '../helpers/run_native_engine_fixture.ps1') -Fixture cd_preview_completion -ExpectedCases 11 @PSBoundParameters
+& (Join-Path $PSScriptRoot '../helpers/run_native_engine_fixture.ps1') -Fixture cd_preview_completion -ExpectedCases 16 @PSBoundParameters

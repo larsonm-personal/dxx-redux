@@ -12,9 +12,9 @@
  *   - Main thread: JNI calls (init/start/stop/pause/seek/get_state)
  *   - Render thread: applies queued seeks, advances MIDI, renders PCM -> ring
  *   - OpenSL ES callback: reads ring buffer, outputs audio
- * Control calls are serialized, mutable synth state is protected by one mutex
- * shared with rendering, while pause flags and state queries are atomic. The
- * callback never waits for the synth mutex
+ * Control calls are serialized. Only the render thread changes the playing
+ * synth. Stop joins that thread before freeing its data. Playback state and
+ * position queries are atomic, and the callback never waits for the decoder
  */
 
 #ifndef MIDI_PREVIEW_H

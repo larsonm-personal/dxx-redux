@@ -213,7 +213,8 @@ Start-Sleep -Milliseconds 500
 
 function Tap-SetupButton {
     param([string]$Text)
-    Adb-Timeout -AdbArgs @("shell", "am", "broadcast", "-a", "com.dxxredux.MP_COMMAND", "--es", "command", "tap_button", "--es", "text", $Text) -Seconds 8 | Out-Null
+    # Keep multi-word labels together when adb passes them to the device shell
+    Send-MpCommand -Serial $env:ANDROID_SERIAL -Command "tap_button" -Extras @("--es", "text", "'$Text'")
 }
 
 function Get-MusicMode {
@@ -239,7 +240,11 @@ SendKey 23
 $null = Wait-ForSetupButtons -Failure "Controller submenu did not open" -Predicate { param($texts) $texts -contains "Controller Mapping" }
 Wait-ForSetupButtonFocus -Text "Controller Mapping"
 SendKey 23
-$null = Wait-ForSetupButtons -Failure "Mapping editor did not open" -Predicate { param($texts) ($texts -contains "Cancel") -and (@($texts | Where-Object { $_ -like "Save*" }).Count -gt 0) }
+# The first row identifies the editor in both orientations. test_controller_raw_inputs checks the Save row after D-pad navigation
+$null = Wait-ForSetupButtons -Failure "Mapping editor did not open" -Predicate {
+    param($texts)
+    ($texts -contains "Choose Slot") -and ($texts -contains "Apply Preset")
+}
 SendKey 4
 $null = Wait-ForSetupButtons -Failure "Mapping Back did not return to Controller" -Predicate { param($texts) $texts -contains "Controller Mapping" }
 Wait-ForSetupButtonFocus -Text "Controller Mapping"
@@ -252,8 +257,15 @@ $musicBefore = Get-MusicMode
 SendKey 19 # Up from first menu item reaches search
 SendKey 23 # Activate search without auto-opening it on entry
 Adb-Timeout -AdbArgs @("shell", "input", "text", "redbook") -Seconds 5 | Out-Null
-$null = Wait-ForSetupButtons -Failure "Search did not find CD Audio" -Predicate { param($texts) @($texts | Where-Object { $_ -like "CD Audio*" }).Count -gt 0 }
-SendKey 4 # IME consumes Back before page navigation
+# A landscape keyboard can cover all results. Back would leave Settings on images without an IME
+$null = Wait-ForSetupButtons -Failure "Search did not receive the query" -Predicate {
+    param($texts)
+    ($texts -contains "redbook") -or ($texts -like "CD Audio*")
+}
+$keyboard = Adb-Timeout -AdbArgs @("shell", "dumpsys input_method | grep mInputShown") -Seconds 5
+if ($null -eq $keyboard) { Fail "ADB timed out checking the keyboard after search" }
+if ($keyboard -match '\bmInputShown=true\b') { SendKey 4 }
+$null = Wait-ForSetupButtons -Failure "Search did not find CD Audio" -Predicate { param($texts) $texts -like "CD Audio*" }
 SendKey 20
 SendKey 23
 $null = Wait-ForSetupButtons -Failure "Search result did not open Music" -Predicate { param($texts) ($texts -contains "MIDI") -and ($texts -contains "CD Audio") }
@@ -263,6 +275,7 @@ $buttons = Wait-ForSetupButtons -Failure "Music Back did not restore search resu
 $resultLabel = $buttons | Where-Object { $_ -like "CD Audio*" } | Select-Object -First 1
 Wait-ForSetupButtonFocus -Text $resultLabel
 Tap-SetupButton "Clear"
+$null = Wait-ForSetupButtons -Failure "Clearing search did not restore Settings" -Predicate { param($texts) $texts -contains "Touch controls" }
 
 Info "Test 4: Touch submenu and full-screen editor return one level"
 Tap-SetupButton "Touch controls"

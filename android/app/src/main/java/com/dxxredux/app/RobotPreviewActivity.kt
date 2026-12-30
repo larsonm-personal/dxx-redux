@@ -1,49 +1,24 @@
 package com.dxxredux.app
 
-import android.app.Activity
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
-import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.os.Bundle
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.Surface
-import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
-import java.io.File
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
-@Suppress("DEPRECATION")
-abstract class RobotPreviewActivity :
-    Activity(),
-    SurfaceHolder.Callback {
-    protected abstract val previewGame: String
-
+abstract class RobotPreviewActivity : PreviewActivity(RobotPreviewRequestStore, ACTION_INTROSPECT, ACTION_COMMAND) {
     private external fun startRobotPreview(
         requestPath: String,
         dataDir: String,
-    )
-
-    private external fun nativeSetSurface(surface: Surface?)
-
-    private external fun nativeSetSurfaceSize(
-        width: Int,
-        height: Int,
     )
 
     private external fun nativeRotateRobotPreview(
@@ -63,87 +38,37 @@ abstract class RobotPreviewActivity :
 
     private external fun nativeCloseRobotPreview()
 
-    private external fun nativeRequestIntrospect()
-
-    private external fun nativeSetIntrospectPath(path: String)
-
     private lateinit var runtimeRequest: RobotPreviewRuntimeRequest
-    private lateinit var loadingProgressOverlay: LoadingProgressOverlayView
     private lateinit var robotLabelView: TextView
     private lateinit var soundsButton: Button
     private lateinit var attackButton: Button
     private lateinit var attackSummaryView: TextView
     private lateinit var robotNames: List<RobotNameEntry>
-    private var nativeStarted = false
-    private var nativeFinished = false
-    private var closeRequested = false
     private var previousTouchX = 0f
     private var previousTouchY = 0f
-    private var debugReceiverRegistered = false
     private var soundsEnabled = false
     private var attackEnabled = false
-
-    private val debugReceiver =
-        object : BroadcastReceiver() {
-            override fun onReceive(
-                context: Context,
-                intent: Intent,
-            ) {
-                when (intent.action) {
-                    ACTION_INTROSPECT -> nativeRequestIntrospect()
-                    ACTION_COMMAND -> handleDebugCommand(intent)
-                }
-            }
-        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         runtimeRequest =
             try {
-                RobotPreviewRequestStore.validateForLaunch(
-                    cacheDir,
-                    intent.getStringExtra(EXTRA_REQUEST_PATH).orEmpty(),
-                    previewGame,
-                )
+                RobotPreviewRequestStore.validateForLaunch(cacheDir, requestPath, previewGame)
             } catch (e: Exception) {
                 finishWithResult(e.message ?: "Invalid robot preview request")
                 return
             }
-        try {
-            System.loadLibrary(if (previewGame == GameFileFormats.GAME_D1) "dxx-redux-d1" else "dxx-redux-d2")
-            CrashLog.installNativeHandler(this)
-        } catch (e: Throwable) {
-            finishWithResult(e.message ?: "Could not load robot preview engine")
-            return
-        }
+        if (!preparePreview(runtimeRequest.requestFile, INTROSPECTION_FILE)) return
         robotNames = RobotNameCatalog.load(this, previewGame)
         soundsEnabled = getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE).getBoolean(PREF_PLAY_SOUNDS, false)
         nativeSetRobotPreviewSounds(soundsEnabled)
         nativeSetRobotPreviewAttack(attackEnabled)
-        if (BuildConfig.DEBUG) {
-            val introspection = File(filesDir, INTROSPECTION_FILE)
-            introspection.delete()
-            File(filesDir, "$INTROSPECTION_FILE.tmp").delete()
-            nativeSetIntrospectPath(introspection.absolutePath)
-        }
-
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        requestedOrientation =
-            if (getSharedPreferences("dxx_prefs", MODE_PRIVATE).getString("game_orientation", "landscape") ==
-                "portrait"
-            ) {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            }
-        WindowCompat.setDecorFitsSystemWindows(window, false)
 
         val surface =
             AspectRatioSurfaceView(this).apply {
                 holder.addCallback(this@RobotPreviewActivity)
                 setOnTouchListener { _, event -> handleTouch(event) }
             }
-        loadingProgressOverlay = LoadingProgressOverlayView(this)
         val controls = createControls()
         setContentView(
             FrameLayout(this).apply {
@@ -163,127 +88,13 @@ abstract class RobotPreviewActivity :
         hideSystemBars()
     }
 
-    override fun surfaceCreated(holder: SurfaceHolder) {
-        nativeSetSurfaceSize(holder.surfaceFrame.width(), holder.surfaceFrame.height())
-        nativeSetSurface(holder.surface)
-        if (nativeStarted) return
-        nativeStarted = true
-        Thread {
-            try {
-                startRobotPreview(runtimeRequest.requestFile.absolutePath, runtimeRequest.dataDir.absolutePath)
-            } catch (e: Throwable) {
-                Log.e(TAG, "Native robot preview failed", e)
-                onNativeRobotPreviewFinished(e.message ?: "Native robot preview failed")
-            }
-        }.start()
-    }
+    override fun startPreview() =
+        startRobotPreview(runtimeRequest.requestFile.absolutePath, runtimeRequest.dataDir.absolutePath)
 
-    override fun surfaceChanged(
-        holder: SurfaceHolder,
-        format: Int,
-        width: Int,
-        height: Int,
-    ) {
-        nativeSetSurfaceSize(width, height)
-        nativeSetSurface(holder.surface)
-    }
+    override fun requestNativeClose() = nativeCloseRobotPreview()
 
-    override fun surfaceDestroyed(holder: SurfaceHolder) {
-        if (nativeStarted && !nativeFinished) nativeCloseRobotPreview()
-        nativeSetSurfaceSize(0, 0)
-        nativeSetSurface(null)
-    }
+    override fun onLoadingFinished() = updateAttackSummary()
 
-    @Deprecated("Android framework callback")
-    override fun onBackPressed() = closePreview()
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars()
-    }
-
-    override fun onStart() {
-        super.onStart()
-        if (!BuildConfig.DEBUG || debugReceiverRegistered) return
-        debugReceiverRegistered =
-            DynamicReceiverPolicy.registerDebugExternal(
-                this,
-                debugReceiver,
-                IntentFilter().apply {
-                    addAction(ACTION_INTROSPECT)
-                    addAction(ACTION_COMMAND)
-                },
-            )
-    }
-
-    override fun onStop() {
-        if (debugReceiverRegistered) {
-            runCatching { unregisterReceiver(debugReceiver) }
-            debugReceiverRegistered = false
-        }
-        super.onStop()
-    }
-
-    @Suppress("unused")
-    fun onNativeRobotPreviewFinished(error: String?) {
-        if (nativeFinished) return
-        nativeFinished = true
-        if (closeRequested) return
-        val activityFinished = CountDownLatch(1)
-        runOnUiThread {
-            try {
-                finishWithResult(error.orEmpty())
-            } finally {
-                activityFinished.countDown()
-            }
-        }
-        activityFinished.await(2, TimeUnit.SECONDS)
-    }
-
-    @Suppress("unused")
-    fun showLoadingProgress(
-        phase: String,
-        item: String,
-        percent: Int,
-    ) = runOnUiThread { loadingProgressOverlay.showProgress(phase, item, percent) }
-
-    @Suppress("unused")
-    fun hideLoadingProgress() =
-        runOnUiThread {
-            loadingProgressOverlay.hideProgress()
-            updateAttackSummary()
-        }
-
-    @Suppress("unused")
-    fun reportNativeFatalError(message: String) {
-        if (message.isNotBlank()) Log.e(TAG, message)
-    }
-
-    @Suppress("unused")
-    fun debugLogFromNative(
-        category: Int,
-        message: String,
-    ) = DebugLog.log(category, message)
-
-    @Suppress("unused")
-    fun debugLogForcedFromNative(
-        category: Int,
-        message: String,
-    ) = DebugLog.logForced(this, category, message)
-
-    @Suppress("unused")
-    fun debugLogBatchFromNative(
-        category: Int,
-        payload: String,
-    ) = DebugLog.logBatch(category, payload)
-
-    @Suppress("unused")
-    fun debugLogBatchForcedFromNative(
-        category: Int,
-        payload: String,
-    ) = DebugLog.logBatchForcedAsync(this, category, payload)
-
-    @Suppress("ClickableViewAccessibility")
     private fun handleTouch(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -467,14 +278,13 @@ abstract class RobotPreviewActivity :
         if (attackEnabled) attackSummaryView.text = nativeRobotPreviewAttackSummary()
     }
 
-    private fun closePreview() {
-        if (closeRequested) return
-        closeRequested = true
+    override fun closePreview() {
+        if (isFinishing) return
         finishWithResult("")
-        if (nativeStarted) nativeCloseRobotPreview()
+        if (nativeStarted) requestNativeClose()
     }
 
-    private fun handleDebugCommand(intent: Intent) {
+    override fun handleDebugCommand(intent: Intent) {
         val command = intent.getStringExtra(EXTRA_COMMAND).orEmpty()
         Log.i(TAG, "Robot preview debug command: $command")
         when (command) {
@@ -511,33 +321,9 @@ abstract class RobotPreviewActivity :
         }
     }
 
-    private fun finishWithResult(error: String) {
-        if (::runtimeRequest.isInitialized) {
-            RobotPreviewRequestStore.delete(cacheDir, runtimeRequest.requestFile.absolutePath)
-        }
-        setResult(
-            if (error.isBlank()) RESULT_OK else RESULT_CANCELED,
-            Intent().apply { if (error.isNotBlank()) putExtra(EXTRA_ERROR, error) },
-        )
-        finish()
-        overridePendingTransition(0, 0)
-    }
-
-    private fun hideSystemBars() {
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
-    }
-
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private fun matchParentLayoutParams() =
-        FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-
     companion object {
-        const val EXTRA_REQUEST_PATH = "robot_preview_request_path"
-        const val EXTRA_ERROR = "robot_preview_error"
         const val ACTION_INTROSPECT = "com.dxxredux.ROBOT_PREVIEW_INTROSPECT"
         const val ACTION_COMMAND = "com.dxxredux.ROBOT_PREVIEW_COMMAND"
         const val INTROSPECTION_FILE = "robot_preview_introspect.json"
@@ -556,20 +342,6 @@ abstract class RobotPreviewActivity :
         private const val PREFERENCES_NAME = "dxx_prefs"
         private const val PREF_PLAY_SOUNDS = "robot_preview_play_sounds"
         private const val TAG = "DXX-RobotPreview"
-
-        internal fun createIntent(
-            context: Context,
-            request: RobotPreviewLaunchRequest,
-        ): Intent =
-            Intent(
-                context,
-                if (request.game == GameFileFormats.GAME_D1) {
-                    RobotPreviewD1Activity::class.java
-                } else {
-                    RobotPreviewD2Activity::class.java
-                },
-            ).putExtra(EXTRA_REQUEST_PATH, request.requestFile.absolutePath)
-                .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
     }
 }
 

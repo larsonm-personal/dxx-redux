@@ -25,6 +25,15 @@ static int level_valid(int level)
 	return level && level >= -127 && level <= 127;
 }
 
+static int stored_world_valid(int level, unsigned state, const void *data, size_t size)
+{
+	if (!level_valid(level)) return 0;
+	if (state == COOP_CAMPAIGN_DESTROYED) return level < 0 && !data && !size;
+	return state == COOP_CAMPAIGN_AVAILABLE && data && size && size <= COOP_CAMPAIGN_MAX_WORLD_BYTES;
+}
+
+static int travel_valid(const coop_campaign_travel *travel);
+
 void coop_campaign_travel_clear(coop_campaign_travel *travel)
 {
 	if (!travel) return;
@@ -45,18 +54,19 @@ static int copy_campaign(const coop_campaign *source, coop_campaign *copy)
 	return 1;
 }
 
-static void take_destination(coop_campaign *campaign, int level, coop_campaign_world *destination)
+/* Transfer ownership of the stored snapshot, or return an empty world */
+static coop_campaign_world take_world(coop_campaign *campaign, int level)
 {
 	const coop_campaign_world *world = coop_campaign_find_world(campaign, level);
-	destination->level = (int16_t) level;
-	destination->state = COOP_CAMPAIGN_AVAILABLE;
-	if (!world) return;
-	*destination = *world;
+	coop_campaign_world taken = { 0 };
+	if (!world) return taken;
+	taken = *world;
 	size_t index = (size_t) (world - campaign->worlds);
 	--campaign->world_count;
 	memmove(campaign->worlds + index, campaign->worlds + index + 1,
 	        (campaign->world_count - index) * sizeof(*world));
 	memset(campaign->worlds + campaign->world_count, 0, sizeof(*world));
+	return taken;
 }
 
 static int prepare_travel(const coop_campaign *source, int destination, int destroyed,
@@ -71,7 +81,11 @@ static int prepare_travel(const coop_campaign *source, int destination, int dest
 	if (action != COOP_CAMPAIGN_ENDGAME) {
 		if ((destroyed && (world || size)) || (!destroyed && (!world || !size)) ||
 		    !copy_campaign(source, &prepared.next)) goto fail;
-		take_destination(&prepared.next, destination, &prepared.destination);
+		prepared.destination = take_world(&prepared.next, destination);
+		if (!prepared.destination.level) {
+			prepared.destination.level = (int16_t) destination;
+			prepared.destination.state = COOP_CAMPAIGN_AVAILABLE;
+		}
 		prepared.next.active_level = (int16_t) destination;
 		prepared.next.entered_from = action == COOP_CAMPAIGN_ENTER ? source->active_level : 0;
 		prepared.next.base_returnable = action == COOP_CAMPAIGN_ENTER && !destroyed;
@@ -129,16 +143,28 @@ int coop_campaign_prepare_return(const coop_campaign *source, int last_normal_le
 	return prepare_travel(source, destination, reactor_destroyed, world, size, action, travel);
 }
 
+int coop_campaign_can_commit_travel(const coop_campaign *live, const coop_campaign_travel *travel)
+{
+	if (!coop_campaign_valid(live) || !travel_valid(travel) || live == &travel->next ||
+	    live->generation != travel->source_generation || live->active_level != travel->source_level ||
+	    strcmp(live->mission, travel->mission) != 0) return 0;
+	switch (travel->action) {
+		case COOP_CAMPAIGN_ENTER:
+			return 1;
+		case COOP_CAMPAIGN_RETURN:
+			return live->base_returnable && travel->destination.level == live->entered_from;
+		case COOP_CAMPAIGN_ADVANCE:
+			return !live->base_returnable && travel->destination.level == live->entered_from + 1;
+		case COOP_CAMPAIGN_ENDGAME:
+			return !live->base_returnable;
+		default:
+			return 0;
+	}
+}
+
 int coop_campaign_commit_travel(coop_campaign *live, coop_campaign_travel *travel)
 {
-	if (!live || !travel || live == &travel->next ||
-	    travel->action < COOP_CAMPAIGN_ENTER || travel->action > COOP_CAMPAIGN_ENDGAME ||
-	    live->generation != travel->source_generation || live->active_level != travel->source_level ||
-	    memcmp(live->mission, travel->mission, sizeof(live->mission)) ||
-	    !coop_campaign_valid(live)) return 0;
-	if (travel->action != COOP_CAMPAIGN_ENDGAME &&
-	    (!coop_campaign_valid(&travel->next) || travel->next.generation != live->generation + 1 ||
-	     travel->next.active_level != travel->destination.level)) return 0;
+	if (!coop_campaign_can_commit_travel(live, travel)) return 0;
 	coop_campaign_clear(live);
 	*live = travel->next;
 	memset(&travel->next, 0, sizeof(travel->next));
@@ -166,15 +192,7 @@ const coop_campaign_world *coop_campaign_find_world(const coop_campaign *campaig
 
 void coop_campaign_remove_world(coop_campaign *campaign, int level)
 {
-	const coop_campaign_world *world = coop_campaign_find_world(campaign, level);
-	size_t index;
-	if (!world) return;
-	index = (size_t) (world - campaign->worlds);
-	free(campaign->worlds[index].data);
-	--campaign->world_count;
-	memmove(campaign->worlds + index, campaign->worlds + index + 1,
-	        (campaign->world_count - index) * sizeof(*world));
-	memset(campaign->worlds + campaign->world_count, 0, sizeof(*world));
+	free(take_world(campaign, level).data);
 }
 
 int coop_campaign_put_world(coop_campaign *campaign, int level, unsigned state,
@@ -184,10 +202,7 @@ int coop_campaign_put_world(coop_campaign *campaign, int level, unsigned state,
 	unsigned char *copy = NULL;
 	size_t total = HEADER_BYTES, index;
 	unsigned i;
-	if (!campaign || !level_valid(level) ||
-	    (state != COOP_CAMPAIGN_AVAILABLE && state != COOP_CAMPAIGN_DESTROYED) ||
-	    (state == COOP_CAMPAIGN_DESTROYED && (level > 0 || size)) ||
-	    !size != !data || size > COOP_CAMPAIGN_MAX_WORLD_BYTES ||
+	if (!campaign || !stored_world_valid(level, state, data, size) ||
 	    campaign->world_count > COOP_CAMPAIGN_MAX_WORLDS) return 0;
 	old = coop_campaign_find_world(campaign, level);
 	if (!old && campaign->world_count == COOP_CAMPAIGN_MAX_WORLDS) return 0;
@@ -203,7 +218,7 @@ int coop_campaign_put_world(coop_campaign *campaign, int level, unsigned state,
 		memcpy(copy, data, size);
 	}
 	index = old ? (size_t) (old - campaign->worlds) : campaign->world_count++;
-	free(campaign->worlds[index].data);
+	if (old) free(old->data);
 	campaign->worlds[index].level = (int16_t) level;
 	campaign->worlds[index].state = (uint8_t) state;
 	campaign->worlds[index].data = copy;
@@ -224,12 +239,9 @@ int coop_campaign_valid(const coop_campaign *campaign)
 	} else if (campaign->entered_from < 1 || campaign->entered_from > 127) return 0;
 	for (i = 0; i < campaign->world_count; ++i) {
 		const coop_campaign_world *world = &campaign->worlds[i];
-		if (!level_valid(world->level) || world->level == campaign->active_level ||
-		    world->size > COOP_CAMPAIGN_MAX_WORLD_BYTES || !world->size != !world->data)
+		if (world->level == campaign->active_level ||
+		    !stored_world_valid(world->level, world->state, world->data, world->size))
 			return 0;
-		if (world->state == COOP_CAMPAIGN_DESTROYED) {
-			if (world->level > 0 || world->size) return 0;
-		} else if (world->state != COOP_CAMPAIGN_AVAILABLE || !world->size) return 0;
 		if (world->level > 0 && (!campaign->base_returnable || world->level != campaign->entered_from))
 			return 0;
 		for (j = 0; j < i; ++j)
@@ -336,7 +348,7 @@ static int travel_valid(const coop_campaign_travel *travel)
 		return travel->source_level < 0 && !travel->destination.level && !travel->destination.state &&
 		       !travel->destination.size && !travel->next.active_level && !travel->next.world_count;
 	if (!coop_campaign_valid(&travel->next) || travel->next.generation != travel->source_generation + 1 ||
-	    strcmp(travel->mission, travel->next.mission) || travel->next.active_level != travel->destination.level ||
+	    strcmp(travel->mission, travel->next.mission) != 0 || travel->next.active_level != travel->destination.level ||
 	    travel->destination.state != COOP_CAMPAIGN_AVAILABLE) return 0;
 	if (travel->action == COOP_CAMPAIGN_ENTER)
 		return travel->source_level > 0 && travel->destination.level < 0 && travel->next.entered_from == travel->source_level;

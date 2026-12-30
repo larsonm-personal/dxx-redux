@@ -130,17 +130,46 @@ void visit_removal_openings(const level_metadata_scan_view &view, Visitor visito
 	if (!view.visit_object_removal_openings)
 		return;
 	auto receive = [&](int owner, int wall, int raw_type) {
-		visitor(owner, wall, normalize_trigger_kind(view, raw_type));
+		const int countdown = view.robot_removal_countdown_seconds ? view.robot_removal_countdown_seconds(view.user, owner) : 0;
+		visitor(route_object_removal_opening{ owner, wall, normalize_trigger_kind(view, raw_type), countdown });
 	};
 	view.visit_object_removal_openings(view.user, [](void *context, int owner, int wall, int raw_type) { (*static_cast<decltype(receive) *>(context))(owner, wall, raw_type); }, &receive);
 }
 
 template <typename Visitor>
-void visit_counted_openings(const level_metadata_scan_view &view, Visitor visitor)
+void visit_counted_openings(const level_metadata_scan_view &view, int object_count, Visitor visitor)
 {
 	if (!view.visit_counted_gate_openings)
 		return;
-	view.visit_counted_gate_openings(view.user, [](void *context, int master, int opening, int timed_master, const int *owners, int count) { (*static_cast<Visitor *>(context))(master, opening, timed_master, owners, count); }, &visitor);
+	auto receive = [&](int master, int opening, int timed_master, const int *owners, int count) {
+		if (master < 0 || master >= view.num_triggers || opening < 0 || opening >= view.num_triggers ||
+		    timed_master < -1 || timed_master >= view.num_triggers || count < 0 || count > object_count)
+			return;
+		if (count == 0 && timed_master < 0)
+			return;
+		if (count && !owners)
+			return;
+		for (int i = 0; i < count; ++i)
+			if (owners[i] < 0 || owners[i] >= object_count)
+				return;
+		visitor(master, opening, timed_master, owners, count);
+	};
+	view.visit_counted_gate_openings(view.user, [](void *context, int master, int opening, int timed_master, const int *owners, int count) { (*static_cast<decltype(receive) *>(context))(master, opening, timed_master, owners, count); }, &receive);
+}
+
+bool read_objectives(const level_metadata_scan_view &view, std::vector<int> &owners)
+{
+	if (!view.visit_level_objectives)
+		return false;
+	const int count = view.visit_level_objectives(view.user, [](void *context, int owner) { static_cast<std::vector<int> *>(context)->push_back(owner); }, &owners);
+	return count >= 0;
+}
+
+void hash_objectives(stable_hasher &hasher, const std::vector<int> &owners)
+{
+	hasher.add_int(static_cast<int>(owners.size()));
+	for (int owner : owners)
+		hasher.add_int(owner);
 }
 
 void hash_counted_opening(stable_hasher &hasher, int master, int opening, int timed_master, const int *owners, int count)
@@ -211,6 +240,183 @@ route_key_requirement normalize_powerup_key(const level_metadata_scan_view &view
 	return route_key_requirement::none;
 }
 
+route_state_side read_side(const level_metadata_scan_view &view, int segment, int side)
+{
+	route_state_side state;
+	state.flyable = view.side_is_flyable && view.side_is_flyable(view.user, segment, side);
+	state.hard_blocked = view.side_is_hard_blocked && view.side_is_hard_blocked(view.user, segment, side);
+	if (view.side_entry_rule)
+		state.entry_rule = static_cast<unsigned char>(view.side_entry_rule(view.user, segment, side));
+	state.control_center_link = view.side_is_control_center_link && view.side_is_control_center_link(view.user, segment, side);
+	state.exit_trigger = view.side_has_exit_trigger && view.side_has_exit_trigger(view.user, segment, side);
+	return state;
+}
+
+void hash_side(stable_hasher &hasher, const route_state_side &side)
+{
+	hasher.add_bool(side.flyable);
+	hasher.add_entry(side.hard_blocked, side.entry_rule);
+	hasher.add_bool(side.control_center_link);
+	hasher.add_bool(side.exit_trigger);
+}
+
+route_state_wall read_wall(const level_metadata_scan_view &view, int index)
+{
+	route_state_wall wall;
+	if (view.wall_type)
+		wall.type = view.wall_type(view.user, index);
+	wall.kind = normalize_wall_kind(view, wall.type);
+	if (view.contact_transport_destination)
+		wall.contact_destination = view.contact_transport_destination(view.user, index);
+	if (view.wall_flags)
+		wall.flags = view.wall_flags(view.user, index);
+	if (view.wall_keys)
+		wall.keys = view.wall_keys(view.user, index);
+	wall.key = normalize_wall_key(view, wall.keys);
+	if (view.wall_clip_flags)
+		wall.clip_flags = view.wall_clip_flags(view.user, index);
+	if (view.wall_trigger)
+		wall.trigger = view.wall_trigger(view.user, index);
+	wall.locked = (wall.flags & view.wall_flag_door_locked) != 0;
+	wall.opened = (wall.flags & view.wall_flag_door_opened) != 0 ||
+	              (view.wall_is_opening && view.wall_is_opening(view.user, index));
+	wall.hidden = (wall.clip_flags & view.wall_clip_hidden) != 0;
+	wall.buddy_proof = (wall.flags & view.wall_flag_buddy_proof) != 0;
+	return wall;
+}
+
+void hash_wall_fields(stable_hasher &hasher, const route_state_wall &wall)
+{
+	hasher.add_int(wall.type);
+	hasher.add_int(static_cast<int>(wall.kind));
+	hasher.add_int(wall.flags);
+	hasher.add_int(wall.keys);
+	hasher.add_int(static_cast<int>(wall.key));
+	hasher.add_int(wall.clip_flags);
+	hasher.add_int(wall.trigger);
+}
+
+void hash_navigation_wall(stable_hasher &hasher, const route_state_wall &wall)
+{
+	hash_wall_fields(hasher, wall);
+	hasher.add_bool(wall.locked);
+	hasher.add_bool(wall.opened);
+	hasher.add_bool(wall.hidden);
+	hasher.add_bool(wall.buddy_proof);
+	if (wall.contact_destination != -1)
+		hasher.add_int(wall.contact_destination);
+}
+
+route_state_trigger read_trigger(const level_metadata_scan_view &view, int index)
+{
+	route_state_trigger trigger;
+	if (view.trigger_flags)
+		trigger.flags = view.trigger_flags(view.user, index);
+	trigger.disabled = (trigger.flags & view.trigger_flag_disabled) != 0;
+	return trigger;
+}
+
+void hash_trigger(stable_hasher &hasher, const route_state_trigger &trigger)
+{
+	hasher.add_int(trigger.flags);
+	hasher.add_bool(trigger.disabled);
+}
+
+// A progression check needs identity before deciding whether to read a position
+route_state_object read_object_identity(const level_metadata_scan_view &view, int index)
+{
+	route_state_object object;
+	if (view.object_type)
+		object.type = view.object_type(view.user, index);
+	if (view.object_id)
+		object.id = view.object_id(view.user, index);
+	if (view.object_flags)
+		object.flags = view.object_flags(view.user, index);
+	if (view.object_contains_type)
+		object.contains_type = view.object_contains_type(view.user, index);
+	if (view.object_contains_id)
+		object.contains_id = view.object_contains_id(view.user, index);
+	object.kind = normalize_object_kind(view, object.type);
+	if (object.kind == route_object_kind::powerup)
+		object.key = normalize_powerup_key(view, object.id);
+	if (object.contains_type == view.obj_type_powerup)
+		object.contains_key = normalize_powerup_key(view, object.contains_id);
+	object.should_be_dead = (object.flags & view.obj_flag_should_be_dead) != 0;
+	object.boss = view.object_is_boss && view.object_is_boss(view.user, index);
+	return object;
+}
+
+bool progression_object(const route_state_object &object)
+{
+	return object.kind == route_object_kind::control_center ||
+	       (object.kind == route_object_kind::powerup &&
+	        object.key != route_key_requirement::none) ||
+	       object.contains_key != route_key_requirement::none || object.boss;
+}
+
+void read_object_location(const level_metadata_scan_view &view, int index, route_state_object &object)
+{
+	if (view.object_segment)
+		object.segment = view.object_segment(view.user, index);
+	object.position = read_position(view.object_position, view.user, index);
+}
+
+route_state_object read_object(const level_metadata_scan_view &view, int index)
+{
+	auto object = read_object_identity(view, index);
+	read_object_location(view, index, object);
+	if (view.object_contains_count)
+		object.contains_count = view.object_contains_count(view.user, index);
+	object.companion = view.object_is_companion && view.object_is_companion(view.user, index);
+	object.fleeing = view.object_is_fleeing && view.object_is_fleeing(view.user, index);
+	return object;
+}
+
+void hash_object_identity(stable_hasher &hasher, const route_state_object &object)
+{
+	hasher.add_int(object.type);
+	hasher.add_int(object.id);
+	hasher.add_int(object.flags);
+	hasher.add_int(object.contains_type);
+	hasher.add_int(object.contains_id);
+	hasher.add_int(object.contains_count);
+}
+
+void hash_object(stable_hasher &hasher, const route_state_object &object)
+{
+	hasher.add_int(object.segment);
+	hash_object_identity(hasher, object);
+	hasher.add_int(static_cast<int>(object.kind));
+	hasher.add_int(static_cast<int>(object.key));
+	hasher.add_int(static_cast<int>(object.contains_key));
+	hash_position(hasher, object.position);
+	hasher.add_bool(object.should_be_dead);
+	hasher.add_bool(object.boss);
+	hasher.add_bool(object.companion);
+	hasher.add_bool(object.fleeing);
+}
+
+void hash_removal_opening(stable_hasher &hasher, const route_object_removal_opening &opening)
+{
+	hasher.add_int(opening.owner);
+	hasher.add_int(opening.wall);
+	hasher.add_int(static_cast<int>(opening.action));
+	if (opening.countdown_seconds)
+		hasher.add_int(opening.countdown_seconds);
+}
+
+void hash_state_objects(stable_hasher &hasher, const route_state &state)
+{
+	for (const auto &object : state.objects)
+		hash_object(hasher, object);
+	for (const auto &opening : state.object_removal_openings)
+		hash_removal_opening(hasher, opening);
+	for (const auto &gate : state.counted_gate_openings)
+		hash_counted_opening(hasher, gate.master, gate.opening, gate.timed_master, gate.owners.data(), static_cast<int>(gate.owners.size()));
+	if (state.independent_objectives)
+		hash_objectives(hasher, state.required_objectives);
+}
+
 std::uint64_t hash_topology(const route_topology &topology)
 {
 	stable_hasher hasher;
@@ -279,71 +485,22 @@ route_state_fingerprints fingerprint_state(const route_state &state)
 	stable_hasher navigation;
 	navigation.add_int(static_cast<int>(state.segments.size()));
 	navigation.add_int(static_cast<int>(state.walls.size()));
-	for (const auto &segment : state.segments) {
-		for (const auto &side : segment.sides) {
-			navigation.add_bool(side.flyable);
-			navigation.add_entry(side.hard_blocked, side.entry_rule);
-			navigation.add_bool(side.control_center_link);
-			navigation.add_bool(side.exit_trigger);
-		}
-	}
-	for (const auto &wall : state.walls) {
-		navigation.add_int(wall.type);
-		navigation.add_int(static_cast<int>(wall.kind));
-		navigation.add_int(wall.flags);
-		navigation.add_int(wall.keys);
-		navigation.add_int(static_cast<int>(wall.key));
-		navigation.add_int(wall.clip_flags);
-		navigation.add_int(wall.trigger);
-		navigation.add_bool(wall.locked);
-		navigation.add_bool(wall.opened);
-		navigation.add_bool(wall.hidden);
-		navigation.add_bool(wall.buddy_proof);
-		if (wall.contact_destination != -1)
-			navigation.add_int(wall.contact_destination);
-	}
+	for (const auto &segment : state.segments)
+		for (const auto &side : segment.sides)
+			hash_side(navigation, side);
+	for (const auto &wall : state.walls)
+		hash_navigation_wall(navigation, wall);
 	result.navigation = navigation.value();
 
 	stable_hasher triggers;
 	triggers.add_int(static_cast<int>(state.triggers.size()));
-	for (const auto &trigger : state.triggers) {
-		triggers.add_int(trigger.flags);
-		triggers.add_bool(trigger.disabled);
-	}
+	for (const auto &trigger : state.triggers)
+		hash_trigger(triggers, trigger);
 	result.triggers = triggers.value();
 
 	stable_hasher objects;
 	objects.add_int(static_cast<int>(state.objects.size()));
-	for (const auto &object : state.objects) {
-		objects.add_int(object.segment);
-		objects.add_int(object.type);
-		objects.add_int(object.id);
-		objects.add_int(object.flags);
-		objects.add_int(object.contains_type);
-		objects.add_int(object.contains_id);
-		objects.add_int(object.contains_count);
-		objects.add_int(static_cast<int>(object.kind));
-		objects.add_int(static_cast<int>(object.key));
-		objects.add_int(static_cast<int>(object.contains_key));
-		hash_position(objects, object.position);
-		objects.add_bool(object.should_be_dead);
-		objects.add_bool(object.boss);
-		objects.add_bool(object.companion);
-		objects.add_bool(object.fleeing);
-	}
-	for (const auto &opening : state.object_removal_openings) {
-		objects.add_int(opening.owner);
-		objects.add_int(opening.wall);
-		objects.add_int(static_cast<int>(opening.action));
-		if (opening.countdown_seconds)
-			objects.add_int(opening.countdown_seconds);
-	}
-	for (const auto &gate : state.counted_gate_openings)
-		hash_counted_opening(objects, gate.master, gate.opening, gate.timed_master, gate.owners.data(), static_cast<int>(gate.owners.size()));
-	if (state.independent_objectives) {
-		objects.add_int(static_cast<int>(state.required_objectives.size()));
-		for (int owner : state.required_objectives) objects.add_int(owner);
-	}
+	hash_state_objects(objects, state);
 	result.objects = objects.value();
 
 	stable_hasher automap;
@@ -386,59 +543,11 @@ bool fingerprint_view_domain(
 			hasher.add_int(view.num_walls);
 			for (int segment = 0; segment < view.num_segments; ++segment)
 				for (int side = 0; side < LEVEL_METADATA_MAX_SIDES; ++side) {
-					hasher.add_bool(
-					    view.side_is_flyable &&
-					    view.side_is_flyable(view.user, segment, side));
-					hasher.add_entry(
-					    view.side_is_hard_blocked && view.side_is_hard_blocked(view.user, segment, side),
-					    view.side_entry_rule ? view.side_entry_rule(view.user, segment, side) : static_cast<int>(LEVEL_METADATA_ENTRY_NORMAL));
-					hasher.add_bool(
-					    view.side_is_control_center_link &&
-					    view.side_is_control_center_link(
-					        view.user, segment, side));
-					hasher.add_bool(
-					    view.side_has_exit_trigger &&
-					    view.side_has_exit_trigger(view.user, segment, side));
+					hash_side(hasher, read_side(view, segment, side));
 					work_units++;
 				}
 			for (int wall = 0; wall < view.num_walls; ++wall) {
-				const int type = view.wall_type
-				                     ? view.wall_type(view.user, wall)
-				                     : -1;
-				const int flags = view.wall_flags
-				                      ? view.wall_flags(view.user, wall)
-				                      : 0;
-				const int keys = view.wall_keys
-				                     ? view.wall_keys(view.user, wall)
-				                     : 0;
-				const int clip_flags = view.wall_clip_flags
-				                           ? view.wall_clip_flags(view.user, wall)
-				                           : 0;
-				hasher.add_int(type);
-				hasher.add_int(static_cast<int>(normalize_wall_kind(view, type)));
-				hasher.add_int(flags);
-				hasher.add_int(keys);
-				hasher.add_int(static_cast<int>(normalize_wall_key(view, keys)));
-				hasher.add_int(clip_flags);
-				hasher.add_int(
-				    view.wall_trigger ? view.wall_trigger(view.user, wall) : -1);
-				hasher.add_bool(
-				    view.wall_flag_door_locked != 0 &&
-				    (flags & view.wall_flag_door_locked) != 0);
-				hasher.add_bool(
-				    (view.wall_flag_door_opened != 0 &&
-				     (flags & view.wall_flag_door_opened) != 0) ||
-				    (view.wall_is_opening &&
-				     view.wall_is_opening(view.user, wall)));
-				hasher.add_bool(
-				    view.wall_clip_hidden != 0 &&
-				    (clip_flags & view.wall_clip_hidden) != 0);
-				hasher.add_bool(
-				    view.wall_flag_buddy_proof != 0 &&
-				    (flags & view.wall_flag_buddy_proof) != 0);
-				const int destination = view.contact_transport_destination ? view.contact_transport_destination(view.user, wall) : -1;
-				if (destination != -1)
-					hasher.add_int(destination);
+				hash_navigation_wall(hasher, read_wall(view, wall));
 				work_units++;
 			}
 			break;
@@ -459,136 +568,35 @@ bool fingerprint_view_domain(
 		case ROUTE_SNAPSHOT_DOMAIN_TRIGGERS:
 			hasher.add_int(view.num_triggers);
 			for (int trigger = 0; trigger < view.num_triggers; ++trigger) {
-				const int flags = view.trigger_flags
-				                      ? view.trigger_flags(view.user, trigger)
-				                      : 0;
-				hasher.add_int(flags);
-				hasher.add_bool(
-				    view.trigger_flag_disabled != 0 &&
-				    (flags & view.trigger_flag_disabled) != 0);
+				hash_trigger(hasher, read_trigger(view, trigger));
 				work_units++;
 			}
 			break;
 		case ROUTE_SNAPSHOT_DOMAIN_OBJECTS:
 			hasher.add_int(object_count);
-			for (int object_index = 0; object_index < object_count;
-			     ++object_index) {
-				const int type = view.object_type
-				                     ? view.object_type(view.user, object_index)
-				                     : 0;
-				const int id = view.object_id
-				                   ? view.object_id(view.user, object_index)
-				                   : 0;
-				const int flags = view.object_flags
-				                      ? view.object_flags(view.user, object_index)
-				                      : 0;
-				const int contains_type =
-				    view.object_contains_type
-				        ? view.object_contains_type(view.user, object_index)
-				        : 0;
-				const int contains_id =
-				    view.object_contains_id
-				        ? view.object_contains_id(view.user, object_index)
-				        : 0;
-				hasher.add_int(
-				    view.object_segment
-				        ? view.object_segment(view.user, object_index)
-				        : -1);
-				hasher.add_int(type);
-				hasher.add_int(id);
-				hasher.add_int(flags);
-				hasher.add_int(contains_type);
-				hasher.add_int(contains_id);
-				hasher.add_int(
-				    view.object_contains_count
-				        ? view.object_contains_count(view.user, object_index)
-				        : 0);
-				hasher.add_int(
-				    static_cast<int>(normalize_object_kind(view, type)));
-				hasher.add_int(static_cast<int>(
-				    type == view.obj_type_powerup
-				        ? normalize_powerup_key(view, id)
-				        : route_key_requirement::none));
-				hasher.add_int(static_cast<int>(
-				    contains_type == view.obj_type_powerup
-				        ? normalize_powerup_key(view, contains_id)
-				        : route_key_requirement::none));
-				hash_position(
-				    hasher,
-				    read_position(
-				        view.object_position, view.user, object_index));
-				hasher.add_bool(
-				    view.obj_flag_should_be_dead != 0 &&
-				    (flags & view.obj_flag_should_be_dead) != 0);
-				hasher.add_bool(
-				    view.object_is_boss &&
-				    view.object_is_boss(view.user, object_index));
-				hasher.add_bool(
-				    view.object_is_companion &&
-				    view.object_is_companion(view.user, object_index));
-				hasher.add_bool(
-				    view.object_is_fleeing &&
-				    view.object_is_fleeing(view.user, object_index));
+			for (int index = 0; index < object_count; ++index) {
+				hash_object(hasher, read_object(view, index));
 				work_units++;
 			}
 			break;
 		case ROUTE_SNAPSHOT_DOMAIN_PROGRESSION_OBJECTS:
-			for (int object_index = 0; object_index < object_count;
-			     ++object_index) {
-				const int type = view.object_type
-				                     ? view.object_type(view.user, object_index)
-				                     : 0;
-				const int id = view.object_id
-				                   ? view.object_id(view.user, object_index)
-				                   : 0;
-				const int flags = view.object_flags
-				                      ? view.object_flags(view.user, object_index)
-				                      : 0;
-				const int contains_type =
-				    view.object_contains_type
-				        ? view.object_contains_type(view.user, object_index)
-				        : 0;
-				const int contains_id =
-				    view.object_contains_id
-				        ? view.object_contains_id(view.user, object_index)
-				        : 0;
-				const bool boss =
-				    view.object_is_boss &&
-				    view.object_is_boss(view.user, object_index);
-				const bool progression_object =
-				    type == view.obj_type_control_center ||
-				    (type == view.obj_type_powerup &&
-				     normalize_powerup_key(view, id) !=
-				         route_key_requirement::none) ||
-				    (contains_type == view.obj_type_powerup &&
-				     normalize_powerup_key(view, contains_id) !=
-				         route_key_requirement::none) ||
-				    boss;
-				if (!progression_object)
+			for (int index = 0; index < object_count; ++index) {
+				auto object = read_object_identity(view, index);
+				if (!progression_object(object))
 					continue;
-				hasher.add_int(object_index);
-				if (!boss)
-					hasher.add_int(
-					    view.object_segment
-					        ? view.object_segment(view.user, object_index)
-					        : -1);
-				hasher.add_int(type);
-				hasher.add_int(id);
-				hasher.add_int(flags);
-				hasher.add_int(contains_type);
-				hasher.add_int(contains_id);
-				hasher.add_int(
-				    view.object_contains_count
-				        ? view.object_contains_count(view.user, object_index)
-				        : 0);
-				if (!boss)
-					hash_position(
-					    hasher,
-					    read_position(
-					        view.object_position, view.user, object_index));
-				hasher.add_bool(
-				    view.obj_flag_should_be_dead != 0 &&
-				    (flags & view.obj_flag_should_be_dead) != 0);
+				if (view.object_contains_count)
+					object.contains_count = view.object_contains_count(view.user, index);
+
+				// Moving bosses do not invalidate progression
+				hasher.add_int(index);
+				if (!object.boss) {
+					read_object_location(view, index, object);
+					hasher.add_int(object.segment);
+				}
+				hash_object_identity(hasher, object);
+				if (!object.boss)
+					hash_position(hasher, object.position);
+				hasher.add_bool(object.should_be_dead);
 				work_units++;
 			}
 			break;
@@ -604,27 +612,18 @@ bool fingerprint_view_domain(
 		default: return false;
 	}
 	if (domain == ROUTE_SNAPSHOT_DOMAIN_OBJECTS || domain == ROUTE_SNAPSHOT_DOMAIN_PROGRESSION_OBJECTS) {
-		visit_removal_openings(view, [&](int owner, int wall, route_trigger_kind action) {
-			hasher.add_int(owner);
-			hasher.add_int(wall);
-			hasher.add_int(static_cast<int>(action));
-			const int countdown = view.robot_removal_countdown_seconds
-			                          ? view.robot_removal_countdown_seconds(view.user, owner)
-			                          : 0;
-			if (countdown)
-				hasher.add_int(countdown);
+		visit_removal_openings(view, [&](const route_object_removal_opening &opening) {
+			hash_removal_opening(hasher, opening);
 		});
-		visit_counted_openings(view, [&](int master, int opening, int timed_master, const int *owners, int count) {
+		visit_counted_openings(view, object_count, [&](int master, int opening, int timed_master, const int *owners, int count) {
 			hash_counted_opening(hasher, master, opening, timed_master, owners, count);
 			if (domain == ROUTE_SNAPSHOT_DOMAIN_PROGRESSION_OBJECTS && view.object_segment)
 				for (int i = 0; i < count; ++i)
 					hasher.add_int(view.object_segment(view.user, owners[i]));
 		});
-	}
-	if ((domain == ROUTE_SNAPSHOT_DOMAIN_OBJECTS || domain == ROUTE_SNAPSHOT_DOMAIN_PROGRESSION_OBJECTS) &&
-	    view.visit_level_objectives) {
-		const int count = view.visit_level_objectives(view.user, [](void *context, int owner) { static_cast<stable_hasher *>(context)->add_int(owner); }, &hasher);
-		if (count >= 0) hasher.add_int(count);
+		std::vector<int> owners;
+		if (read_objectives(view, owners))
+			hash_objectives(hasher, owners);
 	}
 	result = hasher.value();
 	return true;
@@ -644,61 +643,21 @@ std::uint64_t hash_state(const route_state &state)
 	hasher.add_int(static_cast<int>(state.objects.size()));
 	for (const auto &segment : state.segments) {
 		hasher.add_bool(segment.explored);
-		for (const auto &side : segment.sides) {
-			hasher.add_bool(side.flyable);
-			hasher.add_entry(side.hard_blocked, side.entry_rule);
-			hasher.add_bool(side.control_center_link);
-			hasher.add_bool(side.exit_trigger);
-		}
+		for (const auto &side : segment.sides)
+			hash_side(hasher, side);
 	}
+	// Replay hashes place the transport destination before the door flags
 	for (const auto &wall : state.walls) {
-		hasher.add_int(wall.type);
-		hasher.add_int(static_cast<int>(wall.kind));
-		hasher.add_int(wall.flags);
-		hasher.add_int(wall.keys);
-		hasher.add_int(static_cast<int>(wall.key));
-		hasher.add_int(wall.clip_flags);
-		hasher.add_int(wall.trigger);
+		hash_wall_fields(hasher, wall);
 		if (wall.contact_destination != -1)
 			hasher.add_int(wall.contact_destination);
 		hasher.add_bool(wall.locked);
 		hasher.add_bool(wall.opened);
 		hasher.add_bool(wall.hidden);
 	}
-	for (const auto &trigger : state.triggers) {
-		hasher.add_int(trigger.flags);
-		hasher.add_bool(trigger.disabled);
-	}
-	for (const auto &object : state.objects) {
-		hasher.add_int(object.segment);
-		hasher.add_int(object.type);
-		hasher.add_int(object.id);
-		hasher.add_int(object.flags);
-		hasher.add_int(object.contains_type);
-		hasher.add_int(object.contains_id);
-		hasher.add_int(object.contains_count);
-		hasher.add_int(static_cast<int>(object.kind));
-		hasher.add_int(static_cast<int>(object.key));
-		hasher.add_int(static_cast<int>(object.contains_key));
-		hash_position(hasher, object.position);
-		hasher.add_bool(object.should_be_dead);
-		hasher.add_bool(object.boss);
-		hasher.add_bool(object.companion);
-		hasher.add_bool(object.fleeing);
-	}
-	for (const auto &opening : state.object_removal_openings) {
-		hasher.add_int(opening.owner);
-		hasher.add_int(opening.wall);
-		hasher.add_int(static_cast<int>(opening.action));
-		if (opening.countdown_seconds)
-			hasher.add_int(opening.countdown_seconds);
-	}
-	for (const auto &gate : state.counted_gate_openings)
-		hash_counted_opening(hasher, gate.master, gate.opening, gate.timed_master, gate.owners.data(), static_cast<int>(gate.owners.size()));
-	if (state.independent_objectives) {
-		hasher.add_int(static_cast<int>(state.required_objectives.size()));
-		for (int owner : state.required_objectives) hasher.add_int(owner);
-	}
+	for (const auto &trigger : state.triggers)
+		hash_trigger(hasher, trigger);
+	hash_state_objects(hasher, state);
 	return hasher.value();
 }
 
@@ -834,23 +793,14 @@ bool build_route_snapshot(const level_metadata_scan_view &view,
 	next.state.walls.resize(static_cast<std::size_t>(view.num_walls));
 	next.state.triggers.resize(static_cast<std::size_t>(view.num_triggers));
 	next.state.objects.resize(static_cast<std::size_t>(object_count));
-	if (view.visit_level_objectives) {
-		const int count = view.visit_level_objectives(view.user, [](void *context, int owner) { static_cast<std::vector<int> *>(context)->push_back(owner); }, &next.state.required_objectives);
-		next.state.independent_objectives = count >= 0;
-	}
-	visit_removal_openings(view, [&](int owner, int wall, route_trigger_kind action) {
-		const int countdown = view.robot_removal_countdown_seconds ? view.robot_removal_countdown_seconds(view.user, owner) : 0;
-		next.state.object_removal_openings.push_back({ owner, wall, action, countdown });
+	next.state.independent_objectives = read_objectives(view, next.state.required_objectives);
+	visit_removal_openings(view, [&](const route_object_removal_opening &opening) {
+		next.state.object_removal_openings.push_back(opening);
 	});
-	visit_counted_openings(view, [&](int master, int opening, int timed_master, const int *owners, int count) {
-		if (master < 0 || master >= view.num_triggers || opening < 0 || opening >= view.num_triggers ||
-		    timed_master < -1 || timed_master >= view.num_triggers || count < 0 || count > object_count)
-			return;
-		if (count == 0 && timed_master >= 0)
-			next.state.counted_gate_openings.push_back({ master, opening, timed_master, {} });
-		else if (owners && count > 0 &&
-		         std::all_of(owners, owners + count, [&](int owner) { return owner >= 0 && owner < object_count; }))
-			next.state.counted_gate_openings.push_back({ master, opening, timed_master, { owners, owners + count } });
+	visit_counted_openings(view, object_count, [&](int master, int opening, int timed_master, const int *owners, int count) {
+		next.state.counted_gate_openings.push_back({ master, opening, timed_master, {} });
+		if (count)
+			next.state.counted_gate_openings.back().owners.assign(owners, owners + count);
 	});
 
 	for (int segment_index = 0; segment_index < view.num_segments;
@@ -914,21 +864,7 @@ bool build_route_snapshot(const level_metadata_scan_view &view,
 					    view.triggered_side_opener_wall_num(
 					        view.user, segment_index, side_index, opener));
 			}
-			state_side.flyable = view.side_is_flyable &&
-			                     view.side_is_flyable(
-			                         view.user, segment_index, side_index) != 0;
-			state_side.hard_blocked = view.side_is_hard_blocked &&
-			                          view.side_is_hard_blocked(
-			                              view.user, segment_index, side_index) != 0;
-			if (view.side_entry_rule)
-				state_side.entry_rule = static_cast<unsigned char>(view.side_entry_rule(view.user, segment_index, side_index));
-			state_side.control_center_link =
-			    view.side_is_control_center_link &&
-			    view.side_is_control_center_link(
-			        view.user, segment_index, side_index) != 0;
-			state_side.exit_trigger = view.side_has_exit_trigger &&
-			                          view.side_has_exit_trigger(
-			                              view.user, segment_index, side_index) != 0;
+			state_side = read_side(view, segment_index, side_index);
 		}
 	}
 
@@ -949,14 +885,10 @@ bool build_route_snapshot(const level_metadata_scan_view &view,
 			action_types[0] = topology_trigger.raw_type;
 		for (int action = 0; action < action_count; ++action)
 			topology_trigger.actions.push_back(normalize_trigger_kind(view, action_types[action]));
-		if (view.trigger_flags)
-			state_trigger.flags = view.trigger_flags(view.user, trigger_index);
+		state_trigger = read_trigger(view, trigger_index);
 		topology_trigger.one_shot = view.trigger_flag_one_shot != 0 &&
 		                            (state_trigger.flags &
 		                             view.trigger_flag_one_shot) != 0;
-		state_trigger.disabled = view.trigger_flag_disabled != 0 &&
-		                         (state_trigger.flags &
-		                          view.trigger_flag_disabled) != 0;
 		const int link_count = view.trigger_link_count ? view.trigger_link_count(view.user, trigger_index) : 0;
 		if (link_count < 0 || link_count > LEVEL_METADATA_MAX_ROUTE_LINKS)
 			return fail(problem, "invalid route snapshot trigger link count");
@@ -972,37 +904,8 @@ bool build_route_snapshot(const level_metadata_scan_view &view,
 		}
 	}
 
-	for (int object_index = 0; object_index < object_count; ++object_index) {
-		auto &object = next.state.objects[object_index];
-		if (view.object_segment)
-			object.segment = view.object_segment(view.user, object_index);
-		if (view.object_type)
-			object.type = view.object_type(view.user, object_index);
-		if (view.object_id)
-			object.id = view.object_id(view.user, object_index);
-		if (view.object_flags)
-			object.flags = view.object_flags(view.user, object_index);
-		if (view.object_contains_type)
-			object.contains_type = view.object_contains_type(view.user, object_index);
-		if (view.object_contains_id)
-			object.contains_id = view.object_contains_id(view.user, object_index);
-		if (view.object_contains_count)
-			object.contains_count = view.object_contains_count(view.user, object_index);
-		object.kind = normalize_object_kind(view, object.type);
-		if (object.kind == route_object_kind::powerup)
-			object.key = normalize_powerup_key(view, object.id);
-		if (object.contains_type == view.obj_type_powerup)
-			object.contains_key = normalize_powerup_key(view, object.contains_id);
-		object.position = read_position(view.object_position, view.user, object_index);
-		object.should_be_dead = view.obj_flag_should_be_dead != 0 &&
-		                        (object.flags & view.obj_flag_should_be_dead) != 0;
-		object.boss = view.object_is_boss &&
-		              view.object_is_boss(view.user, object_index) != 0;
-		object.companion = view.object_is_companion &&
-		                   view.object_is_companion(view.user, object_index) != 0;
-		object.fleeing = view.object_is_fleeing &&
-		                 view.object_is_fleeing(view.user, object_index) != 0;
-	}
+	for (int index = 0; index < object_count; ++index)
+		next.state.objects[index] = read_object(view, index);
 
 	for (int wall_index = 0; wall_index < view.num_walls; ++wall_index) {
 		auto &topology_wall = next.topology.walls[wall_index];
@@ -1022,32 +925,7 @@ bool build_route_snapshot(const level_metadata_scan_view &view,
 		topology_wall.shootable_trigger =
 		    view.wall_is_shootable_trigger &&
 		    view.wall_is_shootable_trigger(view.user, wall_index) != 0;
-		if (view.wall_type)
-			state_wall.type = view.wall_type(view.user, wall_index);
-		state_wall.kind = normalize_wall_kind(view, state_wall.type);
-		if (view.contact_transport_destination)
-			state_wall.contact_destination = view.contact_transport_destination(view.user, wall_index);
-		if (view.wall_flags)
-			state_wall.flags = view.wall_flags(view.user, wall_index);
-		if (view.wall_keys)
-			state_wall.keys = view.wall_keys(view.user, wall_index);
-		state_wall.key = normalize_wall_key(view, state_wall.keys);
-		if (view.wall_clip_flags)
-			state_wall.clip_flags = view.wall_clip_flags(view.user, wall_index);
-		if (view.wall_trigger)
-			state_wall.trigger = view.wall_trigger(view.user, wall_index);
-		state_wall.locked = view.wall_flag_door_locked != 0 &&
-		                    (state_wall.flags & view.wall_flag_door_locked) != 0;
-		state_wall.opened =
-		    (view.wall_flag_door_opened != 0 &&
-		     (state_wall.flags & view.wall_flag_door_opened) != 0) ||
-		    (view.wall_is_opening &&
-		     view.wall_is_opening(view.user, wall_index));
-		state_wall.hidden = view.wall_clip_hidden != 0 &&
-		                    (state_wall.clip_flags & view.wall_clip_hidden) != 0;
-		state_wall.buddy_proof = view.wall_flag_buddy_proof != 0 &&
-		                         (state_wall.flags &
-		                          view.wall_flag_buddy_proof) != 0;
+		state_wall = read_wall(view, wall_index);
 	}
 
 	link_master_openings(view, next);
@@ -1154,14 +1032,6 @@ void write_position(std::ostringstream &out, const route_position &position)
 	    << position.value[2] << ']';
 }
 
-bool replay_relevant_object(const route_state_object &object)
-{
-	return object.kind == route_object_kind::control_center ||
-	       (object.kind == route_object_kind::powerup &&
-	        object.key != route_key_requirement::none) ||
-	       object.contains_key != route_key_requirement::none || object.boss;
-}
-
 } // namespace
 
 std::string serialize_route_replay_fixture(
@@ -1260,7 +1130,7 @@ std::string serialize_route_replay_fixture(
 	for (std::size_t object_index = 0;
 	     object_index < fixture.state.objects.size(); ++object_index) {
 		const auto &object = fixture.state.objects[object_index];
-		if (!replay_relevant_object(object))
+		if (!progression_object(object))
 			continue;
 		if (wrote_object)
 			out << ",\n";
@@ -1388,9 +1258,14 @@ extern "C" int route_snapshot_build_domain_hash(
 		*hash = 0;
 	if (work_units)
 		*work_units = 0;
-	if (!view || !hash ||
-	    !dxx_route::fingerprint_view_domain(*view, domain, result, work))
+	if (!view || !hash)
 		return 0;
+	try {
+		if (!dxx_route::fingerprint_view_domain(*view, domain, result, work))
+			return 0;
+	} catch (...) {
+		return 0;
+	}
 	*hash = result;
 	if (work_units)
 		*work_units = work;

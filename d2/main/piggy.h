@@ -168,7 +168,7 @@ int bitmap_index_read_n(bitmap_index *bi, int n, PHYSFS_file *fp);
 /*
  * Find and load the named bitmap from descent.pig
  */
-bitmap_index read_extra_bitmap_d1_pig(char *name);
+int read_extra_bitmap_d1_pig(const char *name, grs_bitmap *bitmap);
 
 extern void remove_char( char * s, char c );	// in piggy.c
 #define REMOVE_EOL(s)		remove_char((s),'\n')

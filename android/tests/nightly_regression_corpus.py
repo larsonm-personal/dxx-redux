@@ -536,7 +536,9 @@ def compare_route(baseline, generated, summary, relative_metadata, expected_iden
         for field in ("route_input_sha256", "rng_start", "rng_end", "objectives", "total_frames"):
             if field not in expected_level or field not in actual_level:
                 return _receipt("BLOCKED", "Missing canonical route state: " + field, identity=identity)
-        header = lambda mission: {k: v for k, v in mission.items() if k not in ("levels", "status", "level_counts")}
+        header = lambda mission: {
+            k: v for k, v in mission.items() if k not in ("levels", "status", "level_counts", "excluded_levels")
+        }
         if header(expected_mission) != header(actual_mission):
             return _receipt("FAIL", "Canonical mission header differs", identity=identity)
         if expected_level != actual_level:

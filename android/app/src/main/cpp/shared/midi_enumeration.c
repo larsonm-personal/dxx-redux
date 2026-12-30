@@ -25,8 +25,7 @@
 
 #define TSF_NO_STDIO
 #include "tsf.h"
-#define TML_NO_STDIO
-#include "tml.h"
+#include "midi_messages.h"
 
 #define TAG       "DXX-MidiEnum"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -96,22 +95,15 @@ static void sb_append_json_str(strbuf_t *sb, const char *s)
 
 /* ── Track duration via TML ──────────────────────────────────────────── */
 
-static int compute_hmp_duration(const unsigned char *hmp_data, int hmp_len)
+static int track_duration_ms(const unsigned char *data, int len, int is_hmp)
 {
-	unsigned char *midi = NULL;
-	int midi_len = 0;
-
-	if (!hmp2mid_mem(hmp_data, hmp_len, &midi, &midi_len)) return -1;
-
-	tml_message *msg = tml_load_memory(midi, midi_len);
-	d_free(midi);
-	if (!msg) return -1;
-
-	unsigned int last_time = 0;
-	for (tml_message *m = msg; m; m = m->next)
-		if (m->time > last_time) last_time = m->time;
-	tml_free(msg);
-	return (int) last_time;
+	unsigned char *converted = NULL;
+	if (is_hmp && !hmp2mid_mem(data, len, &converted, &len)) return -1;
+	tml_message *messages = tml_load_memory(is_hmp ? converted : data, len);
+	if (converted) d_free(converted);
+	int duration = midi_message_duration_ms(messages);
+	if (messages) tml_free(messages);
+	return duration;
 }
 
 /* ── Mission name parsing ────────────────────────────────────────────── */
@@ -242,19 +234,7 @@ static void enumerate_hog_tracks(const char *hog_path, const char *source_id,
 			int is_hmp = (nlen >= 4 &&
 			              (!strncasecmp(catalog.entries[i].name + nlen - 4, ".hmp", 4) ||
 			               !strncasecmp(catalog.entries[i].name + nlen - 4, ".hmq", 4)));
-			if (is_hmp) {
-				dur_ms = compute_hmp_duration(data, data_len);
-			} else {
-				/* Standard MIDI -- parse directly */
-				tml_message *msg = tml_load_memory(data, data_len);
-				if (msg) {
-					unsigned int last = 0;
-					for (tml_message *m = msg; m; m = m->next)
-						if (m->time > last) last = m->time;
-					dur_ms = (int) last;
-					tml_free(msg);
-				}
-			}
+			dur_ms = track_duration_ms(data, data_len, is_hmp);
 			midi_metadata_parse(data, (size_t) data_len, is_hmp, &metadata);
 			free(data);
 		}

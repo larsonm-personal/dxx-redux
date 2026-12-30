@@ -50,11 +50,9 @@ int boss_hud_note_weapon_collision(const struct object *target,
                                    const struct object *weapon);
 void boss_hud_reset(void);
 void boss_hud_refresh_maximum(void);
-int boss_hud_is_visible(void);
 int boss_hud_message_capacity(int normal_capacity);
 int boss_hud_prepare_row(int y, int queued_message_capacity,
                          int queued_message_draw_count, hud_layout_rect *rect);
-int boss_hud_row_is_prepared(void);
 void boss_hud_render(int hud_color);
 const boss_hud_debug_state *boss_hud_get_debug_state(void);
 

@@ -130,28 +130,28 @@ Java_com_dxxredux_app_CdPreviewBridge_nativeStartMultiFd(
 
 JNIEXPORT void JNICALL
 Java_com_dxxredux_app_CdPreviewBridge_nativeStop(
-    JNIEnv *env, jclass clazz)
+    JNIEnv *env, jobject player)
 {
 	cd_preview_stop();
 }
 
 JNIEXPORT void JNICALL
 Java_com_dxxredux_app_CdPreviewBridge_nativePause(
-    JNIEnv *env, jclass clazz)
+    JNIEnv *env, jobject player)
 {
 	cd_preview_pause();
 }
 
 JNIEXPORT void JNICALL
 Java_com_dxxredux_app_CdPreviewBridge_nativeResume(
-    JNIEnv *env, jclass clazz)
+    JNIEnv *env, jobject player)
 {
 	cd_preview_resume();
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_dxxredux_app_CdPreviewBridge_nativeSeek(
-    JNIEnv *env, jclass clazz, jfloat fraction)
+    JNIEnv *env, jobject player, jfloat fraction)
 {
 	return cd_preview_seek(fraction) ? JNI_TRUE : JNI_FALSE;
 }
@@ -162,7 +162,7 @@ Java_com_dxxredux_app_CdPreviewBridge_nativeSeek(
  */
 JNIEXPORT jstring JNICALL
 Java_com_dxxredux_app_CdPreviewBridge_nativeGetState(
-    JNIEnv *env, jclass clazz)
+    JNIEnv *env, jobject player)
 {
 	int pos = 0, dur = 0;
 	int state = cd_preview_get_state(&pos, &dur);

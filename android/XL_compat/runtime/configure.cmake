@@ -165,6 +165,11 @@ target_compile_features(${DXX_TARGET_PREFIX}arch_ogl PRIVATE cxx_std_17)
 target_compile_definitions(${DXX_TARGET_PREFIX}arch_sdl PRIVATE DXX_XL_RUNTIME)
 target_include_directories(${DXX_TARGET_PREFIX}arch_sdl PRIVATE "${xl_runtime_dir}")
 if(DXX_XL_DEVELOPER_TESTS AND TARGET dxx-redux-d2-headless-metadata)
+    if(MSVC)
+        # Published mission paths include both a generation and a context hash.
+        target_sources(dxx-redux-d2-headless-metadata
+                       PRIVATE "${xl_runtime_dir}/long_paths.manifest")
+    endif()
     # Continuation probes use the same navigation rules as the ordinary game
     target_compile_definitions(dxx-redux-d2-headless-metadata PRIVATE DXX_GUIDEBOT_ROUTE_PLANNER
                                                                       DXX_GUIDEBOT_LIVE_ESCORT)

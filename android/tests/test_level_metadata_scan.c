@@ -562,6 +562,35 @@ static level_metadata_scan_view test_view(void)
 	return view;
 }
 
+static void test_set_wall(int wall, int segment, int side, int type)
+{
+	test_wall_nums[segment][side] = wall;
+	test_wall_seg[wall] = segment;
+	test_wall_sides[wall] = side;
+	test_wall_type[wall] = type;
+}
+
+static void test_link_trigger_to_walls(int trigger, int first_wall, int second_wall)
+{
+	test_trigger_link_count[trigger] = 2;
+	test_trigger_link_seg[trigger][0] = test_wall_seg[first_wall];
+	test_trigger_link_sides[trigger][0] = test_wall_sides[first_wall];
+	test_trigger_link_seg[trigger][1] = test_wall_seg[second_wall];
+	test_trigger_link_sides[trigger][1] = test_wall_sides[second_wall];
+}
+
+static level_metadata_scan_view test_trigger_view(void)
+{
+	level_metadata_scan_view view = test_view();
+	view.triggered_side_opener_count = test_triggered_side_opener_count;
+	view.triggered_side_opener_wall_num = test_triggered_side_opener_wall_num;
+	view.trigger_type = test_trigger_type_at;
+	view.trigger_link_count = test_trigger_link_count_at;
+	view.trigger_link_segment = test_trigger_link_segment;
+	view.trigger_link_side = test_trigger_link_side;
+	return view;
+}
+
 static int expect_int(const char *label, int expected, int actual)
 {
 	if (expected == actual)
@@ -661,16 +690,10 @@ static int test_route_key_step(void)
 	int failures = 0;
 
 	test_reset();
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_type[0] = TEST_WALL_DOOR;
-	test_wall_type[1] = TEST_WALL_DOOR;
+	test_set_wall(0, 0, 0, TEST_WALL_DOOR);
+	test_set_wall(1, 1, 1, TEST_WALL_DOOR);
 	test_wall_key[0] = TEST_KEY_BLUE;
 	test_wall_key[1] = TEST_KEY_BLUE;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
 	test_object_count_value = 1;
 	test_object_type[0] = TEST_OBJ_POWERUP;
 	test_object_id[0] = TEST_POWERUP_BLUE_KEY;
@@ -738,14 +761,9 @@ static int test_route_adjacent_key_contacts(void)
 	test_object_count_value = 2;
 	for (int i = 0; i < 2; ++i) {
 		const int front = 2 * i, back = front + 1;
-		test_wall_nums[i][0] = front;
-		test_wall_nums[i + 1][1] = back;
-		test_wall_type[front] = test_wall_type[back] = TEST_WALL_DOOR;
+		test_set_wall(front, i, 0, TEST_WALL_DOOR);
+		test_set_wall(back, i + 1, 1, TEST_WALL_DOOR);
 		test_wall_key[front] = test_wall_key[back] = i ? TEST_KEY_RED : TEST_KEY_BLUE;
-		test_wall_seg[front] = i;
-		test_wall_sides[front] = 0;
-		test_wall_seg[back] = i + 1;
-		test_wall_sides[back] = 1;
 		test_object_type[i] = TEST_OBJ_POWERUP;
 		test_object_id[i] = i ? TEST_POWERUP_RED_KEY : TEST_POWERUP_BLUE_KEY;
 		test_object_seg[i] = 3;
@@ -789,16 +807,10 @@ static int test_route_uses_initial_key_without_powerup(void)
 	int failures = 0;
 
 	test_reset();
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_type[0] = TEST_WALL_DOOR;
-	test_wall_type[1] = TEST_WALL_DOOR;
+	test_set_wall(0, 0, 0, TEST_WALL_DOOR);
+	test_set_wall(1, 1, 1, TEST_WALL_DOOR);
 	test_wall_key[0] = TEST_KEY_BLUE;
 	test_wall_key[1] = TEST_KEY_BLUE;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
 	view.initial_key_mask = LEVEL_METADATA_KEY_MASK_BLUE;
 	level_metadata_scan_level(&view, &state);
 	failures += expect_string("initial key route status", "ok", level_metadata_route_status_name(state.route_status));
@@ -818,26 +830,14 @@ static int test_route_key_uses_longer_open_path(void)
 	test_children[3][3] = 0;
 	test_children[3][0] = 2;
 	test_children[2][3] = 3;
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_nums[1][0] = 2;
-	test_wall_nums[2][1] = 3;
-	test_wall_type[0] = TEST_WALL_DOOR;
-	test_wall_type[1] = TEST_WALL_DOOR;
-	test_wall_type[2] = TEST_WALL_DOOR;
-	test_wall_type[3] = TEST_WALL_DOOR;
+	test_set_wall(0, 0, 0, TEST_WALL_DOOR);
+	test_set_wall(1, 1, 1, TEST_WALL_DOOR);
+	test_set_wall(2, 1, 0, TEST_WALL_DOOR);
+	test_set_wall(3, 2, 1, TEST_WALL_DOOR);
 	test_wall_key[0] = TEST_KEY_BLUE;
 	test_wall_key[1] = TEST_KEY_BLUE;
 	test_wall_key[2] = TEST_KEY_BLUE;
 	test_wall_key[3] = TEST_KEY_BLUE;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
-	test_wall_seg[2] = 1;
-	test_wall_sides[2] = 0;
-	test_wall_seg[3] = 2;
-	test_wall_sides[3] = 1;
 	test_object_count_value = 2;
 	test_object_type[0] = TEST_OBJ_POWERUP;
 	test_object_id[0] = TEST_POWERUP_BLUE_KEY;
@@ -863,16 +863,10 @@ static int test_route_collects_only_required_keys(void)
 	test_reset();
 	test_children[0][2] = 3;
 	test_children[3][3] = 0;
-	test_wall_nums[1][0] = 0;
-	test_wall_nums[2][1] = 1;
-	test_wall_type[0] = TEST_WALL_DOOR;
-	test_wall_type[1] = TEST_WALL_DOOR;
+	test_set_wall(0, 1, 0, TEST_WALL_DOOR);
+	test_set_wall(1, 2, 1, TEST_WALL_DOOR);
 	test_wall_key[0] = TEST_KEY_GOLD;
 	test_wall_key[1] = TEST_KEY_GOLD;
-	test_wall_seg[0] = 1;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 2;
-	test_wall_sides[1] = 1;
 	test_object_count_value = 4;
 	test_object_type[0] = TEST_OBJ_POWERUP;
 	test_object_id[0] = TEST_POWERUP_BLUE_KEY;
@@ -901,7 +895,7 @@ static int test_route_collects_only_required_keys(void)
 
 static int test_route_trigger_step(void)
 {
-	level_metadata_scan_view view = test_view();
+	level_metadata_scan_view view = test_trigger_view();
 	level_metadata_state state;
 	int failures = 0;
 
@@ -909,30 +903,11 @@ static int test_route_trigger_step(void)
 	test_children[0][2] = 3;
 	test_children[3][1] = 0;
 	test_side_flyable[0][2] = 1;
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_nums[0][2] = 2;
-	test_wall_type[0] = TEST_WALL_CLOSED;
-	test_wall_type[1] = TEST_WALL_CLOSED;
-	test_wall_type[2] = TEST_WALL_OPEN;
+	test_set_wall(0, 0, 0, TEST_WALL_CLOSED);
+	test_set_wall(1, 1, 1, TEST_WALL_CLOSED);
+	test_set_wall(2, 0, 2, TEST_WALL_OPEN);
 	test_wall_trigger[2] = 0;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
-	test_wall_seg[2] = 0;
-	test_wall_sides[2] = 2;
-	test_trigger_link_count[0] = 2;
-	test_trigger_link_seg[0][0] = 0;
-	test_trigger_link_sides[0][0] = 0;
-	test_trigger_link_seg[0][1] = 1;
-	test_trigger_link_sides[0][1] = 1;
-	view.triggered_side_opener_count = test_triggered_side_opener_count;
-	view.triggered_side_opener_wall_num = test_triggered_side_opener_wall_num;
-	view.trigger_type = test_trigger_type_at;
-	view.trigger_link_count = test_trigger_link_count_at;
-	view.trigger_link_segment = test_trigger_link_segment;
-	view.trigger_link_side = test_trigger_link_side;
+	test_link_trigger_to_walls(0, 0, 1);
 	level_metadata_scan_level(&view, &state);
 	failures += expect_string("trigger route status", "ok", level_metadata_route_status_name(state.route_status));
 	failures += expect_int("trigger route steps", 3, state.route_step_count);
@@ -948,36 +923,17 @@ static int test_route_trigger_step(void)
 
 static int test_route_shootable_trigger_step(void)
 {
-	level_metadata_scan_view view = test_view();
+	level_metadata_scan_view view = test_trigger_view();
 	level_metadata_state state;
 	int failures = 0;
 
 	test_reset();
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_nums[1][2] = 2;
-	test_wall_type[0] = TEST_WALL_CLOSED;
-	test_wall_type[1] = TEST_WALL_CLOSED;
-	test_wall_type[2] = TEST_WALL_CLOSED;
+	test_set_wall(0, 0, 0, TEST_WALL_CLOSED);
+	test_set_wall(1, 1, 1, TEST_WALL_CLOSED);
+	test_set_wall(2, 1, 2, TEST_WALL_CLOSED);
 	test_wall_trigger[2] = 0;
 	test_wall_shootable[2] = 1;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
-	test_wall_seg[2] = 1;
-	test_wall_sides[2] = 2;
-	test_trigger_link_count[0] = 2;
-	test_trigger_link_seg[0][0] = 0;
-	test_trigger_link_sides[0][0] = 0;
-	test_trigger_link_seg[0][1] = 1;
-	test_trigger_link_sides[0][1] = 1;
-	view.triggered_side_opener_count = test_triggered_side_opener_count;
-	view.triggered_side_opener_wall_num = test_triggered_side_opener_wall_num;
-	view.trigger_type = test_trigger_type_at;
-	view.trigger_link_count = test_trigger_link_count_at;
-	view.trigger_link_segment = test_trigger_link_segment;
-	view.trigger_link_side = test_trigger_link_side;
+	test_link_trigger_to_walls(0, 0, 1);
 	view.wall_shootable_from_position = test_wall_shootable_from_position;
 	view.wall_is_shootable_trigger = test_wall_is_shootable_trigger;
 	level_metadata_scan_level(&view, &state);
@@ -1002,57 +958,27 @@ static int test_route_shootable_trigger_step(void)
 
 static int test_route_shootable_trigger_precedes_dependency_search(void)
 {
-	level_metadata_scan_view view = test_view();
+	level_metadata_scan_view view = test_trigger_view();
 	level_metadata_state state;
 	int failures = 0;
 
 	test_reset();
 	test_children[0][2] = 3;
 	test_children[3][1] = 0;
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_nums[3][2] = 2;
-	test_wall_nums[0][2] = 3;
-	test_wall_nums[3][1] = 4;
-	test_wall_nums[1][2] = 5;
-	test_wall_type[0] = TEST_WALL_CLOSED;
-	test_wall_type[1] = TEST_WALL_CLOSED;
-	test_wall_type[2] = TEST_WALL_CLOSED;
-	test_wall_type[3] = TEST_WALL_CLOSED;
-	test_wall_type[4] = TEST_WALL_CLOSED;
-	test_wall_type[5] = TEST_WALL_CLOSED;
+	test_set_wall(0, 0, 0, TEST_WALL_CLOSED);
+	test_set_wall(1, 1, 1, TEST_WALL_CLOSED);
+	test_set_wall(2, 3, 2, TEST_WALL_CLOSED);
+	test_set_wall(3, 0, 2, TEST_WALL_CLOSED);
+	test_set_wall(4, 3, 1, TEST_WALL_CLOSED);
+	test_set_wall(5, 1, 2, TEST_WALL_CLOSED);
 	test_wall_trigger[2] = 0;
 	test_wall_trigger[5] = 1;
 	test_wall_shootable[2] = 1;
 	test_wall_shootable[5] = 1;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
-	test_wall_seg[2] = 3;
-	test_wall_sides[2] = 2;
-	test_wall_seg[3] = 0;
-	test_wall_sides[3] = 2;
-	test_wall_seg[4] = 3;
-	test_wall_sides[4] = 1;
-	test_wall_seg[5] = 1;
-	test_wall_sides[5] = 2;
-	test_trigger_link_count[0] = 2;
-	test_trigger_link_seg[0][0] = 0;
-	test_trigger_link_sides[0][0] = 0;
-	test_trigger_link_seg[0][1] = 1;
-	test_trigger_link_sides[0][1] = 1;
-	test_trigger_link_count[1] = 2;
-	test_trigger_link_seg[1][0] = 0;
-	test_trigger_link_sides[1][0] = 2;
-	test_trigger_link_seg[1][1] = 3;
-	test_trigger_link_sides[1][1] = 1;
+	test_link_trigger_to_walls(0, 0, 1);
+	test_link_trigger_to_walls(1, 3, 4);
 	view.triggered_side_opener_count = test_cross_trigger_side_opener_count;
 	view.triggered_side_opener_wall_num = test_cross_trigger_side_opener_wall_num;
-	view.trigger_type = test_trigger_type_at;
-	view.trigger_link_count = test_trigger_link_count_at;
-	view.trigger_link_segment = test_trigger_link_segment;
-	view.trigger_link_side = test_trigger_link_side;
 	view.wall_shootable_from_position = test_wall_shootable_from_position;
 	view.wall_is_shootable_trigger = test_wall_is_shootable_trigger;
 	level_metadata_scan_level(&view, &state);
@@ -1065,37 +991,18 @@ static int test_route_shootable_trigger_precedes_dependency_search(void)
 
 static int test_route_skips_already_opened_trigger_door(void)
 {
-	level_metadata_scan_view view = test_view();
+	level_metadata_scan_view view = test_trigger_view();
 	level_metadata_state state;
 	int failures = 0;
 
 	test_reset();
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_nums[0][2] = 2;
-	test_wall_type[0] = TEST_WALL_DOOR;
-	test_wall_type[1] = TEST_WALL_DOOR;
-	test_wall_type[2] = TEST_WALL_OPEN;
+	test_set_wall(0, 0, 0, TEST_WALL_DOOR);
+	test_set_wall(1, 1, 1, TEST_WALL_DOOR);
+	test_set_wall(2, 0, 2, TEST_WALL_OPEN);
 	test_wall_flags[0] = TEST_WALL_FLAG_DOOR_OPENED;
 	test_wall_flags[1] = TEST_WALL_FLAG_DOOR_OPENED;
 	test_wall_trigger[2] = 0;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
-	test_wall_seg[2] = 0;
-	test_wall_sides[2] = 2;
-	test_trigger_link_count[0] = 2;
-	test_trigger_link_seg[0][0] = 0;
-	test_trigger_link_sides[0][0] = 0;
-	test_trigger_link_seg[0][1] = 1;
-	test_trigger_link_sides[0][1] = 1;
-	view.triggered_side_opener_count = test_triggered_side_opener_count;
-	view.triggered_side_opener_wall_num = test_triggered_side_opener_wall_num;
-	view.trigger_type = test_trigger_type_at;
-	view.trigger_link_count = test_trigger_link_count_at;
-	view.trigger_link_segment = test_trigger_link_segment;
-	view.trigger_link_side = test_trigger_link_side;
+	test_link_trigger_to_walls(0, 0, 1);
 	level_metadata_scan_level(&view, &state);
 	failures += expect_string("opened trigger door route status", "ok", level_metadata_route_status_name(state.route_status));
 	failures += expect_int("opened trigger door route steps", 2, state.route_step_count);
@@ -1105,36 +1012,17 @@ static int test_route_skips_already_opened_trigger_door(void)
 
 static int test_route_does_not_reoffer_disabled_trigger(void)
 {
-	level_metadata_scan_view view = test_view();
+	level_metadata_scan_view view = test_trigger_view();
 	level_metadata_state state;
 	int failures = 0;
 
 	test_reset();
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_nums[0][2] = 2;
-	test_wall_type[0] = TEST_WALL_CLOSED;
-	test_wall_type[1] = TEST_WALL_CLOSED;
-	test_wall_type[2] = TEST_WALL_OPEN;
+	test_set_wall(0, 0, 0, TEST_WALL_CLOSED);
+	test_set_wall(1, 1, 1, TEST_WALL_CLOSED);
+	test_set_wall(2, 0, 2, TEST_WALL_OPEN);
 	test_wall_trigger[2] = 0;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
-	test_wall_seg[2] = 0;
-	test_wall_sides[2] = 2;
 	test_trigger_flags[0] = TEST_TRIGGER_FLAG_DISABLED;
-	test_trigger_link_count[0] = 2;
-	test_trigger_link_seg[0][0] = 0;
-	test_trigger_link_sides[0][0] = 0;
-	test_trigger_link_seg[0][1] = 1;
-	test_trigger_link_sides[0][1] = 1;
-	view.triggered_side_opener_count = test_triggered_side_opener_count;
-	view.triggered_side_opener_wall_num = test_triggered_side_opener_wall_num;
-	view.trigger_type = test_trigger_type_at;
-	view.trigger_link_count = test_trigger_link_count_at;
-	view.trigger_link_segment = test_trigger_link_segment;
-	view.trigger_link_side = test_trigger_link_side;
+	test_link_trigger_to_walls(0, 0, 1);
 	level_metadata_scan_level(&view, &state);
 	failures += expect_string("disabled trigger route status", "failed", level_metadata_route_status_name(state.route_status));
 	failures += expect_int("disabled trigger route steps", 1, state.route_step_count);
@@ -1144,35 +1032,16 @@ static int test_route_does_not_reoffer_disabled_trigger(void)
 
 static int test_route_promotes_unreachable_trigger_blocker(void)
 {
-	level_metadata_scan_view view = test_view();
+	level_metadata_scan_view view = test_trigger_view();
 	level_metadata_state state;
 	int failures = 0;
 
 	test_reset();
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_nums[3][0] = 2;
-	test_wall_type[0] = TEST_WALL_CLOSED;
-	test_wall_type[1] = TEST_WALL_CLOSED;
-	test_wall_type[2] = TEST_WALL_CLOSED;
+	test_set_wall(0, 0, 0, TEST_WALL_CLOSED);
+	test_set_wall(1, 1, 1, TEST_WALL_CLOSED);
+	test_set_wall(2, 3, 0, TEST_WALL_CLOSED);
 	test_wall_trigger[2] = 0;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
-	test_wall_seg[2] = 3;
-	test_wall_sides[2] = 0;
-	test_trigger_link_count[0] = 2;
-	test_trigger_link_seg[0][0] = 0;
-	test_trigger_link_sides[0][0] = 0;
-	test_trigger_link_seg[0][1] = 1;
-	test_trigger_link_sides[0][1] = 1;
-	view.triggered_side_opener_count = test_triggered_side_opener_count;
-	view.triggered_side_opener_wall_num = test_triggered_side_opener_wall_num;
-	view.trigger_type = test_trigger_type_at;
-	view.trigger_link_count = test_trigger_link_count_at;
-	view.trigger_link_segment = test_trigger_link_segment;
-	view.trigger_link_side = test_trigger_link_side;
+	test_link_trigger_to_walls(0, 0, 1);
 	level_metadata_scan_level(&view, &state);
 	failures += expect_string("unreachable trigger route status", "failed", level_metadata_route_status_name(state.route_status));
 	failures += expect_int("unreachable trigger route steps", 1, state.route_step_count);
@@ -1182,36 +1051,17 @@ static int test_route_promotes_unreachable_trigger_blocker(void)
 
 static int test_route_continues_after_unresolved_shootable_trigger(void)
 {
-	level_metadata_scan_view view = test_view();
+	level_metadata_scan_view view = test_trigger_view();
 	level_metadata_state state;
 	int failures = 0;
 
 	test_reset();
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_nums[1][2] = 2;
-	test_wall_type[0] = TEST_WALL_CLOSED;
-	test_wall_type[1] = TEST_WALL_CLOSED;
-	test_wall_type[2] = TEST_WALL_CLOSED;
+	test_set_wall(0, 0, 0, TEST_WALL_CLOSED);
+	test_set_wall(1, 1, 1, TEST_WALL_CLOSED);
+	test_set_wall(2, 1, 2, TEST_WALL_CLOSED);
 	test_wall_trigger[2] = 0;
 	test_wall_shootable[2] = 1;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
-	test_wall_seg[2] = 1;
-	test_wall_sides[2] = 2;
-	test_trigger_link_count[0] = 2;
-	test_trigger_link_seg[0][0] = 0;
-	test_trigger_link_sides[0][0] = 0;
-	test_trigger_link_seg[0][1] = 1;
-	test_trigger_link_sides[0][1] = 1;
-	view.triggered_side_opener_count = test_triggered_side_opener_count;
-	view.triggered_side_opener_wall_num = test_triggered_side_opener_wall_num;
-	view.trigger_type = test_trigger_type_at;
-	view.trigger_link_count = test_trigger_link_count_at;
-	view.trigger_link_segment = test_trigger_link_segment;
-	view.trigger_link_side = test_trigger_link_side;
+	test_link_trigger_to_walls(0, 0, 1);
 	view.wall_shootable_from_position = test_wall_not_shootable_from_position;
 	view.wall_is_shootable_trigger = test_wall_is_shootable_trigger;
 	level_metadata_scan_level(&view, &state);
@@ -1344,7 +1194,7 @@ static int test_close_wall_trigger_tracks_expected_closed_state(void)
 
 static int test_segment_route_reuses_trigger_dependencies(void)
 {
-	level_metadata_scan_view view = test_view();
+	level_metadata_scan_view view = test_trigger_view();
 	level_metadata_state state;
 	int failures = 0;
 
@@ -1352,30 +1202,11 @@ static int test_segment_route_reuses_trigger_dependencies(void)
 	test_children[0][2] = 3;
 	test_children[3][1] = 0;
 	test_side_flyable[0][2] = 1;
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_nums[0][2] = 2;
-	test_wall_type[0] = TEST_WALL_CLOSED;
-	test_wall_type[1] = TEST_WALL_CLOSED;
-	test_wall_type[2] = TEST_WALL_OPEN;
+	test_set_wall(0, 0, 0, TEST_WALL_CLOSED);
+	test_set_wall(1, 1, 1, TEST_WALL_CLOSED);
+	test_set_wall(2, 0, 2, TEST_WALL_OPEN);
 	test_wall_trigger[2] = 0;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
-	test_wall_seg[2] = 0;
-	test_wall_sides[2] = 2;
-	test_trigger_link_count[0] = 2;
-	test_trigger_link_seg[0][0] = 0;
-	test_trigger_link_sides[0][0] = 0;
-	test_trigger_link_seg[0][1] = 1;
-	test_trigger_link_sides[0][1] = 1;
-	view.triggered_side_opener_count = test_triggered_side_opener_count;
-	view.triggered_side_opener_wall_num = test_triggered_side_opener_wall_num;
-	view.trigger_type = test_trigger_type_at;
-	view.trigger_link_count = test_trigger_link_count_at;
-	view.trigger_link_segment = test_trigger_link_segment;
-	view.trigger_link_side = test_trigger_link_side;
+	test_link_trigger_to_walls(0, 0, 1);
 	plan_route(&view, ROUTE_PLANNER_ENDPOINT_SEGMENT, 2, &state, NULL);
 	failures += expect_string("segment route status", "ok", level_metadata_route_status_name(state.route_status));
 	failures += expect_int("segment route steps", 3, state.route_step_count);
@@ -1396,16 +1227,10 @@ static int test_unexplored_route_acquires_key_for_largest_component(void)
 	test_segment_explored[0] = 1;
 	test_children[0][2] = 3;
 	test_children[3][1] = 0;
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_type[0] = TEST_WALL_DOOR;
-	test_wall_type[1] = TEST_WALL_DOOR;
+	test_set_wall(0, 0, 0, TEST_WALL_DOOR);
+	test_set_wall(1, 1, 1, TEST_WALL_DOOR);
 	test_wall_key[0] = TEST_KEY_BLUE;
 	test_wall_key[1] = TEST_KEY_BLUE;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
 	test_object_count_value = 1;
 	test_object_type[0] = TEST_OBJ_POWERUP;
 	test_object_id[0] = TEST_POWERUP_BLUE_KEY;
@@ -1433,18 +1258,12 @@ static int test_unexplored_route_keeps_hidden_wall_dependency(void)
 	test_segment_explored[0] = 1;
 	test_children[0][2] = 3;
 	test_children[3][1] = 0;
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_type[0] = TEST_WALL_DOOR;
-	test_wall_type[1] = TEST_WALL_DOOR;
+	test_set_wall(0, 0, 0, TEST_WALL_DOOR);
+	test_set_wall(1, 1, 1, TEST_WALL_DOOR);
 	test_wall_key[0] = TEST_KEY_NONE;
 	test_wall_key[1] = TEST_KEY_NONE;
 	test_wall_clip_flags[0] = TEST_WALL_CLIP_HIDDEN;
 	test_wall_clip_flags[1] = TEST_WALL_CLIP_HIDDEN;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
 	plan_route(&view, ROUTE_PLANNER_ENDPOINT_UNEXPLORED, -1, &state, &result);
 	failures += expect_string("hidden unexplored status", "ok", level_metadata_route_status_name(state.route_status));
 	failures += expect_int("hidden unexplored component", 2, result.component_size);
@@ -1510,14 +1329,8 @@ static int test_route_opens_control_center_links_after_reactor(void)
 	int failures = 0;
 
 	test_reset();
-	test_wall_nums[1][0] = 0;
-	test_wall_nums[2][1] = 1;
-	test_wall_type[0] = TEST_WALL_CLOSED;
-	test_wall_type[1] = TEST_WALL_CLOSED;
-	test_wall_seg[0] = 1;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 2;
-	test_wall_sides[1] = 1;
+	test_set_wall(0, 1, 0, TEST_WALL_CLOSED);
+	test_set_wall(1, 2, 1, TEST_WALL_CLOSED);
 	test_control_center_link[1][0] = 1;
 	test_control_center_link[2][1] = 1;
 	test_object_count_value = 1;
@@ -1538,7 +1351,7 @@ static int test_route_opens_control_center_links_after_reactor(void)
 
 static int test_route_accepts_any_fired_opener_for_side(void)
 {
-	level_metadata_scan_view view = test_view();
+	level_metadata_scan_view view = test_trigger_view();
 	level_metadata_state state;
 	int failures = 0;
 
@@ -1546,40 +1359,16 @@ static int test_route_accepts_any_fired_opener_for_side(void)
 	test_children[0][2] = 3;
 	test_children[3][1] = 0;
 	test_side_flyable[0][2] = 1;
-	test_wall_nums[1][0] = 0;
-	test_wall_nums[2][1] = 1;
-	test_wall_nums[2][2] = 2;
-	test_wall_nums[0][2] = 3;
-	test_wall_type[0] = TEST_WALL_CLOSED;
-	test_wall_type[1] = TEST_WALL_CLOSED;
-	test_wall_type[2] = TEST_WALL_OPEN;
-	test_wall_type[3] = TEST_WALL_DOOR;
+	test_set_wall(0, 1, 0, TEST_WALL_CLOSED);
+	test_set_wall(1, 2, 1, TEST_WALL_CLOSED);
+	test_set_wall(2, 2, 2, TEST_WALL_OPEN);
+	test_set_wall(3, 0, 2, TEST_WALL_DOOR);
 	test_wall_trigger[2] = 0;
 	test_wall_trigger[3] = 1;
-	test_wall_seg[0] = 1;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 2;
-	test_wall_sides[1] = 1;
-	test_wall_seg[2] = 2;
-	test_wall_sides[2] = 2;
-	test_wall_seg[3] = 0;
-	test_wall_sides[3] = 2;
-	test_trigger_link_count[0] = 2;
-	test_trigger_link_seg[0][0] = 1;
-	test_trigger_link_sides[0][0] = 0;
-	test_trigger_link_seg[0][1] = 2;
-	test_trigger_link_sides[0][1] = 1;
-	test_trigger_link_count[1] = 2;
-	test_trigger_link_seg[1][0] = 1;
-	test_trigger_link_sides[1][0] = 0;
-	test_trigger_link_seg[1][1] = 2;
-	test_trigger_link_sides[1][1] = 1;
+	test_link_trigger_to_walls(0, 0, 1);
+	test_link_trigger_to_walls(1, 0, 1);
 	view.triggered_side_opener_count = test_multi_opener_side_opener_count;
 	view.triggered_side_opener_wall_num = test_multi_opener_side_opener_wall_num;
-	view.trigger_type = test_trigger_type_at;
-	view.trigger_link_count = test_trigger_link_count_at;
-	view.trigger_link_segment = test_trigger_link_segment;
-	view.trigger_link_side = test_trigger_link_side;
 	level_metadata_scan_level(&view, &state);
 	failures += expect_string("multi-opener route status", "ok", level_metadata_route_status_name(state.route_status));
 	failures += expect_int("multi-opener route steps", 3, state.route_step_count);
@@ -1598,16 +1387,10 @@ static int test_route_hidden_door_step(void)
 	int failures = 0;
 
 	test_reset();
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_type[0] = TEST_WALL_DOOR;
-	test_wall_type[1] = TEST_WALL_DOOR;
+	test_set_wall(0, 0, 0, TEST_WALL_DOOR);
+	test_set_wall(1, 1, 1, TEST_WALL_DOOR);
 	test_wall_clip_flags[0] = TEST_WALL_CLIP_HIDDEN;
 	test_wall_clip_flags[1] = TEST_WALL_CLIP_HIDDEN;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
 	level_metadata_scan_level(&view, &state);
 	failures += expect_string("hidden door route status", "ok", level_metadata_route_status_name(state.route_status));
 	failures += expect_double("hidden door route distance", 200.0, state.travel_distance);
@@ -1634,14 +1417,8 @@ static int test_route_visible_reactor_step(void)
 	int failures = 0;
 
 	test_reset();
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_type[0] = TEST_WALL_CLOSED;
-	test_wall_type[1] = TEST_WALL_CLOSED;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
+	test_set_wall(0, 0, 0, TEST_WALL_CLOSED);
+	test_set_wall(1, 1, 1, TEST_WALL_CLOSED);
 	test_object_count_value = 1;
 	test_object_type[0] = TEST_OBJ_CONTROL_CENTER;
 	test_object_seg[0] = 1;
@@ -1838,14 +1615,8 @@ static int test_guidebot_unreachable_note(void)
 
 	test_reset();
 	view.object_is_companion = test_object_is_companion;
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_type[0] = TEST_WALL_CLOSED;
-	test_wall_type[1] = TEST_WALL_CLOSED;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
+	test_set_wall(0, 0, 0, TEST_WALL_CLOSED);
+	test_set_wall(1, 1, 1, TEST_WALL_CLOSED);
 	test_object_count_value = 1;
 	test_object_type[0] = TEST_OBJ_ROBOT;
 	test_object_id[0] = TEST_ROBOT_GUIDEBOT;
@@ -1871,14 +1642,8 @@ static int test_guidebot_accessibility_can_be_deferred(void)
 	test_reset();
 	view.object_is_companion = test_object_is_companion;
 	view.defer_guidebot_accessibility = 1;
-	test_wall_nums[0][0] = 0;
-	test_wall_nums[1][1] = 1;
-	test_wall_type[0] = TEST_WALL_CLOSED;
-	test_wall_type[1] = TEST_WALL_CLOSED;
-	test_wall_seg[0] = 0;
-	test_wall_sides[0] = 0;
-	test_wall_seg[1] = 1;
-	test_wall_sides[1] = 1;
+	test_set_wall(0, 0, 0, TEST_WALL_CLOSED);
+	test_set_wall(1, 1, 1, TEST_WALL_CLOSED);
 	test_object_count_value = 1;
 	test_object_type[0] = TEST_OBJ_ROBOT;
 	test_object_id[0] = TEST_ROBOT_GUIDEBOT;

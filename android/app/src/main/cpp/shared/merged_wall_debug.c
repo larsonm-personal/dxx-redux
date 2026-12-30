@@ -2542,40 +2542,6 @@ static int merged_wall_projected_polygon_valid(int nv, int projected_count)
 	return nv >= 3 && projected_count == nv;
 }
 
-static int merged_wall_projected_polygon_contains_point(int nv,
-                                                        const int *pt_projected,
-                                                        const float *pt_sx,
-                                                        const float *pt_sy,
-                                                        float px, float py)
-{
-	float sign = 0.0f;
-	int i;
-
-	if (!pt_projected || !pt_sx || !pt_sy || nv < 3)
-		return 0;
-
-	for (i = 0; i < nv; i++)
-		if (!pt_projected[i])
-			return 0;
-
-	for (i = 0; i < nv; i++) {
-		int next = (i + 1) % nv;
-		float cross = (pt_sx[next] - pt_sx[i]) * (py - pt_sy[i]) -
-		              (pt_sy[next] - pt_sy[i]) * (px - pt_sx[i]);
-
-		if (fabsf(cross) <= 0.5f)
-			continue;
-		if (sign == 0.0f) {
-			sign = cross;
-			continue;
-		}
-		if ((sign < 0.0f && cross > 0.0f) || (sign > 0.0f && cross < 0.0f))
-			return 0;
-	}
-
-	return 1;
-}
-
 static float merged_wall_projected_triangle_area(const struct g3s_point *a,
                                                  const struct g3s_point *b, const struct g3s_point *c)
 {
@@ -2850,6 +2816,19 @@ static void merged_wall_fill_portal_debug_info(const struct android_draw_face_co
 	}
 }
 
+static void merged_wall_format_texture(char *fields, size_t length, const ogl_texture *texture)
+{
+	// A bitmap can be logged before its GL texture exists
+	static const ogl_texture missing = { .wrapstate = -1, .is_png = -1, .has_mipmaps = -1 };
+	if (!texture)
+		texture = &missing;
+	snprintf(fields, length,
+	         "handle=%u is_png=%d w=%d h=%d tw=%d th=%d lw=%d bytes=%d bytesu=%d mip=%d wrap=%d u=%.3f v=%.3f internal=0x%x format=0x%x",
+	         texture->handle, texture->is_png, texture->w, texture->h, texture->tw, texture->th,
+	         texture->lw, texture->bytes, texture->bytesu, texture->has_mipmaps, texture->wrapstate,
+	         texture->u, texture->v, (unsigned int) texture->internalformat, (unsigned int) texture->format);
+}
+
 static void merged_wall_log_texture_detail(const char *tag, int rank,
                                            const struct android_draw_face_context *ctx,
                                            int tex_num, const char *layer)
@@ -2857,42 +2836,16 @@ static void merged_wall_log_texture_detail(const char *tag, int rank,
 	grs_bitmap *bitmap;
 	ogl_texture *texture;
 	const char *name;
-	int real_flags;
-	unsigned int mask_handle = 0;
-	unsigned int bm_handle = 0;
-	int avg_color = 0;
-	int rowsize = 0;
-	int internalformat = 0;
-	unsigned int format = 0;
-	int bytesu = 0;
-	float prio = 0.0f;
-	unsigned long numrend = 0;
-	int tex_flags = 0;
+	char texture_fields[512];
 
 	if (tex_num < 0 || tex_num >= NumTextures)
 		return;
 	bitmap = &GameBitmaps[Textures[tex_num].index];
-	texture = bitmap ? bitmap->gltexture : NULL;
+	texture = bitmap->gltexture;
 	name = piggy_game_bitmap_name(bitmap);
-	real_flags = piggy_bitmap_get_flags(bitmap);
-	if (bitmap && bitmap->gltexture_mask)
-		mask_handle = bitmap->gltexture_mask->handle;
-	if (bitmap) {
-		bm_handle = bitmap->bm_handle;
-		avg_color = bitmap->avg_color;
-		rowsize = bitmap->bm_rowsize;
-	}
-	if (texture) {
-		internalformat = texture->internalformat;
-		format = (unsigned int) texture->format;
-		bytesu = texture->bytesu;
-		prio = texture->prio;
-		numrend = texture->numrend;
-		tex_flags = texture->flags;
-	}
-
+	merged_wall_format_texture(texture_fields, sizeof(texture_fields), texture);
 	debug_log(DLOG_TEXTURE,
-	          "[mwall_tex] tag=%s rank=%d seg=%d side=%d face=%d layer=%s tex=%d name=%s real_flags=0x%x bm_flags=0x%x bm_handle=%u avg=%d rowsize=%d handle=%u is_png=%d w=%d h=%d tw=%d th=%d lw=%d bytes=%d bytesu=%d mip=%d wrap=%d u=%.3f v=%.3f internal=0x%x format=0x%x prio=%.3f numrend=%lu tex_flags=0x%x mask_handle=%u",
+	          "[mwall_tex] tag=%s rank=%d seg=%d side=%d face=%d layer=%s tex=%d name=%s real_flags=0x%x bm_flags=0x%x bm_handle=%u avg=%d rowsize=%d %s prio=%.3f numrend=%lu tex_flags=0x%x mask_handle=%u",
 	          tag ? tag : "",
 	          rank,
 	          ctx && ctx->valid ? ctx->seg : -1,
@@ -2901,30 +2854,16 @@ static void merged_wall_log_texture_detail(const char *tag, int rank,
 	          layer ? layer : "",
 	          tex_num,
 	          name ? name : "<none>",
-	          real_flags,
-	          bitmap ? bitmap->bm_flags : 0,
-	          bm_handle,
-	          avg_color,
-	          rowsize,
-	          texture ? texture->handle : 0,
-	          texture ? texture->is_png : -1,
-	          texture ? texture->w : 0,
-	          texture ? texture->h : 0,
-	          texture ? texture->tw : 0,
-	          texture ? texture->th : 0,
-	          texture ? texture->lw : 0,
-	          texture ? texture->bytes : 0,
-	          bytesu,
-	          texture ? texture->has_mipmaps : -1,
-	          texture ? texture->wrapstate : -1,
-	          texture ? texture->u : 0.0f,
-	          texture ? texture->v : 0.0f,
-	          internalformat,
-	          format,
-	          prio,
-	          numrend,
-	          tex_flags,
-	          mask_handle);
+	          piggy_bitmap_get_flags(bitmap),
+	          bitmap->bm_flags,
+	          (unsigned int) bitmap->bm_handle,
+	          bitmap->avg_color,
+	          bitmap->bm_rowsize,
+	          texture_fields,
+	          texture ? texture->prio : 0.0f,
+	          texture ? texture->numrend : 0ul,
+	          texture ? texture->flags : 0,
+	          bitmap->gltexture_mask ? bitmap->gltexture_mask->handle : 0);
 }
 
 static void merged_wall_log_face_textures(const char *tag, int rank,
@@ -3186,119 +3125,39 @@ void android_merged_wall_probe_record_draw_face(grs_bitmap *bm,
 
 static int merged_wall_cover_matches_crosshair_target(
     const struct merged_wall_tracked_face *track,
-    int cover_nv,
-    const int *cover_pt_projected,
-    const float *cover_pt_sx,
-    const float *cover_pt_sy,
-    int cover_projected_count,
-    int cover_bbox_valid,
-    float cover_min_sx,
-    float cover_max_sx,
-    float cover_min_sy,
-    float cover_max_sy,
-    float overlap_area)
+    const struct merged_wall_snapshot_cover_event *cover)
 {
-	float center_x = 0.0f, center_y = 0.0f;
-	float canvas_center_x = 0.0f, canvas_center_y = 0.0f;
-	float track_min_sx = 0.0f, track_max_sx = 0.0f;
-	float track_min_sy = 0.0f, track_max_sy = 0.0f;
-	float track_bbox_area = 0.0f;
-	float overlap_min_sx, overlap_max_sx;
-	float overlap_min_sy, overlap_max_sy;
-	const char *track_box_kind = "none";
-	int center_face = 0, canvas_face = 0;
-	int center_cover = 0, canvas_cover = 0;
-	int center_overlap = 0, canvas_overlap = 0;
-	int face_poly_hit = 0, canvas_face_poly_hit = 0;
-	int cover_poly_hit = 0, canvas_cover_poly_hit = 0;
-	int face_poly_valid, cover_poly_valid;
-	int have_track_box;
+	float x[2], y[2];
+	float min_x, max_x, min_y, max_y, area;
+	const int have_track_box = merged_wall_get_track_overlap_box(track, &min_x, &max_x,
+	                                                             &min_y, &max_y, &area, NULL);
 
-	if (!track)
-		return 0;
-
-	merged_wall_get_debug_target_centers(&center_x, &center_y,
-	                                     &canvas_center_x, &canvas_center_y);
-	have_track_box = merged_wall_get_track_overlap_box(track,
-	                                                   &track_min_sx, &track_max_sx,
-	                                                   &track_min_sy, &track_max_sy,
-	                                                   &track_bbox_area, &track_box_kind);
-	if (cover_bbox_valid) {
-		center_cover = merged_wall_bbox_contains_point(center_x, center_y,
-		                                               cover_min_sx, cover_max_sx,
-		                                               cover_min_sy, cover_max_sy);
-		canvas_cover = merged_wall_bbox_contains_point(canvas_center_x, canvas_center_y,
-		                                               cover_min_sx, cover_max_sx,
-		                                               cover_min_sy, cover_max_sy);
+	/* Check both the screen center and the canvas center. A point inside
+	 * the overlap is already inside each of the two bounding boxes */
+	merged_wall_get_debug_target_centers(&x[0], &y[0], &x[1], &y[1]);
+	for (int i = 0; i < 2; ++i) {
+		if (have_track_box && merged_wall_bbox_contains_point(x[i], y[i], min_x, max_x, min_y, max_y))
+			return 1;
+		if (cover->cover_bbox_valid &&
+		    merged_wall_bbox_contains_point(x[i], y[i], cover->cover_min_sx, cover->cover_max_sx,
+		                                    cover->cover_min_sy, cover->cover_max_sy))
+			return 1;
+		if (merged_wall_projected_polygon_valid(track->nv, track->projected_count) &&
+		    merged_wall_projected_polygon_contains_point(track->nv, track->pt_projected,
+		                                                 track->pt_sx, track->pt_sy, x[i], y[i]))
+			return 1;
+		if (merged_wall_projected_polygon_valid(cover->cover_nv, cover->cover_projected_count) &&
+		    merged_wall_projected_polygon_contains_point(cover->cover_nv, cover->cover_pt_projected,
+		                                                 cover->cover_pt_sx, cover->cover_pt_sy, x[i], y[i]))
+			return 1;
 	}
-	if (have_track_box) {
-		center_face = merged_wall_bbox_contains_point(center_x, center_y,
-		                                              track_min_sx, track_max_sx,
-		                                              track_min_sy, track_max_sy);
-		canvas_face = merged_wall_bbox_contains_point(canvas_center_x, canvas_center_y,
-		                                              track_min_sx, track_max_sx,
-		                                              track_min_sy, track_max_sy);
-		if (cover_bbox_valid && overlap_area > 0.0f) {
-			overlap_min_sx = track_min_sx > cover_min_sx ? track_min_sx : cover_min_sx;
-			overlap_max_sx = track_max_sx < cover_max_sx ? track_max_sx : cover_max_sx;
-			overlap_min_sy = track_min_sy > cover_min_sy ? track_min_sy : cover_min_sy;
-			overlap_max_sy = track_max_sy < cover_max_sy ? track_max_sy : cover_max_sy;
-			center_overlap = merged_wall_bbox_contains_point(center_x, center_y,
-			                                                 overlap_min_sx, overlap_max_sx,
-			                                                 overlap_min_sy, overlap_max_sy);
-			canvas_overlap = merged_wall_bbox_contains_point(canvas_center_x, canvas_center_y,
-			                                                 overlap_min_sx, overlap_max_sx,
-			                                                 overlap_min_sy, overlap_max_sy);
-		}
-	}
-	face_poly_valid = merged_wall_projected_polygon_valid(track->nv, track->projected_count);
-	if (face_poly_valid) {
-		face_poly_hit = merged_wall_projected_polygon_contains_point(track->nv,
-		                                                             track->pt_projected,
-		                                                             track->pt_sx,
-		                                                             track->pt_sy,
-		                                                             center_x,
-		                                                             center_y);
-		canvas_face_poly_hit = merged_wall_projected_polygon_contains_point(track->nv,
-		                                                                    track->pt_projected,
-		                                                                    track->pt_sx,
-		                                                                    track->pt_sy,
-		                                                                    canvas_center_x,
-		                                                                    canvas_center_y);
-	}
-	cover_poly_valid = merged_wall_projected_polygon_valid(cover_nv, cover_projected_count);
-	if (cover_poly_valid) {
-		cover_poly_hit = merged_wall_projected_polygon_contains_point(cover_nv,
-		                                                              cover_pt_projected,
-		                                                              cover_pt_sx,
-		                                                              cover_pt_sy,
-		                                                              center_x,
-		                                                              center_y);
-		canvas_cover_poly_hit = merged_wall_projected_polygon_contains_point(cover_nv,
-		                                                                     cover_pt_projected,
-		                                                                     cover_pt_sx,
-		                                                                     cover_pt_sy,
-		                                                                     canvas_center_x,
-		                                                                     canvas_center_y);
-	}
-
-	return center_overlap || center_cover || center_face || canvas_overlap || canvas_cover || canvas_face || face_poly_hit || canvas_face_poly_hit || cover_poly_hit || canvas_cover_poly_hit;
+	return 0;
 }
 
 static int merged_wall_cover_is_debug_target(
     const struct merged_wall_tracked_face *track,
     grs_bitmap *cover_bitmap,
-    int cover_nv,
-    const int *cover_pt_projected,
-    const float *cover_pt_sx,
-    const float *cover_pt_sy,
-    int cover_projected_count,
-    int cover_bbox_valid,
-    float cover_min_sx,
-    float cover_max_sx,
-    float cover_min_sy,
-    float cover_max_sy,
-    float overlap_area)
+    const struct merged_wall_snapshot_cover_event *cover)
 {
 	struct merged_wall_cached_texmerge_entry *cache_entry = NULL;
 	const char *name = cover_bitmap ? piggy_game_bitmap_name(cover_bitmap) : NULL;
@@ -3320,18 +3179,7 @@ static int merged_wall_cover_is_debug_target(
 	}
 	if (!android_texture_debug_target_is_crosshair())
 		return 0;
-	return merged_wall_cover_matches_crosshair_target(track,
-	                                                  cover_nv,
-	                                                  cover_pt_projected,
-	                                                  cover_pt_sx,
-	                                                  cover_pt_sy,
-	                                                  cover_projected_count,
-	                                                  cover_bbox_valid,
-	                                                  cover_min_sx,
-	                                                  cover_max_sx,
-	                                                  cover_min_sy,
-	                                                  cover_max_sy,
-	                                                  overlap_area);
+	return merged_wall_cover_matches_crosshair_target(track, cover);
 }
 
 static unsigned int merged_wall_fnv1a_append(unsigned int hash,
@@ -4189,17 +4037,12 @@ static void merged_wall_log_cover_bitmap_dump(const char *kind,
 	}
 }
 
-static void merged_wall_log_cover_light_state(const char *kind,
-                                              const char *shader_kind,
-                                              int face_pass, int face_seq, int face_order,
-                                              int draw_order, int ordered, float overlap_area,
-                                              const char *track_box_kind,
-                                              const struct android_draw_face_context *face_ctx,
-                                              const struct android_draw_face_context *cover_ctx,
+static void merged_wall_log_cover_light_state(const char *draw_fields,
+                                              const char *face_fields,
+                                              float overlap_area, const char *track_box_kind,
                                               grs_bitmap *cover_bitmap,
                                               const float *color_array, int nv)
 {
-	const char *name;
 	float min_r = 0.0f, min_g = 0.0f, min_b = 0.0f, min_a = 0.0f;
 	float max_r = 0.0f, max_g = 0.0f, max_b = 0.0f, max_a = 0.0f;
 	float avg_r = 0.0f, avg_g = 0.0f, avg_b = 0.0f, avg_a = 0.0f;
@@ -4207,10 +4050,9 @@ static void merged_wall_log_cover_light_state(const char *kind,
 	int black_rgb = 0, dark_rgb = 0, white_rgb = 0;
 	int i;
 
-	if (!cover_ctx || !cover_ctx->valid || !cover_bitmap || !color_array || nv <= 0)
+	if (!color_array || nv <= 0)
 		return;
 
-	name = piggy_game_bitmap_name(cover_bitmap);
 	for (i = 0; i < nv; i++) {
 		const float r = color_array[i * 4];
 		const float g = color_array[i * 4 + 1];
@@ -4256,31 +4098,8 @@ static void merged_wall_log_cover_light_state(const char *kind,
 	avg_a /= (float) nv;
 
 	debug_log(DLOG_TEXTURE,
-	          "[mwall_cover_light] kind=%s shader=%s frame=%d pass=%d seq=%d face_pass=%d face_seq=%d face_order=%d cover_order=%d ordered=%d face_seg=%d face_side=%d face_face=%d face_child=%d face_wid=%d face_tmap1=%d face_tmap2=0x%x seg=%d side=%d face=%d child=%d wid=%d tmap1=%d name=%s nv=%d bm_flags=0x%x real_flags=0x%x no_lighting=%d rgb_min=%.3f/%.3f/%.3f rgb_max=%.3f/%.3f/%.3f rgb_avg=%.3f/%.3f/%.3f alpha_min=%.3f alpha_max=%.3f alpha_avg=%.3f black=%d dark=%d white=%d v0=%.3f/%.3f/%.3f/%.3f v1=%.3f/%.3f/%.3f/%.3f v2=%.3f/%.3f/%.3f/%.3f v3=%.3f/%.3f/%.3f/%.3f overlap=%.1f face_box=%s",
-	          kind ? kind : "",
-	          shader_kind ? shader_kind : "",
-	          g_merged_wall_frame_id,
-	          g_merged_wall_render_pass,
-	          g_merged_wall_draw_seq,
-	          face_pass,
-	          face_seq,
-	          face_order,
-	          draw_order,
-	          ordered,
-	          face_ctx && face_ctx->valid ? face_ctx->seg : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->side : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->face : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->child : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->wid_flags : 0,
-	          face_ctx && face_ctx->valid ? face_ctx->tmap1 : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->tmap2 : 0,
-	          cover_ctx->seg,
-	          cover_ctx->side,
-	          cover_ctx->face,
-	          cover_ctx->child,
-	          cover_ctx->wid_flags,
-	          cover_ctx->tmap1,
-	          name ? name : "<none>",
+	          "[mwall_cover_light] %s %s nv=%d bm_flags=0x%x real_flags=0x%x no_lighting=%d rgb_min=%.3f/%.3f/%.3f rgb_max=%.3f/%.3f/%.3f rgb_avg=%.3f/%.3f/%.3f alpha_min=%.3f alpha_max=%.3f alpha_avg=%.3f black=%d dark=%d white=%d v0=%.3f/%.3f/%.3f/%.3f v1=%.3f/%.3f/%.3f/%.3f v2=%.3f/%.3f/%.3f/%.3f v3=%.3f/%.3f/%.3f/%.3f overlap=%.1f face_box=%s",
+	          draw_fields, face_fields,
 	          nv,
 	          cover_bitmap->bm_flags,
 	          piggy_bitmap_get_flags(cover_bitmap),
@@ -4339,18 +4158,17 @@ static void merged_wall_log_cover_gpu_skip(const char *reason,
 
 static void merged_wall_log_cover_gpu_readback(const char *kind,
                                                const char *shader_kind,
-                                               int face_pass, int face_seq, int face_order,
+                                               const char *draw_fields, const char *face_fields,
+                                               int face_order,
                                                int draw_order, int ordered, float overlap_area,
                                                const char *track_box_kind,
                                                const struct android_draw_face_context *face_ctx,
                                                const struct android_draw_face_context *cover_ctx,
                                                grs_bitmap *cover_bitmap,
-                                               int is_debug_target)
+                                               const struct merged_wall_cached_texmerge_entry *cache_entry)
 {
-	struct merged_wall_cached_texmerge_entry *cache_entry = NULL;
 	grs_bitmap *src;
 	ogl_texture *texture;
-	const char *name;
 	const char *logical_bot_name;
 	const char *logical_ovl_name;
 	GLuint fbo = 0;
@@ -4366,23 +4184,17 @@ static void merged_wall_log_cover_gpu_readback(const char *kind,
 	int i;
 	unsigned int sum_r = 0, sum_g = 0, sum_b = 0, sum_a = 0;
 
-	if (!cover_ctx || !cover_ctx->valid || !cover_bitmap || !cover_bitmap->gltexture)
-		return;
-	cache_entry = merged_wall_find_cached_texmerge_bitmap(cover_bitmap);
-	name = piggy_game_bitmap_name(cover_bitmap);
-	logical_bot_name = cache_entry && cache_entry->bottom_bmp
-	                       ? piggy_game_bitmap_name(cache_entry->bottom_bmp)
-	                       : name;
-	logical_ovl_name = cache_entry && cache_entry->top_bmp
-	                       ? piggy_game_bitmap_name(cache_entry->top_bmp)
-	                       : NULL;
-	if (!is_debug_target)
-		return;
 	if (!merged_wall_note_cover_gpu_readback(cache_entry
 	                                             ? 100000 + cache_entry->slot
 	                                             : cover_ctx->tmap1))
 		return;
 
+	logical_bot_name = piggy_game_bitmap_name(cache_entry && cache_entry->bottom_bmp
+	                                              ? cache_entry->bottom_bmp
+	                                              : cover_bitmap);
+	logical_ovl_name = cache_entry && cache_entry->top_bmp
+	                       ? piggy_game_bitmap_name(cache_entry->top_bmp)
+	                       : NULL;
 	texture = cover_bitmap->gltexture;
 	read_w = texture->w > 0 ? texture->w : texture->tw;
 	read_h = texture->h > 0 ? texture->h : texture->th;
@@ -4523,31 +4335,8 @@ static void merged_wall_log_cover_gpu_readback(const char *kind,
 	}
 
 	debug_log(DLOG_TEXTURE,
-	          "[mwall_cover_gpu] kind=%s shader=%s frame=%d pass=%d seq=%d face_pass=%d face_seq=%d face_order=%d cover_order=%d ordered=%d face_seg=%d face_side=%d face_face=%d face_child=%d face_wid=%d face_tmap1=%d face_tmap2=0x%x seg=%d side=%d face=%d child=%d wid=%d tmap1=%d name=%s handle=%u tex=%dx%d src_hash=0x%08x src_idx254=%d src_idx255=%d gpu_hash=0x%08x gpu_avg=%d/%d/%d/%d gpu_black=%d p0=%d/%d/%d/%d center=%d/%d/%d/%d overlap=%.1f face_box=%s",
-	          kind ? kind : "",
-	          shader_kind ? shader_kind : "",
-	          g_merged_wall_frame_id,
-	          g_merged_wall_render_pass,
-	          g_merged_wall_draw_seq,
-	          face_pass,
-	          face_seq,
-	          face_order,
-	          draw_order,
-	          ordered,
-	          face_ctx && face_ctx->valid ? face_ctx->seg : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->side : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->face : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->child : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->wid_flags : 0,
-	          face_ctx && face_ctx->valid ? face_ctx->tmap1 : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->tmap2 : 0,
-	          cover_ctx->seg,
-	          cover_ctx->side,
-	          cover_ctx->face,
-	          cover_ctx->child,
-	          cover_ctx->wid_flags,
-	          cover_ctx->tmap1,
-	          name ? name : "<none>",
+	          "[mwall_cover_gpu] %s %s handle=%u tex=%dx%d src_hash=0x%08x src_idx254=%d src_idx255=%d gpu_hash=0x%08x gpu_avg=%d/%d/%d/%d gpu_black=%d p0=%d/%d/%d/%d center=%d/%d/%d/%d overlap=%.1f face_box=%s",
+	          draw_fields, face_fields,
 	          texture->handle,
 	          read_w,
 	          read_h,
@@ -4585,6 +4374,7 @@ static void merged_wall_log_live_cover_state(const char *kind,
 	grs_bitmap *src_bitmap = NULL;
 	ogl_texture *texture;
 	const char *name;
+	char draw_fields[320], face_fields[384];
 	GLint program = 0, active_tex = GL_TEXTURE0;
 	GLint bound_tex0 = 0, bound_tex1 = 0, bound_tex2 = 0;
 	GLint depth_enabled = 0, blend_enabled = 0, cull_enabled = 0, scissor_enabled = 0;
@@ -4628,6 +4418,36 @@ static void merged_wall_log_live_cover_state(const char *kind,
 
 	texture = cover_bitmap->gltexture;
 	name = piggy_game_bitmap_name(cover_bitmap);
+	// Keep the draw and face identifiers identical across the snapshot diagnostics
+	snprintf(draw_fields, sizeof(draw_fields),
+	         "kind=%s shader=%s frame=%d pass=%d seq=%d face_pass=%d face_seq=%d face_order=%d cover_order=%d ordered=%d",
+	         kind ? kind : "",
+	         shader_kind ? shader_kind : "",
+	         g_merged_wall_frame_id,
+	         g_merged_wall_render_pass,
+	         g_merged_wall_draw_seq,
+	         face_pass,
+	         face_seq,
+	         face_order,
+	         draw_order,
+	         ordered);
+	snprintf(face_fields, sizeof(face_fields),
+	         "face_seg=%d face_side=%d face_face=%d face_child=%d face_wid=%d face_tmap1=%d face_tmap2=0x%x seg=%d side=%d face=%d child=%d wid=%d tmap1=%d name=%s",
+	         face_ctx && face_ctx->valid ? face_ctx->seg : -1,
+	         face_ctx && face_ctx->valid ? face_ctx->side : -1,
+	         face_ctx && face_ctx->valid ? face_ctx->face : -1,
+	         face_ctx && face_ctx->valid ? face_ctx->child : -1,
+	         face_ctx && face_ctx->valid ? face_ctx->wid_flags : 0,
+	         face_ctx && face_ctx->valid ? face_ctx->tmap1 : -1,
+	         face_ctx && face_ctx->valid ? face_ctx->tmap2 : 0,
+	         cover_ctx->seg,
+	         cover_ctx->side,
+	         cover_ctx->face,
+	         cover_ctx->child,
+	         cover_ctx->wid_flags,
+	         cover_ctx->tmap1,
+	         name ? name : "<none>");
+
 	depth_enabled = glIsEnabled(GL_DEPTH_TEST);
 	blend_enabled = glIsEnabled(GL_BLEND);
 	cull_enabled = glIsEnabled(GL_CULL_FACE);
@@ -4685,17 +4505,8 @@ static void merged_wall_log_live_cover_state(const char *kind,
 		        : 0;
 
 		debug_log(DLOG_TEXTURE,
-		          "[mwall_cache_live] kind=%s shader=%s frame=%d pass=%d seq=%d face_pass=%d face_seq=%d face_order=%d cover_order=%d ordered=%d seg=%d side=%d face=%d child=%d wid=%d tmap1=%d tmap2=0x%x slot=%d orient=%d output=%u tex0=%d tex1=%d tex2=%d expected_base=%u expected_ovl=%u base=%s ovl=%s out_min=0x%x out_mag=0x%x out_wrap=0x%x/0x%x out_mip=%d size=%dx%d overlap=%.1f face_box=%s",
-		          kind ? kind : "",
-		          shader_kind ? shader_kind : "",
-		          g_merged_wall_frame_id,
-		          g_merged_wall_render_pass,
-		          g_merged_wall_draw_seq,
-		          face_pass,
-		          face_seq,
-		          face_order,
-		          draw_order,
-		          ordered,
+		          "[mwall_cache_live] %s seg=%d side=%d face=%d child=%d wid=%d tmap1=%d tmap2=0x%x slot=%d orient=%d output=%u tex0=%d tex1=%d tex2=%d expected_base=%u expected_ovl=%u base=%s ovl=%s out_min=0x%x out_mag=0x%x out_wrap=0x%x/0x%x out_mip=%d size=%dx%d overlap=%.1f face_box=%s",
+		          draw_fields,
 		          cover_ctx->seg,
 		          cover_ctx->side,
 		          cover_ctx->face,
@@ -4747,31 +4558,8 @@ static void merged_wall_log_live_cover_state(const char *kind,
 	}
 
 	debug_log(DLOG_TEXTURE,
-	          "[mwall_cover_live] kind=%s shader=%s frame=%d pass=%d seq=%d face_pass=%d face_seq=%d face_order=%d cover_order=%d ordered=%d face_seg=%d face_side=%d face_face=%d face_child=%d face_wid=%d face_tmap1=%d face_tmap2=0x%x seg=%d side=%d face=%d child=%d wid=%d tmap1=%d name=%s expected=%u program=%d active_tex=0x%x tex0=%d tex1=%d tex2=%d tex_min=0x%x tex_mag=0x%x wrap_s=0x%x wrap_t=0x%x base=%d max=%d depth=%d blend=%d cull=%d scissor=%d depth_mask=%d depth_func=0x%x blend_src_rgb=0x%x blend_dst_rgb=0x%x blend_src_a=0x%x blend_dst_a=0x%x blend_eq_rgb=0x%x blend_eq_a=0x%x front_face=0x%x cull_mode=0x%x poly=%d poly_factor=%.3f poly_units=%.3f color_mask=%d%d%d%d fbo=%d viewport=%d,%d,%d,%d scissor_box=%d,%d,%d,%d overlap=%.1f face_box=%s",
-	          kind ? kind : "",
-	          shader_kind ? shader_kind : "",
-	          g_merged_wall_frame_id,
-	          g_merged_wall_render_pass,
-	          g_merged_wall_draw_seq,
-	          face_pass,
-	          face_seq,
-	          face_order,
-	          draw_order,
-	          ordered,
-	          face_ctx && face_ctx->valid ? face_ctx->seg : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->side : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->face : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->child : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->wid_flags : 0,
-	          face_ctx && face_ctx->valid ? face_ctx->tmap1 : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->tmap2 : 0,
-	          cover_ctx->seg,
-	          cover_ctx->side,
-	          cover_ctx->face,
-	          cover_ctx->child,
-	          cover_ctx->wid_flags,
-	          cover_ctx->tmap1,
-	          name ? name : "<none>",
+	          "[mwall_cover_live] %s %s expected=%u program=%d active_tex=0x%x tex0=%d tex1=%d tex2=%d tex_min=0x%x tex_mag=0x%x wrap_s=0x%x wrap_t=0x%x base=%d max=%d depth=%d blend=%d cull=%d scissor=%d depth_mask=%d depth_func=0x%x blend_src_rgb=0x%x blend_dst_rgb=0x%x blend_src_a=0x%x blend_dst_a=0x%x blend_eq_rgb=0x%x blend_eq_a=0x%x front_face=0x%x cull_mode=0x%x poly=%d poly_factor=%.3f poly_units=%.3f color_mask=%d%d%d%d fbo=%d viewport=%d,%d,%d,%d scissor_box=%d,%d,%d,%d overlap=%.1f face_box=%s",
+	          draw_fields, face_fields,
 	          texture->handle,
 	          program,
 	          active_tex,
@@ -4817,26 +4605,9 @@ static void merged_wall_log_live_cover_state(const char *kind,
 	          overlap_area,
 	          track_box_kind ? track_box_kind : "exact");
 	debug_log(DLOG_TEXTURE,
-	          "[mwall_cover_lod] kind=%s shader=%s face_pass=%d face_seq=%d face_order=%d face_seg=%d face_side=%d face_face=%d face_child=%d face_wid=%d face_tmap1=%d face_tmap2=0x%x seg=%d side=%d face=%d child=%d wid=%d tmap1=%d name=%s has_mips=%d cfg_texfilt=%d cfg_menu_texfilt=%d cfg_hud_texfilt=%d aniso=%d bbox_valid=%d uv_valid=%d screen=%.1fx%.1f uv=%.3f..%.3f/%.3f..%.3f texels=%.1fx%.1f lod_u=%.2f lod_v=%.2f lod_max=%.2f overlap=%.1f face_box=%s",
-	          kind ? kind : "",
-	          shader_kind ? shader_kind : "",
-	          face_pass,
-	          face_seq,
-	          face_order,
-	          face_ctx && face_ctx->valid ? face_ctx->seg : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->side : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->face : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->child : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->wid_flags : 0,
-	          face_ctx && face_ctx->valid ? face_ctx->tmap1 : -1,
-	          face_ctx && face_ctx->valid ? face_ctx->tmap2 : 0,
-	          cover_ctx->seg,
-	          cover_ctx->side,
-	          cover_ctx->face,
-	          cover_ctx->child,
-	          cover_ctx->wid_flags,
-	          cover_ctx->tmap1,
-	          name ? name : "<none>",
+	          "[mwall_cover_lod] kind=%s shader=%s face_pass=%d face_seq=%d face_order=%d %s has_mips=%d cfg_texfilt=%d cfg_menu_texfilt=%d cfg_hud_texfilt=%d aniso=%d bbox_valid=%d uv_valid=%d screen=%.1fx%.1f uv=%.3f..%.3f/%.3f..%.3f texels=%.1fx%.1f lod_u=%.2f lod_v=%.2f lod_max=%.2f overlap=%.1f face_box=%s",
+	          kind ? kind : "", shader_kind ? shader_kind : "",
+	          face_pass, face_seq, face_order, face_fields,
 	          texture ? texture->has_mipmaps : -1,
 	          texfilt_level,
 	          menu_texfilt,
@@ -4857,16 +4628,12 @@ static void merged_wall_log_live_cover_state(const char *kind,
 	          lod_max,
 	          overlap_area,
 	          track_box_kind ? track_box_kind : "exact");
-	merged_wall_log_cover_light_state(kind, shader_kind,
-	                                  face_pass, face_seq, face_order,
-	                                  draw_order, ordered, overlap_area,
-	                                  track_box_kind, face_ctx, cover_ctx,
+	merged_wall_log_cover_light_state(draw_fields, face_fields, overlap_area, track_box_kind,
 	                                  cover_bitmap, color_array, nv);
-	merged_wall_log_cover_gpu_readback(kind, shader_kind,
-	                                   face_pass, face_seq, face_order,
-	                                   draw_order, ordered, overlap_area,
-	                                   track_box_kind, face_ctx, cover_ctx,
-	                                   cover_bitmap, is_debug_target);
+	if (is_debug_target)
+		merged_wall_log_cover_gpu_readback(kind, shader_kind, draw_fields, face_fields,
+		                                   face_order, draw_order, ordered, overlap_area,
+		                                   track_box_kind, face_ctx, cover_ctx, cover_bitmap, cache_entry);
 	merged_wall_log_cover_bitmap_dump(kind, shader_kind, overlap_area,
 	                                  track_box_kind, cover_ctx, cover_bitmap);
 }
@@ -5138,6 +4905,55 @@ void android_merged_wall_track_face(const struct g3s_point **pointlist, int nv,
 	          track->merged_slot);
 }
 
+static int merged_wall_match_cover(struct merged_wall_snapshot_cover_event *cover,
+                                   const struct g3s_point **pointlist, const char **box_kind)
+{
+	/* Prefer the same polygon in any vertex order, even if an earlier face
+	 * would also match by screen area */
+	for (int i = 0; i < merged_wall_tracked_face_count; ++i) {
+		struct merged_wall_tracked_face *track = &merged_wall_tracked_faces[i];
+		int ordered;
+		if (track->cover_logged || cover->cover_order <= track->draw_order)
+			continue;
+		if (!merged_wall_face_matches(track, pointlist, cover->cover_nv, &ordered))
+			continue;
+		track->cover_logged = 1;
+		cover->kind = MERGED_WALL_SNAPSHOT_COVER_EXACT;
+		cover->ordered = ordered;
+		if (cover->cover_bbox_valid && track->bbox_valid)
+			cover->overlap_area = merged_wall_bbox_overlap_area(
+			    track->min_sx, track->max_sx, track->min_sy, track->max_sy,
+			    cover->cover_min_sx, cover->cover_max_sx, cover->cover_min_sy, cover->cover_max_sy);
+		*box_kind = "exact";
+		return i;
+	}
+
+	if (!cover->cover_bbox_valid)
+		return -1;
+	const float area = (cover->cover_max_sx - cover->cover_min_sx) * (cover->cover_max_sy - cover->cover_min_sy);
+	if (area <= 0.0f)
+		return -1;
+
+	for (int i = 0; i < merged_wall_tracked_face_count; ++i) {
+		struct merged_wall_tracked_face *track = &merged_wall_tracked_faces[i];
+		float min_x, max_x, min_y, max_y, track_area;
+		if (track->coverbox_logged || cover->cover_order <= track->draw_order)
+			continue;
+		if (!merged_wall_get_track_overlap_box(track, &min_x, &max_x, &min_y, &max_y, &track_area, box_kind))
+			continue;
+		const float overlap = merged_wall_bbox_overlap_area(
+		    min_x, max_x, min_y, max_y,
+		    cover->cover_min_sx, cover->cover_max_sx, cover->cover_min_sy, cover->cover_max_sy);
+		if (overlap < 64.0f || (overlap < track_area * 0.20f && overlap < area * 0.20f))
+			continue;
+		track->coverbox_logged = 1;
+		cover->kind = MERGED_WALL_SNAPSHOT_COVER_BBOX;
+		cover->overlap_area = overlap;
+		return i;
+	}
+	return -1;
+}
+
 void android_merged_wall_log_cover(const char *shader_kind, const char *botname,
                                    const char *ovlname, const struct g3s_point **pointlist, int nv,
                                    const g3s_uvl *uvl_list, const float *color_array,
@@ -5149,239 +4965,69 @@ void android_merged_wall_log_cover(const char *shader_kind, const char *botname,
 	merged_wall_begin_frame_tracking();
 	if (!g_merged_wall_snapshot_pending && !debug_log_enabled[DLOG_TEXTURE])
 		return;
-	struct android_draw_face_context cover_ctx = g_android_draw_face_ctx;
-	float cover_min_sx = 0.0f, cover_max_sx = 0.0f;
-	float cover_min_sy = 0.0f, cover_max_sy = 0.0f;
-	float cover_bbox_area = 0.0f;
-	int cover_projected_count = 0;
-	int cover_bbox_valid = 0;
-	int cover_pt_projected[MERGED_WALL_LOG_PT_COUNT] = { 0 };
-	float cover_pt_sx[MERGED_WALL_LOG_PT_COUNT] = { 0.0f };
-	float cover_pt_sy[MERGED_WALL_LOG_PT_COUNT] = { 0.0f };
-	int i, ordered;
 
-	if (nv <= 0 || nv > MERGED_WALL_LOG_PT_COUNT)
+	if (!pointlist || nv <= 0 || nv > MERGED_WALL_LOG_PT_COUNT)
 		return;
-	cover_projected_count = merged_wall_store_projected_points(pointlist, nv,
-	                                                           MERGED_WALL_LOG_PT_COUNT,
-	                                                           cover_pt_projected,
-	                                                           cover_pt_sx,
-	                                                           cover_pt_sy);
-	cover_bbox_valid = merged_wall_get_screen_bbox(pointlist, nv,
-	                                               &cover_min_sx, &cover_max_sx, &cover_min_sy, &cover_max_sy);
-	if (cover_bbox_valid)
-		cover_bbox_area = (cover_max_sx - cover_min_sx) * (cover_max_sy - cover_min_sy);
-	for (i = 0; i < merged_wall_tracked_face_count; i++) {
-		struct merged_wall_tracked_face *track = &merged_wall_tracked_faces[i];
-		int is_debug_target;
+	struct merged_wall_snapshot_cover_event cover = { 0 };
+	cover.cover_order = draw_order;
+	cover.cover_ctx = g_android_draw_face_ctx;
+	cover.cover_nv = nv;
+	cover.cover_projected_count = merged_wall_store_projected_points(
+	    pointlist, nv, MERGED_WALL_LOG_PT_COUNT, cover.cover_pt_projected, cover.cover_pt_sx, cover.cover_pt_sy);
+	cover.cover_bbox_valid = merged_wall_get_screen_bbox(
+	    pointlist, nv, &cover.cover_min_sx, &cover.cover_max_sx, &cover.cover_min_sy, &cover.cover_max_sy);
 
-		if (track->cover_logged || draw_order <= track->draw_order)
-			continue;
-		if (!merged_wall_face_matches(track, pointlist, nv, &ordered))
-			continue;
-
-		track->cover_logged = 1;
-		if (g_merged_wall_snapshot_pending) {
-			struct merged_wall_snapshot_cover_event *event;
-			float overlap_area = cover_bbox_valid && track->bbox_valid
-			                         ? merged_wall_bbox_overlap_area(track->min_sx, track->max_sx,
-			                                                         track->min_sy, track->max_sy,
-			                                                         cover_min_sx, cover_max_sx,
-			                                                         cover_min_sy, cover_max_sy)
-			                         : 0.0f;
-
-			merged_wall_begin_cover_events();
-			if (merged_wall_cover_event_count < MERGED_WALL_COVER_EVENT_MAX) {
-				event = &merged_wall_cover_events[merged_wall_cover_event_count++];
-				memset(event, 0, sizeof(*event));
-				event->kind = MERGED_WALL_SNAPSHOT_COVER_EXACT;
-				event->face_index = i;
-				event->cover_order = draw_order;
-				event->ordered = ordered;
-				event->cover_ctx = cover_ctx;
-				event->cover_nv = nv;
-				event->cover_projected_count = cover_projected_count;
-				event->cover_bbox_valid = cover_bbox_valid;
-				event->cover_min_sx = cover_min_sx;
-				event->cover_max_sx = cover_max_sx;
-				event->cover_min_sy = cover_min_sy;
-				event->cover_max_sy = cover_max_sy;
-				memcpy(event->cover_pt_projected, cover_pt_projected, sizeof(event->cover_pt_projected));
-				memcpy(event->cover_pt_sx, cover_pt_sx, sizeof(event->cover_pt_sx));
-				memcpy(event->cover_pt_sy, cover_pt_sy, sizeof(event->cover_pt_sy));
-				event->overlap_area = overlap_area;
-				merged_wall_copy_string(event->cover_shader,
-				                        sizeof(event->cover_shader), shader_kind);
-				merged_wall_copy_string(event->cover_bot,
-				                        sizeof(event->cover_bot), botname);
-				merged_wall_copy_string(event->cover_ovl,
-				                        sizeof(event->cover_ovl), ovlname);
-			}
-			is_debug_target = merged_wall_cover_is_debug_target(track, cover_bitmap,
-			                                                    nv,
-			                                                    cover_pt_projected,
-			                                                    cover_pt_sx,
-			                                                    cover_pt_sy,
-			                                                    cover_projected_count,
-			                                                    cover_bbox_valid,
-			                                                    cover_min_sx,
-			                                                    cover_max_sx,
-			                                                    cover_min_sy,
-			                                                    cover_max_sy,
-			                                                    overlap_area);
-			merged_wall_log_live_cover_state("exact", shader_kind,
-			                                 track->render_pass, track->draw_seq, track->draw_order,
-			                                 draw_order,
-			                                 ordered, overlap_area, "exact", &track->draw_ctx, &cover_ctx, cover_bitmap,
-			                                 pointlist, uvl_list, color_array, nv, texfilt_level,
-			                                 menu_texfilt, hud_texfilt, aniso_level,
-			                                 is_debug_target);
+	const char *box_kind = NULL;
+	cover.face_index = merged_wall_match_cover(&cover, pointlist, &box_kind);
+	if (cover.face_index < 0)
+		return;
+	const struct merged_wall_tracked_face *track = &merged_wall_tracked_faces[cover.face_index];
+	const int exact = cover.kind == MERGED_WALL_SNAPSHOT_COVER_EXACT;
+	if (g_merged_wall_snapshot_pending) {
+		merged_wall_begin_cover_events();
+		if (merged_wall_cover_event_count < MERGED_WALL_COVER_EVENT_MAX) {
+			merged_wall_copy_string(cover.cover_shader, sizeof(cover.cover_shader), shader_kind);
+			merged_wall_copy_string(cover.cover_bot, sizeof(cover.cover_bot), botname);
+			merged_wall_copy_string(cover.cover_ovl, sizeof(cover.cover_ovl), ovlname);
+			merged_wall_cover_events[merged_wall_cover_event_count++] = cover;
 		}
-		debug_log(DLOG_TEXTURE,
-		          "[mwall_cover] frame=%d face_pass=%d face_seq=%d face_order=%d cover_order=%d cover_shader=%s cover_bot=%s cover_ovl=%s ordered=%d seg=%d side=%d face=%d child=%d side_type=%d wid=%d tmap1=%d tmap2=0x%x cover_seg=%d cover_side=%d cover_face=%d cover_child=%d cover_side_type=%d cover_wid=%d cover_tmap1=%d cover_tmap2=0x%x",
-		          g_merged_wall_frame_id,
-		          track->render_pass,
-		          track->draw_seq,
-		          track->draw_order,
-		          draw_order,
-		          shader_kind ? shader_kind : "",
-		          botname ? botname : "",
-		          ovlname ? ovlname : "",
-		          ordered,
-		          track->draw_ctx.valid ? track->draw_ctx.seg : -1,
-		          track->draw_ctx.valid ? track->draw_ctx.side : -1,
-		          track->draw_ctx.valid ? track->draw_ctx.face : -1,
-		          track->draw_ctx.valid ? track->draw_ctx.child : -1,
-		          track->draw_ctx.valid ? track->draw_ctx.side_type : -1,
-		          track->draw_ctx.valid ? track->draw_ctx.wid_flags : 0,
-		          track->draw_ctx.valid ? track->draw_ctx.tmap1 : -1,
-		          track->draw_ctx.valid ? track->draw_ctx.tmap2 : 0,
-		          cover_ctx.valid ? cover_ctx.seg : -1,
-		          cover_ctx.valid ? cover_ctx.side : -1,
-		          cover_ctx.valid ? cover_ctx.face : -1,
-		          cover_ctx.valid ? cover_ctx.child : -1,
-		          cover_ctx.valid ? cover_ctx.side_type : -1,
-		          cover_ctx.valid ? cover_ctx.wid_flags : 0,
-		          cover_ctx.valid ? cover_ctx.tmap1 : -1,
-		          cover_ctx.valid ? cover_ctx.tmap2 : 0);
-		merged_wall_log_portal("face", &track->draw_ctx);
-		merged_wall_log_portal("cover", &cover_ctx);
-		return;
+
+		const int target = merged_wall_cover_is_debug_target(track, cover_bitmap, &cover);
+		if (!exact)
+			merged_wall_log_face_textures("snapshot_coverbox_cover", 0, &cover.cover_ctx);
+		merged_wall_log_live_cover_state(exact ? "exact" : "bbox", shader_kind,
+		                                 track->render_pass, track->draw_seq, track->draw_order, draw_order,
+		                                 exact ? cover.ordered : -1, cover.overlap_area, box_kind,
+		                                 &track->draw_ctx, &cover.cover_ctx, cover_bitmap,
+		                                 pointlist, uvl_list, color_array, nv, texfilt_level,
+		                                 menu_texfilt, hud_texfilt, aniso_level, target);
 	}
 
-	if (!cover_bbox_valid || cover_bbox_area <= 0.0f)
-		return;
+	if (debug_log_enabled[DLOG_TEXTURE]) {
+		char order[32] = "", overlap[96] = "";
+		const struct android_draw_face_context *face = &track->draw_ctx;
+		const struct android_draw_face_context *ctx = &cover.cover_ctx;
+		if (exact)
+			snprintf(order, sizeof(order), " ordered=%d", cover.ordered);
+		else
+			snprintf(overlap, sizeof(overlap), " face_box=%s overlap=%.1f", box_kind, cover.overlap_area);
 
-	for (i = 0; i < merged_wall_tracked_face_count; i++) {
-		float overlap_area;
-		float track_min_sx = 0.0f, track_max_sx = 0.0f;
-		float track_min_sy = 0.0f, track_max_sy = 0.0f;
-		float track_bbox_area = 0.0f;
-		const char *track_box_kind = "none";
-		struct merged_wall_tracked_face *track = &merged_wall_tracked_faces[i];
-
-		if (track->coverbox_logged || draw_order <= track->draw_order)
-			continue;
-		if (!merged_wall_get_track_overlap_box(track,
-		                                       &track_min_sx, &track_max_sx,
-		                                       &track_min_sy, &track_max_sy,
-		                                       &track_bbox_area, &track_box_kind))
-			continue;
-
-		overlap_area = merged_wall_bbox_overlap_area(track_min_sx, track_max_sx,
-		                                             track_min_sy, track_max_sy,
-		                                             cover_min_sx, cover_max_sx,
-		                                             cover_min_sy, cover_max_sy);
-		if (overlap_area < 64.0f)
-			continue;
-		if (overlap_area < track_bbox_area * 0.20f && overlap_area < cover_bbox_area * 0.20f)
-			continue;
-
-		track->coverbox_logged = 1;
-		if (g_merged_wall_snapshot_pending) {
-			struct merged_wall_snapshot_cover_event *event;
-			int is_debug_target;
-
-			merged_wall_begin_cover_events();
-			if (merged_wall_cover_event_count < MERGED_WALL_COVER_EVENT_MAX) {
-				event = &merged_wall_cover_events[merged_wall_cover_event_count++];
-				memset(event, 0, sizeof(*event));
-				event->kind = MERGED_WALL_SNAPSHOT_COVER_BBOX;
-				event->face_index = i;
-				event->cover_order = draw_order;
-				event->cover_ctx = cover_ctx;
-				event->cover_nv = nv;
-				event->cover_projected_count = cover_projected_count;
-				event->cover_bbox_valid = cover_bbox_valid;
-				event->cover_min_sx = cover_min_sx;
-				event->cover_max_sx = cover_max_sx;
-				event->cover_min_sy = cover_min_sy;
-				event->cover_max_sy = cover_max_sy;
-				memcpy(event->cover_pt_projected, cover_pt_projected, sizeof(event->cover_pt_projected));
-				memcpy(event->cover_pt_sx, cover_pt_sx, sizeof(event->cover_pt_sx));
-				memcpy(event->cover_pt_sy, cover_pt_sy, sizeof(event->cover_pt_sy));
-				event->overlap_area = overlap_area;
-				merged_wall_copy_string(event->cover_shader,
-				                        sizeof(event->cover_shader), shader_kind);
-				merged_wall_copy_string(event->cover_bot,
-				                        sizeof(event->cover_bot), botname);
-				merged_wall_copy_string(event->cover_ovl,
-				                        sizeof(event->cover_ovl), ovlname);
-			}
-			is_debug_target = merged_wall_cover_is_debug_target(track, cover_bitmap,
-			                                                    nv,
-			                                                    cover_pt_projected,
-			                                                    cover_pt_sx,
-			                                                    cover_pt_sy,
-			                                                    cover_projected_count,
-			                                                    cover_bbox_valid,
-			                                                    cover_min_sx,
-			                                                    cover_max_sx,
-			                                                    cover_min_sy,
-			                                                    cover_max_sy,
-			                                                    overlap_area);
-
-			merged_wall_log_face_textures("snapshot_coverbox_cover", 0, &cover_ctx);
-			merged_wall_log_live_cover_state("bbox", shader_kind,
-			                                 track->render_pass, track->draw_seq, track->draw_order,
-			                                 draw_order,
-			                                 -1, overlap_area, track_box_kind, &track->draw_ctx, &cover_ctx, cover_bitmap,
-			                                 pointlist, uvl_list, color_array, nv, texfilt_level,
-			                                 menu_texfilt, hud_texfilt, aniso_level,
-			                                 is_debug_target);
-		}
 		debug_log(DLOG_TEXTURE,
-		          "[mwall_coverbox] frame=%d face_pass=%d face_seq=%d face_order=%d cover_order=%d cover_shader=%s cover_bot=%s cover_ovl=%s seg=%d side=%d face=%d child=%d side_type=%d wid=%d tmap1=%d tmap2=0x%x cover_seg=%d cover_side=%d cover_face=%d cover_child=%d cover_side_type=%d cover_wid=%d cover_tmap1=%d cover_tmap2=0x%x face_box=%s overlap=%.1f",
-		          g_merged_wall_frame_id,
-		          track->render_pass,
-		          track->draw_seq,
-		          track->draw_order,
-		          draw_order,
-		          shader_kind ? shader_kind : "",
-		          botname ? botname : "",
-		          ovlname ? ovlname : "",
-		          track->draw_ctx.valid ? track->draw_ctx.seg : -1,
-		          track->draw_ctx.valid ? track->draw_ctx.side : -1,
-		          track->draw_ctx.valid ? track->draw_ctx.face : -1,
-		          track->draw_ctx.valid ? track->draw_ctx.child : -1,
-		          track->draw_ctx.valid ? track->draw_ctx.side_type : -1,
-		          track->draw_ctx.valid ? track->draw_ctx.wid_flags : 0,
-		          track->draw_ctx.valid ? track->draw_ctx.tmap1 : -1,
-		          track->draw_ctx.valid ? track->draw_ctx.tmap2 : 0,
-		          cover_ctx.valid ? cover_ctx.seg : -1,
-		          cover_ctx.valid ? cover_ctx.side : -1,
-		          cover_ctx.valid ? cover_ctx.face : -1,
-		          cover_ctx.valid ? cover_ctx.child : -1,
-		          cover_ctx.valid ? cover_ctx.side_type : -1,
-		          cover_ctx.valid ? cover_ctx.wid_flags : 0,
-		          cover_ctx.valid ? cover_ctx.tmap1 : -1,
-		          cover_ctx.valid ? cover_ctx.tmap2 : 0,
-		          track_box_kind,
-		          overlap_area);
-		merged_wall_log_portal("face", &track->draw_ctx);
-		merged_wall_log_portal("cover", &cover_ctx);
-		return;
+		          "%s frame=%d face_pass=%d face_seq=%d face_order=%d cover_order=%d cover_shader=%s cover_bot=%s cover_ovl=%s%s"
+		          " seg=%d side=%d face=%d child=%d side_type=%d wid=%d tmap1=%d tmap2=0x%x"
+		          " cover_seg=%d cover_side=%d cover_face=%d cover_child=%d cover_side_type=%d cover_wid=%d cover_tmap1=%d cover_tmap2=0x%x%s",
+		          exact ? "[mwall_cover]" : "[mwall_coverbox]",
+		          g_merged_wall_frame_id, track->render_pass, track->draw_seq, track->draw_order, draw_order,
+		          shader_kind ? shader_kind : "", botname ? botname : "", ovlname ? ovlname : "", order,
+		          face->valid ? face->seg : -1, face->valid ? face->side : -1, face->valid ? face->face : -1,
+		          face->valid ? face->child : -1, face->valid ? face->side_type : -1, face->valid ? face->wid_flags : 0,
+		          face->valid ? face->tmap1 : -1, face->valid ? face->tmap2 : 0,
+		          ctx->valid ? ctx->seg : -1, ctx->valid ? ctx->side : -1, ctx->valid ? ctx->face : -1,
+		          ctx->valid ? ctx->child : -1, ctx->valid ? ctx->side_type : -1, ctx->valid ? ctx->wid_flags : 0,
+		          ctx->valid ? ctx->tmap1 : -1, ctx->valid ? ctx->tmap2 : 0, overlap);
 	}
+	merged_wall_log_portal("face", &track->draw_ctx);
+	merged_wall_log_portal("cover", &cover.cover_ctx);
 }
 
 static int merged_wall_face_is_selected(const int *selected, int selected_count,
@@ -6668,17 +6314,7 @@ static void merged_wall_probe_log_layer_bitmap(const char *layer,
 	grs_bitmap *bitmap;
 	ogl_texture *texture;
 	const char *name;
-	int real_flags;
-	unsigned int mask_handle = 0;
-	unsigned int bm_handle = 0;
-	int avg_color = 0;
-	int rowsize = 0;
-	int internalformat = 0;
-	unsigned int format = 0;
-	int bytesu = 0;
-	float prio = 0.0f;
-	unsigned long numrend = 0;
-	int tex_flags = 0;
+	char texture_fields[512];
 	unsigned int hash = 0;
 	int bytes = 0;
 	int idx254 = 0;
@@ -6687,27 +6323,12 @@ static void merged_wall_probe_log_layer_bitmap(const char *layer,
 	if (!track || tex_num < 0 || tex_num >= NumTextures)
 		return;
 	bitmap = &GameBitmaps[Textures[tex_num].index];
-	texture = bitmap ? bitmap->gltexture : NULL;
+	texture = bitmap->gltexture;
 	name = piggy_game_bitmap_name(bitmap);
-	real_flags = piggy_bitmap_get_flags(bitmap);
-	if (bitmap && bitmap->gltexture_mask)
-		mask_handle = bitmap->gltexture_mask->handle;
-	if (bitmap) {
-		bm_handle = bitmap->bm_handle;
-		avg_color = bitmap->avg_color;
-		rowsize = bitmap->bm_rowsize;
-	}
-	if (texture) {
-		internalformat = texture->internalformat;
-		format = (unsigned int) texture->format;
-		bytesu = texture->bytesu;
-		prio = texture->prio;
-		numrend = texture->numrend;
-		tex_flags = texture->flags;
-	}
+	merged_wall_format_texture(texture_fields, sizeof(texture_fields), texture);
 	hash = merged_wall_bitmap_hash(bitmap, &bytes, &idx254, &idx255);
 	debug_log_force(DLOG_TEXTURE,
-	                "[mwall_tap_probe] kind=tex frame=%d request_frame=%d seg=%d side=%d face=%d layer=%s tex=%d name=%s real_flags=0x%x bm_flags=0x%x bm_handle=%u avg=%d rowsize=%d bitmap_ptr=%p texture_ptr=%p handle=%u is_png=%d w=%d h=%d tw=%d th=%d lw=%d bytes=%d bytesu=%d mip=%d wrap=%d u=%.3f v=%.3f internal=0x%x format=0x%x prio=%.3f numrend=%lu tex_flags=0x%x src_hash=0x%08x src_bytes=%d src_254=%d src_255=%d mask_handle=%u",
+	                "[mwall_tap_probe] kind=tex frame=%d request_frame=%d seg=%d side=%d face=%d layer=%s tex=%d name=%s real_flags=0x%x bm_flags=0x%x bm_handle=%u avg=%d rowsize=%d bitmap_ptr=%p texture_ptr=%p %s prio=%.3f numrend=%lu tex_flags=0x%x src_hash=0x%08x src_bytes=%d src_254=%d src_255=%d mask_handle=%u",
 	                g_merged_wall_frame_id,
 	                g_merged_wall_snapshot_request_frame,
 	                track->draw_ctx.valid ? track->draw_ctx.seg : -1,
@@ -6716,36 +6337,22 @@ static void merged_wall_probe_log_layer_bitmap(const char *layer,
 	                layer ? layer : "",
 	                tex_num,
 	                name ? name : "<none>",
-	                real_flags,
-	                bitmap ? bitmap->bm_flags : 0,
-	                bm_handle,
-	                avg_color,
-	                rowsize,
+	                piggy_bitmap_get_flags(bitmap),
+	                bitmap->bm_flags,
+	                (unsigned int) bitmap->bm_handle,
+	                bitmap->avg_color,
+	                bitmap->bm_rowsize,
 	                (void *) bitmap,
-	                texture ? (void *) texture : NULL,
-	                texture ? texture->handle : 0,
-	                texture ? texture->is_png : -1,
-	                texture ? texture->w : 0,
-	                texture ? texture->h : 0,
-	                texture ? texture->tw : 0,
-	                texture ? texture->th : 0,
-	                texture ? texture->lw : 0,
-	                texture ? texture->bytes : 0,
-	                bytesu,
-	                texture ? texture->has_mipmaps : -1,
-	                texture ? texture->wrapstate : -1,
-	                texture ? texture->u : 0.0f,
-	                texture ? texture->v : 0.0f,
-	                internalformat,
-	                format,
-	                prio,
-	                numrend,
-	                tex_flags,
+	                (void *) texture,
+	                texture_fields,
+	                texture ? texture->prio : 0.0f,
+	                texture ? texture->numrend : 0ul,
+	                texture ? texture->flags : 0,
 	                hash,
 	                bytes,
 	                idx254,
 	                idx255,
-	                mask_handle);
+	                bitmap->gltexture_mask ? bitmap->gltexture_mask->handle : 0);
 	merged_wall_log_texture_gpu_readback(layer ? layer : "tap_layer", bitmap, 1);
 }
 
@@ -6755,10 +6362,7 @@ static void merged_wall_probe_log_merged_bitmap(const struct merged_wall_tracked
 	ogl_texture *texture;
 	grs_bitmap *source_bot = NULL;
 	grs_bitmap *source_ovl = NULL;
-	int internalformat = 0;
-	unsigned int format = 0;
-	int bytesu = 0;
-	int tex_flags = 0;
+	char texture_fields[512];
 	unsigned int bot_hash = 0, ovl_hash = 0, merged_hash = 0;
 	int bot_bytes = 0, ovl_bytes = 0, merged_bytes = 0;
 	int bot_254 = 0, bot_255 = 0, ovl_254 = 0, ovl_255 = 0;
@@ -6775,18 +6379,13 @@ static void merged_wall_probe_log_merged_bitmap(const struct merged_wall_tracked
 		if (overlay >= 0 && overlay < NumTextures)
 			source_ovl = &GameBitmaps[Textures[overlay].index];
 	}
-	if (texture) {
-		internalformat = texture->internalformat;
-		format = (unsigned int) texture->format;
-		bytesu = texture->bytesu;
-		tex_flags = texture->flags;
-	}
+	merged_wall_format_texture(texture_fields, sizeof(texture_fields), texture);
 	bot_hash = merged_wall_bitmap_hash(source_bot, &bot_bytes, &bot_254, &bot_255);
 	ovl_hash = merged_wall_bitmap_hash(source_ovl, &ovl_bytes, &ovl_254, &ovl_255);
 	merged_hash = merged_wall_bitmap_hash(bitmap, &merged_bytes, &merged_254,
 	                                      &merged_255);
 	debug_log_force(DLOG_TEXTURE,
-	                "[mwall_tap_probe] kind=merged frame=%d request_frame=%d seg=%d side=%d face=%d route=%s merge_impl=%s slot=%d bitmap_ptr=%p texture_ptr=%p source_bot_ptr=%p source_ovl_ptr=%p handle=%u is_png=%d w=%d h=%d tw=%d th=%d lw=%d bytes=%d bytesu=%d mip=%d wrap=%d u=%.3f v=%.3f internal=0x%x format=0x%x tex_flags=0x%x bot_hash=0x%08x bot_bytes=%d bot_254=%d bot_255=%d ovl_hash=0x%08x ovl_bytes=%d ovl_254=%d ovl_255=%d merged_hash=0x%08x merged_bytes=%d merged_254=%d merged_255=%d",
+	                "[mwall_tap_probe] kind=merged frame=%d request_frame=%d seg=%d side=%d face=%d route=%s merge_impl=%s slot=%d bitmap_ptr=%p texture_ptr=%p source_bot_ptr=%p source_ovl_ptr=%p %s tex_flags=0x%x bot_hash=0x%08x bot_bytes=%d bot_254=%d bot_255=%d ovl_hash=0x%08x ovl_bytes=%d ovl_254=%d ovl_255=%d merged_hash=0x%08x merged_bytes=%d merged_254=%d merged_255=%d",
 	                g_merged_wall_frame_id,
 	                g_merged_wall_snapshot_request_frame,
 	                track->draw_ctx.valid ? track->draw_ctx.seg : -1,
@@ -6796,25 +6395,11 @@ static void merged_wall_probe_log_merged_bitmap(const struct merged_wall_tracked
 	                track->merge_impl,
 	                track->merged_slot,
 	                (void *) bitmap,
-	                texture ? (void *) texture : NULL,
+	                (void *) texture,
 	                (void *) source_bot,
 	                (void *) source_ovl,
-	                texture ? texture->handle : 0,
-	                texture ? texture->is_png : -1,
-	                texture ? texture->w : 0,
-	                texture ? texture->h : 0,
-	                texture ? texture->tw : 0,
-	                texture ? texture->th : 0,
-	                texture ? texture->lw : 0,
-	                texture ? texture->bytes : 0,
-	                bytesu,
-	                texture ? texture->has_mipmaps : -1,
-	                texture ? texture->wrapstate : -1,
-	                texture ? texture->u : 0.0f,
-	                texture ? texture->v : 0.0f,
-	                internalformat,
-	                format,
-	                tex_flags,
+	                texture_fields,
+	                texture ? texture->flags : 0,
 	                bot_hash,
 	                bot_bytes,
 	                bot_254,

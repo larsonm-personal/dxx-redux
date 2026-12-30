@@ -100,6 +100,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "d1_in_d2/d1_in_d2_ai.h"
 #include "d1_in_d2/d1_in_d2_weapons.h"
 #include "input_demo_hooks.h"
+#include "weapon_damage_parent.h"
 #ifdef __ANDROID__
 #include "game_introspect.h"
 #endif
@@ -3046,7 +3047,7 @@ void apply_damage_to_player(object *playerobj, object *killer, fix damage, ubyte
 			// Don't auto select when you're dead.
 			reset_auto_select();
 
-  			Players[Player_num].killer_objnum = killer-Objects;
+			Players[Player_num].killer_objnum = killer_obj;
 
 //			if ( killer && (killer->type == OBJ_PLAYER))
 //				Players[Player_num].killer_objnum = killer-Objects;
@@ -3111,7 +3112,7 @@ void collide_player_and_weapon( object * playerobj, object * weapon, vms_vector 
 	if (xl_preview_no_damage_segment(playerobj->segnum)) return;
 #endif
 	fix		damage = weapon->shields;
-	object * killer=NULL;
+	object *killer = weapon_damage_parent(weapon);
 	int boss_objnum;
 
 	if (object_is_observer(playerobj)) {
@@ -3119,11 +3120,7 @@ void collide_player_and_weapon( object * playerobj, object * weapon, vms_vector 
 	}
 
 	// android port: companion flares should never damage players in coop
-	if (weapon->ctype.laser_info.parent_type == OBJ_ROBOT &&
-	    weapon->ctype.laser_info.parent_num >= 0 &&
-	    weapon->ctype.laser_info.parent_num <= Highest_object_index &&
-	    Objects[weapon->ctype.laser_info.parent_num].type == OBJ_ROBOT &&
-	    Robot_info[Objects[weapon->ctype.laser_info.parent_num].id].companion)
+	if (killer && killer->type == OBJ_ROBOT && Robot_info[killer->id].companion)
 		return;
 
 	if (weapon->id == OMEGA_ID) {
@@ -3255,9 +3252,6 @@ void collide_player_and_weapon( object * playerobj, object * weapon, vms_vector 
 	}
 
 	if ( !Weapon_info[weapon->id].damage_radius ) {
-		if ( weapon->ctype.laser_info.parent_num > -1 )
-			killer = &Objects[weapon->ctype.laser_info.parent_num];
-
 //		if (weapon->id == SMART_HOMING_ID)
 //			damage /= 4;
 
@@ -3266,7 +3260,7 @@ void collide_player_and_weapon( object * playerobj, object * weapon, vms_vector 
 				char* killer_name;
 				char* weapon_name; 
 
-				short parent_type = weapon->ctype.laser_info.parent_type;
+				short parent_type = killer ? weapon->ctype.laser_info.parent_type : OBJ_NONE;
 				switch(parent_type) {
 					case OBJ_PLAYER: 
 						killer_name = Players[killer->id].callsign; 
@@ -3294,7 +3288,8 @@ void collide_player_and_weapon( object * playerobj, object * weapon, vms_vector 
 					con_printf(CON_NORMAL, "You took %.1f damage from %s's %s, shields now %.1f\n",
 						f2fl(damage), killer_name, weapon_name, f2fl(Players[Player_num].shields - damage));
 
-					multi_send_damage(damage, Players[Player_num].shields, killer->type, killer->id, DAMAGE_WEAPON, weapon);
+					multi_send_damage(damage, Players[Player_num].shields, killer ? killer->type : OBJ_NONE,
+					                  killer ? killer->id : 0, DAMAGE_WEAPON, weapon);
 				}
 				#endif
 			}

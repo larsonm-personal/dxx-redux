@@ -7,6 +7,7 @@
  */
 
 #include <jni.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -17,7 +18,7 @@
 #include "chromaprint_db.h"
 #include "extract/cd_read_contract.h"
 #include "fingerprint_gen.h"
-#include "pcm_decoders.h"
+#include "cd_pcm.h"
 #include "chromaprint.h"
 #include "jni_string.h"
 
@@ -75,148 +76,94 @@ Java_com_dxxredux_app_FingerprintBridge_nativeLoadFingerprintDb(
 	return count;
 }
 
-/* ── Audio file fingerprinting ───────────────────────────────────────── */
+static int read_audio_file(JNIEnv *env, jstring file_path, fingerprint_result_t *fp)
+{
+	char *path = NULL;
+	if (!dxx_jni_string_to_utf8(env, file_path, &path)) return -1;
+	int rc = fingerprint_from_audio_file(path, fp);
+	free(path);
+	return rc;
+}
 
-/*
- * Fingerprint an audio file (mp3/ogg/flac).
- * Returns "encoded_fingerprint|duration_ms" or null on failure.
- */
-JNIEXPORT jstring JNICALL
+/* Positional reads leave the caller's file descriptor and offset intact */
+static int read_disc_track(int fd, int start_sector, int sectors, fingerprint_result_t *fp)
+{
+	enum { sectors_per_chunk = 64 };
+	struct stat info;
+	long long offset;
+	if (fd < 0 || fstat(fd, &info) != 0 ||
+	    !cd_track_span(start_sector, sectors, info.st_size, &offset, NULL)) {
+		LOGE("Rejected invalid or incomplete disc track span");
+		return -1;
+	}
+
+	int rc = -1;
+	uint8_t *buffer = malloc(sectors_per_chunk * CUE_SECTOR_SIZE);
+	fingerprint_stream_t *stream = fingerprint_stream_new(CD_SAMPLE_RATE, 2);
+	if (!buffer || !stream) {
+		LOGE("Failed to initialize complete-track fingerprinting");
+		goto done;
+	}
+
+	for (int remaining = sectors; remaining > 0;) {
+		int chunk = remaining < sectors_per_chunk ? remaining : sectors_per_chunk;
+		size_t size = (size_t) chunk * CUE_SECTOR_SIZE;
+		size_t filled = 0;
+		while (filled < size) {
+			ssize_t n = pread(fd, buffer + filled, size - filled, (off_t) offset);
+			if (n < 0 && errno == EINTR) continue;
+			if (n <= 0) {
+				LOGW("Incomplete disc track read at byte %lld", offset);
+				goto done;
+			}
+			filled += (size_t) n;
+			offset += n;
+		}
+		if (fingerprint_stream_feed(stream, (const int16_t *) buffer,
+		                            (size_t) chunk * CD_FRAMES_PER_SECTOR) != 0)
+			goto done;
+		remaining -= chunk;
+	}
+	rc = fingerprint_stream_finish(stream, fp);
+done:
+	fingerprint_stream_free(stream);
+	free(buffer);
+	return rc;
+}
+
+static jobject new_fingerprint_result(JNIEnv *env, const fingerprint_result_t *fp)
+{
+	if (!fp->encoded) return NULL;
+	jclass cls = (*env)->FindClass(env, "com/dxxredux/app/FingerprintBridge$FingerprintResult");
+	if (!cls) return NULL;
+	jmethodID constructor = (*env)->GetMethodID(env, cls, "<init>", "(Ljava/lang/String;I)V");
+	if (!constructor) return NULL;
+	jstring encoded = dxx_jni_string_from_utf8(env, fp->encoded);
+	if (!encoded || (*env)->ExceptionCheck(env)) return NULL;
+	return (*env)->NewObject(env, cls, constructor, encoded, fp->duration_ms);
+}
+
+JNIEXPORT jobject JNICALL
 Java_com_dxxredux_app_FingerprintBridge_nativeFingerprintAudioFile(
     JNIEnv *env, jclass clazz, jstring filePath)
 {
-	char *path = NULL;
-	if (!dxx_jni_string_to_utf8(env, filePath, &path)) return NULL;
-
 	fingerprint_result_t fp = { 0 };
-	int rc = fingerprint_from_audio_file(path, &fp);
-	free(path);
-
-	if (rc != 0 || !fp.encoded) {
-		fingerprint_free(&fp);
-		return NULL;
-	}
-
-	/* Pack as "encoded|duration_ms" */
-	int buf_len = (int) strlen(fp.encoded) + 32;
-	char *buf = (char *) malloc(buf_len);
-	if (!buf) {
-		fingerprint_free(&fp);
-		return NULL;
-	}
-	snprintf(buf, buf_len, "%s|%d", fp.encoded, fp.duration_ms);
-
-	jstring result = dxx_jni_string_from_utf8(env, buf);
-	free(buf);
+	int rc = read_audio_file(env, filePath, &fp);
+	jobject result = rc == 0 ? new_fingerprint_result(env, &fp) : NULL;
 	fingerprint_free(&fp);
 	return result;
 }
 
-/* ── CD-DA track fingerprinting ──────────────────────────────────────── */
-
-/*
- * Fingerprint a CD-DA audio track from a BIN file descriptor.
- *
- * binFd        : open file descriptor for the BIN file
- * startSector  : first audio sector of the track
- * numSectors   : number of audio sectors in the track
- *
- * Returns "encoded_fingerprint|duration_ms" or null on failure.
- */
-JNIEXPORT jstring JNICALL
+JNIEXPORT jobject JNICALL
 Java_com_dxxredux_app_FingerprintBridge_nativeFingerprintDiscTrack(
     JNIEnv *env, jclass clazz,
     jint binFd, jint startSector, jint numSectors)
 {
-	struct stat file_info;
-	long long byte_offset;
-	if (binFd < 0 || fstat(binFd, &file_info) != 0 || file_info.st_size < 0 ||
-	    !cd_track_span(startSector, numSectors, (long long) file_info.st_size,
-	                   &byte_offset, NULL)) {
-		LOGE("Rejected invalid or incomplete disc track span");
-		return NULL;
-	}
-
-	static const int SECTOR_SIZE = 2352;
-	static const int SECTORS_PER_CHUNK = 64;
-	uint8_t *sector_data =
-	    (uint8_t *) malloc((size_t) SECTORS_PER_CHUNK * SECTOR_SIZE);
-	fingerprint_stream_t *stream = fingerprint_stream_new(44100, 2);
-	if (!sector_data || !stream) {
-		LOGE("Failed to initialize complete-track fingerprinting");
-		free(sector_data);
-		fingerprint_stream_free(stream);
-		return NULL;
-	}
-
-	off_t offset = (off_t) byte_offset;
-	if ((long long) offset != byte_offset) {
-		free(sector_data);
-		fingerprint_stream_free(stream);
-		return NULL;
-	}
-	if (lseek(binFd, offset, SEEK_SET) != offset) {
-		LOGE("Seek failed to sector %d", startSector);
-		free(sector_data);
-		fingerprint_stream_free(stream);
-		return NULL;
-	}
-
-	int sectors_read = 0;
-	while (sectors_read < numSectors) {
-		int chunk_sectors = numSectors - sectors_read;
-		if (chunk_sectors > SECTORS_PER_CHUNK)
-			chunk_sectors = SECTORS_PER_CHUNK;
-		size_t chunk_bytes = (size_t) chunk_sectors * SECTOR_SIZE;
-		size_t chunk_read = 0;
-		while (chunk_read < chunk_bytes) {
-			ssize_t n = read(binFd, sector_data + chunk_read,
-			                 chunk_bytes - chunk_read);
-			if (n <= 0)
-				break;
-			chunk_read += (size_t) n;
-		}
-		if (chunk_read != chunk_bytes ||
-		    fingerprint_stream_feed(stream, (const int16_t *) sector_data,
-		                            (size_t) chunk_sectors * 588) != 0) {
-			LOGW("Could not fingerprint complete disc track after %d sectors",
-			     sectors_read);
-			free(sector_data);
-			fingerprint_stream_free(stream);
-			return NULL;
-		}
-		sectors_read += chunk_sectors;
-	}
-
 	fingerprint_result_t fp = { 0 };
-	int rc = fingerprint_stream_finish(stream, &fp);
-	free(sector_data);
-	fingerprint_stream_free(stream);
-
-	if (rc != 0 || !fp.encoded) {
-		fingerprint_free(&fp);
-		return NULL;
-	}
-
-	int buf_len = (int) strlen(fp.encoded) + 32;
-	char *buf = (char *) malloc(buf_len);
-	if (!buf) {
-		fingerprint_free(&fp);
-		return NULL;
-	}
-	snprintf(buf, buf_len, "%s|%d", fp.encoded, fp.duration_ms);
-
-	jstring result = dxx_jni_string_from_utf8(env, buf);
-	free(buf);
+	int rc = read_disc_track(binFd, startSector, numSectors, &fp);
+	jobject result = rc == 0 ? new_fingerprint_result(env, &fp) : NULL;
 	fingerprint_free(&fp);
 	return result;
-}
-
-/* ── Matching ────────────────────────────────────────────────────────── */
-
-static jstring new_utf8_string(JNIEnv *env, const char *value)
-{
-	return dxx_jni_string_from_utf8(env, value);
 }
 
 static jobject new_match_result(JNIEnv *env, const chromaprint_db_match_t *match)
@@ -227,19 +174,21 @@ static jobject new_match_result(JNIEnv *env, const chromaprint_db_match_t *match
 	jmethodID constructor = (*env)->GetMethodID(
 	    env, result_class, "<init>", "(FLjava/lang/String;Ljava/lang/String;I)V");
 	if (!constructor || (*env)->ExceptionCheck(env)) return NULL;
-	jstring name = constructor ? new_utf8_string(env, match->name) : NULL;
+	jstring name = dxx_jni_string_from_utf8(env, match->name);
 	if (!name || (*env)->ExceptionCheck(env)) return NULL;
-	jstring disc_id = name ? new_utf8_string(env, match->disc_id) : NULL;
+	jstring disc_id = dxx_jni_string_from_utf8(env, match->disc_id);
 	if (!disc_id || (*env)->ExceptionCheck(env)) return NULL;
-	jobject result = disc_id
-	                     ? (*env)->NewObject(env, result_class, constructor,
-	                                         match->confidence, name, disc_id,
-	                                         match->track_num)
-	                     : NULL;
-	if ((*env)->ExceptionCheck(env)) return NULL;
-	(*env)->DeleteLocalRef(env, disc_id);
-	(*env)->DeleteLocalRef(env, name);
-	(*env)->DeleteLocalRef(env, result_class);
+	return (*env)->NewObject(env, result_class, constructor, match->confidence,
+	                         name, disc_id, match->track_num);
+}
+
+static jobject match_samples(JNIEnv *env, const uint32_t *raw, int length, int duration_ms)
+{
+	chromaprint_db_match_t match = { 0 };
+	if (chromaprint_db_match(raw, length, duration_ms, &match) != CHROMAPRINT_DB_MATCH_FOUND)
+		return NULL;
+	jobject result = new_match_result(env, &match);
+	chromaprint_db_match_free(&match);
 	return result;
 }
 
@@ -265,16 +214,8 @@ Java_com_dxxredux_app_FingerprintBridge_nativeMatchFingerprint(
 	                                        &algorithm, 1);
 	free(b64);
 
-	if (!ok || !raw_fp) return NULL;
-
-	chromaprint_db_match_t match = { 0 };
-	int found = chromaprint_db_match(raw_fp, raw_len, durationMs, &match);
-	chromaprint_dealloc(raw_fp);
-
-	if (found != CHROMAPRINT_DB_MATCH_FOUND) return NULL;
-
-	jobject result = new_match_result(env, &match);
-	chromaprint_db_match_free(&match);
+	jobject result = ok && raw_fp ? match_samples(env, raw_fp, raw_len, durationMs) : NULL;
+	if (raw_fp) chromaprint_dealloc(raw_fp);
 	return result;
 }
 
@@ -286,26 +227,11 @@ JNIEXPORT jobject JNICALL
 Java_com_dxxredux_app_FingerprintBridge_nativeFingerprintAndMatch(
     JNIEnv *env, jclass clazz, jstring filePath)
 {
-	char *path = NULL;
-	if (!dxx_jni_string_to_utf8(env, filePath, &path)) return NULL;
-
 	fingerprint_result_t fp = { 0 };
-	int rc = fingerprint_from_audio_file(path, &fp);
-	free(path);
-
-	if (rc != 0 || !fp.raw_fp) {
-		fingerprint_free(&fp);
-		return NULL;
-	}
-
-	chromaprint_db_match_t match = { 0 };
-	int found = chromaprint_db_match(fp.raw_fp, fp.fp_len, fp.duration_ms, &match);
+	jobject result = NULL;
+	if (read_audio_file(env, filePath, &fp) == 0 && fp.raw_fp)
+		result = match_samples(env, fp.raw_fp, fp.fp_len, fp.duration_ms);
 	fingerprint_free(&fp);
-
-	if (found != CHROMAPRINT_DB_MATCH_FOUND) return NULL;
-
-	jobject result = new_match_result(env, &match);
-	chromaprint_db_match_free(&match);
 	return result;
 }
 

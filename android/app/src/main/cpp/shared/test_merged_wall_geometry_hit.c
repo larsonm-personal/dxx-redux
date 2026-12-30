@@ -45,8 +45,36 @@ static int check_profile(const char *profile, int hit_none, int hit_wall, int hi
 	                     "invalid_wall_hit");
 }
 
+static int check_projected_hit(void)
+{
+	const int projected[] = { 1, 1, 1, 1 };
+	const int clipped[] = { 1, 1, 0, 1 };
+	const float x[] = { 0, 8, 8, 0 };
+	const float y[] = { 0, 0, 8, 8 };
+	const float flat[] = { 4, 4, 4, 4 };
+	const float small_x[] = { 0, 0.5f, 0 };
+	const float small_y[] = { 0, 0, 0.5f };
+
+	if (!merged_wall_projected_polygon_contains_point(4, projected, x, y, 4, 4) ||
+	    !merged_wall_projected_polygon_contains_point(4, projected, y, x, 0, 8) ||
+	    !merged_wall_projected_polygon_contains_point(3, projected, small_x, small_y, 0.1f, 0.1f) ||
+	    merged_wall_projected_polygon_contains_point(4, clipped, x, y, 4, 4) ||
+	    merged_wall_projected_polygon_contains_point(4, projected, x, y, 12, 4)) {
+		fprintf(stderr, "FAIL: projected wall bounds, winding, clipping or edge tolerance\n");
+		return 0;
+	}
+	if (merged_wall_projected_polygon_contains_point(4, projected, flat, flat, 100, 100) ||
+	    merged_wall_projected_polygon_contains_point(4, projected, x, flat, 4, 4)) {
+		fprintf(stderr, "FAIL: a face projected to a point or a line cannot cover a pixel\n");
+		return 0;
+	}
+	return 1;
+}
+
 int main(void)
 {
+	if (!check_projected_hit())
+		return 1;
 	if (!check_profile("d1", 0, 1, 3) || !check_profile("d2", 0, 1, 3))
 		return 1;
 	puts("merged wall geometry hit tests passed");

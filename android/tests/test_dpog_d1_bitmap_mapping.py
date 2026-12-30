@@ -1,29 +1,13 @@
-import re
 import unittest
 from pathlib import Path
+
+from native_source import function_body
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CUSTOM_SOURCE = (REPO_ROOT / "d2/main/d1_in_d2/d1_custom.c").read_text(encoding="utf-8")
 BITMAP_SOURCE = (REPO_ROOT / "d2/main/d1_in_d2/d1_in_d2_bitmaps.c").read_text(encoding="utf-8")
 LIFECYCLE_SOURCE = (REPO_ROOT / "d2/main/d1_in_d2/d1_in_d2.c").read_text(encoding="utf-8")
-
-
-def function_body(source: str, name: str) -> str:
-    match = re.search(rf"\b{name}\s*\([^;]*?\)\s*\{{", source, re.DOTALL)
-    if not match:
-        raise AssertionError(f"function not found: {name}")
-    depth = 1
-    cursor = match.end()
-    while cursor < len(source) and depth:
-        if source[cursor] == "{":
-            depth += 1
-        elif source[cursor] == "}":
-            depth -= 1
-        cursor += 1
-    if depth:
-        raise AssertionError(f"unterminated function: {name}")
-    return source[match.end() : cursor - 1]
 
 
 class DpogD1BitmapMappingTest(unittest.TestCase):

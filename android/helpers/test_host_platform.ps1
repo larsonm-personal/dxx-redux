@@ -34,6 +34,49 @@ if (-not (Test-Path variable:script:_testHostPlatformLoaded) -or -not $script:_t
         return @($BaseName, "$BaseName.exe")
     }
 
+    # Windows PowerShell 5.1 has no ProcessStartInfo.ArgumentList
+    function ConvertTo-WindowsProcessArgument {
+        param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$Argument)
+
+        if (-not $Argument) { return '""' }
+        if ($Argument -notmatch '[\s"]') { return $Argument }
+
+        $quoted = [System.Text.StringBuilder]::new()
+        [void]$quoted.Append('"')
+        $backslashes = 0
+        foreach ($character in $Argument.ToCharArray()) {
+            if ($character -eq '\') {
+                $backslashes++
+            } elseif ($character -eq '"') {
+                [void]$quoted.Append(('\' * (($backslashes * 2) + 1)))
+                [void]$quoted.Append('"')
+                $backslashes = 0
+            } else {
+                [void]$quoted.Append(('\' * $backslashes))
+                [void]$quoted.Append($character)
+                $backslashes = 0
+            }
+        }
+        [void]$quoted.Append(('\' * ($backslashes * 2)))
+        [void]$quoted.Append('"')
+        return $quoted.ToString()
+    }
+
+    function Set-CompatibleProcessArguments {
+        param(
+            [Parameter(Mandatory = $true)][System.Diagnostics.ProcessStartInfo]$StartInfo,
+            [Parameter(Mandatory = $true)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Arguments
+        )
+
+        if ($StartInfo.PSObject.Properties['ArgumentList']) {
+            foreach ($argument in $Arguments) {
+                [void]$StartInfo.ArgumentList.Add($argument)
+            }
+        } else {
+            $StartInfo.Arguments = ($Arguments | ForEach-Object { ConvertTo-WindowsProcessArgument $_ }) -join ' '
+        }
+    }
+
     function Resolve-RegressionPythonCommand {
         # Ordinary host utilities; extraction admission uses its separately verified runtime
         $candidates = if (Test-RegressionWindowsHost) { @('python', 'py', 'python3') } else { @('python3', 'python') }

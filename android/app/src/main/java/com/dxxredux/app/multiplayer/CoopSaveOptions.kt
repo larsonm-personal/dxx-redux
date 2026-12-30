@@ -19,13 +19,13 @@ internal data class CoopSaveOptions(
             catalog: MissionCatalog,
         ): CoopSaveOptions =
             withContext(Dispatchers.IO) {
-                if (mode != "coop") return@withContext CoopSaveOptions()
+                if (mode != "coop" || mission == null) return@withContext CoopSaveOptions()
                 val started = System.nanoTime()
                 try {
-                    val saves =
-                        readCoopAutosaveHistory(context.filesDir, game, mission, context) +
-                            readCoopLevelStartCheckpoints(context.filesDir, game, mission, context) +
-                            listOfNotNull(readCoopProgressAsEntry(context.filesDir, game, mission, context))
+                    val clientId = ClientIdentity.getInstallationId(context)
+                    val restorable = readRestorableCoopSaves(context.filesDir, game, mission, clientId)
+                    val progress = readCoopProgressAsEntry(context.filesDir, game, mission, clientId)
+                    val saves = restorable + listOfNotNull(progress)
                     CoopSaveOptions(
                         saves,
                         saves.associateWith {
@@ -37,15 +37,7 @@ internal data class CoopSaveOptions(
                                 catalog,
                             )
                         },
-                        if (saves.none { it.type == "full_save" }) {
-                            readCoopProgress(
-                                context.filesDir,
-                                game,
-                                mission,
-                            )
-                        } else {
-                            null
-                        },
+                        resumeLevel = progress?.level?.takeIf { restorable.isEmpty() },
                     )
                 } finally {
                     LauncherDebugLog.log(

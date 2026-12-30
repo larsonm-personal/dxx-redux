@@ -1152,11 +1152,8 @@ int read_hamfile()
 	#if 1 //ndef EDITOR
 	{
 #if defined(__ANDROID__) || defined(DXX_XL_RUNTIME)
-		int i;
 		/* Re-reading mission HAM must release the previous model allocations */
-		for (i = 0; i < N_polygon_models; ++i)
-			if (Polygon_models[i].model_data) free_model(&Polygon_models[i]);
-		init_polygon_models();
+		free_polygon_models();
 #endif
 		bm_read_all(ham_fp);
 		piggy_read_bitmap_translation(ham_fp, GameBitmapXlat);
@@ -1999,6 +1996,7 @@ void piggy_reset_asset_registry(void)
 {
 	int i;
 
+	bm_free_extra_objbitmaps();
 	piggy_bitmap_page_out_all();
 	piggy_close();
 	for (i = 0; i < Num_bitmap_files; i++) {

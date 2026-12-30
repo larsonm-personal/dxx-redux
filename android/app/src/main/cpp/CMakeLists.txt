@@ -6,13 +6,6 @@
 cmake_minimum_required(VERSION 3.22)
 project(dxx-redux-android LANGUAGES C CXX)
 
-# CMake 4.x policy compat
-if(POLICY CMP0135)
-    cmake_policy(SET CMP0135 NEW) # use extraction timestamp for FetchContent
-endif()
-if(POLICY CMP0169)
-    cmake_policy(SET CMP0169 OLD) # allow FetchContent_Populate (SDL has no cmake)
-endif()
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE) # PhysFS 3.2 compat
 
 set(DXX_DEPENDENCY_CACHE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../../.cxx/dependency-cache")
@@ -62,8 +55,7 @@ endif()
 # ──────────────────────────────────────────────────────────────
 # 1. SDL 1.2  (no cmake build — we compile it ourselves)
 # ──────────────────────────────────────────────────────────────
-dxx_verified_fetchcontent_declare(sdl12 SDL12)
-FetchContent_Populate(sdl12)
+dxx_verified_source_tree(sdl12 SDL12)
 
 # Install our Android-specific SDL_config.h
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/SDL_config_android.h
@@ -231,8 +223,7 @@ target_compile_options(SDL12 PRIVATE -w) # suppress all warnings for third-party
 # ──────────────────────────────────────────────────────────────
 # 1b. SDL_mixer 1.2  (SFX mixing only — MIDI handled by TSF)
 # ──────────────────────────────────────────────────────────────
-dxx_verified_fetchcontent_declare(sdl_mixer12 SDL_MIXER12)
-FetchContent_Populate(sdl_mixer12)
+dxx_verified_source_tree(sdl_mixer12 SDL_MIXER12)
 
 set(SDLMIXER_DIR ${sdl_mixer12_SOURCE_DIR})
 add_library(
@@ -263,8 +254,7 @@ target_compile_options(SDL_mixer PRIVATE -w) # suppress warnings for third-party
 # ──────────────────────────────────────────────────────────────
 # 2a. TinySoundFont  (tsf.h + tml.h — MIDI synth, header-only)
 # ──────────────────────────────────────────────────────────────
-dxx_verified_fetchcontent_declare(tinysoundfont TINYSOUNDFONT)
-FetchContent_Populate(tinysoundfont)
+dxx_verified_source_tree(tinysoundfont TINYSOUNDFONT)
 set(_TSF_DIR "${tinysoundfont_SOURCE_DIR}")
 
 # ──────────────────────────────────────────────────────────────
@@ -296,11 +286,7 @@ FetchContent_MakeAvailable(physfs)
 # ──────────────────────────────────────────────────────────────
 # 3b. LZMA SDK  (for InnoSetup/GOG decompression)
 # ──────────────────────────────────────────────────────────────
-dxx_verified_fetchcontent_declare(lzma_sdk LZMA_SDK)
-FetchContent_GetProperties(lzma_sdk)
-if(NOT lzma_sdk_POPULATED)
-    FetchContent_Populate(lzma_sdk)
-endif()
+dxx_verified_source_tree(lzma_sdk LZMA_SDK)
 add_library(
     lzma_sdk_c SHARED
     ${lzma_sdk_SOURCE_DIR}/C/LzmaDec.c ${lzma_sdk_SOURCE_DIR}/C/Lzma2Dec.c
@@ -312,46 +298,9 @@ target_compile_definitions(lzma_sdk_c PRIVATE _7ZIP_ST)
 # ──────────────────────────────────────────────────────────────
 # 3b-ii. Chromaprint  (audio fingerprinting, uses bundled KissFFT)
 # ──────────────────────────────────────────────────────────────
-dxx_verified_fetchcontent_declare(chromaprint CHROMAPRINT_ANDROID)
-FetchContent_GetProperties(chromaprint)
-if(NOT chromaprint_POPULATED)
-    FetchContent_Populate(chromaprint)
-endif()
-# Build core Chromaprint sources + bundled KissFFT (no FFTW needed)
-set(_CP_SRC ${chromaprint_SOURCE_DIR}/src)
-add_library(
-    chromaprint SHARED
-    ${_CP_SRC}/chromaprint.cpp
-    ${_CP_SRC}/audio_processor.cpp
-    ${_CP_SRC}/chroma.cpp
-    ${_CP_SRC}/chroma_filter.cpp
-    ${_CP_SRC}/chroma_resampler.cpp
-    ${_CP_SRC}/fft.cpp
-    ${_CP_SRC}/fft_lib_kissfft.cpp
-    ${_CP_SRC}/fingerprint_calculator.cpp
-    ${_CP_SRC}/fingerprint_compressor.cpp
-    ${_CP_SRC}/fingerprint_decompressor.cpp
-    ${_CP_SRC}/fingerprint_matcher.cpp
-    ${_CP_SRC}/fingerprinter.cpp
-    ${_CP_SRC}/fingerprinter_configuration.cpp
-    ${_CP_SRC}/image_builder.cpp
-    ${_CP_SRC}/silence_remover.cpp
-    ${_CP_SRC}/simhash.cpp
-    ${_CP_SRC}/spectrum.cpp
-    ${_CP_SRC}/utils/base64.cpp
-    # KissFFT (bundled with Chromaprint)
-    ${chromaprint_SOURCE_DIR}/src/3rdparty/kissfft/kiss_fft.c
-    ${chromaprint_SOURCE_DIR}/src/3rdparty/kissfft/tools/kiss_fftr.c
-    # Bundled avresample (resampler from libav, included with Chromaprint)
-    ${chromaprint_SOURCE_DIR}/src/avresample/resample2.c)
-target_include_directories(
-    chromaprint
-    PUBLIC ${chromaprint_SOURCE_DIR}/src
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/chromaprint_android
-            ${chromaprint_SOURCE_DIR}/src/3rdparty/kissfft
-            ${chromaprint_SOURCE_DIR}/src/3rdparty/kissfft/tools)
-target_compile_definitions(chromaprint PRIVATE HAVE_CONFIG_H)
-target_compile_options(chromaprint PRIVATE -w)
+dxx_verified_source_tree(chromaprint CHROMAPRINT_ANDROID)
+include(${DXX_PROJECT_ROOT}/cmake/chromaprint.cmake)
+dxx_add_chromaprint(SHARED "${CMAKE_CURRENT_SOURCE_DIR}/shared/chromaprint_android")
 
 # ──────────────────────────────────────────────────────────────
 # 3b-iii. Single-file PCM decoders  (minimp3, stb_vorbis, dr_flac)
@@ -491,30 +440,9 @@ if(OPENGL)
     include_directories(${CMAKE_CURRENT_SOURCE_DIR}/shared)
 endif() # OPENGL
 
-# ──────────────────────────────────────────────────────────────
-# 1. Add D1 source tree
-# ──────────────────────────────────────────────────────────────
-set(DXX_TARGET_PREFIX "d1_")
-# NDK headers may include stdbool.h after an engine header has declared its legacy bool Select the
-# standard C type before either header so declarations and definitions agree
+# Use the C standard bool type before any engine or NDK header can define it
 add_compile_options("$<$<COMPILE_LANGUAGE:C>:-include>" "$<$<COMPILE_LANGUAGE:C>:stdbool.h>")
 
-add_subdirectory("${D1_SRC}" "${CMAKE_CURRENT_BINARY_DIR}/d1")
-target_sources(
-    ${DXX_TARGET_PREFIX}misc
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/hmp_android_shared.c
-            ${CMAKE_CURRENT_SOURCE_DIR}/shared/physfsx_android_shared.c
-            ${CMAKE_CURRENT_SOURCE_DIR}/shared/physfsx_android_setup.c)
-target_include_directories(${DXX_TARGET_PREFIX}misc PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared)
-
-# ──────────────────────────────────────────────────────────────
-# 1. Android-specific fixups for dxx-redux-d1 target
-# ──────────────────────────────────────────────────────────────
-target_link_libraries(dxx-redux-d1 PRIVATE android log OpenSLES)
-if(OPENGL)
-    target_link_libraries(dxx-redux-d1 PRIVATE EGL GLESv3)
-endif()
-add_subdirectory(hog_reader)
 set(DXX_ANDROID_GAME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/jni_main.c
     ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_route_metadata.c
@@ -532,6 +460,7 @@ set(DXX_ANDROID_GAME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_level_preview.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/jni_level_metadata.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/jni_resume_save.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/shared/save_catalog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/jni_engine_query.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/extract/cue_parser.c
     ${CMAKE_CURRENT_SOURCE_DIR}/extract/cd_read_contract.c
@@ -616,6 +545,101 @@ set(DXX_ANDROID_GAME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/shared/midi_enumeration.c
     ${CMAKE_CURRENT_SOURCE_DIR}/shared/pngfile.c)
 
+# Apply the Android platform sources and build options to each engine and its arch libraries
+function(dxx_configure_android_game target game_src)
+    target_sources(
+        ${DXX_TARGET_PREFIX}misc
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/hmp_android_shared.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/shared/physfsx_android_shared.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/shared/physfsx_android_setup.c)
+    target_include_directories(${DXX_TARGET_PREFIX}misc PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared)
+
+    target_link_libraries(${target} PRIVATE android log OpenSLES)
+    target_include_directories(
+        ${target}
+        PRIVATE ${game_src}/arch/include
+                ${game_src}/main
+                ${game_src}/include
+                ${CMAKE_CURRENT_SOURCE_DIR}/shared
+                ${CMAKE_CURRENT_SOURCE_DIR}/extract
+                ${DXX_ANDROID_BUILD_INFO_DIR}
+                ${_TSF_DIR}
+                ${_DECODERS_DIR})
+
+    # Introspection also uses window.c and event.c in arch_sdl. The launcher gates adb access behind
+    # BuildConfig.DEBUG
+    target_compile_definitions(${target} PRIVATE INTROSPECT_ON HAVE_LIBPNG KHRONOS_STATIC)
+    set(sdl ${DXX_TARGET_PREFIX}arch_sdl)
+    target_include_directories(${sdl} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+                                              ${CMAKE_CURRENT_SOURCE_DIR}/shared)
+    if("${target}" STREQUAL "dxx-redux-d1")
+        target_include_directories(${sdl} PRIVATE ${D2_SRC}/arch/include)
+    endif()
+    target_compile_definitions(${sdl} PRIVATE ANDROID INTROSPECT_ON)
+
+    # Replace desktop SDL_mixer music and CD playback with TinySoundFont and BIN playback
+    get_target_property(sdl_sources ${sdl} SOURCES)
+    list(FILTER sdl_sources EXCLUDE REGEX "(digi_mixer_music|rbaudio)\\.c$")
+    set_property(TARGET ${sdl} PROPERTY SOURCES ${sdl_sources})
+    target_sources(
+        ${sdl}
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/digi_tsf_music.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/shared/midi_seek_timeline.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/shared/rbaudio_bin.c)
+    target_include_directories(${sdl} PRIVATE ${_TSF_DIR})
+    target_link_libraries(${sdl} tsf)
+
+    if(OPENGL)
+        target_link_libraries(${target} PRIVATE EGL GLESv3)
+        target_sources(
+            ${target}
+            PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/merged_wall_debug.c
+                    ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_msaa_android.c
+                    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_gpu_capabilities.cpp
+                    ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_msaa_probe_android.cpp
+                    ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_gpu_timer_android.c
+                    ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_texture_android.c
+                    ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_texture_filename.c
+                    ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_viewport_android.c
+                    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_texture_debug.c)
+        target_compile_definitions(${DXX_TARGET_PREFIX}arch_ogl PRIVATE ANDROID HAVE_LIBPNG
+                                                                        INTROSPECT_ON)
+        target_link_libraries(${DXX_TARGET_PREFIX}arch_ogl PRIVATE EGL GLESv3)
+        target_sources(
+            ${DXX_TARGET_PREFIX}arch_ogl
+            PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/gles3_shim.c
+                    ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_egl_surface.c)
+        target_include_directories(
+            ${DXX_TARGET_PREFIX}arch_ogl
+            PRIVATE ${game_src}/arch/include ${game_src}/main ${game_src}/include
+                    ${CMAKE_CURRENT_SOURCE_DIR}/shared)
+        target_include_directories(${DXX_TARGET_PREFIX}xmodel PRIVATE ${PHYSFS_INCLUDE_DIR})
+    else()
+        target_sources(${target}
+                       PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/software_renderer_debug.c)
+    endif() # OPENGL
+
+    target_link_libraries(
+        ${target}
+        PRIVATE nlohmann_json::nlohmann_json
+                dxx_graphics_safety
+                lzma_sdk_c
+                z
+                dxx_fingerprint
+                chromaprint
+                ktx)
+    dxx_audio_tag_apply(${target})
+    dxx_input_demo_apply_codec_deps(${target})
+    if(DXX_STRICT_FP)
+        set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION FALSE)
+    else()
+        set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+    endif()
+endfunction()
+
+set(DXX_TARGET_PREFIX "d1_")
+add_subdirectory("${D1_SRC}" "${CMAKE_CURRENT_BINARY_DIR}/d1")
+add_subdirectory(hog_reader)
 # Compile the common sources separately for each game and retain their source order
 set(_d1_android_game_sources ${DXX_ANDROID_GAME_SOURCES})
 list(FIND _d1_android_game_sources ${CMAKE_CURRENT_SOURCE_DIR}/shared/midi_metadata.c
@@ -623,197 +647,20 @@ list(FIND _d1_android_game_sources ${CMAKE_CURRENT_SOURCE_DIR}/shared/midi_metad
 list(INSERT _d1_android_game_sources ${_d1_midi_source_index}
      ${CMAKE_CURRENT_SOURCE_DIR}/shared/mac_d1_audio.c)
 target_sources(dxx-redux-d1 PRIVATE ${_d1_android_game_sources})
-if(OPENGL)
-    target_sources(
-        dxx-redux-d1
-        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/merged_wall_debug.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_msaa_android.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_gpu_capabilities.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_msaa_probe_android.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_gpu_timer_android.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_texture_android.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_texture_filename.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_viewport_android.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_texture_debug.c)
-endif()
-target_include_directories(
-    dxx-redux-d1
-    PRIVATE ${D1_SRC}/arch/include
-            ${D1_SRC}/main
-            ${D1_SRC}/include
-            ${CMAKE_CURRENT_SOURCE_DIR}/shared
-            ${CMAKE_CURRENT_SOURCE_DIR}/extract
-            ${DXX_ANDROID_BUILD_INFO_DIR}
-            ${_TSF_DIR}
-            ${_DECODERS_DIR})
+dxx_configure_android_game(dxx-redux-d1 "${D1_SRC}")
 
-target_compile_definitions(dxx-redux-d1 PRIVATE INTROSPECT_ON HAVE_LIBPNG)
-target_compile_definitions(${DXX_TARGET_PREFIX}arch_sdl PRIVATE INTROSPECT_ON)
-target_include_directories(
-    ${DXX_TARGET_PREFIX}arch_sdl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-                                         ${CMAKE_CURRENT_SOURCE_DIR}/shared ${D2_SRC}/arch/include)
-
-# Replace SDL_mixer's music with TinySoundFont, same as D2
-get_target_property(_d1_arch_sdl_sources ${DXX_TARGET_PREFIX}arch_sdl SOURCES)
-list(FILTER _d1_arch_sdl_sources EXCLUDE REGEX "digi_mixer_music\\.c$")
-list(FILTER _d1_arch_sdl_sources EXCLUDE REGEX "rbaudio\\.c$")
-set_property(TARGET ${DXX_TARGET_PREFIX}arch_sdl PROPERTY SOURCES ${_d1_arch_sdl_sources})
-target_sources(
-    ${DXX_TARGET_PREFIX}arch_sdl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/digi_tsf_music.c
-                                         ${CMAKE_CURRENT_SOURCE_DIR}/shared/midi_seek_timeline.c)
-target_sources(${DXX_TARGET_PREFIX}arch_sdl
-               PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/rbaudio_bin.c)
-target_include_directories(${DXX_TARGET_PREFIX}arch_sdl PRIVATE ${_TSF_DIR})
-target_compile_definitions(${DXX_TARGET_PREFIX}arch_sdl PRIVATE ANDROID)
-target_link_libraries(${DXX_TARGET_PREFIX}arch_sdl tsf)
-
-if(OPENGL)
-    target_compile_definitions(${DXX_TARGET_PREFIX}arch_ogl PRIVATE ANDROID HAVE_LIBPNG
-                                                                    INTROSPECT_ON)
-    target_link_libraries(${DXX_TARGET_PREFIX}arch_ogl PRIVATE EGL GLESv3)
-    target_sources(
-        ${DXX_TARGET_PREFIX}arch_ogl
-        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/gles3_shim.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_egl_surface.c)
-    target_include_directories(
-        ${DXX_TARGET_PREFIX}arch_ogl PRIVATE ${D1_SRC}/arch/include ${D1_SRC}/main
-                                             ${D1_SRC}/include ${CMAKE_CURRENT_SOURCE_DIR}/shared)
-    target_include_directories(${DXX_TARGET_PREFIX}xmodel PRIVATE ${PHYSFS_INCLUDE_DIR})
-endif() # OPENGL
-
-target_link_libraries(dxx-redux-d1 PRIVATE nlohmann_json::nlohmann_json)
-target_link_libraries(dxx-redux-d1 PRIVATE dxx_graphics_safety)
-target_link_libraries(dxx-redux-d1 PRIVATE lzma_sdk_c z dxx_fingerprint chromaprint ktx)
-dxx_audio_tag_apply(dxx-redux-d1)
-dxx_input_demo_apply_codec_deps(dxx-redux-d1)
-# Android replay identity comes from Gradle's tracked generated header
-target_compile_definitions(dxx-redux-d1 PRIVATE KHRONOS_STATIC)
-if(DXX_STRICT_FP)
-    set_property(TARGET dxx-redux-d1 PROPERTY INTERPROCEDURAL_OPTIMIZATION FALSE)
-else()
-    set_property(TARGET dxx-redux-d1 PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
-endif()
-if(NOT OPENGL)
-    target_sources(dxx-redux-d1
-                   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/software_renderer_debug.c)
-endif()
-
-# ──────────────────────────────────────────────────────────────
-# 1. Add D2 source tree
-# ──────────────────────────────────────────────────────────────
 set(DXX_TARGET_PREFIX "d2_")
 add_subdirectory("${D2_SRC}" "${CMAKE_CURRENT_BINARY_DIR}/d2")
+target_sources(dxx-redux-d2 PRIVATE ${DXX_ANDROID_GAME_SOURCES})
+# The launcher loads dxx-redux-d2 explicitly. Keep the preview players and their JNI entry points
+# together so they cannot split playback state between libraries.
 target_sources(
-    ${DXX_TARGET_PREFIX}misc
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/hmp_android_shared.c
-            ${CMAKE_CURRENT_SOURCE_DIR}/shared/physfsx_android_shared.c
-            ${CMAKE_CURRENT_SOURCE_DIR}/shared/physfsx_android_setup.c)
-target_include_directories(${DXX_TARGET_PREFIX}misc PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared)
-
-# ──────────────────────────────────────────────────────────────
-# 1. Android-specific fixups for dxx-redux-d2 target
-# ──────────────────────────────────────────────────────────────
-target_link_libraries(dxx-redux-d2 PRIVATE android log OpenSLES)
-if(OPENGL)
-    target_link_libraries(dxx-redux-d2 PRIVATE EGL GLESv3)
-endif()
-set(_d2_android_game_sources ${DXX_ANDROID_GAME_SOURCES})
-list(FIND _d2_android_game_sources ${CMAKE_CURRENT_SOURCE_DIR}/jni_fingerprint.c
-     _d2_fingerprint_source_index)
-list(INSERT _d2_android_game_sources ${_d2_fingerprint_source_index}
-     ${CMAKE_CURRENT_SOURCE_DIR}/shared/cd_preview.c ${CMAKE_CURRENT_SOURCE_DIR}/jni_cd_preview.c)
-# Launcher preview bridges load dxx-redux-d2 explicitly. Keep their state and JNI symbols in one
-# library so calls cannot split state.
-list(FIND _d2_android_game_sources ${CMAKE_CURRENT_SOURCE_DIR}/shared/midi_metadata.c
-     _d2_midi_source_index)
-list(INSERT _d2_android_game_sources ${_d2_midi_source_index}
-     ${CMAKE_CURRENT_SOURCE_DIR}/shared/midi_preview.c)
-list(FIND _d2_android_game_sources ${CMAKE_CURRENT_SOURCE_DIR}/shared/pngfile.c
-     _d2_png_source_index)
-list(INSERT _d2_android_game_sources ${_d2_png_source_index}
-     ${CMAKE_CURRENT_SOURCE_DIR}/jni_midi_preview.c)
-target_sources(dxx-redux-d2 PRIVATE ${_d2_android_game_sources})
-if(OPENGL)
-    target_sources(
-        dxx-redux-d2
-        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/merged_wall_debug.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_msaa_android.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_gpu_capabilities.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_msaa_probe_android.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_gpu_timer_android.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_texture_android.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_texture_filename.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/ogl_viewport_android.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_texture_debug.c)
-endif()
-target_include_directories(
     dxx-redux-d2
-    PRIVATE ${D2_SRC}/arch/include
-            ${D2_SRC}/main
-            ${D2_SRC}/include
-            ${CMAKE_CURRENT_SOURCE_DIR}/shared
-            ${CMAKE_CURRENT_SOURCE_DIR}/extract
-            ${DXX_ANDROID_BUILD_INFO_DIR}
-            ${_TSF_DIR}
-            ${_DECODERS_DIR})
-
-# Enable introspection API (AI-assisted testing, debug Android builds only). The Kotlin layer gates
-# adb access behind BuildConfig.DEBUG. Must also be set on arch_sdl since window.c and event.c live
-# there.
-target_compile_definitions(dxx-redux-d2 PRIVATE INTROSPECT_ON HAVE_LIBPNG)
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/preview_output.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/shared/cd_preview.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/jni_cd_preview.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/shared/midi_preview.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/jni_midi_preview.c)
+dxx_configure_android_game(dxx-redux-d2 "${D2_SRC}")
 target_compile_definitions(dxx-redux-d2 PRIVATE DXX_BUILD_DESCENT_II)
-target_compile_definitions(${DXX_TARGET_PREFIX}arch_sdl PRIVATE INTROSPECT_ON DXX_BUILD_DESCENT_II)
-target_include_directories(${DXX_TARGET_PREFIX}arch_sdl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-                                                                ${CMAKE_CURRENT_SOURCE_DIR}/shared)
-
-# Replace SDL_mixer's Timidity-based music with TinySoundFont MIDI synth. digi_mixer_music.c is
-# already compiled into arch_sdl by the D2 CMakeLists; we remove it and add our TSF-based
-# replacement instead.
-get_target_property(_arch_sdl_sources ${DXX_TARGET_PREFIX}arch_sdl SOURCES)
-list(FILTER _arch_sdl_sources EXCLUDE REGEX "digi_mixer_music\\.c$")
-list(FILTER _arch_sdl_sources EXCLUDE REGEX "rbaudio\\.c$")
-set_property(TARGET ${DXX_TARGET_PREFIX}arch_sdl PROPERTY SOURCES ${_arch_sdl_sources})
-target_sources(
-    ${DXX_TARGET_PREFIX}arch_sdl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/digi_tsf_music.c
-                                         ${CMAKE_CURRENT_SOURCE_DIR}/shared/midi_seek_timeline.c)
-target_sources(${DXX_TARGET_PREFIX}arch_sdl
-               PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/rbaudio_bin.c)
-target_include_directories(${DXX_TARGET_PREFIX}arch_sdl PRIVATE ${_TSF_DIR})
-target_compile_definitions(${DXX_TARGET_PREFIX}arch_sdl PRIVATE ANDROID)
-target_link_libraries(${DXX_TARGET_PREFIX}arch_sdl tsf)
-
-# OpenGL ES 3.0: link EGL + GLESv3 into the arch_ogl static library, and add Android-specific
-# include paths + GLES3 shim.
-if(OPENGL)
-    target_compile_definitions(${DXX_TARGET_PREFIX}arch_ogl PRIVATE ANDROID HAVE_LIBPNG
-                                                                    INTROSPECT_ON)
-    target_link_libraries(${DXX_TARGET_PREFIX}arch_ogl PRIVATE EGL GLESv3)
-    target_sources(
-        ${DXX_TARGET_PREFIX}arch_ogl
-        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/gles3_shim.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/shared/android_egl_surface.c)
-    target_include_directories(
-        ${DXX_TARGET_PREFIX}arch_ogl PRIVATE ${D2_SRC}/arch/include ${D2_SRC}/main
-                                             ${D2_SRC}/include ${CMAKE_CURRENT_SOURCE_DIR}/shared)
-
-    # xmodel needs the PhysFS include path (not set by its own CMakeLists.txt).
-    target_include_directories(${DXX_TARGET_PREFIX}xmodel PRIVATE ${PHYSFS_INCLUDE_DIR})
-endif() # OPENGL
-if(NOT OPENGL)
-    target_sources(dxx-redux-d2
-                   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared/software_renderer_debug.c)
-endif()
-
-# nlohmann/json — used by the introspection/automation C++ files
-target_link_libraries(dxx-redux-d2 PRIVATE nlohmann_json::nlohmann_json)
-target_link_libraries(dxx-redux-d2 PRIVATE dxx_graphics_safety)
-target_link_libraries(dxx-redux-d2 PRIVATE lzma_sdk_c z dxx_fingerprint chromaprint ktx)
-dxx_audio_tag_apply(dxx-redux-d2)
-dxx_input_demo_apply_codec_deps(dxx-redux-d2)
-# Android replay identity comes from Gradle's tracked generated header
-target_compile_definitions(dxx-redux-d2 PRIVATE KHRONOS_STATIC)
-if(DXX_STRICT_FP)
-    set_property(TARGET dxx-redux-d2 PROPERTY INTERPROCEDURAL_OPTIMIZATION FALSE)
-else()
-    set_property(TARGET dxx-redux-d2 PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
-endif()
+target_compile_definitions(${DXX_TARGET_PREFIX}arch_sdl PRIVATE DXX_BUILD_DESCENT_II)

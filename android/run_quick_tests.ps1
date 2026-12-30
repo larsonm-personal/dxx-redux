@@ -106,22 +106,6 @@ $quickTests = @(
     @{ Name = "test_levelcomplete_touch_skip"; Type = "jsonc"; RelativePath = "game_scripts\test_levelcomplete_touch_skip.jsonc"; HistoricalSeconds = 18 }
 )
 
-function ConvertTo-ArgumentText {
-    param([string[]]$Arguments)
-
-    if (-not $Arguments -or $Arguments.Count -eq 0) {
-        return ""
-    }
-
-    return ($Arguments | ForEach-Object {
-            if ($_ -match '[\s"]') {
-                '"' + ($_ -replace '"', '\"') + '"'
-            } else {
-                $_
-            }
-        }) -join ' '
-}
-
 function Format-SecondsAsClock {
     param([int]$Seconds)
 
@@ -234,16 +218,9 @@ function Invoke-QuickTest {
         }
     }
 
-    $quotedScript = if ($psScript -match '[\s"]') {
-        '"' + ($psScript -replace '"', '\"') + '"'
-    } else {
-        $psScript
-    }
-    $argumentText = ConvertTo-ArgumentText -Arguments $psArguments
-
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = "pwsh"
-    $psi.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $quotedScript $argumentText"
+    $psi.Arguments = Get-TestScriptArgumentText -ScriptPath $psScript -Arguments $psArguments
     $psi.WorkingDirectory = $scriptDir
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
@@ -254,6 +231,7 @@ function Invoke-QuickTest {
     $exitCode = 1
     $stdout = ""
     $stderr = ""
+    $proc = $null
     try {
         $proc = [System.Diagnostics.Process]::Start($psi)
         $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
@@ -271,7 +249,6 @@ function Invoke-QuickTest {
         $stderrTask.Wait(5000) | Out-Null
         $stdout = if ($stdoutTask.IsCompleted) { $stdoutTask.Result } else { "" }
         $stderr = if ($stderrTask.IsCompleted) { $stderrTask.Result } else { "" }
-        $proc.Dispose()
 
         [IO.File]::WriteAllText($logFile, $stdout + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
         if ($stderr) {
@@ -289,13 +266,14 @@ function Invoke-QuickTest {
         $exitCode = 1
         [IO.File]::WriteAllText($logFile, "EXCEPTION: $_" + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
         Write-Host "  EXCEPTION: $_" -ForegroundColor Red
+    } finally {
+        if ($proc) { $proc.Dispose() }
     }
 
     $sw.Stop()
     $elapsed = $sw.Elapsed.ToString("mm\:ss")
-    $skipMarker = [regex]::Match("$stdout`n$stderr", '(?m)^RESULT:\s*SKIP(?:\s*\((?<reason>[^\r\n]*)\))?')
-    $skipDeclared = $skipMarker.Success
-    $status = Get-TestStatusFromExitCode -ExitCode $exitCode -TimedOut $timedOut -SkipDeclared $skipDeclared
+    $outcome = Get-TestProcessOutcome -ExitCode $exitCode -TimedOut $timedOut -Stdout $stdout -Stderr $stderr
+    $status = $outcome.Status
     $color = switch ($status) {
         "PASS" { "Green" }
         "SKIP" { "DarkYellow" }
@@ -313,9 +291,7 @@ function Invoke-QuickTest {
         Elapsed = $elapsed
         LogFile = $logFile
         Historical = Format-SecondsAsClock -Seconds $historicalSeconds
-        Reason = if ($status -eq "SKIP" -and $skipMarker.Groups["reason"].Success) {
-            $skipMarker.Groups["reason"].Value
-        } else { "" }
+        Reason = $outcome.Reason
     }
 }
 

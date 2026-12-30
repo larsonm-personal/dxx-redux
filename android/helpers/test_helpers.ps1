@@ -88,21 +88,29 @@ function Adb-Timeout {
     # Run an adb command with a timeout; returns $null if it hangs.
     # Uses ProcessStartInfo instead of Start-Job because Start-Job with
     # adb.exe hangs on Windows PowerShell 5.1 (pipe/handle inheritance issue).
-    param([string[]]$AdbArgs, [int]$Seconds = 8, [switch]$IncludeStandardError, [ref]$DiagnosticResult)
-    if (-not $env:ANDROID_SERIAL) { Initialize-AndroidTestTarget | Out-Null }
-    $serial = if ($env:ANDROID_SERIAL) { $env:ANDROID_SERIAL } else { $script:PRIMARY_EMULATOR_SERIAL }
-    $allArgs = @('-s', $serial) + @(Get-TestPackageAdbArguments -Arguments $AdbArgs)
+    param(
+        [string[]]$AdbArgs,
+        [int]$Seconds = 8,
+        [switch]$IncludeStandardError,
+        [ref]$DiagnosticResult,
+        [string]$Serial
+    )
+    if (-not $PSBoundParameters.ContainsKey('Serial')) {
+        if (-not $env:ANDROID_SERIAL) { Initialize-AndroidTestTarget | Out-Null }
+        $Serial = if ($env:ANDROID_SERIAL) { $env:ANDROID_SERIAL } else { $script:PRIMARY_EMULATOR_SERIAL }
+    }
+    if (-not $Serial) { return $null }
+    $allArgs = @('-s', $Serial) + @(Get-TestPackageAdbArguments -Arguments $AdbArgs)
     $diagnostic = [ordered]@{ arguments = $allArgs; exit_code = $null; timed_out = $false; stderr = ''; error = '' }
     if ($DiagnosticResult) { $DiagnosticResult.Value = $diagnostic }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $script:ADB
-    $psi.Arguments = ($allArgs | ForEach-Object {
-            if ($_ -match '\s') { "`"$_`"" } else { $_ }
-        }) -join ' '
+    Set-CompatibleProcessArguments -StartInfo $psi -Arguments $allArgs
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
+    $proc = $null
     try {
         $proc = [System.Diagnostics.Process]::Start($psi)
         # Read both streams asynchronously to prevent buffer deadlock
@@ -136,6 +144,8 @@ function Adb-Timeout {
         $message = $_.Exception.Message
         $diagnostic.error = $message.Substring(0, [Math]::Min($message.Length, 8192))
         return $null
+    } finally {
+        if ($proc) { $proc.Dispose() }
     }
 }
 
@@ -695,33 +705,7 @@ function Adb-Dev-Timeout {
         [int]$Seconds = 10,
         [switch]$IncludeStandardError
     )
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $script:ADB
-    $allArgs = @("-s", $Serial) + @(Get-TestPackageAdbArguments -Arguments $AdbArgs)
-    $psi.Arguments = ($allArgs | ForEach-Object {
-            if ($_ -match '\s') { "`"$_`"" } else { $_ }
-        }) -join ' '
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    try {
-        $proc = [System.Diagnostics.Process]::Start($psi)
-        $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
-        $stderrTask = $proc.StandardError.ReadToEndAsync()
-        if (-not $proc.WaitForExit($Seconds * 1000)) {
-            try { $proc.Kill() } catch {}
-            return $null
-        }
-        $out = $stdoutTask.GetAwaiter().GetResult()
-        $err = $stderrTask.GetAwaiter().GetResult()
-        $streams = if ($IncludeStandardError) { @($out, $err) } else { @($out) }
-        return ($streams |
-                Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
-                ForEach-Object { $_.Trim() }) -join "`n"
-    } catch {
-        return $null
-    }
+    return Adb-Timeout -Serial $Serial -AdbArgs $AdbArgs -Seconds $Seconds -IncludeStandardError:$IncludeStandardError
 }
 
 function Test-DeviceOnline {
@@ -880,6 +864,39 @@ function Ensure-StandardGameDataOnDevice {
     } finally {
         if ($prevSerial) { $env:ANDROID_SERIAL = $prevSerial }
         else { Remove-Item Env:\ANDROID_SERIAL -ErrorAction SilentlyContinue }
+    }
+}
+
+function Initialize-EmulatorPair {
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$AvdMap,
+        [Parameter(Mandatory)][AllowEmptyCollection()][Collections.Generic.List[string]]$Started,
+        [switch]$NoBuild,
+        [switch]$NoData
+    )
+    if (-not $NoBuild) {
+        Write-Status "Building debug APK" "White"
+        Initialize-RegressionJavaEnvironment -RepoRoot $script:REPO_ROOT
+        $gradle = Resolve-RegressionGradleWrapper -AndroidDir $script:ANDROID_ROOT
+        & $gradle -p $script:ANDROID_ROOT assembleDebug | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Gradle build failed with exit code $LASTEXITCODE" }
+    }
+    if (-not (Get-AndroidInstallApkPath)) {
+        throw 'No test APK found. Run without -NoBuild or build first.'
+    }
+
+    foreach ($serial in $AvdMap.Keys) {
+        $alreadyRunning = Test-DeviceOnline -Serial $serial
+        if (-not (Start-ManagedEmulator -AvdName $AvdMap[$serial] -Serial $serial)) {
+            throw "Could not start $serial"
+        }
+        if (-not $alreadyRunning) { $Started.Add($serial) }
+    }
+
+    foreach ($serial in $AvdMap.Keys) {
+        # Install-AppAndData includes the APK installation.
+        $ok = if ($NoData) { Install-ApkOnDevice -Serial $serial } else { Install-AppAndData -Serial $serial }
+        if (-not $ok) { throw "Could not provision $serial" }
     }
 }
 
@@ -1877,9 +1894,18 @@ function Test-AutomationResultComplete {
     return ($total.Value -gt 0 -and $completed.Value -eq $total.Value)
 }
 
+function Get-TestScriptArgumentText {
+    param([string]$ScriptPath, [string[]]$Arguments)
+
+    # Both Start-Process and ProcessStartInfo.Arguments take a single command line.
+    $tokens = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath) + $Arguments
+    return ($tokens | ForEach-Object { ConvertTo-WindowsProcessArgument -Argument $_ }) -join ' '
+}
+
 function Get-TestStatusFromExitCode {
     param(
-        [int]$ExitCode,
+        # A missing process result must not be coerced to a successful exit.
+        [Nullable[int]]$ExitCode,
         [bool]$TimedOut = $false,
         [bool]$SkipDeclared = $false
     )
@@ -1888,6 +1914,17 @@ function Get-TestStatusFromExitCode {
     if ($ExitCode -eq 0) { return "PASS" }
     if ($ExitCode -eq 2 -and $SkipDeclared) { return "SKIP" }
     return "FAIL"
+}
+
+function Get-TestProcessOutcome {
+    param([Nullable[int]]$ExitCode, [bool]$TimedOut, [string]$Stdout, [string]$Stderr)
+
+    $marker = [regex]::Match("$Stdout`n$Stderr", '(?m)^RESULT:\s*SKIP(?:\s*\((?<reason>[^\r\n]*)\))?')
+    $status = Get-TestStatusFromExitCode -ExitCode $ExitCode -TimedOut $TimedOut -SkipDeclared $marker.Success
+    return @{
+        Status = $status
+        Reason = if ($status -eq 'SKIP') { $marker.Groups['reason'].Value } else { '' }
+    }
 }
 
 function Get-PowerShellTestSupportOwner {
@@ -1929,6 +1966,13 @@ function Wait-AutomationLauncherHandoff {
         Start-Sleep -Milliseconds 500
     }
     return $false
+}
+
+function Test-AutomationParked {
+    param([string]$Log, [string]$Marker)
+    # A previous run or an earlier background cycle can still be in logcat.
+    $start = $Log.LastIndexOf("SCRIPT_BACKGROUND: $Marker ", [StringComparison]::Ordinal)
+    return $start -ge 0 -and $Log.Substring($start) -match '(?m)^\[DORMANCY\] dormancy_v=\d+ event=parked\b'
 }
 
 function Watch-AutomationResult {
@@ -2235,6 +2279,18 @@ function Watch-AutomationResult {
                         Write-Status "HOME pressed and screen locked -- waiting ${backgroundSeconds}s in background..."
                     } else {
                         Write-Status "HOME pressed -- waiting ${backgroundSeconds}s in background..."
+                    }
+                    if ($line -match 'wait_for_park=(true|1)') {
+                        # HOME can return seconds before Android even delivers onPause.
+                        # The script enables DORMANCY and checks the actual parked time on resume.
+                        $gamePid = Get-AppProcessId "$($script:PACKAGE):game"
+                        if ($gamePid -match '^\d+$') {
+                            $parkLogArgs = @('logcat', '-d', '-v', 'raw', "--pid=$gamePid", '-s', 'DXX-Automate:*', 'DXX-DLOG:*')
+                            Wait-ForCondition -Description "Game parked after $backgroundMarker" -TimeoutSec 20 -PollMs 300 -Condition {
+                                $parkLog = Adb-Timeout -AdbArgs $parkLogArgs -Seconds 3
+                                Test-AutomationParked -Log $parkLog -Marker $backgroundMarker
+                            } | Out-Null
+                        }
                     }
                     if ($graphicsBefore) {
                         Start-Sleep -Seconds 1
@@ -3258,12 +3314,18 @@ function Get-AndroidTestApkPath {
     if ($apk) { return $apk.FullName }
 }
 
+function Get-AndroidInstallApkPath {
+    if (-not $env:DXX_TEST_APK) { return Get-AndroidTestApkPath }
+    if (Test-Path -LiteralPath $env:DXX_TEST_APK -PathType Leaf) { return $env:DXX_TEST_APK }
+    Write-Status "WARN: No APK at $env:DXX_TEST_APK" "Yellow"
+}
+
 function Install-ApkOnDevice {
     # Install the debug APK on a specific emulator serial, or default.
     param([string]$Serial)
-    $apk = if ($env:DXX_TEST_APK) { $env:DXX_TEST_APK } else { Get-AndroidTestApkPath }
-    if (-not $apk -or -not (Test-Path -LiteralPath $apk)) {
-        Write-Status "WARN: No APK at $apk" "Yellow"
+    $apk = Get-AndroidInstallApkPath
+    if (-not $apk) {
+        Write-Status "WARN: No test APK available" "Yellow"
         return $false
     }
     if (-not $Serial) { $Serial = Initialize-AndroidTestTarget }

@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 enum class ConnectionStatus {
     DISCONNECTED,
@@ -181,6 +182,43 @@ object CallsignPrefs {
     }
 }
 
+data class HostGameSettings(
+    val game: String = "d2",
+    val mission: String? = null,
+    val mode: String = "coop",
+    val difficulty: Int = 1, // Rookie
+    val levelNum: Int = 1,
+    val maxPlayers: Int = 4,
+    val coopQol: Boolean = true,
+    val duplicateEnergyShields: Boolean = false,
+    val fullDeathSpew: Boolean = true,
+    val coopBriefings: Boolean = true,
+    val allowSecretWarps: Boolean = true,
+    val playerSpewNoExpire: Boolean = true,
+    val clientsCanRequestRewind: Boolean = false,
+    val restrictNonCoopFovToBase: Boolean = false,
+    val offerMissionDownload: Boolean = true,
+)
+
+internal fun HostGameSettings.toGameInfoJson(): JsonObject =
+    JsonObject(
+        mapOf(
+            "game" to JsonPrimitive(game),
+            "mission" to JsonPrimitive(mission.orEmpty()),
+            "mode" to JsonPrimitive(mode),
+            "difficulty" to JsonPrimitive(difficulty),
+            "level_num" to JsonPrimitive(levelNum),
+            "coop_qol" to JsonPrimitive(coopQol),
+            "duplicate_energy_shields" to JsonPrimitive(duplicateEnergyShields),
+            "full_death_spew" to JsonPrimitive(fullDeathSpew),
+            "coop_briefings" to JsonPrimitive(coopBriefings),
+            "allow_secret_warps" to JsonPrimitive(allowSecretWarps),
+            "player_spew_no_expire" to JsonPrimitive(playerSpewNoExpire),
+            "clients_can_request_rewind" to JsonPrimitive(clientsCanRequestRewind),
+            "restrict_noncoop_fov_to_base" to JsonPrimitive(restrictNonCoopFovToBase),
+        ),
+    )
+
 /** Persistent host game defaults per game (d1/d2), stored in SharedPreferences. */
 object HostGameDefaults {
     const val COOP_QOL_PREF = "host_coop_qol"
@@ -191,68 +229,63 @@ object HostGameDefaults {
 
     fun defaultMissionForGame(game: String): String? = DEFAULT_MISSION[game]
 
-    data class Defaults(
-        val game: String = "d2",
-        val mission: String? = null,
-        val mode: String = "coop",
-        val difficulty: Int = 1, // Rookie
-        val levelNum: Int = 1,
-        val maxPlayers: Int = 4,
-        val coopQol: Boolean = true,
-        val duplicateEnergyShields: Boolean = false,
-        val fullDeathSpew: Boolean = true,
-        val coopBriefings: Boolean = true,
-        val allowSecretWarps: Boolean = true,
-        val playerSpewNoExpire: Boolean = true,
-        val clientsCanRequestRewind: Boolean = false,
-        val restrictNonCoopFovToBase: Boolean = false,
-        val offerMissionDownload: Boolean = true,
-    )
-
-    fun load(context: Context): Defaults {
+    fun load(context: Context): HostGameSettings {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val game = prefs.getString("host_game", "d2") ?: "d2"
-        return Defaults(
+        val defaults = HostGameSettings()
+        val game = prefs.getString("host_game", defaults.game) ?: defaults.game
+        return HostGameSettings(
             game = game,
             mission = prefs.getString("host_mission_$game", defaultMissionForGame(game)),
-            mode = prefs.getString("host_mode", "coop") ?: "coop",
-            difficulty = prefs.getInt("host_difficulty", 1),
-            levelNum = prefs.getInt("host_level_num", 1),
-            maxPlayers = prefs.getInt("host_max_players", 4),
-            coopQol = prefs.getBoolean(COOP_QOL_PREF, true),
-            duplicateEnergyShields = prefs.getBoolean("host_duplicate_energy_shields", false),
-            fullDeathSpew = prefs.getBoolean("host_full_death_spew", true),
-            coopBriefings = prefs.getBoolean("host_coop_briefings", true),
-            allowSecretWarps = prefs.getBoolean("host_allow_secret_warps", true),
-            playerSpewNoExpire = prefs.getBoolean("host_player_spew_no_expire", true),
-            clientsCanRequestRewind = prefs.getBoolean("host_clients_can_request_rewind", false),
-            restrictNonCoopFovToBase = prefs.getBoolean("host_restrict_noncoop_fov_to_base", false),
-            offerMissionDownload = prefs.getBoolean("host_offer_mission_download", true),
+            mode = prefs.getString("host_mode", defaults.mode) ?: defaults.mode,
+            difficulty = prefs.getInt("host_difficulty", defaults.difficulty),
+            levelNum = prefs.getInt("host_level_num", defaults.levelNum),
+            maxPlayers = prefs.getInt("host_max_players", defaults.maxPlayers),
+            coopQol = prefs.getBoolean(COOP_QOL_PREF, defaults.coopQol),
+            duplicateEnergyShields = prefs.getBoolean("host_duplicate_energy_shields", defaults.duplicateEnergyShields),
+            fullDeathSpew = prefs.getBoolean("host_full_death_spew", defaults.fullDeathSpew),
+            coopBriefings = prefs.getBoolean("host_coop_briefings", defaults.coopBriefings),
+            allowSecretWarps = prefs.getBoolean("host_allow_secret_warps", defaults.allowSecretWarps),
+            playerSpewNoExpire = prefs.getBoolean("host_player_spew_no_expire", defaults.playerSpewNoExpire),
+            clientsCanRequestRewind =
+                prefs.getBoolean(
+                    "host_clients_can_request_rewind",
+                    defaults.clientsCanRequestRewind,
+                ),
+            restrictNonCoopFovToBase =
+                prefs.getBoolean(
+                    "host_restrict_noncoop_fov_to_base",
+                    defaults.restrictNonCoopFovToBase,
+                ),
+            offerMissionDownload =
+                prefs.getBoolean(
+                    "host_offer_mission_download",
+                    defaults.offerMissionDownload,
+                ),
         )
     }
 
     fun save(
         context: Context,
-        d: Defaults,
+        settings: HostGameSettings,
     ) {
         context
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString("host_game", d.game)
-            .putString("host_mission_${d.game}", d.mission)
-            .putString("host_mode", d.mode)
-            .putInt("host_difficulty", d.difficulty)
-            .putInt("host_level_num", d.levelNum)
-            .putInt("host_max_players", d.maxPlayers)
-            .putBoolean(COOP_QOL_PREF, d.coopQol)
-            .putBoolean("host_duplicate_energy_shields", d.duplicateEnergyShields)
-            .putBoolean("host_full_death_spew", d.fullDeathSpew)
-            .putBoolean("host_coop_briefings", d.coopBriefings)
-            .putBoolean("host_allow_secret_warps", d.allowSecretWarps)
-            .putBoolean("host_player_spew_no_expire", d.playerSpewNoExpire)
-            .putBoolean("host_clients_can_request_rewind", d.clientsCanRequestRewind)
-            .putBoolean("host_restrict_noncoop_fov_to_base", d.restrictNonCoopFovToBase)
-            .putBoolean("host_offer_mission_download", d.offerMissionDownload)
+            .putString("host_game", settings.game)
+            .putString("host_mission_${settings.game}", settings.mission)
+            .putString("host_mode", settings.mode)
+            .putInt("host_difficulty", settings.difficulty)
+            .putInt("host_level_num", settings.levelNum)
+            .putInt("host_max_players", settings.maxPlayers)
+            .putBoolean(COOP_QOL_PREF, settings.coopQol)
+            .putBoolean("host_duplicate_energy_shields", settings.duplicateEnergyShields)
+            .putBoolean("host_full_death_spew", settings.fullDeathSpew)
+            .putBoolean("host_coop_briefings", settings.coopBriefings)
+            .putBoolean("host_allow_secret_warps", settings.allowSecretWarps)
+            .putBoolean("host_player_spew_no_expire", settings.playerSpewNoExpire)
+            .putBoolean("host_clients_can_request_rewind", settings.clientsCanRequestRewind)
+            .putBoolean("host_restrict_noncoop_fov_to_base", settings.restrictNonCoopFovToBase)
+            .putBoolean("host_offer_mission_download", settings.offerMissionDownload)
             .apply()
     }
 }

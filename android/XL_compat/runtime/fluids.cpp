@@ -127,7 +127,7 @@ extern "C" int xl_fluid_frame(int index, int *playing)
 	auto &actor = Objects[index];
 	if (actor.type != OBJ_PLAYER || actor.id != Player_num) return 1;
 	int type = 0;
-	const auto mask = get_seg_masks(&actor.pos, actor.segnum, actor.size, const_cast<char *>(__FILE__), __LINE__).sidemask;
+	const auto mask = get_seg_masks(&actor.pos, actor.segnum, actor.size, __FILE__, __LINE__).sidemask;
 	for (int side = 0; side < 6 && !type; ++side)
 		if (mask & (1 << side)) type = xl_fluid_wall(index, actor.segnum, side);
 	if (!type) {

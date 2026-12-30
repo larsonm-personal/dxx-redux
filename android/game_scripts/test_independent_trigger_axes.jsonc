@@ -85,6 +85,16 @@
     },
     {
         "action": "tap_button",
+        "text": "Settings",
+        "exact": true,
+    },
+    {
+        "action": "tap_button",
+        "text": "Controller",
+        "exact": true,
+    },
+    {
+        "action": "tap_button",
         "text": "Controller Mapping",
         "exact": true,
     },

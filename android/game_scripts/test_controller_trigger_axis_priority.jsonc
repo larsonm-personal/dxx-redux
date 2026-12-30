@@ -1,6 +1,8 @@
 [
     { "_info": { "description": "BRAKE/GAS trigger holds prefer axes over mirrored L2/R2 reports", "games": ["d2"] } },
     { "action": "enter_launcher" },
+    { "action": "tap_button", "text": "Settings", "exact": true },
+    { "action": "tap_button", "text": "Controller", "exact": true },
     { "action": "tap_button", "text": "Controller Mapping", "exact": true },
     { "action": "wait_ms", "ms": 500 },
     // Button first, then its paired analog report, within the same hold polling interval

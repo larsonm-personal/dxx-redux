@@ -489,7 +489,7 @@ std::vector<vms_vector> inside_portal(int room, int side, bool dense = false)
 		for (const fix depth : depths) {
 			vms_vector pose;
 			vm_vec_scale_add(&pose, &point, &delta, depth);
-			if (!get_seg_masks(&pose, room, 0, const_cast<char *>(__FILE__), __LINE__).centermask) points.push_back(pose);
+			if (!get_seg_masks(&pose, room, 0, __FILE__, __LINE__).centermask) points.push_back(pose);
 		}
 	};
 	for (const auto &point : surface) sample_depth(point, { F1_0 / 8, F1_0 / 4, F1_0 / 2, 3 * F1_0 / 4 });

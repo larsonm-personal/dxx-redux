@@ -2186,29 +2186,165 @@ int inno_test_reserve_decode_work(inno_archive_t *arc, uint64_t bytes)
 
 /* ── Chunk decompressor (for setup-1.bin data) ───────────────────── */
 
-static int grow_decompressed_buffer(uint8_t **buffer, size_t *capacity,
-                                    size_t output_limit)
-{
-	size_t next_capacity;
-	uint8_t *resized;
+/* The two LZMA SDK decoders differ in their properties and state. The
+ * callers own input, output and the choice of when to stop decoding. */
+typedef struct {
+	inno_compress_method_t method;
+	union {
+		CLzmaDec lzma1;
+		CLzma2Dec lzma2;
+	} state;
+} inno_lzma_decoder_t;
 
-	if (!buffer || !*buffer || !capacity || *capacity >= output_limit)
-		return -1;
-	next_capacity = *capacity > output_limit / 2u ? output_limit : *capacity * 2u;
-	resized = (uint8_t *) realloc(*buffer, next_capacity);
-	if (!resized)
-		return -1;
-	*buffer = resized;
-	*capacity = next_capacity;
+static size_t lzma_property_size(inno_compress_method_t method)
+{
+	return method == INNO_COMPRESS_LZMA1 ? LZMA_PROPS_SIZE : 1;
+}
+
+static int init_chunk_lzma(inno_lzma_decoder_t *decoder,
+                           inno_compress_method_t method, const uint8_t *props)
+{
+	decoder->method = method;
+	if (method == INNO_COMPRESS_LZMA1) {
+		CLzmaDec *dec = &decoder->state.lzma1;
+		LzmaDec_Construct(dec);
+		if (LzmaDec_Allocate(dec, props, LZMA_PROPS_SIZE, &g_lzma_alloc) != SZ_OK)
+			return -1;
+		LzmaDec_Init(dec);
+	} else {
+		CLzma2Dec *dec = &decoder->state.lzma2;
+		Lzma2Dec_Construct(dec);
+		if (Lzma2Dec_Allocate(dec, props[0], &g_lzma_alloc) != SZ_OK)
+			return -1;
+		Lzma2Dec_Init(dec);
+	}
 	return 0;
 }
 
-static int lzma_buffered_decode_finished(SRes result, ELzmaStatus status,
-                                         size_t consumed, size_t input_size)
+static void free_chunk_lzma(inno_lzma_decoder_t *decoder)
 {
-	return result == SZ_OK && consumed == input_size &&
-	       (status == LZMA_STATUS_FINISHED_WITH_MARK ||
-	        status == LZMA_STATUS_MAYBE_FINISHED_WITHOUT_MARK);
+	if (decoder->method == INNO_COMPRESS_LZMA1)
+		LzmaDec_Free(&decoder->state.lzma1, &g_lzma_alloc);
+	else
+		Lzma2Dec_Free(&decoder->state.lzma2, &g_lzma_alloc);
+}
+
+static SRes decode_lzma_step(inno_lzma_decoder_t *decoder,
+                             uint8_t *dest, size_t *dest_len,
+                             const uint8_t *src, size_t *src_len,
+                             ELzmaStatus *status)
+{
+	if (decoder->method == INNO_COMPRESS_LZMA1)
+		return LzmaDec_DecodeToBuf(&decoder->state.lzma1, dest, dest_len,
+		                           src, src_len, LZMA_FINISH_ANY, status);
+	return Lzma2Dec_DecodeToBuf(&decoder->state.lzma2, dest, dest_len,
+	                            src, src_len, LZMA_FINISH_ANY, status);
+}
+
+static int lzma_finished(ELzmaStatus status)
+{
+	return status == LZMA_STATUS_FINISHED_WITH_MARK ||
+	       status == LZMA_STATUS_MAYBE_FINISHED_WITHOUT_MARK;
+}
+
+typedef struct {
+	uint8_t *data;
+	size_t size;
+	size_t capacity;
+	size_t limit;
+} inno_chunk_buffer_t;
+
+/* Limit each step to 256 KiB so we can report progress during long decodes. */
+static size_t next_output_step(inno_chunk_buffer_t *out)
+{
+	const size_t step = 256u * 1024u;
+	if (out->size == out->capacity) {
+		if (out->capacity >= out->limit)
+			return 0;
+		const size_t next = out->capacity > out->limit / 2u ? out->limit : out->capacity * 2u;
+		uint8_t *resized = (uint8_t *) realloc(out->data, next);
+		if (!resized)
+			return 0;
+		out->data = resized;
+		out->capacity = next;
+	}
+	const size_t available = out->capacity - out->size;
+	return available < step ? available : step;
+}
+
+static int buffer_zlib_chunk(inno_chunk_buffer_t *out, uint8_t *data, size_t size,
+                             inno_progress_fn progress, void *user, const char *name)
+{
+	z_stream zs = { 0 };
+	size_t last_progress = 0;
+	int result = -1;
+	if (inflateInit(&zs) != Z_OK)
+		return -1;
+	zs.next_in = data;
+	zs.avail_in = (uInt) size;
+	for (;;) {
+		const size_t step = next_output_step(out);
+		if (!step) break;
+		const unsigned long previous_in = zs.total_in;
+		const unsigned long previous_out = zs.total_out;
+		zs.next_out = out->data + out->size;
+		zs.avail_out = (uInt) step;
+		const int zret = inflate(&zs, Z_NO_FLUSH);
+		out->size = zs.total_out;
+		if (progress && name && out->size - last_progress >= 1048576) {
+			if (progress(name, (long long) zs.total_in, (long long) size, user)) {
+				result = DXX_EXTRACT_CANCELLED;
+				break;
+			}
+			last_progress = out->size;
+		}
+		if (zret == Z_STREAM_END) {
+			if (zs.total_in == size) result = 0;
+			break;
+		}
+		if (zret != Z_OK || !zs.avail_in ||
+		    (zs.total_in == previous_in && zs.total_out == previous_out))
+			break;
+	}
+	inflateEnd(&zs);
+	return result;
+}
+
+static int buffer_lzma_chunk(inno_chunk_buffer_t *out, inno_compress_method_t method,
+                             const uint8_t *data, size_t size,
+                             inno_progress_fn progress, void *user, const char *name)
+{
+	inno_lzma_decoder_t decoder;
+	size_t pos = lzma_property_size(method);
+	size_t last_progress = 0;
+	int result = -1;
+	if (size < pos || init_chunk_lzma(&decoder, method, data) < 0)
+		return -1;
+	while (pos < size) {
+		if (progress && name && pos - last_progress >= 1048576) {
+			if (progress(name, (long long) pos, (long long) size, user)) {
+				result = DXX_EXTRACT_CANCELLED;
+				break;
+			}
+			last_progress = pos;
+		}
+		size_t dest_len = next_output_step(out);
+		if (!dest_len) break;
+		size_t src_len = size - pos;
+		ELzmaStatus status;
+		SRes res = decode_lzma_step(&decoder, out->data + out->size, &dest_len,
+		                            data + pos, &src_len, &status);
+		out->size += dest_len;
+		pos += src_len;
+		if (res != SZ_OK) break;
+		if (lzma_finished(status)) {
+			if (pos == size) result = 0;
+			break;
+		}
+		if (!dest_len && !src_len) break;
+	}
+	free_chunk_lzma(&decoder);
+	return result;
 }
 
 static int validate_chunk_file_range(const inno_archive_t *arc,
@@ -2241,6 +2377,19 @@ static int validate_chunk_file_range(const inno_archive_t *arc,
 	return 0;
 }
 
+static int check_chunk_magic(int fd, uint64_t chunk_pos)
+{
+	static const uint8_t expected[] = { 'z', 'l', 'b', 0x1a };
+	uint8_t magic[sizeof(expected)];
+	if (read_at(fd, chunk_pos, magic, sizeof(magic)) < 0)
+		return -1;
+	if (memcmp(magic, expected, sizeof(magic)) != 0) {
+		INNO_LOG("missing zlb magic at 0x%llx", (unsigned long long) chunk_pos);
+		return -1;
+	}
+	return 0;
+}
+
 static uint8_t *decompress_chunk(inno_archive_t *arc,
                                  const inno_data_entry_t *de,
                                  inno_compress_method_t method,
@@ -2259,13 +2408,8 @@ static uint8_t *decompress_chunk(inno_archive_t *arc,
 	                              &payload_pos, &required_output) < 0)
 		return NULL;
 
-	/* Read and verify zlb magic */
-	uint8_t magic[4];
-	if (read_at(arc->fd, chunk_pos, magic, 4) < 0) return NULL;
-	if (magic[0] != 'z' || magic[1] != 'l' || magic[2] != 'b' || magic[3] != 0x1A) {
-		INNO_LOG("missing zlb magic at 0x%llx", (unsigned long long) chunk_pos);
+	if (check_chunk_magic(arc->fd, chunk_pos) < 0)
 		return NULL;
-	}
 
 	uint64_t comp_size = de->chunk_compressed_size; /* size after zlb magic */
 	if (comp_size > DXX_EXTRACT_MAX_MEMORY_BYTES ||
@@ -2285,298 +2429,55 @@ static uint8_t *decompress_chunk(inno_archive_t *arc,
 		return NULL;
 	}
 
-	/* Cap per-iteration output size so decompression loops iterate
-	   frequently enough for progress callbacks to fire. */
-	const size_t DECOMP_STEP = 262144; /* 256 KB */
-
 	if (actual_method == INNO_COMPRESS_STORED) {
 		*out_len = (size_t) comp_size;
 		if (decode_result) *decode_result = 0;
 		return comp_data;
 	}
 
-	if (actual_method == INNO_COMPRESS_ZLIB) {
-		/* Zlib decompression */
-		size_t output_limit = (size_t) (DXX_EXTRACT_MAX_MEMORY_BYTES - comp_size);
-		size_t decomp_cap = required_output > output_limit / 2u
-		                        ? output_limit
-		                        : (size_t) required_output * 2u;
-		if (decomp_cap < 65536) decomp_cap = 65536;
-		if (decomp_cap > output_limit) decomp_cap = output_limit;
-		uint8_t *decomp = (uint8_t *) malloc(decomp_cap);
-		if (!decomp) {
-			free(comp_data);
-			return NULL;
-		}
-
-		z_stream zs;
-		memset(&zs, 0, sizeof(zs));
-		if (inflateInit(&zs) != Z_OK) {
-			free(decomp);
-			free(comp_data);
-			return NULL;
-		}
-
-		zs.next_in = comp_data;
-		zs.avail_in = (uInt) comp_size;
-		zs.next_out = decomp;
-		zs.avail_out = (uInt) (decomp_cap < DECOMP_STEP ? decomp_cap : DECOMP_STEP);
-
-		int zret = Z_OK;
-		int decode_finished = 0;
-		size_t total_out = 0;
-		size_t last_progress_out = 0;
-		for (;;) {
-			unsigned long previous_in = zs.total_in;
-			unsigned long previous_out = zs.total_out;
-			zret = inflate(&zs, Z_NO_FLUSH);
-			total_out = zs.total_out;
-			if (progress && progress_name &&
-			    total_out - last_progress_out >= 1048576) {
-				if (progress(progress_name, (long long) zs.total_in,
-				             (long long) comp_size, progress_data)) {
-					reconcile_decode_work(arc, required_output, total_out);
-					inflateEnd(&zs);
-					free(decomp);
-					free(comp_data);
-					if (decode_result)
-						*decode_result = DXX_EXTRACT_CANCELLED;
-					return NULL;
-				}
-				last_progress_out = total_out;
-			}
-			if (zs.avail_out == 0) {
-				if (total_out >= decomp_cap) {
-					if (grow_decompressed_buffer(&decomp, &decomp_cap,
-					                             output_limit) < 0) {
-						inflateEnd(&zs);
-						free(decomp);
-						free(comp_data);
-						return NULL;
-					}
-				}
-				zs.next_out = decomp + total_out;
-				size_t remain = decomp_cap - total_out;
-				zs.avail_out = (uInt) (remain < DECOMP_STEP ? remain : DECOMP_STEP);
-			}
-			if (zret == Z_STREAM_END) {
-				decode_finished = zs.total_in == comp_size;
-				break;
-			}
-			if (zret != Z_OK ||
-			    (zs.total_in == previous_in && zs.total_out == previous_out) ||
-			    zs.avail_in == 0)
-				break;
-		}
-		inflateEnd(&zs);
-		free(comp_data);
-
-		if (reconcile_decode_work(arc, required_output, total_out) < 0) {
-			free(decomp);
-			return NULL;
-		}
-		if (!decode_finished ||
-		    !dxx_extract_ratio_allowed(total_out, comp_size)) {
-			free(decomp);
-			return NULL;
-		}
-		*out_len = total_out;
-		if (decode_result) *decode_result = 0;
-		return decomp;
-	}
-
-	if (actual_method == INNO_COMPRESS_LZMA1) {
-		if (comp_size < 5) {
-			free(comp_data);
-			return NULL;
-		}
-		uint8_t lzma_props[5];
-		memcpy(lzma_props, comp_data, 5);
-
-		size_t output_limit = (size_t) (DXX_EXTRACT_MAX_MEMORY_BYTES - comp_size);
-		size_t decomp_cap = required_output > output_limit / 2u
-		                        ? output_limit
-		                        : (size_t) required_output * 2u;
-		if (decomp_cap < 65536) decomp_cap = 65536;
-		if (decomp_cap > output_limit) decomp_cap = output_limit;
-		uint8_t *decomp = (uint8_t *) malloc(decomp_cap);
-		if (!decomp) {
-			free(comp_data);
-			return NULL;
-		}
-
-		CLzmaDec dec;
-		LzmaDec_Construct(&dec);
-		if (LzmaDec_Allocate(&dec, lzma_props, 5, &g_lzma_alloc) != SZ_OK) {
-			free(decomp);
-			free(comp_data);
-			return NULL;
-		}
-		LzmaDec_Init(&dec);
-
-		size_t src_pos = 5;
-		size_t decomp_len = 0;
-		size_t last_progress_pos = 0;
-		int decode_finished = 0;
-		while (src_pos < comp_size) {
-			if (progress && progress_name &&
-			    src_pos - last_progress_pos >= 1048576) {
-				if (progress(progress_name, (long long) src_pos,
-				             (long long) comp_size, progress_data)) {
-					reconcile_decode_work(arc, required_output, decomp_len);
-					LzmaDec_Free(&dec, &g_lzma_alloc);
-					free(decomp);
-					free(comp_data);
-					if (decode_result)
-						*decode_result = DXX_EXTRACT_CANCELLED;
-					return NULL;
-				}
-				last_progress_pos = src_pos;
-			}
-			if (decomp_len >= decomp_cap) {
-				if (grow_decompressed_buffer(&decomp, &decomp_cap,
-				                             output_limit) < 0) {
-					LzmaDec_Free(&dec, &g_lzma_alloc);
-					free(decomp);
-					free(comp_data);
-					return NULL;
-				}
-			}
-			size_t avail = decomp_cap - decomp_len;
-			size_t dest_len = avail < DECOMP_STEP ? avail : DECOMP_STEP;
-			size_t src_len = comp_size - src_pos;
-			ELzmaStatus status;
-			SRes res = LzmaDec_DecodeToBuf(&dec, decomp + decomp_len, &dest_len,
-			                               comp_data + src_pos, &src_len,
-			                               LZMA_FINISH_ANY, &status);
-			decomp_len += dest_len;
-			src_pos += src_len;
-			if (lzma_buffered_decode_finished(res, status, src_pos, comp_size)) {
-				decode_finished = 1;
-				break;
-			}
-			if (res != SZ_OK) break;
-			if (status == LZMA_STATUS_FINISHED_WITH_MARK ||
-			    status == LZMA_STATUS_MAYBE_FINISHED_WITHOUT_MARK) break;
-			if (dest_len == 0 && src_len == 0) break;
-		}
-
-		LzmaDec_Free(&dec, &g_lzma_alloc);
-		free(comp_data);
-		if (reconcile_decode_work(arc, required_output, decomp_len) < 0) {
-			free(decomp);
-			return NULL;
-		}
-		if (!decode_finished ||
-		    !dxx_extract_ratio_allowed(decomp_len, comp_size)) {
-			free(decomp);
-			return NULL;
-		}
-		*out_len = decomp_len;
-		if (decode_result) *decode_result = 0;
-		return decomp;
-	}
-
-	if (actual_method == INNO_COMPRESS_LZMA2) {
-		if (comp_size < 1) {
-			free(comp_data);
-			return NULL;
-		}
-		uint8_t lzma2_prop = comp_data[0]; /* single property byte */
-
-		size_t output_limit = (size_t) (DXX_EXTRACT_MAX_MEMORY_BYTES - comp_size);
-		size_t decomp_cap = required_output > output_limit / 2u
-		                        ? output_limit
-		                        : (size_t) required_output * 2u;
-		if (decomp_cap < 65536) decomp_cap = 65536;
-		if (decomp_cap > output_limit) decomp_cap = output_limit;
-		uint8_t *decomp = (uint8_t *) malloc(decomp_cap);
-		if (!decomp) {
-			free(comp_data);
-			return NULL;
-		}
-
-		CLzma2Dec dec;
-		Lzma2Dec_Construct(&dec);
-		if (Lzma2Dec_Allocate(&dec, lzma2_prop, &g_lzma_alloc) != SZ_OK) {
-			free(decomp);
-			free(comp_data);
-			return NULL;
-		}
-		Lzma2Dec_Init(&dec);
-
-		size_t src_pos = 1;
-		size_t decomp_len = 0;
-		size_t last_progress_pos2 = 0;
-		int decode_finished = 0;
-		while (src_pos < comp_size) {
-			if (progress && progress_name &&
-			    src_pos - last_progress_pos2 >= 1048576) {
-				if (progress(progress_name, (long long) src_pos,
-				             (long long) comp_size, progress_data)) {
-					reconcile_decode_work(arc, required_output, decomp_len);
-					Lzma2Dec_Free(&dec, &g_lzma_alloc);
-					free(decomp);
-					free(comp_data);
-					if (decode_result)
-						*decode_result = DXX_EXTRACT_CANCELLED;
-					return NULL;
-				}
-				last_progress_pos2 = src_pos;
-			}
-			if (decomp_len >= decomp_cap) {
-				if (grow_decompressed_buffer(&decomp, &decomp_cap,
-				                             output_limit) < 0) {
-					Lzma2Dec_Free(&dec, &g_lzma_alloc);
-					free(decomp);
-					free(comp_data);
-					return NULL;
-				}
-			}
-			size_t avail2 = decomp_cap - decomp_len;
-			size_t dest_len = avail2 < DECOMP_STEP ? avail2 : DECOMP_STEP;
-			size_t src_len = comp_size - src_pos;
-			ELzmaStatus status;
-			SRes res = Lzma2Dec_DecodeToBuf(&dec, decomp + decomp_len, &dest_len,
-			                                comp_data + src_pos, &src_len,
-			                                LZMA_FINISH_ANY, &status);
-			decomp_len += dest_len;
-			src_pos += src_len;
-			if (lzma_buffered_decode_finished(res, status, src_pos, comp_size)) {
-				decode_finished = 1;
-				break;
-			}
-			if (res != SZ_OK) break;
-			if (status == LZMA_STATUS_FINISHED_WITH_MARK ||
-			    status == LZMA_STATUS_MAYBE_FINISHED_WITHOUT_MARK) break;
-			if (dest_len == 0 && src_len == 0) break;
-		}
-
-		Lzma2Dec_Free(&dec, &g_lzma_alloc);
-		free(comp_data);
-		if (reconcile_decode_work(arc, required_output, decomp_len) < 0) {
-			free(decomp);
-			return NULL;
-		}
-		if (!decode_finished ||
-		    !dxx_extract_ratio_allowed(decomp_len, comp_size)) {
-			free(decomp);
-			return NULL;
-		}
-		*out_len = decomp_len;
-		if (decode_result) *decode_result = 0;
-		return decomp;
-	}
-
-	if (actual_method == INNO_COMPRESS_BZIP2) {
-		INNO_LOG("BZip2 decompression not implemented");
+	if (actual_method != INNO_COMPRESS_ZLIB &&
+	    actual_method != INNO_COMPRESS_LZMA1 && actual_method != INNO_COMPRESS_LZMA2) {
+		if (actual_method == INNO_COMPRESS_BZIP2)
+			INNO_LOG("BZip2 decompression not implemented");
+		else
+			INNO_LOG("unknown compression method %d", actual_method);
 		free(comp_data);
 		return NULL;
 	}
 
-	INNO_LOG("unknown compression method %d", actual_method);
+	inno_chunk_buffer_t out = { 0 };
+	out.limit = (size_t) (DXX_EXTRACT_MAX_MEMORY_BYTES - comp_size);
+	out.capacity = required_output > out.limit / 2u ? out.limit : (size_t) required_output * 2u;
+	if (out.capacity < 65536) out.capacity = 65536;
+	if (out.capacity > out.limit) out.capacity = out.limit;
+	out.data = (uint8_t *) malloc(out.capacity);
+	if (!out.data) {
+		free(comp_data);
+		return NULL;
+	}
+
+	/* Buffered extraction verifies the entire chunk even when the chosen
+	 * file occupies only its first few bytes. */
+	int result;
+	if (actual_method == INNO_COMPRESS_ZLIB)
+		result = buffer_zlib_chunk(&out, comp_data, (size_t) comp_size,
+		                           progress, progress_data, progress_name);
+	else
+		result = buffer_lzma_chunk(&out, actual_method, comp_data, (size_t) comp_size,
+		                           progress, progress_data, progress_name);
 	free(comp_data);
-	return NULL;
+
+	/* Count partial output on cancellation or failure, too. */
+	const int work_status = reconcile_decode_work(arc, required_output, out.size);
+	if (result == 0 && (work_status < 0 || !dxx_extract_ratio_allowed(out.size, comp_size)))
+		result = -1;
+	if (decode_result) *decode_result = result;
+	if (result != 0) {
+		free(out.data);
+		return NULL;
+	}
+	*out_len = out.size;
+	return out.data;
 }
 
 /* ── Public API ──────────────────────────────────────────────────── */
@@ -2773,16 +2674,10 @@ static int stream_chunk_file_range(inno_archive_t *arc,
 
 typedef struct {
 	const inno_file_entry_t *fe;
-	const inno_data_entry_t *de;
 	FILE *out;
-	inno_progress_fn progress;
-	void *progress_data;
 	z_stream zs;
-	size_t inner_size;
 	size_t written;
-	size_t last_progress_in;
 	int finished;
-	int initialized;
 	inno_checksum_ctx_t checksum;
 } gog_galaxy_stream_writer_t;
 
@@ -2849,36 +2744,6 @@ static int refill_stream_input(inno_stream_input_t *input)
 	return 1;
 }
 
-static int gog_galaxy_stream_writer_init(gog_galaxy_stream_writer_t *writer,
-                                         const inno_file_entry_t *fe,
-                                         const inno_data_entry_t *de,
-                                         FILE *out,
-                                         inno_progress_fn progress,
-                                         void *progress_data)
-{
-	memset(writer, 0, sizeof(*writer));
-	writer->fe = fe;
-	writer->de = de;
-	writer->out = out;
-	writer->progress = progress;
-	writer->progress_data = progress_data;
-	writer->inner_size = (size_t) de->file_size;
-	if (inno_checksum_init(&writer->checksum, de->checksum_type) < 0) {
-		INNO_LOG("unsupported file checksum for %s", fe->destination);
-		return -1;
-	}
-	if (inflateInit(&writer->zs) != Z_OK) {
-		INNO_LOG("inflateInit failed for GOG Galaxy file %s", fe->destination);
-		return -1;
-	}
-	writer->initialized = 1;
-	INNO_LOG("streaming GOG Galaxy file %s without outer chunk buffer: inner_compressed=%llu expected_output=%llu",
-	         fe->destination,
-	         (unsigned long long) de->file_size,
-	         (unsigned long long) fe->external_size);
-	return 0;
-}
-
 static int gog_galaxy_stream_writer_feed(const uint8_t *data, size_t len, void *user_data)
 {
 	gog_galaxy_stream_writer_t *writer = (gog_galaxy_stream_writer_t *) user_data;
@@ -2927,19 +2792,6 @@ static int gog_galaxy_stream_writer_feed(const uint8_t *data, size_t len, void *
 			writer->written += produced;
 		}
 
-		if (writer->progress && writer->inner_size > 0 &&
-		    (size_t) writer->zs.total_in - writer->last_progress_in >= 1048576) {
-			long long done =
-			    (long long) (((uint64_t) writer->zs.total_in * writer->de->chunk_compressed_size) /
-			                 writer->inner_size);
-			if (done > (long long) writer->de->chunk_compressed_size)
-				done = (long long) writer->de->chunk_compressed_size;
-			writer->progress(writer->fe->destination, done,
-			                 (long long) writer->de->chunk_compressed_size,
-			                 writer->progress_data);
-			writer->last_progress_in = (size_t) writer->zs.total_in;
-		}
-
 		if (zret == Z_STREAM_END) {
 			writer->finished = 1;
 			break;
@@ -2952,29 +2804,6 @@ static int gog_galaxy_stream_writer_feed(const uint8_t *data, size_t len, void *
 		}
 	}
 
-	return 0;
-}
-
-static int gog_galaxy_stream_writer_finish(gog_galaxy_stream_writer_t *writer,
-                                           size_t *written_out)
-{
-	if (writer->initialized)
-		inflateEnd(&writer->zs);
-	if (!writer->finished) {
-		INNO_LOG("inner zlib stream ended early for %s: total_in=%lu total_out=%lu",
-		         writer->fe->destination,
-		         (unsigned long) writer->zs.total_in,
-		         (unsigned long) writer->zs.total_out);
-		return -1;
-	}
-	if (written_out)
-		*written_out = writer->written;
-	if (writer->fe->external_size > 0 && writer->written != (size_t) writer->fe->external_size) {
-		INNO_LOG("GOG Galaxy output size mismatch for %s: expected %llu got %zu",
-		         writer->fe->destination,
-		         (unsigned long long) writer->fe->external_size,
-		         writer->written);
-	}
 	return 0;
 }
 
@@ -2999,69 +2828,26 @@ static int raw_file_stream_writer_feed(const uint8_t *data, size_t len, void *us
 	return 0;
 }
 
-static int extract_regular_file_streamed(inno_archive_t *arc,
-                                         const inno_file_entry_t *fe,
-                                         const inno_data_entry_t *de,
-                                         const char *output_path,
-                                         inno_progress_fn progress,
-                                         void *user_data,
-                                         size_t *written_out)
+static int stream_regular_file(inno_archive_t *arc,
+                               const inno_file_entry_t *fe,
+                               const inno_data_entry_t *de,
+                               FILE *out, inno_progress_fn progress, void *user_data)
 {
-	raw_file_stream_writer_t writer;
-	char *temporary_path = NULL;
-	FILE *out = open_temporary_output(output_path, &temporary_path);
-	if (!out) {
-		return -1;
-	}
+	raw_file_stream_writer_t writer = { 0 };
 	writer.fe = fe;
 	writer.out = out;
-	writer.written = 0;
-	if (inno_checksum_init(&writer.checksum, de->checksum_type) < 0) {
-		fclose(out);
-		remove_output_path(temporary_path);
-		free(temporary_path);
+	if (inno_checksum_init(&writer.checksum, de->checksum_type) < 0)
 		return -1;
-	}
-	int stream_result = stream_chunk_file_range(
+	int result = stream_chunk_file_range(
 	    arc, fe, de, arc->compression, progress, user_data,
 	    raw_file_stream_writer_feed, &writer);
-	if (stream_result < 0) {
-		fclose(out);
-		remove_output_path(temporary_path);
-		free(temporary_path);
-		return stream_result;
-	}
-	if (writer.written != (size_t) de->file_size) {
+	if (result < 0) return result;
+	if (writer.written != de->file_size) {
 		INNO_LOG("streamed file size mismatch for %s: expected %llu got %zu",
-		         fe->destination,
-		         (unsigned long long) de->file_size,
-		         writer.written);
-		fclose(out);
-		remove_output_path(temporary_path);
-		free(temporary_path);
+		         fe->destination, (unsigned long long) de->file_size, writer.written);
 		return -1;
 	}
-	if (inno_checksum_matches(&writer.checksum, de, fe->destination) < 0) {
-		fclose(out);
-		remove_output_path(temporary_path);
-		free(temporary_path);
-		return -1;
-	}
-	if (fclose(out) != 0) {
-		INNO_LOG("write error while closing %s: %s", output_path, strerror(errno));
-		remove_output_path(temporary_path);
-		free(temporary_path);
-		return -1;
-	}
-	if (commit_temporary_output(temporary_path, output_path) < 0) {
-		remove_output_path(temporary_path);
-		free(temporary_path);
-		return -1;
-	}
-	free(temporary_path);
-	if (written_out)
-		*written_out = writer.written;
-	return 0;
+	return inno_checksum_matches(&writer.checksum, de, fe->destination);
 }
 
 static int stream_chunk_file_range(inno_archive_t *arc,
@@ -3077,7 +2863,6 @@ static int stream_chunk_file_range(inno_archive_t *arc,
 	uint64_t payload_pos;
 	uint64_t range_start = de->file_offset;
 	uint64_t range_end;
-	uint8_t magic[4];
 	uint64_t comp_size = de->chunk_compressed_size;
 	inno_compress_method_t actual_method =
 	    de->chunk_compressed ? method : INNO_COMPRESS_STORED;
@@ -3091,11 +2876,8 @@ static int stream_chunk_file_range(inno_archive_t *arc,
 	    (actual_method == INNO_COMPRESS_STORED && range_end > comp_size))
 		return -1;
 
-	if (read_at(arc->fd, chunk_pos, magic, 4) < 0) return -1;
-	if (magic[0] != 'z' || magic[1] != 'l' || magic[2] != 'b' || magic[3] != 0x1A) {
-		INNO_LOG("missing zlb magic at 0x%llx", (unsigned long long) chunk_pos);
+	if (check_chunk_magic(arc->fd, chunk_pos) < 0)
 		return -1;
-	}
 	if (actual_method != INNO_COMPRESS_STORED &&
 	    reserve_decode_work(arc, range_end) < 0)
 		return -1;
@@ -3195,146 +2977,60 @@ static int stream_chunk_file_range(inno_archive_t *arc,
 		return 0;
 	}
 
-	if (actual_method == INNO_COMPRESS_LZMA1) {
+	if (actual_method == INNO_COMPRESS_LZMA1 || actual_method == INNO_COMPRESS_LZMA2) {
 		inno_stream_input_t input;
-		uint8_t lzma_props[5];
-		if (comp_size < 5) {
-			return -1;
-		}
-		if (read_at(arc->fd, payload_pos, lzma_props, 5) < 0)
-			return -1;
+		inno_lzma_decoder_t decoder;
+		uint8_t properties[LZMA_PROPS_SIZE];
 		uint8_t out_buf[INNO_STREAM_BUFFER_SIZE];
-		CLzmaDec dec;
-		size_t last_progress_pos = 0;
-		init_stream_input(&input, arc->fd, payload_pos + 5, comp_size - 5, 5);
-		LzmaDec_Construct(&dec);
-		if (LzmaDec_Allocate(&dec, lzma_props, 5, &g_lzma_alloc) != SZ_OK) {
+		const size_t prop_size = lzma_property_size(actual_method);
+		uint64_t last_progress = 0;
+		int result = 0;
+		if (comp_size < prop_size ||
+		    read_at(arc->fd, payload_pos, properties, prop_size) < 0 ||
+		    init_chunk_lzma(&decoder, actual_method, properties) < 0)
 			return -1;
-		}
-		LzmaDec_Init(&dec);
-		while (input.total_in < comp_size) {
-			if (input.pos == input.len) {
-				int fill = refill_stream_input(&input);
-				if (fill < 0) {
-					LzmaDec_Free(&dec, &g_lzma_alloc);
-					return -1;
+		init_stream_input(&input, arc->fd, payload_pos + prop_size,
+		                  comp_size - prop_size, prop_size);
+		while (outer_pos < range_end && input.total_in < comp_size) {
+			if (input.pos == input.len && refill_stream_input(&input) <= 0) {
+				result = -1;
+				break;
+			}
+			if (progress && fe->destination[0] &&
+			    input.total_in - last_progress >= 1048576) {
+				if (progress(fe->destination, (long long) input.total_in,
+				             (long long) comp_size, progress_data)) {
+					result = DXX_EXTRACT_CANCELLED;
+					break;
 				}
-				if (fill == 0) break;
+				last_progress = input.total_in;
 			}
 			size_t dest_len = sizeof(out_buf);
 			size_t src_len = input.len - input.pos;
 			ELzmaStatus status;
-			if (progress && fe->destination[0] &&
-			    (size_t) input.total_in - last_progress_pos >= 1048576) {
-				if (progress(fe->destination, (long long) input.total_in,
-				             (long long) comp_size, progress_data)) {
-					LzmaDec_Free(&dec, &g_lzma_alloc);
-					return DXX_EXTRACT_CANCELLED;
-				}
-				last_progress_pos = (size_t) input.total_in;
-			}
-			SRes res = LzmaDec_DecodeToBuf(&dec, out_buf, &dest_len,
-			                               input.buf + input.pos, &src_len,
-			                               LZMA_FINISH_ANY, &status);
+			SRes res = decode_lzma_step(&decoder, out_buf, &dest_len,
+			                            input.buf + input.pos, &src_len, &status);
 			input.pos += src_len;
 			input.total_in += src_len;
-			if (dest_len > 0 &&
-			    emit_chunk_range(out_buf, dest_len, &outer_pos,
-			                     range_start, range_end, sink, sink_data) < 0) {
-				LzmaDec_Free(&dec, &g_lzma_alloc);
-				return -1;
-			}
-			if (outer_pos >= range_end) break;
-			if (res != SZ_OK) {
-				LzmaDec_Free(&dec, &g_lzma_alloc);
-				return -1;
-			}
-			if (status == LZMA_STATUS_FINISHED_WITH_MARK ||
-			    status == LZMA_STATUS_MAYBE_FINISHED_WITHOUT_MARK)
+			if (dest_len && emit_chunk_range(out_buf, dest_len, &outer_pos,
+			                                 range_start, range_end, sink, sink_data) < 0) {
+				result = -1;
 				break;
-			if (dest_len == 0 && src_len == 0) {
-				LzmaDec_Free(&dec, &g_lzma_alloc);
-				return -1;
 			}
-		}
-		LzmaDec_Free(&dec, &g_lzma_alloc);
-		if (outer_pos < range_end) {
-			INNO_LOG("LZMA chunk too small for %s: need %llu bytes, have %llu",
-			         fe->destination,
-			         (unsigned long long) range_end,
-			         (unsigned long long) outer_pos);
-			return -1;
-		}
-		return 0;
-	}
-
-	if (actual_method == INNO_COMPRESS_LZMA2) {
-		inno_stream_input_t input;
-		uint8_t lzma2_prop;
-		if (comp_size < 1) {
-			return -1;
-		}
-		if (read_at(arc->fd, payload_pos, &lzma2_prop, 1) < 0)
-			return -1;
-		uint8_t out_buf[INNO_STREAM_BUFFER_SIZE];
-		CLzma2Dec dec;
-		size_t last_progress_pos2 = 0;
-		init_stream_input(&input, arc->fd, payload_pos + 1, comp_size - 1, 1);
-		Lzma2Dec_Construct(&dec);
-		if (Lzma2Dec_Allocate(&dec, lzma2_prop, &g_lzma_alloc) != SZ_OK) {
-			return -1;
-		}
-		Lzma2Dec_Init(&dec);
-		while (input.total_in < comp_size) {
-			if (input.pos == input.len) {
-				int fill = refill_stream_input(&input);
-				if (fill < 0) {
-					Lzma2Dec_Free(&dec, &g_lzma_alloc);
-					return -1;
-				}
-				if (fill == 0) break;
-			}
-			size_t dest_len = sizeof(out_buf);
-			size_t src_len = input.len - input.pos;
-			ELzmaStatus status;
-			if (progress && fe->destination[0] &&
-			    (size_t) input.total_in - last_progress_pos2 >= 1048576) {
-				if (progress(fe->destination, (long long) input.total_in,
-				             (long long) comp_size, progress_data)) {
-					Lzma2Dec_Free(&dec, &g_lzma_alloc);
-					return DXX_EXTRACT_CANCELLED;
-				}
-				last_progress_pos2 = (size_t) input.total_in;
-			}
-			SRes res = Lzma2Dec_DecodeToBuf(&dec, out_buf, &dest_len,
-			                                input.buf + input.pos, &src_len,
-			                                LZMA_FINISH_ANY, &status);
-			input.pos += src_len;
-			input.total_in += src_len;
-			if (dest_len > 0 &&
-			    emit_chunk_range(out_buf, dest_len, &outer_pos,
-			                     range_start, range_end, sink, sink_data) < 0) {
-				Lzma2Dec_Free(&dec, &g_lzma_alloc);
-				return -1;
-			}
+			/* A solid chunk may contain more files after our selected range. */
 			if (outer_pos >= range_end) break;
-			if (res != SZ_OK) {
-				Lzma2Dec_Free(&dec, &g_lzma_alloc);
-				return -1;
-			}
-			if (status == LZMA_STATUS_FINISHED_WITH_MARK ||
-			    status == LZMA_STATUS_MAYBE_FINISHED_WITHOUT_MARK)
+			if (res != SZ_OK || (!dest_len && !src_len)) {
+				result = -1;
 				break;
-			if (dest_len == 0 && src_len == 0) {
-				Lzma2Dec_Free(&dec, &g_lzma_alloc);
-				return -1;
 			}
+			if (lzma_finished(status)) break;
 		}
-		Lzma2Dec_Free(&dec, &g_lzma_alloc);
+		free_chunk_lzma(&decoder);
+		if (result != 0) return result;
 		if (outer_pos < range_end) {
-			INNO_LOG("LZMA2 chunk too small for %s: need %llu bytes, have %llu",
-			         fe->destination,
-			         (unsigned long long) range_end,
+			INNO_LOG("%s chunk too small for %s: need %llu bytes, have %llu",
+			         actual_method == INNO_COMPRESS_LZMA1 ? "LZMA" : "LZMA2",
+			         fe->destination, (unsigned long long) range_end,
 			         (unsigned long long) outer_pos);
 			return -1;
 		}
@@ -3345,78 +3041,35 @@ static int stream_chunk_file_range(inno_archive_t *arc,
 	return -1;
 }
 
-static int extract_gog_galaxy_file_streamed(inno_archive_t *arc,
-                                            const inno_file_entry_t *fe,
-                                            const inno_data_entry_t *de,
-                                            const char *output_path,
-                                            inno_progress_fn progress,
-                                            void *user_data,
-                                            size_t *written_out)
+/* A NULL output measures the uncompressed file when its size is absent from the
+ * catalog. Only the outer stream knows how many archive bytes have been read */
+static int stream_gog_galaxy_file(inno_archive_t *arc,
+                                  const inno_file_entry_t *fe,
+                                  const inno_data_entry_t *de,
+                                  FILE *out, inno_progress_fn progress, void *user_data,
+                                  size_t *written)
 {
-	gog_galaxy_stream_writer_t writer;
-	char *temporary_path = NULL;
-	FILE *out = open_temporary_output(output_path, &temporary_path);
-	if (!out) {
+	gog_galaxy_stream_writer_t writer = { 0 };
+	writer.fe = fe;
+	writer.out = out;
+	if (inno_checksum_init(&writer.checksum, de->checksum_type) < 0)
+		return -1;
+	if (inflateInit(&writer.zs) != Z_OK) {
+		INNO_LOG("inflateInit failed for GOG Galaxy file %s", fe->destination);
 		return -1;
 	}
-	if (gog_galaxy_stream_writer_init(&writer, fe, de, out, progress, user_data) < 0) {
-		fclose(out);
-		remove_output_path(temporary_path);
-		free(temporary_path);
-		return -1;
-	}
-	int stream_result = stream_chunk_file_range(
+	int result = stream_chunk_file_range(
 	    arc, fe, de, arc->compression, progress, user_data,
 	    gog_galaxy_stream_writer_feed, &writer);
-	if (stream_result < 0) {
-		gog_galaxy_stream_writer_finish(&writer, NULL);
-		fclose(out);
-		remove_output_path(temporary_path);
-		free(temporary_path);
-		return stream_result;
-	}
-	if (gog_galaxy_stream_writer_finish(&writer, written_out) < 0) {
-		fclose(out);
-		remove_output_path(temporary_path);
-		free(temporary_path);
+	inflateEnd(&writer.zs);
+	if (result < 0) return result;
+	if (!writer.finished) {
+		INNO_LOG("inner zlib stream ended early for %s: total_in=%lu total_out=%lu",
+		         fe->destination, (unsigned long) writer.zs.total_in,
+		         (unsigned long) writer.zs.total_out);
 		return -1;
 	}
-	if (inno_checksum_matches(&writer.checksum, de, fe->destination) < 0) {
-		fclose(out);
-		remove_output_path(temporary_path);
-		free(temporary_path);
-		return -1;
-	}
-	if (fclose(out) != 0) {
-		INNO_LOG("write error while closing %s: %s", output_path, strerror(errno));
-		remove_output_path(temporary_path);
-		free(temporary_path);
-		return -1;
-	}
-	if (commit_temporary_output(temporary_path, output_path) < 0) {
-		remove_output_path(temporary_path);
-		free(temporary_path);
-		return -1;
-	}
-	free(temporary_path);
-	return 0;
-}
-
-static int measure_gog_galaxy_file_streamed(inno_archive_t *arc,
-                                            const inno_file_entry_t *fe,
-                                            const inno_data_entry_t *de,
-                                            size_t *written_out)
-{
-	gog_galaxy_stream_writer_t writer;
-	if (gog_galaxy_stream_writer_init(&writer, fe, de, NULL, NULL, NULL) < 0)
-		return -1;
-	if (stream_chunk_file_range(arc, fe, de, arc->compression, NULL, NULL,
-	                            gog_galaxy_stream_writer_feed, &writer) < 0) {
-		gog_galaxy_stream_writer_finish(&writer, NULL);
-		return -1;
-	}
-	if (gog_galaxy_stream_writer_finish(&writer, written_out) < 0)
-		return -1;
+	*written = writer.written;
 	return inno_checksum_matches(&writer.checksum, de, fe->destination);
 }
 
@@ -3518,6 +3171,70 @@ int inno_output_names_unique(const inno_archive_t *arc,
 	return 1;
 }
 
+static int write_buffered_file(inno_archive_t *arc,
+                               const inno_file_entry_t *fe,
+                               const inno_data_entry_t *de,
+                               FILE *out, inno_progress_fn progress, void *user_data)
+{
+	/* Decompress the chunk */
+	size_t chunk_len = 0;
+	int decode_result = -1;
+	uint8_t *chunk = decompress_chunk(arc, de, arc->compression, &chunk_len,
+	                                  &decode_result, progress, user_data,
+	                                  fe->destination);
+	if (!chunk) {
+		INNO_LOG("failed to decompress chunk for %s", fe->destination);
+		return decode_result;
+	}
+
+	/* Verify we have enough data */
+	if (de->file_offset > chunk_len ||
+	    de->file_size > chunk_len - (size_t) de->file_offset) {
+		INNO_LOG("chunk too small for %s: need %llu+%llu, have %zu",
+		         fe->destination,
+		         (unsigned long long) de->file_offset,
+		         (unsigned long long) de->file_size,
+		         chunk_len);
+		free(chunk);
+		return -1;
+	}
+
+	const uint8_t *file_data = chunk + de->file_offset;
+	const size_t file_len = (size_t) de->file_size;
+	inno_checksum_ctx_t checksum;
+	int result = -1;
+	if (inno_checksum_init(&checksum, de->checksum_type) < 0)
+		goto done;
+	inno_checksum_update(&checksum, file_data, file_len);
+	if (inno_checksum_matches(&checksum, de, fe->destination) < 0)
+		goto done;
+
+	size_t written = 0;
+	size_t last_progress = 0;
+	while (written < file_len) {
+		size_t count = file_len - written;
+		if (count > 262144) count = 262144;
+		size_t n = fwrite(file_data + written, 1, count, out);
+		if (!n) {
+			INNO_LOG("write error for %s", fe->destination);
+			goto done;
+		}
+		written += n;
+		if (progress && !de->chunk_compressed && written - last_progress >= 1048576) {
+			if (progress(fe->destination, (long long) written,
+			             (long long) de->chunk_compressed_size, user_data)) {
+				result = DXX_EXTRACT_CANCELLED;
+				goto done;
+			}
+			last_progress = written;
+		}
+	}
+	result = 0;
+done:
+	free(chunk);
+	return result;
+}
+
 int inno_extract_file(inno_archive_t *arc, int file_index,
                       const char *output_path,
                       inno_progress_fn progress, void *user_data)
@@ -3565,7 +3282,7 @@ int inno_extract_file(inno_archive_t *arc, int file_index,
 	}
 	if (fe->gog_galaxy && fe->external_size == 0) {
 		size_t measured_size = 0;
-		if (measure_gog_galaxy_file_streamed(arc, fe, de, &measured_size) < 0)
+		if (stream_gog_galaxy_file(arc, fe, de, NULL, NULL, NULL, &measured_size) < 0)
 			return -1;
 		output_size = measured_size;
 	} else {
@@ -3582,159 +3299,47 @@ int inno_extract_file(inno_archive_t *arc, int file_index,
 		return -1;
 	}
 
-	if (progress) {
-		if (progress(fe->destination, 0,
-		             (long long) de->chunk_compressed_size, user_data))
-			return DXX_EXTRACT_CANCELLED;
-	}
+	const long long total = (long long) de->chunk_compressed_size;
+	if (progress && progress(fe->destination, 0, total, user_data))
+		return DXX_EXTRACT_CANCELLED;
 
-	if (!fe->gog_galaxy &&
-	    (de->chunk_compressed_size >= INNO_STREAM_DIRECT_THRESHOLD ||
-	     de->file_size >= INNO_STREAM_DIRECT_THRESHOLD)) {
-		size_t written = 0;
-		const int stream_result = extract_regular_file_streamed(
-		    arc, fe, de, output_path, progress, user_data, &written);
-		if (stream_result < 0) {
-			return stream_result;
-		}
-		if (progress) {
-			if (progress(fe->destination,
-			             (long long) de->chunk_compressed_size,
-			             (long long) de->chunk_compressed_size, user_data)) {
-				remove_output_path(output_path);
-				return DXX_EXTRACT_CANCELLED;
-			}
-		}
-		arc->extracted_bytes = extracted_after;
-		arc->extracted_files++;
-		return 0;
-	}
-
-	if (fe->gog_galaxy) {
-		size_t written = 0;
-		const int stream_result = extract_gog_galaxy_file_streamed(
-		    arc, fe, de, output_path, progress, user_data, &written);
-		if (stream_result < 0) {
-			return stream_result;
-		}
-		if (written != output_size) {
-			INNO_LOG("GOG Galaxy measured size changed for %s: expected %llu got %zu",
-			         fe->destination,
-			         (unsigned long long) output_size,
-			         written);
-			remove_output_path(output_path);
-			return -1;
-		}
-		if (progress) {
-			if (progress(fe->destination,
-			             (long long) de->chunk_compressed_size,
-			             (long long) de->chunk_compressed_size, user_data)) {
-				remove_output_path(output_path);
-				return DXX_EXTRACT_CANCELLED;
-			}
-		}
-		arc->extracted_bytes = extracted_after;
-		arc->extracted_files++;
-		return 0;
-	}
-
-	/* Decompress the chunk */
-	size_t chunk_len = 0;
-	int decode_result = -1;
-	uint8_t *chunk = decompress_chunk(arc, de, arc->compression, &chunk_len,
-	                                  &decode_result, progress, user_data,
-	                                  fe->destination);
-	if (!chunk) {
-		INNO_LOG("failed to decompress chunk for %s", fe->destination);
-		return decode_result;
-	}
-
-	/* Verify we have enough data */
-	if (de->file_offset > chunk_len ||
-	    de->file_size > chunk_len - (size_t) de->file_offset) {
-		INNO_LOG("chunk too small for %s: need %llu+%llu, have %zu",
-		         fe->destination,
-		         (unsigned long long) de->file_offset,
-		         (unsigned long long) de->file_size,
-		         chunk_len);
-		free(chunk);
-		return -1;
-	}
-
-	/* Write to output file */
-	uint8_t *file_data = chunk + de->file_offset;
-	size_t file_len = (size_t) de->file_size;
-	inno_checksum_ctx_t checksum;
-	inno_checksum_init(&checksum, de->checksum_type);
-	inno_checksum_update(&checksum, file_data, file_len);
-	if (inno_checksum_matches(&checksum, de, fe->destination) < 0) {
-		free(chunk);
-		return -1;
-	}
-
+	/* Keep the previous destination until all writes, checks and callbacks succeed */
 	char *temporary_path = NULL;
 	FILE *out = open_temporary_output(output_path, &temporary_path);
-	if (!out) {
-		free(chunk);
-		return -1;
-	}
+	if (!out) return -1;
 
-	size_t written = 0;
-	size_t last_progress_written = 0;
-	{
-		while (written < file_len) {
-			size_t write_chunk = file_len - written;
-			if (write_chunk > 262144) write_chunk = 262144;
-			size_t n = fwrite(file_data + written, 1, write_chunk, out);
-			if (n == 0) break;
-			written += n;
-			if (progress && !de->chunk_compressed &&
-			    written - last_progress_written >= 1048576) {
-				long long done = (long long) written;
-				if (done > (long long) de->chunk_compressed_size)
-					done = (long long) de->chunk_compressed_size;
-				if (progress(fe->destination, done,
-				             (long long) de->chunk_compressed_size, user_data)) {
-					fclose(out);
-					remove_output_path(temporary_path);
-					free(temporary_path);
-					free(chunk);
-					return DXX_EXTRACT_CANCELLED;
-				}
-				last_progress_written = written;
-			}
+	int result;
+	if (fe->gog_galaxy) {
+		size_t written = 0;
+		result = stream_gog_galaxy_file(arc, fe, de, out, progress, user_data, &written);
+		if (result == 0 && written != output_size) {
+			INNO_LOG("GOG Galaxy output size mismatch for %s: expected %llu got %zu",
+			         fe->destination, (unsigned long long) output_size, written);
+			result = -1;
 		}
-	}
-	int close_failed = fclose(out) != 0;
-
-	if (written != file_len || close_failed) {
-		INNO_LOG("write error for %s", output_path);
-		remove_output_path(temporary_path);
-		free(temporary_path);
-		free(chunk);
-		return -1;
+	} else if (de->chunk_compressed_size >= INNO_STREAM_DIRECT_THRESHOLD ||
+	           de->file_size >= INNO_STREAM_DIRECT_THRESHOLD) {
+		result = stream_regular_file(arc, fe, de, out, progress, user_data);
+	} else {
+		result = write_buffered_file(arc, fe, de, out, progress, user_data);
 	}
 
-	free(chunk);
-	if (commit_temporary_output(temporary_path, output_path) < 0) {
+	if (fclose(out) != 0 && result == 0) {
+		INNO_LOG("write error while closing %s: %s", output_path, strerror(errno));
+		result = -1;
+	}
+	if (result == 0 && progress && progress(fe->destination, total, total, user_data))
+		result = DXX_EXTRACT_CANCELLED;
+	if (result == 0)
+		result = commit_temporary_output(temporary_path, output_path);
+	if (result < 0) {
 		remove_output_path(temporary_path);
-		free(temporary_path);
-		return -1;
+	} else {
+		arc->extracted_bytes = extracted_after;
+		arc->extracted_files++;
 	}
 	free(temporary_path);
-
-	if (progress) {
-		if (progress(fe->destination,
-		             (long long) de->chunk_compressed_size,
-		             (long long) de->chunk_compressed_size, user_data)) {
-			remove_output_path(output_path);
-			return DXX_EXTRACT_CANCELLED;
-		}
-	}
-	arc->extracted_bytes = extracted_after;
-	arc->extracted_files++;
-
-	return 0;
+	return result;
 }
 
 void inno_close(inno_archive_t *arc)

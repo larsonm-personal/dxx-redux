@@ -18,62 +18,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-
-#ifdef _WIN32
-#include <io.h>
-#include <fcntl.h>
-#define open_bin(p)        _open(p, _O_RDONLY | _O_BINARY)
-#define close_fd(fd)       _close(fd)
-#define read_fd(fd, b, n)  _read(fd, b, (unsigned int) (n))
-#define lseek_fd(fd, o, w) _lseeki64(fd, o, w)
-#define stat_file          _stat64
-#define stat_t             struct __stat64
-#else
-#include <fcntl.h>
-#include <unistd.h>
-#define open_bin(p)        open(p, O_RDONLY)
-#define close_fd(fd)       close(fd)
-#define read_fd(fd, b, n)  read(fd, b, n)
-#define lseek_fd(fd, o, w) lseek(fd, o, w)
-#define stat_file          stat
-#define stat_t             struct stat
-#endif
-
-#include "cue_parser.h"
-#include "cd_read_contract.h"
-#include "sha1.h"
+#include "cd_cli.h"
 #include "fingerprint_gen.h"
 #include "json_writer.h"
 
-/* ── File helpers ────────────────────────────────────────────────────── */
-
-static long long get_file_size(const char *path)
+static int feed_audio(void *context, const int16_t *samples, size_t frames)
 {
-	stat_t st;
-	if (stat_file(path, &st) != 0) return -1;
-	return (long long) st.st_size;
-}
-
-static void path_dir(const char *path, char *dir, int dir_len)
-{
-	const char *last_sep = NULL, *p;
-	for (p = path; *p; p++)
-		if (*p == '/' || *p == '\\') last_sep = p;
-	if (last_sep) {
-		int len = (int) (last_sep - path);
-		if (len >= dir_len) len = dir_len - 1;
-		memcpy(dir, path, len);
-		dir[len] = '\0';
-	} else {
-		dir[0] = '.';
-		dir[1] = '\0';
-	}
-}
-
-static void path_join(char *out, int out_len, const char *a, const char *b)
-{
-	snprintf(out, out_len, "%s/%s", a, b);
+	return fingerprint_stream_feed(context, samples, frames);
 }
 
 /* Escape a string for JSON output (handles quotes and backslashes) */
@@ -86,11 +37,7 @@ static void json_escape(FILE *output, const char *src)
 
 int main(int argc, char *argv[])
 {
-	char cue_dir[1024];
-	char *cue_text;
-	cue_disc_t disc, declared_disc;
-	long long bin_sizes[CUE_MAX_FILES];
-	int i, num_tracks;
+	cue_disc_t disc;
 	int errors = 0;
 
 	if (argc < 2) {
@@ -98,143 +45,28 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
-	{
-		if (!cd_read_file_exact(argv[1], CD_CUE_MAX_BYTES, &cue_text, NULL)) {
-			fprintf(stderr, "ERROR: Cannot read complete CUE file: %s\n", argv[1]);
-			return 1;
-		}
-	}
-	path_dir(argv[1], cue_dir, sizeof(cue_dir));
-
-	/* First pass: parse without sizes to get filenames */
-	memset(&disc, 0, sizeof(disc));
-	num_tracks = cue_parse(cue_text, NULL, 0, &disc);
-	if (num_tracks <= 0) {
-		fprintf(stderr, "ERROR: Failed to parse CUE file: %s\n", argv[1]);
-		free(cue_text);
+	if (!cd_cli_load(argv[1], &disc))
 		return 1;
-	}
-	declared_disc = disc;
-
-	/* Get BIN file sizes and re-parse */
-	for (i = 0; i < disc.num_files; i++) {
-		char bin_path[1024];
-		path_join(bin_path, sizeof(bin_path), cue_dir, disc.files[i].filename);
-		bin_sizes[i] = get_file_size(bin_path);
-		if (bin_sizes[i] < 0) {
-			fprintf(stderr, "ERROR: Cannot stat BIN file: %s\n", bin_path);
-			free(cue_text);
-			return 1;
-		}
-	}
-	{
-		int nfiles = disc.num_files;
-		memset(&disc, 0, sizeof(disc));
-		num_tracks = cue_parse(cue_text, bin_sizes, nfiles, &disc);
-	}
-	free(cue_text);
-	if (num_tracks <= 0) {
-		fprintf(stderr, "ERROR: CUE track geometry exceeds its source files: %s\n", argv[1]);
-		for (i = 0; i < declared_disc.num_tracks; i++) {
-			const cue_track_info_t *declared = &declared_disc.tracks[i];
-			printf("{\"track\": %d, \"type\": \"%s\", \"error\": \"invalid or incomplete track span\"}\n",
-			       declared->track_num,
-			       declared->type == CUE_TRACK_AUDIO ? "audio" : "data");
-		}
-		return 1;
-	}
-
-	fprintf(stderr, "Parsed %d tracks from %d file(s)\n", num_tracks, disc.num_files);
-
-	/* Process each track */
-	for (i = 0; i < disc.num_tracks; i++) {
-		cue_track_info_t *t = &disc.tracks[i];
-		char bin_path[1024];
-		int bin_fd;
-		dxx_sha1_ctx_t sha_ctx;
-		unsigned char sha_digest[20];
+	for (int i = 0; i < disc.num_tracks; ++i) {
+		const cue_track_info_t *t = &disc.tracks[i];
 		char sha_hex[41];
-		unsigned char sector_buf[CUE_SECTOR_SIZE];
-		fingerprint_stream_t *audio_stream = NULL;
-		long long track_offset;
-		int s;
-		int read_failed = 0;
-		const char *track_type = t->type == CUE_TRACK_AUDIO ? "audio" : "data";
-
-		if (t->file_index < 0 || t->file_index >= disc.num_files ||
-		    !cd_track_span_with_stride(t->start_sector, t->num_sectors,
-		                               t->sector_size,
-		                               t->file_index >= 0 && t->file_index < disc.num_files
-		                                   ? bin_sizes[t->file_index]
-		                                   : -1,
-		                               &track_offset, NULL)) {
-			fprintf(stderr, "ERROR: Invalid or incomplete span for track %d\n", t->track_num);
-			printf("{\"track\": %d, \"type\": \"%s\", \"error\": \"invalid track span\"}\n",
-			       t->track_num, track_type);
-			errors++;
-			continue;
-		}
-
-		path_join(bin_path, sizeof(bin_path), cue_dir, disc.files[t->file_index].filename);
-		bin_fd = open_bin(bin_path);
+		fingerprint_stream_t *audio_stream =
+		    t->type == CUE_TRACK_AUDIO ? fingerprint_stream_new(44100, 2) : NULL;
+		int bin_fd = cd_cli_read_track(argv[1], &disc, i, sha_hex, feed_audio, audio_stream);
 		if (bin_fd < 0) {
-			fprintf(stderr, "ERROR: Cannot open BIN: %s\n", bin_path);
-			errors++;
-			printf("{\"track\": %d, \"type\": \"%s\", \"error\": \"cannot open BIN\"}\n",
-			       t->track_num, t->type == CUE_TRACK_AUDIO ? "audio" : "data");
-			continue;
-		}
-
-		/* Hash all raw sectors (redump convention) */
-		if (t->type == CUE_TRACK_AUDIO && t->num_sectors > 0) {
-			audio_stream = fingerprint_stream_new(44100, 2);
-		}
-		dxx_sha1_init(&sha_ctx);
-		if (lseek_fd(bin_fd, track_offset, SEEK_SET) != track_offset) {
-			fprintf(stderr, "ERROR: Seek failed for track %d\n", t->track_num);
-			printf("{\"track\": %d, \"type\": \"%s\", \"error\": \"seek failed\"}\n",
-			       t->track_num, track_type);
 			fingerprint_stream_free(audio_stream);
-			close_fd(bin_fd);
 			errors++;
 			continue;
 		}
+		cue_image_close_track(bin_fd);
 
-		for (s = 0; s < t->num_sectors; s++) {
-			int n = read_fd(bin_fd, sector_buf, t->sector_size);
-			if (n != t->sector_size) {
-				fprintf(stderr, "ERROR: Short read on track %d sector %d\n",
-				        t->track_num, s);
-				read_failed = 1;
-				break;
-			}
-			dxx_sha1_update(&sha_ctx, sector_buf, (size_t) t->sector_size);
-			if (audio_stream &&
-			    fingerprint_stream_feed(audio_stream,
-			                            (const int16_t *) sector_buf, 588) != 0) {
-				read_failed = 1;
-				break;
-			}
-		}
-		if (read_failed || s != t->num_sectors) {
-			printf("{\"track\": %d, \"type\": \"%s\", \"error\": \"incomplete track read\"}\n",
-			       t->track_num, track_type);
-			fingerprint_stream_free(audio_stream);
-			close_fd(bin_fd);
-			errors++;
-			continue;
-		}
-		dxx_sha1_final(&sha_ctx, sha_digest);
-		dxx_sha1_hex(sha_digest, sha_hex);
-
-		if (t->type == CUE_TRACK_AUDIO && t->num_sectors > 0) {
+		if (t->type == CUE_TRACK_AUDIO) {
 			if (!audio_stream) {
 				fprintf(stderr, "ERROR: Could not initialize fingerprint for track %d\n",
 				        t->track_num);
 				printf("{\"track\": %d, \"type\": \"audio\", \"sha1\": \"%s\", "
 				       "\"error\": \"fingerprint initialization failed\"}\n",
 				       t->track_num, sha_hex);
-				close_fd(bin_fd);
 				errors++;
 				continue;
 			}
@@ -270,8 +102,6 @@ int main(int argc, char *argv[])
 			       t->track_num, sha_hex);
 			fprintf(stderr, "  Track %d: data   sha1=%s\n", t->track_num, sha_hex);
 		}
-
-		close_fd(bin_fd);
 	}
 
 	fprintf(stderr, "\nDone: %d tracks processed, %d errors\n",

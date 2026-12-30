@@ -219,6 +219,8 @@ object TouchBindings {
             META_BULLET_TIME,
         )
 
+    val D2_ONLY_BINDINGS = D2_ONLY_BUTTONS + D2_ONLY_META_ACTIONS
+
     // --- Radial menu preset IDs and segment templates ---
     val RADIAL_PRESET_IDS = listOf("PriWpn", "SecWpn", "Guide")
 

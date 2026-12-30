@@ -34,6 +34,45 @@ function Get-GuidebotPropertyValue {
     return $property.Value
 }
 
+function Get-GuidebotMissionEntries {
+    param([Parameter(Mandatory)][string]$Path)
+
+    $text = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+    $value = $text | ConvertFrom-CompatibleJsonValue
+    $entries = @($value)
+    if ($entries.Count -eq 0 -or @($entries | Where-Object {
+                $null -eq $_.PSObject.Properties['levels'] -or
+                $null -eq $_.PSObject.Properties['mission_filename']
+            }).Count -gt 0) {
+        throw "Not a mission metadata JSON file: $Path"
+    }
+    return $entries
+}
+
+function Get-GuidebotRoutingExclusions {
+    param(
+        [Parameter(Mandatory)][string]$MetadataRoot,
+        [string[]]$RelativePaths = @()
+    )
+
+    $python = Resolve-RegressionPythonCommand
+    if (-not $python) { throw 'Python 3 is required to look up GuideBot routing exclusions' }
+    $prefix = @($python.PrefixArguments)
+    $data = & $python.Path @prefix -B (Join-Path $PSScriptRoot 'guidebot_routing_catalog.py') metadata-exclusions -- $MetadataRoot @RelativePaths
+    if ($LASTEXITCODE -ne 0) { throw 'Could not verify the GuideBot routing exclusions' }
+    $lookup = @{}
+    foreach ($item in ($data | ConvertFrom-Json).PSObject.Properties) { $lookup[$item.Name] = $item.Value }
+    return $lookup
+}
+
+function Get-GuidebotExclusionReason {
+    param([hashtable]$Exclusions, [string]$RelativePath, [object]$Mission, [object]$LevelRecord)
+
+    if (-not $Exclusions.Count) { return }
+    $target = [int](Get-GuidebotPropertyValue $Mission 'target_index' 0)
+    return $Exclusions["$RelativePath|$target|$($Mission.mission_filename)|$($LevelRecord.level_num)|$($LevelRecord.level_file)"]
+}
+
 function Get-GuidebotSimulationTimeLimitSeconds {
     param([Parameter(Mandatory)][object]$Level)
 
@@ -293,7 +332,8 @@ function Get-GuidebotMissionAggregateStatus {
 function New-GuidebotMissionSimulationRecord {
     param(
         [Parameter(Mandatory)][object]$Mission,
-        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Levels
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Levels,
+        [object[]]$ExcludedLevels = @()
     )
 
     $counts = [ordered]@{}
@@ -313,19 +353,23 @@ function New-GuidebotMissionSimulationRecord {
     $record.fixed_hz = $script:GuidebotSimulationFixedHz
     $record.seed = $script:GuidebotSimulationSeed
     $record.status = Get-GuidebotMissionAggregateStatus -Levels $Levels
-    if ($Levels.Count -eq 0) {
+    if ($Levels.Count -eq 0 -and $ExcludedLevels.Count -gt 0) {
+        $record.status = 'excluded'
+    } elseif ($Levels.Count -eq 0) {
         $record.status = 'failed'
         $details = @(Get-GuidebotPropertyValue $Mission 'problems' @()) -join '; '
         $record.problem = 'Mission metadata contains no levels' + $(if ($details) { ": $details" } else { '' })
     }
     $record.level_counts = [pscustomobject]$counts
     $record.levels = @($Levels)
+    if ($ExcludedLevels.Count) { $record.excluded_levels = $ExcludedLevels }
     return [pscustomobject]$record
 }
 
 function ConvertTo-GuidebotNormalizedJsonText {
     param([Parameter(Mandatory)][object]$Value)
 
+    if ($Value -is [array] -and $Value.Count -eq 0) { return ConvertTo-NormalizedJsonText -Text '[]' }
     return ConvertTo-NormalizedJsonText -Text ($Value | ConvertTo-Json -Depth 30)
 }
 
@@ -371,8 +415,15 @@ function Test-GuidebotMissionSimulationRecord {
         $errors.Add('invalid schema')
     }
     $levels = @(Get-GuidebotPropertyValue $Record 'levels' @())
-    $identities = @{}
+    $excluded = @(Get-GuidebotPropertyValue $Record 'excluded_levels' @())
     foreach ($level in $levels) {
+        if ($level.PSObject.Properties['exclusion_reason']) { $errors.Add('eligible level has an exclusion reason') }
+    }
+    foreach ($level in $excluded) {
+        if (-not (Get-GuidebotPropertyValue $level 'exclusion_reason' '')) { $errors.Add('missing exclusion reason') }
+    }
+    $identities = @{}
+    foreach ($level in ($levels + $excluded)) {
         $identity = "$(Get-GuidebotPropertyValue $level 'level_num' 0)|$(Get-GuidebotPropertyValue $level 'level_file' '')"
         if ($identities.ContainsKey($identity)) { $errors.Add("duplicate level identity $identity") }
         $identities[$identity] = $true
@@ -391,7 +442,9 @@ function Test-GuidebotMissionSimulationRecord {
         }
     }
     $expectedAggregate = Get-GuidebotMissionAggregateStatus -Levels $levels
-    if ($levels.Count -eq 0 -and [string](Get-GuidebotPropertyValue $Record 'problem' '')) {
+    if ($levels.Count -eq 0 -and $excluded.Count) {
+        $expectedAggregate = 'excluded'
+    } elseif ($levels.Count -eq 0 -and [string](Get-GuidebotPropertyValue $Record 'problem' '')) {
         $expectedAggregate = 'failed'
     }
     if ([string](Get-GuidebotPropertyValue $Record 'status' '') -ne $expectedAggregate) {

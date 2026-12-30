@@ -10,6 +10,7 @@ REPO = Path(__file__).resolve().parents[2]
 SHARED = REPO / "android/app/src/main/cpp/shared"
 HEADER = SHARED / "rbaudio_bin.h"
 DECLARATIONS = (
+    "int RBAFindAdjacentAudioTrack(int current, int direction);",
     "int RBANextTrack(void);",
     "int RBAPrevTrack(void);",
     "int RBAPlaySpecificTrack(int track);",
@@ -66,6 +67,7 @@ class RbaudioBinHeaderContractsTest(unittest.TestCase):
     def test_c_and_cpp_signatures_compile_for_both_games(self) -> None:
         c_source = """
 #include "rbaudio.h"
+int (*adjacent_track)(int, int) = RBAFindAdjacentAudioTrack;
 int (*next_track)(void) = RBANextTrack;
 int (*previous_track)(void) = RBAPrevTrack;
 int (*specific_track)(int) = RBAPlaySpecificTrack;

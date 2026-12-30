@@ -1,28 +1,13 @@
-import re
 import unittest
 from pathlib import Path
+
+from native_source import function_body
 
 
 ROOT = Path(__file__).resolve().parents[2]
 ADAPTER = ROOT / "android/app/src/main/cpp/shared/secretarea.c"
 STATE_FILES = [ROOT / "d1/main/state.c", ROOT / "d2/main/state.c"]
 HEADER = ROOT / "android/app/src/main/cpp/shared/secretarea.h"
-
-
-def function_body(source: str, name: str) -> str:
-    match = re.search(rf"\b{name}\s*\([^;]*\)\s*\{{", source)
-    if not match:
-        raise AssertionError(f"missing function {name}")
-    start = source.index("{", match.start())
-    depth = 0
-    for index in range(start, len(source)):
-        if source[index] == "{":
-            depth += 1
-        elif source[index] == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start : index + 1]
-    raise AssertionError(f"unterminated function {name}")
 
 
 class SecretAreaSerializationContracts(unittest.TestCase):
@@ -47,8 +32,11 @@ class SecretAreaSerializationContracts(unittest.TestCase):
         )
         self.assertIn("secret_area_restore_saved_found", reader)
         legacy = function_body(source, "secret_area_restore_saved_found")
-        self.assertIn("secret_area_restore_found_from_visited", legacy)
+        self.assertIn("secret_area_restore_found_from_automap(visited, visited_count)", legacy)
         self.assertNotIn("secret_area_restore_found(", legacy)
+        automap = function_body(source, "secret_area_restore_found_from_automap")
+        self.assertIn("level_metadata_request_transits()->num_segments = 0", automap)
+        self.assertIn("secret_area_restore_found_from_visited(&Secret_area_state, visited, visited_count)", automap)
 
     def test_identity_codec_is_bounded_and_explicitly_ordered(self):
         source = (ADAPTER.parent / "secret_area_scan.c").read_text(encoding="utf-8")

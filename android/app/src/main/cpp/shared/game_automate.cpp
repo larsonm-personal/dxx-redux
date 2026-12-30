@@ -5661,12 +5661,12 @@ extern "C" void game_automate_tick(void)
 							const object *ship = &Objects[Players[i].objnum];
 							const physics_info *physics = &ship->mtype.phys_info;
 							LOGI("Arrival ship: player=%d seg=%d mask=%d vel=%d,%d,%d thrust=%d,%d,%d rotvel=%d,%d,%d rotthrust=%d,%d,%d roll=%d",
-							     i, ship->segnum, get_seg_masks(&ship->pos, ship->segnum, ship->size, const_cast<char *>(__FILE__), __LINE__).facemask,
+							     i, ship->segnum, get_seg_masks(&ship->pos, ship->segnum, ship->size, __FILE__, __LINE__).facemask,
 							     physics->velocity.x, physics->velocity.y, physics->velocity.z,
 							     physics->thrust.x, physics->thrust.y, physics->thrust.z,
 							     physics->rotvel.x, physics->rotvel.y, physics->rotvel.z,
 							     physics->rotthrust.x, physics->rotthrust.y, physics->rotthrust.z, physics->turnroll);
-							if (get_seg_masks(&ship->pos, ship->segnum, ship->size, const_cast<char *>(__FILE__), __LINE__).facemask ||
+							if (get_seg_masks(&ship->pos, ship->segnum, ship->size, __FILE__, __LINE__).facemask ||
 							    physics->velocity.x || physics->velocity.y || physics->velocity.z ||
 							    physics->thrust.x || physics->thrust.y || physics->thrust.z ||
 							    physics->rotvel.x || physics->rotvel.y || physics->rotvel.z ||
@@ -5702,7 +5702,7 @@ extern "C" void game_automate_tick(void)
 						if (exit_area) continue;
 						vms_vector center;
 						compute_segment_center(&center, &Segments[seg]);
-						if (get_seg_masks(&center, seg, ConsoleObject->size, const_cast<char *>(__FILE__), __LINE__).facemask) continue;
+						if (get_seg_masks(&center, seg, ConsoleObject->size, __FILE__, __LINE__).facemask) continue;
 						render_reset_gameplay_view_objects();
 						ConsoleObject->pos = center;
 						obj_relink(Players[Player_num].objnum, seg);
@@ -6648,7 +6648,7 @@ extern "C" void game_automate_tick(void)
 					for (int seg = 0; seg <= Highest_segment_index; ++seg) {
 						vms_vector center;
 						compute_segment_center(&center, &Segments[seg]);
-						if (get_seg_masks(&center, seg, ConsoleObject->size, const_cast<char *>(__FILE__), __LINE__).facemask) continue;
+						if (get_seg_masks(&center, seg, ConsoleObject->size, __FILE__, __LINE__).facemask) continue;
 						bool occupied = false;
 						for (int i = 0; i < NumNetPlayerPositions; ++i)
 							if (vm_vec_dist(&center, &Player_init[i].pos) < i2f(100)) occupied = true;
@@ -8018,7 +8018,7 @@ extern "C" void game_automate_tick(void)
 				player_pos = robot_pos;
 				robot_pos.z -= i2f(10);
 				player_pos.z += i2f(10);
-				if (get_seg_masks(&robot_pos, segment, robot.size, const_cast<char *>(__FILE__), __LINE__).sidemask || get_seg_masks(&player_pos, segment, ConsoleObject->size, const_cast<char *>(__FILE__), __LINE__).sidemask) {
+				if (get_seg_masks(&robot_pos, segment, robot.size, __FILE__, __LINE__).sidemask || get_seg_masks(&player_pos, segment, ConsoleObject->size, __FILE__, __LINE__).sidemask) {
 					stop_script_fail("matcen_combat_pose requires room for both actors");
 					break;
 				}

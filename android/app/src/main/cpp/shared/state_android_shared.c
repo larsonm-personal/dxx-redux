@@ -228,15 +228,9 @@ static const char *state_android_current_scope(int coop)
 
 int state_android_save_filename_is_coop(const char *filename)
 {
-	const char *extension;
-
-	if (!filename)
-		return 0;
-	extension = strrchr(filename, '.');
-	return extension &&
-	       (extension[1] == 'm' || extension[1] == 'M') &&
-	       (extension[2] == 'g' || extension[2] == 'G') &&
-	       extension[3] >= '0' && extension[3] <= '9' && !extension[4];
+	int coop;
+	android_save_set_parse_slot(filename, &coop);
+	return coop;
 }
 
 static int state_android_last_save_set_path(char *filename, size_t filename_size,
@@ -305,9 +299,6 @@ static int state_android_read_last_save_set(int coop, char *pilot,
 		*newline = '\0';
 	return pilot[0] && mission[0];
 }
-
-static int state_android_publish_single_file(const char *temporary,
-                                             const char *filename);
 
 static int state_android_write_last_save_set(int coop, const char *pilot,
                                              const char *mission)
@@ -452,27 +443,29 @@ static int state_android_autosave_precheck(int slotnum)
 	return 1;
 }
 
-static int state_android_publish_single_file(const char *temporary,
-                                             const char *filename)
+int state_android_publish_single_file(const char *temporary, const char *filename)
 {
 	char backup[PATH_MAX];
-	int had_prior;
 
-	if (!temporary || !filename ||
-	    snprintf(backup, sizeof(backup), "%s.bak", filename) >=
-	        (int) sizeof(backup))
+	if (!temporary || !filename || !strcmp(temporary, filename))
 		return 0;
-	PHYSFS_delete(backup);
-	had_prior = PHYSFSX_exists(filename, 0);
-	if (had_prior && !PHYSFSX_rename(filename, backup))
+	const int length = snprintf(backup, sizeof(backup), "%s.bak", filename);
+	if (length < 0 || (size_t) length >= sizeof(backup) || !strcmp(temporary, backup))
 		return 0;
+
+	const int had_prior = PHYSFSX_exists(filename, 0);
+	if (had_prior) {
+		PHYSFS_delete(backup);
+		if (!PHYSFSX_rename(filename, backup))
+			return 0;
+	}
 	if (!PHYSFSX_rename(temporary, filename)) {
 		if (had_prior)
 			PHYSFSX_rename(backup, filename);
 		return 0;
 	}
-	if (had_prior)
-		PHYSFS_delete(backup);
+	// Keep a lone backup from an interrupted write until the new file exists.
+	PHYSFS_delete(backup);
 	return 1;
 }
 

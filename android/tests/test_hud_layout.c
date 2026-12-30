@@ -98,6 +98,28 @@ static void test_containment_and_negative_coordinates(void)
 	assert(hud_layout_rects_intersect(&outer, &inner));
 }
 
+static void test_centered_row(void)
+{
+	const hud_layout_rect normal = hud_layout_centered_row(320, 20, 51, 8, 3, 2);
+	const hud_layout_rect wide = hud_layout_centered_row(100, 0, 103, 8, 1, 1);
+
+	assert(normal.x == 131 && normal.y == 18);
+	assert(normal.w == 57 && normal.h == 12);
+	assert(wide.x == -2 && wide.y == -1);
+	assert(wide.w == 105 && wide.h == 10);
+}
+
+static void test_far_edges_beyond_int_range(void)
+{
+	const hud_layout_rect outer = { INT_MAX - 2, INT_MAX - 2, 5, 5 };
+	const hud_layout_rect inner = { INT_MAX - 1, INT_MAX - 1, 1, 1 };
+	const hud_layout_rect distant = { INT_MIN, INT_MIN, 1, 1 };
+
+	assert(hud_layout_rects_intersect(&outer, &inner));
+	assert(hud_layout_rects_intersect(&inner, &outer));
+	assert(!hud_layout_rects_intersect(&outer, &distant));
+}
+
 static void test_empty_rectangles_do_not_overlap(void)
 {
 	const hud_layout_rect normal = { 0, 0, 10, 10 };
@@ -174,6 +196,8 @@ int main(void)
 	test_overlap();
 	test_touching_edges_do_not_overlap();
 	test_containment_and_negative_coordinates();
+	test_centered_row();
+	test_far_edges_beyond_int_range();
 	test_empty_rectangles_do_not_overlap();
 	test_padding_can_turn_a_near_miss_into_overlap();
 	test_boss_health_bar_widths();

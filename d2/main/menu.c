@@ -29,6 +29,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #endif
 #include "key.h"
 #ifdef ANDROID
+#include "android_gamepad_config.h"
 #include "android_menu_navigation.h"
 #endif
 #include "mouse.h"
@@ -62,8 +63,8 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "state.h"
 #include "mission.h"
 #include "songs.h"
+#include "display_mode.h"
 #ifdef ANDROID
-#include "android_render_resolution.h"
 #include "coop_save.h"
 #include "android_log.h"
 #include "android_loading_progress.h"
@@ -240,11 +241,7 @@ try_again:
 		goto try_again;			// They hit Esc during New player config
 
 #ifdef ANDROID
-	{
-		extern void android_apply_gamepad_defaults(void);
-		android_apply_gamepad_defaults();
-		kc_set_controls(); /* Sync kc_joystick[].value with updated PlayerCfg */
-	}
+	android_apply_gamepad_defaults();
 #endif
 
 	strncpy(Players[Player_num].callsign, text, CALLSIGN_LEN);
@@ -350,11 +347,7 @@ int player_menu_handler( listbox *lb, d_event *event, char **list )
 				return 1;		// abort close!
 
 #ifdef ANDROID
-			{
-				extern void android_apply_gamepad_defaults(void);
-				android_apply_gamepad_defaults();
-				kc_set_controls();
-			}
+			android_apply_gamepad_defaults();
 #endif
 
 			WriteConfigFile();		// Update lastplr
@@ -1027,17 +1020,9 @@ int options_menuset(newmenu *menu, d_event *event, void *userdata)
 	return 0;
 }
 
-int gcd(int a, int b)
-{
-	if (!b)
-		return a;
-
-	return gcd(b, a%b);
-}
-
 void change_res()
 {
-	u_int32_t modes[50], new_mode = 0;
+	u_int32_t modes[50], new_mode = Game_screen_mode, aspect = 0;
 	int i = 0, mc = 0, num_presets = 0, citem = -1, opt_cval = -1, opt_fullscr = -1, opt_borderless = -1;
 	int cur_borderless, new_borderless;
 
@@ -1047,12 +1032,14 @@ void change_res()
 	newmenu_item m[50+9];
 	char restext[50][12], crestext[12], casptext[12];
 
-	for (i = 0; i <= num_presets-1; i++)
+	for (i = 0; i < num_presets; i++)
 	{
+		const u_int32_t ratio = display_aspect_ratio(modes[i]);
 		snprintf(restext[mc], sizeof(restext[mc]), "%ix%i", SM_W(modes[i]), SM_H(modes[i]));
 		m[mc].type = NM_TYPE_RADIO;
 		m[mc].text = restext[mc];
-		m[mc].value = ((citem == -1) && (Game_screen_mode == modes[i]) && GameCfg.AspectY == SM_W(modes[i])/gcd(SM_W(modes[i]),SM_H(modes[i])) && GameCfg.AspectX == SM_H(modes[i])/gcd(SM_W(modes[i]),SM_H(modes[i])));
+		m[mc].value = citem == -1 && Game_screen_mode == modes[i] &&
+		              GameCfg.AspectY == SM_W(ratio) && GameCfg.AspectX == SM_H(ratio);
 		m[mc].group = 0;
 		if (m[mc].value)
 			citem = mc;
@@ -1065,10 +1052,10 @@ void change_res()
 	m[mc].type = NM_TYPE_RADIO; m[mc].text = "use custom values"; m[mc].value = (citem == -1); m[mc].group = 0; mc++;
 	m[mc].type = NM_TYPE_TEXT; m[mc].text = "resolution:"; mc++;
 	snprintf(crestext, sizeof(crestext), "%ix%i", SM_W(Game_screen_mode), SM_H(Game_screen_mode));
-	m[mc].type = NM_TYPE_INPUT; m[mc].text = crestext; m[mc].text_len = 11; modes[mc] = 0; mc++;
+	m[mc].type = NM_TYPE_INPUT; m[mc].text = crestext; m[mc].text_len = 11; mc++;
 	m[mc].type = NM_TYPE_TEXT; m[mc].text = "aspect:"; mc++;
 	snprintf(casptext, sizeof(casptext), "%ix%i", GameCfg.AspectY, GameCfg.AspectX);
-	m[mc].type = NM_TYPE_INPUT; m[mc].text = casptext; m[mc].text_len = 11; modes[mc] = 0; mc++;
+	m[mc].type = NM_TYPE_INPUT; m[mc].text = casptext; m[mc].text_len = 11; mc++;
 	m[mc].type = NM_TYPE_TEXT; m[mc].text = ""; mc++; // little space for overview
 	// fullscreen
 	opt_fullscr = mc;
@@ -1085,7 +1072,7 @@ void change_res()
 	// menu is done, now do what we need to do
 
 	// check which resolution field was selected
-	for (i = 0; i <= mc; i++)
+	for (i = 0; i < mc; i++)
 		if ((m[i].type == NM_TYPE_RADIO) && (m[i].group==0) && (m[i].value == 1))
 			break;
 
@@ -1098,41 +1085,18 @@ void change_res()
 
 	if (i == opt_cval) // set custom resolution and aspect
 	{
-		u_int32_t cmode = Game_screen_mode, casp = Game_screen_mode;
-		int custom_width, custom_height;
-
-		if (!strchr(crestext, 'x'))
-			return;
-
-		custom_width = atoi(crestext);
-		custom_height = atoi(strchr(crestext, 'x')+1);
-		cmode = SM(custom_width, custom_height);
-		if (
-#ifdef ANDROID
-			!android_render_resolution_valid(custom_width, custom_height)
-#else
-			SM_W(cmode) < 320 || SM_H(cmode) < 200
-#endif
-		) // oh oh - the resolution is invalid. Revert!
-		{
+		if (!parse_custom_display_mode(crestext, casptext, &new_mode, &aspect))
 			nm_messagebox( TXT_WARNING, 1, "OK", "Entered resolution is unsupported.\nReverting ..." );
-			cmode = new_mode;
-		}
-
-		casp = cmode;
-		if (strchr(casptext, 'x')) // we even have a custom aspect set up
-		{
-			casp = SM(atoi(casptext), atoi(strchr(casptext, 'x')+1));
-		}
-		GameCfg.AspectY = SM_W(casp)/gcd(SM_W(casp),SM_H(casp));
-		GameCfg.AspectX = SM_H(casp)/gcd(SM_W(casp),SM_H(casp));
-		new_mode = cmode;
 	}
-	else if (i >= 0 && i < num_presets) // set preset resolution
+	else if (i < num_presets) // set preset resolution
 	{
 		new_mode = modes[i];
-		GameCfg.AspectY = SM_W(new_mode)/gcd(SM_W(new_mode),SM_H(new_mode));
-		GameCfg.AspectX = SM_H(new_mode)/gcd(SM_W(new_mode),SM_H(new_mode));
+		aspect = display_aspect_ratio(new_mode);
+	}
+	if (aspect)
+	{
+		GameCfg.AspectY = SM_W(aspect);
+		GameCfg.AspectX = SM_H(aspect);
 	}
 
 	// clean up and apply everything
@@ -2770,12 +2734,13 @@ void do_options_menu()
 }
 
 #ifndef RELEASE
-int polygon_models_viewer_handler(window *wind, d_event *event)
+static int polygon_models_viewer_handler(window *wind, d_event *event, void *userdata)
 {
 	static int view_idx = 0;
 	int key = 0;
 	static vms_angvec ang;
 
+	(void)userdata;
 	switch (event->type)
 	{
 		case EVENT_WINDOW_ACTIVATED:
@@ -2846,11 +2811,11 @@ int polygon_models_viewer_handler(window *wind, d_event *event)
 
 void polygon_models_viewer()
 {
-	window *wind = window_create(&grd_curscreen->sc_canvas, 0, 0, SWIDTH, SHEIGHT, (int (*)(window *, d_event *, void *))polygon_models_viewer_handler, NULL);
+	window *wind = window_create(&grd_curscreen->sc_canvas, 0, 0, SWIDTH, SHEIGHT, polygon_models_viewer_handler, NULL);
 	if (!wind)
 	{
 		d_event event = { EVENT_WINDOW_CLOSE };
-		polygon_models_viewer_handler(NULL, &event);
+		polygon_models_viewer_handler(NULL, &event, NULL);
 		return;
 	}
 
@@ -2858,7 +2823,7 @@ void polygon_models_viewer()
 		event_process();
 }
 
-int gamebitmaps_viewer_handler(window *wind, d_event *event)
+static int gamebitmaps_viewer_handler(window *wind, d_event *event, void *userdata)
 {
 	static int view_idx = 0;
 	int key = 0;
@@ -2869,6 +2834,7 @@ int gamebitmaps_viewer_handler(window *wind, d_event *event)
 	grs_bitmap *bm;
 	extern int Num_bitmap_files;
 
+	(void)userdata;
 	switch (event->type)
 	{
 		case EVENT_WINDOW_ACTIVATED:
@@ -2924,11 +2890,11 @@ int gamebitmaps_viewer_handler(window *wind, d_event *event)
 
 void gamebitmaps_viewer()
 {
-	window *wind = window_create(&grd_curscreen->sc_canvas, 0, 0, SWIDTH, SHEIGHT, (int (*)(window *, d_event *, void *))gamebitmaps_viewer_handler, NULL);
+	window *wind = window_create(&grd_curscreen->sc_canvas, 0, 0, SWIDTH, SHEIGHT, gamebitmaps_viewer_handler, NULL);
 	if (!wind)
 	{
 		d_event event = { EVENT_WINDOW_CLOSE };
-		gamebitmaps_viewer_handler(NULL, &event);
+		gamebitmaps_viewer_handler(NULL, &event, NULL);
 		return;
 	}
 

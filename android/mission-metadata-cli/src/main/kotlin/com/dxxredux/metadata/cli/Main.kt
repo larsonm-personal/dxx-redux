@@ -86,7 +86,7 @@ fun main(args: Array<String>) {
 }
 
 private fun descriptorJson(file: File) =
-    MissionDescriptorPolicy.parse(file.name, MissionDescriptorPolicy.decode(file.readBytes())).let { descriptor ->
+    MissionDescriptorPolicy.parse(file).let { descriptor ->
         buildJsonObject {
             put("display_name", descriptor.displayName)
             put("filename", file.name)

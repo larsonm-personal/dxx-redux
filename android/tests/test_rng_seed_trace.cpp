@@ -41,21 +41,26 @@ int main(int argc, char **argv)
 	}
 	input_demo_rng_trace_start();
 	input_demo_rng_trace_set_context(7, 123456);
+	const char *seed_function = "seed\\name\t\"quoted\"\n";
 	for (unsigned int seed : seeds) {
 		for (int stream = 0; stream < D_RNG_STREAM_COUNT; ++stream) {
 			const auto selected = static_cast<d_rng_stream>(stream);
 			const bool has_state = d_rand_get_replay_mode_for_stream(selected) == D_RAND_REPLAY_MODE_LCG_STATE;
 			unsigned int before = 0;
 			d_rand_get_stream_state(selected, &before);
-			d_srand_annotated(selected, seed, "rng-seed-test", "seed", 42);
+			d_srand_annotated(selected, seed, R"(C:\build\d1\maths\rand.c)", seed_function, 42);
 			json reseed = { { "type", "srand" }, { "stream", stream }, { "seed", seed }, { "call_count", counts[stream] } };
+			reseed["file"] = "d1/maths/rand.c";
+			reseed["func"] = seed_function;
 			if (has_state) {
 				reseed["state_before"] = before;
 				reseed["state_after"] = seed;
 			}
 			expected.push_back(reseed);
-			const int result = d_rand_annotated(selected, "rng-seed-test", "draw", 43);
+			const int result = d_rand_annotated(selected, "/build/android/tests/rng.cpp", "draw", 43);
 			json draw = { { "type", "rand" }, { "stream", stream }, { "result", result }, { "call_count", ++counts[stream] } };
+			draw["file"] = "android/tests/rng.cpp";
+			draw["func"] = "draw";
 			if (has_state) {
 				unsigned int after = 0;
 				d_rand_get_stream_state(selected, &after);
@@ -83,7 +88,7 @@ int main(int argc, char **argv)
 			if (!std::getline(input, line)) throw std::runtime_error("Missing trace event");
 			json actual = json::parse(line);
 			if (actual.value("stream", 0) == 0) actual["stream"] = 0;
-			if (actual.at("seq") != i || actual.at("frame") != 7 || actual.at("gt") != 123456 || actual.at("file") != "rng-seed-test")
+			if (actual.at("seq") != i || actual.at("frame") != 7 || actual.at("gt") != 123456)
 				throw std::runtime_error("Incorrect event context");
 			if (actual.contains("state_before") != expected[i].contains("state_before") || actual.contains("state_after") != expected[i].contains("state_after"))
 				throw std::runtime_error("Incorrect state availability");

@@ -3,11 +3,15 @@ package com.dxxredux.app
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 import kotlin.io.path.createTempDirectory
 
 class AudioSourceManagerArtifactPathsTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun reportsManagedInternalArtifactPathsForMergedLocalSource() {
         val filesDir = createTempDirectory("test-audiosrc-artifacts").toFile()
@@ -104,7 +108,7 @@ class AudioSourceManagerArtifactPathsTest {
         val externalCue = File(externalDir, "custom-disc.cue").apply { writeText("external cue") }
         val externalBin = File(externalDir, "custom-disc.bin").apply { writeText("external bin") }
         val manager = AudioSourceManager(filesDir)
-        manager.installTestSource(externalCustomSource(internalCue.name, externalBin))
+        manager.addSource(externalCustomSource(internalCue.name, externalBin))
 
         manager.removeSource("external-custom") { _, _ -> }
 
@@ -125,7 +129,7 @@ class AudioSourceManagerArtifactPathsTest {
             }
         val externalBin = File(externalDir, "forged.bin").apply { writeText("external bin") }
         val manager = AudioSourceManager(filesDir)
-        manager.installTestSource(externalCustomSource(externalCue.absolutePath, externalBin))
+        manager.addSource(externalCustomSource(externalCue.absolutePath, externalBin))
 
         manager.clearAll()
 
@@ -147,7 +151,7 @@ class AudioSourceManagerArtifactPathsTest {
             }
         val binFile = File(artifactDir, "owned.bin").apply { writeText("owned bin") }
         val manager = AudioSourceManager(filesDir)
-        manager.installTestSource(externalCustomSource(cueFile.absolutePath, binFile))
+        manager.addSource(externalCustomSource(cueFile.absolutePath, binFile))
 
         manager.removeSource("external-custom") { _, _ -> }
 
@@ -162,7 +166,7 @@ class AudioSourceManagerArtifactPathsTest {
         val instFile = File(setDir, "DESCENT_II.inst").apply { writeText("cue") }
         val gogFile = File(setDir, "DESCENT_II.gog").apply { writeText("audio") }
         val manager = AudioSourceManager(filesDir, setDir)
-        manager.installTestSource(
+        manager.addSource(
             AudioSourceManager.AudioSource(
                 id = "gog",
                 cuePath = instFile.relativeTo(filesDir).path,
@@ -183,7 +187,7 @@ class AudioSourceManagerArtifactPathsTest {
 
     @Test
     fun reportsOnlySafHelperArtifactsForSafBackedSources() {
-        val filesDir = File("build/test-audiosrc-helper-artifacts").absoluteFile
+        val filesDir = temporaryFolder.root
         val sources =
             listOf(
                 AudioSourceManager.AudioSource(
@@ -231,11 +235,4 @@ class AudioSourceManagerArtifactPathsTest {
         legacyDiscId = 0L,
         binContentUris = listOf(binFile.absolutePath),
     )
-
-    private fun AudioSourceManager.installTestSource(source: AudioSourceManager.AudioSource) {
-        AudioSourceManager::class.java.getDeclaredField("sources").apply {
-            isAccessible = true
-            set(this@installTestSource, mutableListOf(source))
-        }
-    }
 }

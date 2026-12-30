@@ -1,37 +1,14 @@
 import math
-import re
 import threading
 import unittest
 from collections import deque
 from pathlib import Path
 
+from native_source import function_body, require_order
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_PATH = REPO_ROOT / "android/app/src/main/cpp/shared/digi_tsf_music.c"
-
-
-def function_body(source: str, name: str) -> str:
-    match = re.search(rf"\b{name}\s*\([^;]*?\)\s*\{{", source, re.DOTALL)
-    if not match:
-        raise AssertionError(f"missing function {name}")
-    start = match.end() - 1
-    depth = 0
-    for index in range(start, len(source)):
-        if source[index] == "{":
-            depth += 1
-        elif source[index] == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start + 1 : index]
-    raise AssertionError(f"unterminated function {name}")
-
-
-def require_order(test: unittest.TestCase, text: str, *needles: str) -> None:
-    position = 0
-    for needle in needles:
-        found = text.find(needle, position)
-        test.assertNotEqual(-1, found, f"missing ordered token: {needle}")
-        position = found + len(needle)
 
 
 class TuningQueueModel:

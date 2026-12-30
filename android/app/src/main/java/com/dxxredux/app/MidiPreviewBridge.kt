@@ -1,8 +1,6 @@
 package com.dxxredux.app
 
 import android.content.Context
-import android.media.AudioManager
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * JNI bridge for MIDI/HMP preview playback in the launcher.
@@ -10,30 +8,9 @@ import java.util.concurrent.atomic.AtomicLong
  * Uses a standalone C player (midi_preview.c) that renders MIDI via
  * FluidSynth or ymfm and outputs through OpenSL ES -- no SDL required.
  */
-object MidiPreviewBridge {
-    const val STATE_STOPPED = 0
-    const val STATE_PLAYING = 1
-    const val STATE_PAUSED = -1
-    private val lifecycleLock = Any()
-    private val requestedGeneration = AtomicLong()
-
-    fun reserveStart(): Long = requestedGeneration.incrementAndGet()
-
+internal object MidiPreviewBridge : NativePreviewBridge() {
     init {
         System.loadLibrary("dxx-redux-d2")
-    }
-
-    data class PlaybackState(
-        val state: Int,
-        val positionMs: Int,
-        val durationMs: Int,
-        val renderer: String = "sf2",
-    )
-
-    fun getNativeSampleRate(context: Context): Int {
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val rateStr = am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
-        return rateStr?.toIntOrNull() ?: 48000
     }
 
     private fun initProfile(
@@ -53,7 +30,7 @@ object MidiPreviewBridge {
         reverb: Boolean,
         chorus: Boolean,
     ) = synchronized(lifecycleLock) {
-        requestedGeneration.incrementAndGet()
+        invalidateStart()
         val store = SoundfontStore(context)
         store.selectEffects(reverb, chorus) { rev, cho ->
             nativeInit(
@@ -72,7 +49,7 @@ object MidiPreviewBridge {
         context: Context,
         preset: String,
     ) = synchronized(lifecycleLock) {
-        requestedGeneration.incrementAndGet()
+        invalidateStart()
         val store = SoundfontStore(context)
         store.selectEq(preset) { selected ->
             val state = store.read()
@@ -99,7 +76,7 @@ object MidiPreviewBridge {
         context: Context,
         id: String,
     ) = synchronized(lifecycleLock) {
-        requestedGeneration.incrementAndGet()
+        invalidateStart()
         val store = SoundfontStore(context)
         store.select(id) { initProfile(context, it, store.read().renderer == "ymfm") }
     }
@@ -108,7 +85,7 @@ object MidiPreviewBridge {
         context: Context,
         renderer: String,
     ) = synchronized(lifecycleLock) {
-        requestedGeneration.incrementAndGet()
+        invalidateStart()
         SoundfontStore(context).selectRenderer(renderer) { path, fm -> initProfile(context, path, fm) }
     }
 
@@ -118,7 +95,7 @@ object MidiPreviewBridge {
     ) = synchronized(lifecycleLock) {
         val store = SoundfontStore(context)
         store.delete(id) { path ->
-            requestedGeneration.incrementAndGet()
+            invalidateStart()
             initProfile(context, path, store.read().renderer == "ymfm")
         }
     }
@@ -129,7 +106,7 @@ object MidiPreviewBridge {
         context: Context,
         preset: GameSettingsPreset,
     ) = synchronized(lifecycleLock) {
-        requestedGeneration.incrementAndGet()
+        invalidateStart()
         val store = SoundfontStore(context)
         val old = store.read()
         var first = true
@@ -148,56 +125,22 @@ object MidiPreviewBridge {
         }
     }
 
-    /**
-     * Start MIDI/HMP preview from raw file bytes.
-     * @param data raw file bytes (HMP or standard MIDI)
-     * @param isHmp true if the data is HMP format
-     * @param sampleRate device native sample rate
-     */
+    /** Reserve before reading the track so a Stop or settings change can cancel pending playback */
     fun start(
+        context: Context,
         data: ByteArray,
         isHmp: Boolean,
-        sampleRate: Int,
-    ): Boolean = startReserved(reserveStart(), data, isHmp, sampleRate)
-
-    fun startReserved(
-        generation: Long,
-        data: ByteArray,
-        isHmp: Boolean,
-        sampleRate: Int,
         hogPath: String = "",
         song: String = "",
+        generation: Long = reserveStart(),
     ): Boolean =
-        synchronized(lifecycleLock) {
-            if (generation != requestedGeneration.get()) return@synchronized false
+        runReserved(generation) {
+            check(init(context)) { "Could not load the selected soundfont" }
+            val sampleRate = previewSampleRate(context)
             synchronized(MidiEnumerationBridge.nativeDataLock) {
                 nativeStart(data, isHmp, sampleRate, hogPath, song)
             }
         }
-
-    fun stop() =
-        synchronized(lifecycleLock) {
-            requestedGeneration.incrementAndGet()
-            nativeStop()
-        }
-
-    fun pause() = synchronized(lifecycleLock) { nativePause() }
-
-    fun resume() = synchronized(lifecycleLock) { nativeResume() }
-
-    fun seek(fraction: Float): Boolean = synchronized(lifecycleLock) { nativeSeek(fraction) }
-
-    fun getState(): PlaybackState {
-        val raw = synchronized(lifecycleLock) { nativeGetState() }
-        val parts = raw.split("|")
-        if (parts.size != 4) return PlaybackState(STATE_STOPPED, 0, 0)
-        return PlaybackState(
-            state = parts[0].toIntOrNull() ?: STATE_STOPPED,
-            positionMs = parts[1].toIntOrNull() ?: 0,
-            durationMs = parts[2].toIntOrNull() ?: 0,
-            renderer = parts[3],
-        )
-    }
 
     /** Read a file entry from a HOG archive. Returns null if not found. */
     fun readHogEntry(
@@ -228,15 +171,15 @@ object MidiPreviewBridge {
         song: String,
     ): Boolean
 
-    @JvmStatic private external fun nativeStop()
+    external override fun nativeStop()
 
-    @JvmStatic private external fun nativePause()
+    external override fun nativePause()
 
-    @JvmStatic private external fun nativeResume()
+    external override fun nativeResume()
 
-    @JvmStatic private external fun nativeSeek(fraction: Float): Boolean
+    external override fun nativeSeek(fraction: Float): Boolean
 
-    @JvmStatic private external fun nativeGetState(): String
+    external override fun nativeGetState(): String
 
     @JvmStatic private external fun nativeReadHogEntry(
         hogPath: String,

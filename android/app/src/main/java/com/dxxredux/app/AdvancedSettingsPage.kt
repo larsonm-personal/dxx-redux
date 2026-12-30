@@ -9,18 +9,13 @@ import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -631,31 +626,7 @@ fun AdvancedSettingsPage(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .safeDrawingPadding()
-                    .padding(16.dp)
-                    .repeatVerticalDpadFocus(),
-        ) {
-            // Top bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = onBack, modifier = Modifier.focusRequester(initialFocus).tvFocusBorder()) {
-                    Text("< Back", fontSize = 14.sp)
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    "Advanced Settings",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-
+        SettingsPageColumn("Advanced Settings", initialFocus, onBack) {
             Spacer(modifier = Modifier.height(12.dp))
 
             Box(modifier = Modifier.weight(1f)) {
@@ -1015,7 +986,7 @@ fun AdvancedSettingsPage(
                         Spacer(modifier = Modifier.height(16.dp))
                     }
                 }
-                ScrollArrows(scrollState)
+                SharedScrollArrows(scrollState)
             }
         }
     }
@@ -1069,7 +1040,7 @@ private fun RouteMetadataPrecomputeSection(
                     scope.launch {
                         val uri =
                             withContext(Dispatchers.IO) {
-                                copyFileToCache(ctx, monitor.logFile, FileProviderGrantStore.FILE_VIEW)
+                                FileProviderGrantStore.copy(ctx, monitor.logFile, FileProviderGrantStore.FILE_VIEW)
                             }
                         openTextFile(ctx, uri)
                     }
@@ -1390,7 +1361,6 @@ private fun DebugLoggingSection(initialLogFiles: List<File>) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("dxx_prefs", android.content.Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
-    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val categoryStates =
         remember {
             mutableStateListOf(*Array(DebugLogCategory.COUNT) { DebugLog.isCategoryEnabled(ctx, it) })
@@ -1399,9 +1369,6 @@ private fun DebugLoggingSection(initialLogFiles: List<File>) {
     var logFingerprint by remember(initialLogFiles) {
         mutableStateOf(debugLogFileFingerprint(initialLogFiles))
     }
-    var showDeleteDialog by remember { mutableStateOf(false) }
-    var transferProgress by remember { mutableStateOf<LauncherCopyProgress?>(null) }
-    val dateFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
 
     suspend fun refreshLogFiles() {
         val refreshed = withContext(Dispatchers.IO) { DebugLog.listLogFiles(ctx) }
@@ -1505,128 +1472,10 @@ private fun DebugLoggingSection(initialLogFiles: List<File>) {
 
     if (logFiles.isNotEmpty()) {
         Spacer(modifier = Modifier.height(4.dp))
-        for (file in logFiles) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .tvFocusBorder()
-                            .clickable {
-                                scope.launch {
-                                    try {
-                                        val uri =
-                                            withContext(Dispatchers.IO) {
-                                                FileProviderGrantStore.copyLogSnapshot(
-                                                    ctx,
-                                                    file,
-                                                    FileProviderGrantStore.FILE_VIEW,
-                                                ) { progress ->
-                                                    mainHandler.post { transferProgress = progress }
-                                                }
-                                            }
-                                        transferProgress = null
-                                        openTextFile(ctx, uri)
-                                    } catch (e: Exception) {
-                                        transferProgress = null
-                                        Toast.makeText(ctx, "Open failed: ${e.message}", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }.padding(horizontal = 4.dp, vertical = 2.dp),
-                ) {
-                    Text(file.name, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
-                    val date = dateFmt.format(Date(file.lastModified()))
-                    Text(
-                        "$date -- ${formatBinarySize(file.length())}",
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            val ok =
-                                withContext(Dispatchers.IO) {
-                                    saveToDownloads(ctx, file, includeGameFiles = true) { progress ->
-                                        mainHandler.post { transferProgress = progress }
-                                    }
-                                }
-                            transferProgress = null
-                            Toast
-                                .makeText(
-                                    ctx,
-                                    if (ok) "Saved to Downloads/${file.name}" else "Save failed",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                        }
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.height(28.dp),
-                ) {
-                    Text("Save", fontSize = 11.sp)
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            try {
-                                val uri =
-                                    withContext(Dispatchers.IO) {
-                                        FileProviderGrantStore.copyLogSnapshot(
-                                            ctx,
-                                            file,
-                                            FileProviderGrantStore.DEBUG_LOG_EXPORTS,
-                                        ) { progress ->
-                                            mainHandler.post { transferProgress = progress }
-                                        }
-                                    }
-                                transferProgress = null
-                                shareTextFile(ctx, uri, "Share Debug Log")
-                            } catch (e: Exception) {
-                                transferProgress = null
-                                Toast.makeText(ctx, "Share failed: ${e.message}", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.height(28.dp),
-                ) {
-                    Text("Share", fontSize = 11.sp)
-                }
-            }
-        }
-        FileTransferProgress(transferProgress)
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = { showDeleteDialog = true },
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-            modifier = Modifier.height(32.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFF44336)),
-        ) {
-            Text("Delete All Logs", fontSize = 12.sp)
-        }
-        if (showDeleteDialog) {
-            AlertDialog(
-                onDismissRequest = { showDeleteDialog = false },
-                title = { Text("Delete All Logs") },
-                text = { Text("Delete all debug log files? This cannot be undone") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        DebugLog.deleteAllLogs(ctx)
-                        logFiles = emptyList()
-                        showDeleteDialog = false
-                    }) {
-                        Text("Delete", color = Color(0xFFF44336))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel") }
-                },
-            )
+        DiagnosticFileList(logFiles, FileProviderGrantStore.DEBUG_LOG_EXPORTS, "Share Debug Log")
+        DeleteFilesButton("Delete All Logs", "Delete all debug log files? This cannot be undone") {
+            DebugLog.deleteAllLogs(ctx)
+            logFiles = emptyList()
         }
     }
 }
@@ -1634,12 +1483,7 @@ private fun DebugLoggingSection(initialLogFiles: List<File>) {
 @Composable
 private fun CrashReportsSection(initialCrashFiles: List<File>) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     var crashFiles by remember(initialCrashFiles) { mutableStateOf(initialCrashFiles) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
-    var transferProgress by remember { mutableStateOf<LauncherCopyProgress?>(null) }
-    val dateFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
 
     Text("Crash Reports", fontWeight = FontWeight.Bold, fontSize = 14.sp)
     Spacer(modifier = Modifier.height(4.dp))
@@ -1654,128 +1498,14 @@ private fun CrashReportsSection(initialCrashFiles: List<File>) {
         Spacer(modifier = Modifier.height(8.dp))
         Text("Reports (${crashFiles.size})", fontSize = 12.sp, fontWeight = FontWeight.Medium)
         Spacer(modifier = Modifier.height(4.dp))
-        for (file in crashFiles) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .tvFocusBorder()
-                            .clickable {
-                                scope.launch {
-                                    try {
-                                        val uri =
-                                            withContext(Dispatchers.IO) {
-                                                copyFileToCache(
-                                                    ctx,
-                                                    file,
-                                                    FileProviderGrantStore.FILE_VIEW,
-                                                ) { progress ->
-                                                    mainHandler.post { transferProgress = progress }
-                                                }
-                                            }
-                                        transferProgress = null
-                                        openTextFile(ctx, uri)
-                                    } catch (e: Exception) {
-                                        transferProgress = null
-                                        Toast.makeText(ctx, "Open failed: ${e.message}", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }.padding(horizontal = 4.dp, vertical = 2.dp),
-                ) {
-                    Text(file.name, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
-                    val date = dateFmt.format(Date(file.lastModified()))
-                    Text(
-                        "$date -- ${formatBinarySize(file.length())}",
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            val ok =
-                                withContext(Dispatchers.IO) {
-                                    saveToDownloads(ctx, file, includeGameFiles = true) { progress ->
-                                        mainHandler.post { transferProgress = progress }
-                                    }
-                                }
-                            transferProgress = null
-                            Toast
-                                .makeText(
-                                    ctx,
-                                    if (ok) "Saved to Downloads/${file.name}" else "Save failed",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                        }
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.height(28.dp),
-                ) {
-                    Text("Save", fontSize = 11.sp)
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            try {
-                                val uri =
-                                    withContext(Dispatchers.IO) {
-                                        copyFileToCache(
-                                            ctx,
-                                            file,
-                                            FileProviderGrantStore.CRASH_LOG_EXPORTS,
-                                        ) { progress ->
-                                            mainHandler.post { transferProgress = progress }
-                                        }
-                                    }
-                                transferProgress = null
-                                shareTextFile(ctx, uri, "Share Crash Report")
-                            } catch (e: Exception) {
-                                transferProgress = null
-                                Toast.makeText(ctx, "Share failed: ${e.message}", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.height(28.dp),
-                ) {
-                    Text("Share", fontSize = 11.sp)
-                }
-            }
-        }
-        FileTransferProgress(transferProgress)
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = { showDeleteDialog = true },
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-            modifier = Modifier.height(32.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFF44336)),
+        DiagnosticFileList(crashFiles, FileProviderGrantStore.CRASH_LOG_EXPORTS, "Share Crash Report")
+        DeleteFilesButton(
+            label = "Delete All Reports",
+            prompt = "Delete all crash report files? This cannot be undone",
+            title = "Delete All Crash Reports",
         ) {
-            Text("Delete All Reports", fontSize = 12.sp)
-        }
-        if (showDeleteDialog) {
-            AlertDialog(
-                onDismissRequest = { showDeleteDialog = false },
-                title = { Text("Delete All Crash Reports") },
-                text = { Text("Delete all crash report files? This cannot be undone") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        CrashLog.deleteAllCrashFiles(ctx)
-                        crashFiles = emptyList()
-                        showDeleteDialog = false
-                    }) {
-                        Text("Delete", color = Color(0xFFF44336))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel") }
-                },
-            )
+            CrashLog.deleteAllCrashFiles(ctx)
+            crashFiles = emptyList()
         }
     } else {
         Spacer(modifier = Modifier.height(4.dp))
@@ -1783,6 +1513,140 @@ private fun CrashReportsSection(initialCrashFiles: List<File>) {
             "No crash reports",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun DiagnosticFileList(
+    files: List<File>,
+    exportRoot: String,
+    shareTitle: String,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dateFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    var transferProgress by remember { mutableStateOf<LauncherCopyProgress?>(null) }
+    val onProgress: (LauncherCopyProgress) -> Unit = { progress ->
+        mainHandler.post { transferProgress = progress }
+    }
+
+    fun viewOrShare(
+        file: File,
+        share: Boolean,
+    ) {
+        scope.launch {
+            try {
+                val uri =
+                    withContext(Dispatchers.IO) {
+                        // Opening a crash report shows the original text. Exports and live logs include a snapshot
+                        val root = if (share) exportRoot else FileProviderGrantStore.FILE_VIEW
+                        if (!share && exportRoot == FileProviderGrantStore.CRASH_LOG_EXPORTS) {
+                            FileProviderGrantStore.copy(ctx, file, root, onProgress)
+                        } else {
+                            FileProviderGrantStore.copyLogSnapshot(ctx, file, root, onProgress)
+                        }
+                    }
+                if (share) shareTextFile(ctx, uri, shareTitle) else openTextFile(ctx, uri)
+            } catch (e: Exception) {
+                ensureActive()
+                val action = if (share) "Share" else "Open"
+                Toast.makeText(ctx, "$action failed: ${e.message}", Toast.LENGTH_SHORT).show()
+            } finally {
+                transferProgress = null
+            }
+        }
+    }
+
+    fun save(file: File) {
+        scope.launch {
+            val saved =
+                withContext(Dispatchers.IO) {
+                    saveToDownloads(ctx, file, includeGameFiles = true, onProgress = onProgress)
+                }
+            transferProgress = null
+            val message = if (saved) "Saved to Downloads/${file.name}" else "Save failed"
+            Toast.makeText(ctx, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val buttonPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+    for (file in files) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .tvFocusBorder()
+                        .clickable { viewOrShare(file, share = false) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+            ) {
+                Text(file.name, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                val date = dateFmt.format(Date(file.lastModified()))
+                Text(
+                    "$date -- ${formatBinarySize(file.length())}",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            OutlinedButton(
+                onClick = { save(file) },
+                contentPadding = buttonPadding,
+                modifier = Modifier.height(28.dp),
+            ) {
+                Text("Save", fontSize = 11.sp)
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            OutlinedButton(
+                onClick = { viewOrShare(file, share = true) },
+                contentPadding = buttonPadding,
+                modifier = Modifier.height(28.dp),
+            ) {
+                Text("Share", fontSize = 11.sp)
+            }
+        }
+    }
+    FileTransferProgress(transferProgress)
+}
+
+@Composable
+private fun DeleteFilesButton(
+    label: String,
+    prompt: String,
+    title: String = label,
+    onDelete: () -> Unit,
+) {
+    var showDialog by remember { mutableStateOf(false) }
+    Spacer(modifier = Modifier.height(8.dp))
+    OutlinedButton(
+        onClick = { showDialog = true },
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        modifier = Modifier.height(32.dp),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFF44336)),
+    ) {
+        Text(label, fontSize = 12.sp)
+    }
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = { showDialog = false },
+            title = { Text(title) },
+            text = { Text(prompt) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDelete()
+                    showDialog = false
+                }) {
+                    Text("Delete", color = Color(0xFFF44336))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDialog = false }) { Text("Cancel") }
+            },
         )
     }
 }
@@ -3130,40 +2994,6 @@ private fun ImportLocationSection(filesDir: File) {
 private fun formatSize(bytes: Long): String = formatBinarySize(bytes)
 
 @Composable
-private fun BoxScope.ScrollArrows(scrollState: ScrollState) {
-    if (scrollState.canScrollBackward) {
-        Surface(
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            shadowElevation = 2.dp,
-        ) {
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowUp,
-                contentDescription = "Scroll up",
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-    if (scrollState.canScrollForward) {
-        Surface(
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            shadowElevation = 2.dp,
-        ) {
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = "Scroll down",
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
 private fun FileTransferProgress(progress: LauncherCopyProgress?) {
     if (progress == null) return
     Spacer(modifier = Modifier.height(6.dp))
@@ -3176,18 +3006,6 @@ private fun FileTransferProgress(progress: LauncherCopyProgress?) {
         LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp))
     }
 }
-
-private fun copyFileToCache(
-    context: android.content.Context,
-    file: File,
-    dirName: String,
-    onProgress: (LauncherCopyProgress) -> Unit = {},
-): Uri =
-    if (dirName == FileProviderGrantStore.CRASH_LOG_EXPORTS) {
-        FileProviderGrantStore.copyLogSnapshot(context, file, dirName, onProgress)
-    } else {
-        FileProviderGrantStore.copy(context, file, dirName, onProgress)
-    }
 
 private fun openTextFile(
     context: android.content.Context,

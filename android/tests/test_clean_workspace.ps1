@@ -418,9 +418,46 @@ try {
     Assert-CleanupExists 'temp/exclusion-sibling/delete.bin' $false
     $badExclude = $false
     try { & $helper -RepositoryRoot $fixture -Preview -ExcludePaths (Split-Path $fixture) } catch {
-        $badExclude = $_.Exception.Message -match 'Excluded path must be below'
+        $badExclude = $_.Exception.Message -match 'path must be below the repository root'
     }
     if (-not $badExclude) { throw 'Outside-repository exclusion was accepted' }
+
+    # A targeted pass still traverses the owning scratch root and honors all guards
+    foreach ($item in @('temp/selected [1]/output.log', 'temp/selected [1]/other.log',
+            'temp/overlap/a/b/file.log', 'temp/overlap/a/other.log',
+            'temp/selected-tree/drop/apk.bin', 'temp/selected-tree/keep/input.bin',
+            'temp/selected-avd/userdata.img', 'temp/selected-avd/results.log',
+            'temp/selected-nested/.git/config', 'temp/selected-nested/keep.log',
+            'temp/selected-locked/owner.lock', 'temp/selected-locked/output.log')) {
+        New-CleanupFixtureFile $item
+    }
+    $chosen = @('temp/selected [1]/output.log', (Join-Path $fixture 'temp/selected-tree'),
+        'temp/overlap/a/b/file.log', 'temp/overlap',
+        'temp/selected-avd/results.log', 'temp/selected-nested/keep.log', 'temp/selected-locked/output.log',
+        'temp/tracked.log', 'temp/user-notes.txt', 'android/temp/link/precious.log', 'game_data/precious.log')
+    $selection = @{
+        RepositoryRoot = $fixture; TemporaryOnly = $true; TemporaryPaths = $chosen
+        ExcludePaths = 'temp/selected-tree/keep'; PreserveEmulatorWorkspaces = $true
+    }
+    $guard = [IO.File]::Open((Join-Path $fixture 'temp/selected-locked/owner.lock'), 'Open', 'Read', 'None')
+    try {
+        & $helper @selection -Preview
+        Assert-CleanupExists 'temp/selected [1]/output.log'
+        & $helper @selection
+    } finally { $guard.Dispose() }
+    Assert-CleanupExists 'temp/selected [1]/output.log' $false
+    Assert-CleanupExists 'temp/overlap' $false
+    Assert-CleanupExists 'temp/selected-tree/drop' $false
+    foreach ($path in @('temp/selected [1]/other.log', 'temp/selected-tree/keep/input.bin',
+            'temp/selected-avd/results.log', 'temp/selected-nested/keep.log', 'temp/selected-locked/output.log',
+            'temp/tracked.log', 'temp/user-notes.txt', 'outside/precious.log', 'game_data/precious.log')) {
+        Assert-CleanupExists $path
+    }
+    foreach ($invalid in @(@{ TemporaryPaths = @() }, @{ TemporaryPaths = '..' }, @{ TemporaryPaths = '.' }, @{ TemporaryPaths = ' ' })) {
+        $rejected = $false
+        try { & $helper -RepositoryRoot $fixture -TemporaryOnly -Preview @invalid } catch { $rejected = $true }
+        if (-not $rejected) { throw 'Unsafe temporary path selection was accepted' }
+    }
 
     # A satisfied free-space target is a true no-op, including while builds run
     New-CleanupFixtureFile 'temp/free-target/keep.bin'

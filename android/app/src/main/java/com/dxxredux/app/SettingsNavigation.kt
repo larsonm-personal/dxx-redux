@@ -20,6 +20,19 @@ enum class LauncherDestination {
     MULTIPLAYER,
 }
 
+// Drafts survive configuration changes but cannot be restored after process death
+internal val LauncherDestination.hasEditorDraft: Boolean
+    get() =
+        when (this) {
+            LauncherDestination.CONTROLLER_MAPPING,
+            LauncherDestination.TOUCH_EDITOR,
+            LauncherDestination.GAME_PREFERENCES,
+            LauncherDestination.AUTOSELECT,
+            -> true
+
+            else -> false
+        }
+
 object SettingsSections {
     const val CONTROLLER_SLOTS = "controller.slots"
     const val CONTROLLER_PRESETS = "controller.presets"

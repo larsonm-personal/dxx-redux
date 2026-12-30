@@ -63,6 +63,7 @@ internal fun SetupActivity.collectAccessibleButtons(): List<SetupActivity.Button
     )
 
     data class ClickableNode(
+        val clickNodeId: Int?,
         val enabled: Boolean,
         val focused: Boolean,
         val bounds: Rect,
@@ -80,14 +81,15 @@ internal fun SetupActivity.collectAccessibleButtons(): List<SetupActivity.Button
         if (bounds.width() > 0 && bounds.height() > 0) {
             val focused = info.isFocused || info.isAccessibilityFocused
             (info.text ?: info.contentDescription)?.toString()?.let { t ->
-                if (t.isNotEmpty()) textNodes.add(TextNode(t, focused, Rect(bounds)))
+                if (t.isNotEmpty()) textNodes.add(TextNode(t, focused, bounds))
             }
             if (info.isClickable || info.isCheckable) {
                 clickableNodes.add(
                     ClickableNode(
+                        clickNodeId = id.takeIf { info.isClickable },
                         enabled = info.isEnabled,
                         focused = focused,
-                        bounds = Rect(bounds),
+                        bounds = bounds,
                     ),
                 )
             }
@@ -100,6 +102,7 @@ internal fun SetupActivity.collectAccessibleButtons(): List<SetupActivity.Button
             if (contained.isEmpty()) return@mapNotNull null
             val label = contained.joinToString(" ") { it.text }
             SetupActivity.ButtonInfo(
+                clickNodeId = click.clickNodeId,
                 text = label,
                 enabled = click.enabled,
                 focused = click.focused || contained.any { it.focused },
@@ -191,15 +194,19 @@ private fun collectSemanticsNodeIds(composeView: View): Set<Int> {
     }
 }
 
-/** Find a button by case-insensitive text match, optionally exact-only. */
-internal fun SetupActivity.findButtonByText(
+/** Prefer exact labels, even when a partial match appears earlier on screen */
+internal fun List<SetupActivity.ButtonInfo>.findButtonByText(
     text: String,
     exactOnly: Boolean = false,
+    clickableOnly: Boolean = false,
 ): SetupActivity.ButtonInfo? {
-    val buttons = collectAccessibleButtons()
-    val lower = text.lowercase()
-    return buttons.find { it.text.lowercase() == lower }
-        ?: if (exactOnly) null else buttons.find { it.text.lowercase().contains(lower) }
+    var partial: SetupActivity.ButtonInfo? = null
+    for (button in this) {
+        if (clickableOnly && button.clickNodeId == null) continue
+        if (button.text.equals(text, ignoreCase = true)) return button
+        if (!exactOnly && partial == null && button.text.contains(text, ignoreCase = true)) partial = button
+    }
+    return partial
 }
 
 /** Inject a real tap (ACTION_DOWN + delay + ACTION_UP) at screen coordinates. */
@@ -251,71 +258,48 @@ internal fun SetupActivity.performAccessibilityClick(
     buttonText: String,
     exactOnly: Boolean = false,
 ): Boolean {
+    val button =
+        collectAccessibleButtons().findButtonByText(buttonText, exactOnly, clickableOnly = true) ?: return false
+    return performAccessibilityClick(button)
+}
+
+// Use the selected node immediately, before any suspension can change the focused window
+internal fun SetupActivity.performAccessibilityClick(button: SetupActivity.ButtonInfo): Boolean {
+    val id = button.clickNodeId ?: return false
     val root = automationRootView()
-    val composeView = findComposeView(root) ?: return false
-    val provider = composeView.accessibilityNodeProvider ?: return false
-
-    data class TextNode(
-        val text: String,
-        val bounds: Rect,
-    )
-
-    data class ClickNode(
-        val id: Int,
-        val bounds: Rect,
-    )
-
-    val textNodes = mutableListOf<TextNode>()
-    val clickNodes = mutableListOf<ClickNode>()
-
-    val semanticsIds = collectSemanticsNodeIds(composeView)
-    val maxScanId = accessibilityScanMaxId(semanticsIds)
-    for (id in -1..maxScanId) {
-        val info = provider.createAccessibilityNodeInfo(id) ?: continue
-        val bounds = Rect()
-        info.getBoundsInScreen(bounds)
-        if (bounds.width() > 0 && bounds.height() > 0) {
-            (info.text ?: info.contentDescription)?.toString()?.let { t ->
-                if (t.isNotEmpty()) textNodes.add(TextNode(t, Rect(bounds)))
-            }
-            if (info.isClickable) clickNodes.add(ClickNode(id, Rect(bounds)))
-        }
-    }
-
-    val lower = buttonText.lowercase()
-    val labelledClicks =
-        clickNodes.map { click ->
-            val contained = textNodes.filter { textBelongsToClickable(it.bounds, click.bounds) }
-            click to contained.joinToString(" ") { it.text }.lowercase()
-        }
-    // Match the button resolved by findButtonByText before considering substrings
-    val match =
-        labelledClicks.find { it.second == lower }
-            ?: if (exactOnly) null else labelledClicks.find { it.second.contains(lower) }
-    val performed =
-        match?.let {
-            provider.performAction(it.first.id, AccessibilityNodeInfo.ACTION_CLICK, null)
-        } ?: false
+    val provider = findComposeView(root)?.accessibilityNodeProvider ?: return false
+    val performed = provider.performAction(id, AccessibilityNodeInfo.ACTION_CLICK, null)
     Log.i(
         "DXX-Setup",
-        "Automation click: text=$buttonText node=${match?.first?.id} bounds=${match?.first?.bounds} " +
-            "performed=$performed root=${root.javaClass.simpleName} focused=${root.hasWindowFocus()}",
+        "Automation click: text=${button.text} node=$id performed=$performed " +
+            "root=${root.javaClass.simpleName} focused=${root.hasWindowFocus()}",
     )
-    if (match == null) {
-        Log.i(
-            "DXX-Setup",
-            "Automation click labels: " +
-                textNodes
-                    .filter {
-                        it.text.equals(
-                            buttonText,
-                            ignoreCase = true,
-                        )
-                    }.joinToString { "${it.text}:${it.bounds}" } +
-                " clickables=" + clickNodes.joinToString { "${it.id}:${it.bounds}" },
-        )
-    }
     return performed
+}
+
+/** Reset once, then advance one page for each miss while the launcher lays out its content */
+internal suspend fun SetupActivity.scrollForButton(
+    miss: Int,
+    maxScrolls: Int,
+    remainingMs: Long,
+) {
+    val settleMs =
+        when {
+            miss == 0 -> {
+                scrollToTop()
+                300L
+            }
+
+            miss <= maxScrolls -> {
+                scrollDown()
+                400L
+            }
+
+            else -> {
+                500L
+            }
+        }
+    delay(minOf(remainingMs, settleMs))
 }
 
 /** Hide the soft keyboard if it's showing. */
@@ -477,28 +461,9 @@ internal fun SetupActivity.patchPilotsFromConfig(): Int {
     }
     try {
         val json = JSONObject(cfg.readText())
-        val kbArr =
-            json.optJSONArray("key_settings_keyboard")
-                ?: run {
-                    writeControllerOperationResult("controller_patch_result.json", d1Patched, d2Patched)
-                    return 0
-                }
-        val kb = ByteArray(kbArr.length()) { (kbArr.getInt(it) and 0xFF).toByte() }
-        val ct = json.optInt("control_type", 1)
-        for (game in arrayOf("d2", "d1")) {
-            val joyKey = "key_settings_joystick_$game"
-            val jArr = json.optJSONArray(joyKey) ?: continue
-            val joy = ByteArray(jArr.length()) { (jArr.getInt(it) and 0xFF).toByte() }
-            val patched =
-                NativePilotPatcher.nativePatchPilotFiles(
-                    filesDir.absolutePath,
-                    joy,
-                    kb,
-                    ct,
-                    game,
-                )
-            if (game == "d1") d1Patched = patched else d2Patched = patched
-        }
+        check(isNativeControllerConfigValid(json)) { "Invalid controller settings" }
+        d2Patched = json.patchPilotControls(filesDir, "d2")
+        d1Patched = json.patchPilotControls(filesDir, "d1")
         writeControllerOperationResult("controller_patch_result.json", d1Patched, d2Patched)
         return d1Patched + d2Patched
     } catch (e: Exception) {
@@ -527,7 +492,7 @@ internal fun SetupActivity.writeControllerPatchFixture(game: String) {
     val bindings = defaults.bindings.toMutableMap()
     bindings["RS_X"] = "Slide L/R"
     bindings["LS_X"] = "Turn L/R"
-    ControllerConfigSlotRepository.saveActiveConfig(
+    ControllerConfigSlotRepository.saveActive(
         applicationContext,
         defaults.copy(bindings = bindings, inverts = setOf("RS_X")),
         game,
@@ -540,13 +505,17 @@ internal fun SetupActivity.writeControllerResponseFixture(game: String) {
     val bindings = defaults.bindings.toMutableMap()
     bindings["A"] = "Slide On"
     bindings["B"] = "Bank On"
+    bindings["DUp"] = "Pitch Forward"
+    bindings["DDown"] = "Pitch Backward"
+    bindings["DLeft"] = "Turn Left"
+    bindings["DRight"] = "Turn Right"
     bindings["LS_X"] = "Slide L/R"
     bindings["LT"] = "Accelerate"
     bindings["RT"] = "Reverse"
     bindings["LS_Y_neg"] = "Fire Primary"
     bindings["LS_Y_pos"] = "Fire Secondary"
     bindings.remove("LS_Y")
-    ControllerConfigSlotRepository.saveActiveConfig(
+    ControllerConfigSlotRepository.saveActive(
         applicationContext,
         defaults.copy(
             bindings = bindings,
@@ -571,122 +540,23 @@ private data class KcMeta(
     val type: String,
 )
 
-// D2: 56 entries matching d2/main/kconfig.c kc_joystick[]
-private val KC_JOY_META_D2 =
-    listOf(
-        KcMeta("Fire primary", "joy_button"), //  0
-        KcMeta("Fire secondary", "joy_button"), //  1
-        KcMeta("Accelerate", "joy_button"), //  2
-        KcMeta("reverse", "joy_button"), //  3
-        KcMeta("Fire flare", "joy_button"), //  4
-        KcMeta("Slide on", "joy_button"), //  5
-        KcMeta("Slide left", "joy_button"), //  6
-        KcMeta("Slide right", "joy_button"), //  7
-        KcMeta("Slide up", "joy_button"), //  8
-        KcMeta("Slide down", "joy_button"), //  9
-        KcMeta("Bank on", "joy_button"), // 10
-        KcMeta("Bank left", "joy_button"), // 11
-        KcMeta("Bank right", "joy_button"), // 12
-        KcMeta("Pitch U/D", "joy_axis"), // 13
-        KcMeta("Pitch U/D", "invert"), // 14
-        KcMeta("Turn L/R", "joy_axis"), // 15
-        KcMeta("Turn L/R", "invert"), // 16
-        KcMeta("Slide L/R", "joy_axis"), // 17
-        KcMeta("Slide L/R", "invert"), // 18
-        KcMeta("Slide U/D", "joy_axis"), // 19
-        KcMeta("Slide U/D", "invert"), // 20
-        KcMeta("Bank L/R", "joy_axis"), // 21
-        KcMeta("Bank L/R", "invert"), // 22
-        KcMeta("throttle", "joy_axis"), // 23
-        KcMeta("throttle", "invert"), // 24
-        KcMeta("REAR VIEW", "joy_button"), // 25
-        KcMeta("Drop Bomb", "joy_button"), // 26
-        KcMeta("Afterburner", "joy_button"), // 27
-        KcMeta("Cycle Primary", "joy_button"), // 28
-        KcMeta("Cycle Secondary", "joy_button"), // 29
-        KcMeta("Headlight", "joy_button"), // 30
-        KcMeta("Fire primary", "joy_button"), // 31 (secondary)
-        KcMeta("Fire secondary", "joy_button"), // 32
-        KcMeta("Accelerate", "joy_button"), // 33
-        KcMeta("reverse", "joy_button"), // 34
-        KcMeta("Fire flare", "joy_button"), // 35
-        KcMeta("Slide on", "joy_button"), // 36
-        KcMeta("Slide left", "joy_button"), // 37
-        KcMeta("Slide right", "joy_button"), // 38
-        KcMeta("Slide up", "joy_button"), // 39
-        KcMeta("Slide down", "joy_button"), // 40
-        KcMeta("Bank on", "joy_button"), // 41
-        KcMeta("Bank left", "joy_button"), // 42
-        KcMeta("Bank right", "joy_button"), // 43
-        KcMeta("REAR VIEW", "joy_button"), // 44
-        KcMeta("Drop Bomb", "joy_button"), // 45
-        KcMeta("Afterburner", "joy_button"), // 46
-        KcMeta("Cycle Primary", "joy_button"), // 47
-        KcMeta("Cycle Secondary", "joy_button"), // 48
-        KcMeta("Headlight", "joy_button"), // 49
-        KcMeta("Automap", "joy_button"), // 50
-        KcMeta("Automap", "joy_button"), // 51 (secondary)
-        KcMeta("Energy->Shield", "joy_button"), // 52
-        KcMeta("Energy->Shield", "joy_button"), // 53 (secondary)
-        KcMeta("Toggle Bomb", "joy_button"), // 54
-        KcMeta("Toggle Bomb", "joy_button"), // 55 (secondary)
-    )
-
-// D1: 48 entries matching d1/main/kconfig.c kc_joystick[]
-// Key differences from D2: no Afterburner/Headlight/Energy->Shield/Toggle Bomb;
-// Automap at 27-28 (not 50-51); Cycle Primary/Secondary at 44-47 (not 28-29);
-// different capitalization on several names.
-private val KC_JOY_META_D1 =
-    listOf(
-        KcMeta("Fire primary", "joy_button"), //  0
-        KcMeta("Fire secondary", "joy_button"), //  1
-        KcMeta("Accelerate", "joy_button"), //  2
-        KcMeta("Reverse", "joy_button"), //  3
-        KcMeta("Fire flare", "joy_button"), //  4
-        KcMeta("Slide on", "joy_button"), //  5
-        KcMeta("Slide left", "joy_button"), //  6
-        KcMeta("Slide right", "joy_button"), //  7
-        KcMeta("Slide up", "joy_button"), //  8
-        KcMeta("Slide down", "joy_button"), //  9
-        KcMeta("Bank on", "joy_button"), // 10
-        KcMeta("Bank left", "joy_button"), // 11
-        KcMeta("Bank right", "joy_button"), // 12
-        KcMeta("Pitch U/D", "joy_axis"), // 13
-        KcMeta("Pitch U/D", "invert"), // 14
-        KcMeta("Turn L/R", "joy_axis"), // 15
-        KcMeta("Turn L/R", "invert"), // 16
-        KcMeta("Slide L/R", "joy_axis"), // 17
-        KcMeta("Slide L/R", "invert"), // 18
-        KcMeta("Slide U/D", "joy_axis"), // 19
-        KcMeta("Slide U/D", "invert"), // 20
-        KcMeta("Bank L/R", "joy_axis"), // 21
-        KcMeta("Bank L/R", "invert"), // 22
-        KcMeta("Throttle", "joy_axis"), // 23
-        KcMeta("Throttle", "invert"), // 24
-        KcMeta("Rear view", "joy_button"), // 25
-        KcMeta("Drop bomb", "joy_button"), // 26
-        KcMeta("Automap", "joy_button"), // 27
-        KcMeta("Automap", "joy_button"), // 28 (secondary)
-        KcMeta("Fire primary", "joy_button"), // 29 (secondary)
-        KcMeta("Fire secondary", "joy_button"), // 30
-        KcMeta("Accelerate", "joy_button"), // 31
-        KcMeta("Reverse", "joy_button"), // 32
-        KcMeta("Fire flare", "joy_button"), // 33
-        KcMeta("Slide on", "joy_button"), // 34
-        KcMeta("Slide left", "joy_button"), // 35
-        KcMeta("Slide right", "joy_button"), // 36
-        KcMeta("Slide up", "joy_button"), // 37
-        KcMeta("Slide down", "joy_button"), // 38
-        KcMeta("Bank on", "joy_button"), // 39
-        KcMeta("Bank left", "joy_button"), // 40
-        KcMeta("Bank right", "joy_button"), // 41
-        KcMeta("Rear view", "joy_button"), // 42 (secondary)
-        KcMeta("Drop bomb", "joy_button"), // 43
-        KcMeta("Cycle Primary", "joy_button"), // 44
-        KcMeta("Cycle Secondary", "joy_button"), // 45
-        KcMeta("Cycle Primary", "joy_button"), // 46 (secondary)
-        KcMeta("Cycle Secondary", "joy_button"), // 47 (secondary)
-    )
+// Each button has two slots and each axis has an invert flag. D1 stores 50 bytes
+// in the pilot but exposes only 48 controls in kc_joystick
+private fun joystickMetadata(game: String): Array<KcMeta> {
+    val buttons = joystickButtons(game)
+    val controls = arrayOfNulls<KcMeta>(2 * (buttons.size + AXIS_KC_INDEX.size))
+    for (button in buttons.values) {
+        val meta = KcMeta(button.nativeName, "joy_button")
+        controls[button.primary] = meta
+        controls[button.secondary] = meta
+    }
+    for ((label, index) in AXIS_KC_INDEX) {
+        val name = if (game == "d2" && label == "Throttle") "throttle" else label
+        controls[index] = KcMeta(name, "joy_axis")
+        controls[index + 1] = KcMeta(name, "invert")
+    }
+    return controls.requireNoNulls()
+}
 
 /**
  * Write controller_introspect.json in the same format as the in-game
@@ -704,10 +574,8 @@ internal fun SetupActivity.writeControllerIntrospectJson(game: String? = null) {
         }
         val json = JSONObject(cfg.readText())
         val gameId = game ?: "d2"
-        val meta = if (gameId == "d1") KC_JOY_META_D1 else KC_JOY_META_D2
-        val joyArr =
-            json.optJSONArray("key_settings_joystick_$gameId")
-                ?: json.optJSONArray("key_settings_joystick")
+        val meta = joystickMetadata(gameId)
+        val joyArr = json.optJSONArray("key_settings_joystick_$gameId")
         val ct = json.optInt("control_type", 1)
 
         val n = meta.size
@@ -743,7 +611,7 @@ internal fun SetupActivity.writeControllerIntrospectJson(game: String? = null) {
         jc.put("total_count", n)
         jc.put("items", items)
         root.put("joystick_controls", jc)
-        root.put("keyboard_settings", json.optJSONArray("key_settings_keyboard") ?: JSONArray())
+        root.put("keyboard_settings", json.optJSONArray("key_settings_keyboard_$gameId") ?: JSONArray())
 
         if (json.has("bindings")) root.put("bindings", json.getJSONObject("bindings"))
         if (json.has("inverts")) root.put("inverts", json.getJSONArray("inverts"))
@@ -1129,7 +997,7 @@ internal fun SetupActivity.writeIntrospectJson(buttons: List<SetupActivity.Butto
         debugPrefs.put("graphics_debug_logging", graphicsLogEnabled && textureLogEnabled)
         root.put("debug_prefs", debugPrefs)
 
-        val newestResumeCandidate = ResumeSaveBridge.findNewest(dir)
+        val newestResumeCandidate = ResumeSaveBridge.findOptions(dir)?.latestOverall
         val resumeOfferEnabled =
             prefs.getBoolean(PREF_SHOW_RESUME_OFFER, true) &&
                 when (newestResumeCandidate?.game) {
@@ -1280,33 +1148,16 @@ internal fun SetupActivity.writeIntrospectJson(buttons: List<SetupActivity.Butto
                 )
             },
         )
-        val midiState = MidiPreviewBridge.getState()
-        val midiObj = JSONObject()
-        midiObj.put(
-            "state",
-            when (midiState.state) {
-                MidiPreviewBridge.STATE_PLAYING -> "playing"
-                MidiPreviewBridge.STATE_PAUSED -> "paused"
-                else -> "stopped"
-            },
-        )
-        midiObj.put("position_ms", midiState.positionMs)
-        midiObj.put("duration_ms", midiState.durationMs)
-        midiObj.put("renderer", midiState.renderer)
-        musicPreview.put("midi", midiObj)
-        val cdState = CdPreviewBridge.getState()
-        val cdObj = JSONObject()
-        cdObj.put(
-            "state",
-            when (cdState.state) {
-                CdPreviewBridge.STATE_PLAYING -> "playing"
-                CdPreviewBridge.STATE_PAUSED -> "paused"
-                else -> "stopped"
-            },
-        )
-        cdObj.put("position_ms", cdState.positionMs)
-        cdObj.put("duration_ms", cdState.durationMs)
-        musicPreview.put("cd", cdObj)
+
+        fun PreviewSnapshot.toPreviewJson(): JSONObject =
+            JSONObject()
+                .put("state", status.name.lowercase())
+                .put("position_ms", positionMs)
+                .put("duration_ms", durationMs)
+                .put("renderer", renderer)
+
+        musicPreview.put("midi", MidiPreviewBridge.getState().toPreviewJson())
+        musicPreview.put("cd", CdPreviewBridge.getState().toPreviewJson())
         val midiEnum = MidiEnumerationBridge.enumerateTracks(setDir.absolutePath)
         musicPreview.put("midi_catalog_complete", midiEnum.complete)
         if (midiEnum.errors.isNotEmpty()) {

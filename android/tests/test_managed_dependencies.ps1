@@ -115,7 +115,7 @@ try {
     Set-Content -LiteralPath $worker -Value 'param($Ready); Set-Content -LiteralPath $Ready -Value ready; Start-Sleep -Seconds 120'
     $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
     . (Join-Path $repoRoot 'android/helpers/headless_process_pool.ps1')
-    Set-HeadlessProcessArguments -StartInfo $start -Arguments @('-NoProfile', '-File', $worker, $ready)
+    Set-CompatibleProcessArguments -StartInfo $start -Arguments @('-NoProfile', '-File', $worker, $ready)
     $start.UseShellExecute = $false
     $start.WorkingDirectory = Join-Path $deps 'shfmt-1'
     $child = [Diagnostics.Process]::Start($start)
@@ -203,7 +203,7 @@ Write-Host "Uninterrupted cleanup results: $($cleanupResults | ConvertTo-Json -D
 throw 'Fixture never interrupted retirement'
 '@
     $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
-    Set-HeadlessProcessArguments -StartInfo $start -Arguments @(
+    Set-CompatibleProcessArguments -StartInfo $start -Arguments @(
         '-NoProfile', '-File', $interruptedCleaner, $cleaner, $checkouts[0],
         (Join-Path $repoRoot 'android/helpers/host_processes.ps1'),
         ${function:Get-DxxHostProcessInventory}.ToString()

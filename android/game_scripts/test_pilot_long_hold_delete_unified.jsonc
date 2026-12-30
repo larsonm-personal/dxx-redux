@@ -1,6 +1,6 @@
 // TEST: Pilot list Android long hold delete
 // Creates the default pilot, relaunches to the pilot list, then long holds A
-// on the existing pilot, cancels with B, long holds again, and confirms with Ok
+// on the existing pilot, then cancels and checks list navigation after the prompt.
 [
     {
         "_info": {
@@ -74,6 +74,13 @@
         },
     },
 
+    // Keep the stick up while returning to the pilot with the D-pad.
+    // Repeated stick samples must not move the selection a second time.
+    { "action": "send_axis", "axis": 1, "axis_value": -1.0, "post_delay_ms": 150 },
+    { "action": "assert", "expect": { "menu.selected_index": "0" } },
+    { "action": "send_button", "button": 23 },
+    { "action": "wait_ms", "ms": 150 },
+    { "action": "assert", "expect": { "menu.selected_index": "1" } },
     { "action": "send_button", "button": 0, "held": 1 },
     { "action": "wait_ms", "ms": 700 },
     {
@@ -85,5 +92,13 @@
     },
     { "action": "send_button", "button": 0, "pressed": 0 },
     { "action": "wait_ms", "ms": 100 },
-    { "action": "log", "message": "=== TEST: Pilot long hold prompt threshold -- PASS ===" },
+    // Release in the dialog. The list must see the next upward motion.
+    { "action": "send_axis", "axis": 1, "axis_value": 0, "post_delay_ms": 150 },
+    { "action": "send_button", "button": 1 },
+    { "action": "wait_for", "field": "menu_type", "value": "listbox", "timeout_ms": 5000 },
+    { "action": "assert", "expect": { "menu.selected_index": "1" } },
+    { "action": "send_axis", "axis": 1, "axis_value": -1.0, "post_delay_ms": 150 },
+    { "action": "assert", "expect": { "menu.selected_index": "0" } },
+    { "action": "send_axis", "axis": 1, "axis_value": 0, "post_delay_ms": 100 },
+    { "action": "log", "message": "=== TEST: Pilot long hold and stick navigation -- PASS ===" },
 ]

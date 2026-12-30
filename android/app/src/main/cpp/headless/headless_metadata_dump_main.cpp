@@ -1,11 +1,12 @@
+#include "headless_args.hpp"
 #include "headless_diagnostics.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <fstream>
+#include <memory>
 #include <chrono>
-#include <climits>
 #include <ctime>
 #include <map>
 #include <string>
@@ -52,8 +53,10 @@ extern "C" {
 #include "wall.h"
 }
 
-#include "headless_audio.h"
+#include "headless_runtime.hpp"
 #include "level_statistics.hpp"
+#include "level_report.hpp"
+#include "route_metadata_json.hpp"
 #include "route_bitmaps.hpp"
 #include "flyout_metadata.hpp"
 #include "route_planner.h"
@@ -72,7 +75,6 @@ static level_metadata_base_definitions Level_metadata_base_definitions = {};
 #endif
 extern "C" void gameseq_init_network_players(void);
 
-static unsigned char *headless_screen_pixels = NULL;
 static int secret_area_dump_failed = 0;
 static int secret_area_missing_secret_levels = 0;
 static const char *mission_intent_mode_flags = NULL;
@@ -195,49 +197,12 @@ nlohmann::ordered_json serialize_benchmark_timing(
 }
 } // namespace
 
-static std::string dump_metadata_json(const nlohmann::ordered_json &value)
-{
-	return metadata_json_dump(value);
-}
-
 static void trace_dump_init(const char *stage)
 {
 	if (getenv("DXX_SECRET_AREA_DUMP_TRACE")) {
 		fprintf(stderr, "SECRET-AREA-DUMP TRACE %s\n", stage);
 		fflush(stderr);
 	}
-}
-
-static const char *find_arg_value(int argc, char *argv[], const char *name)
-{
-	for (int index = 1; index + 1 < argc; ++index)
-		if (!strcmp(argv[index], name))
-			return argv[index + 1];
-	return NULL;
-}
-
-static int init_headless_screen(char *error, size_t error_size)
-{
-	const int screen_w = (int) SM_W(Game_screen_mode);
-	const int screen_h = (int) SM_H(Game_screen_mode);
-
-	if (grd_curscreen)
-		return 1;
-	grd_curscreen = (grs_screen *) d_calloc(1, sizeof(grs_screen));
-	MALLOC(headless_screen_pixels, unsigned char, screen_w *screen_h);
-	if (!grd_curscreen || !headless_screen_pixels) {
-		snprintf(error, error_size, "%s", "screen allocation failed");
-		return 0;
-	}
-	memset(headless_screen_pixels, 0, (size_t) (screen_w * screen_h));
-	grd_curscreen->sc_mode = Game_screen_mode;
-	grd_curscreen->sc_w = (short) screen_w;
-	grd_curscreen->sc_h = (short) screen_h;
-	grd_curscreen->sc_aspect = fixdiv(grd_curscreen->sc_w * GameCfg.AspectX,
-	                                  grd_curscreen->sc_h * GameCfg.AspectY);
-	gr_init_canvas(&grd_curscreen->sc_canvas, headless_screen_pixels, BM_LINEAR, screen_w, screen_h);
-	gr_set_current_canvas(NULL);
-	return 1;
 }
 
 static int init_headless_metadata_runtime(int argc, char *argv[], char *error, size_t error_size, bool graphics = false)
@@ -248,7 +213,7 @@ static int init_headless_metadata_runtime(int argc, char *argv[], char *error, s
 	error_init(headless_error);
 	set_warn_func(headless_warning);
 	trace_dump_init("physfs_init");
-	PHYSFSX_init(argc, argv);
+	init_headless_filesystem(argc, argv);
 	trace_dump_init("con_init");
 	con_init();
 	if (GameArg.SysShowCmdHelp) {
@@ -276,7 +241,7 @@ static int init_headless_metadata_runtime(int argc, char *argv[], char *error, s
 	}
 #endif
 	trace_dump_init("load_text");
-	load_text();
+	load_headless_text();
 	trace_dump_init("read_config");
 	ReadConfigFile();
 	trace_dump_init("audio");
@@ -287,7 +252,7 @@ static int init_headless_metadata_runtime(int argc, char *argv[], char *error, s
 	trace_dump_init("archive_content");
 	PHYSFSX_addArchiveContent();
 	trace_dump_init("gamedata");
-	gamedata_init();
+	init_headless_game_data();
 #ifdef DXX_BUILD_DESCENT_II
 	level_metadata_capture_base_definitions(Level_metadata_base_definitions);
 #endif
@@ -313,11 +278,11 @@ static int init_headless_metadata_runtime(int argc, char *argv[], char *error, s
 		gr_use_palette_table("palette.256");
 #endif
 		gamefont_init();
+		atexit(gamefont_close);
 	} else if (!init_headless_screen(error, error_size))
 		return 0;
-	Screen_mode = SCREEN_GAME;
 	trace_dump_init("init_game");
-	init_game();
+	init_headless_game();
 	Players[Player_num].callsign[0] = '\0';
 	GameArg.SysUseNiceFPS = 0;
 #ifdef DXX_BUILD_DESCENT_II
@@ -687,51 +652,6 @@ static nlohmann::ordered_json serialize_vector(const vms_vector &value)
 	return result;
 }
 
-static int count_loaded_coop_start_objects()
-{
-	int count = 0;
-	int player_or_coop_index = 0;
-
-	for (int objnum = 0; objnum <= Highest_object_index; ++objnum) {
-		object *obj = &Objects[objnum];
-
-		if (obj->type != OBJ_PLAYER && obj->type != OBJ_GHOST && obj->type != OBJ_COOP)
-			continue;
-		if (player_or_coop_index == 0 || obj->type == OBJ_COOP)
-			++count;
-		++player_or_coop_index;
-	}
-	return count;
-}
-
-struct CoopStartRange {
-	int min = 0;
-	int max = 0;
-
-	void add(int value)
-	{
-		if (value <= 0)
-			return;
-		if (!min || value < min)
-			min = value;
-		if (value > max)
-			max = value;
-	}
-
-	std::string text() const
-	{
-		char buffer[32];
-
-		if (!min)
-			return "";
-		if (min == max)
-			snprintf(buffer, sizeof(buffer), "%d", min);
-		else
-			snprintf(buffer, sizeof(buffer), "%d-%d", min, max);
-		return buffer;
-	}
-};
-
 static nlohmann::ordered_json serialize_coop_start_slot(int slot, int real_start_count)
 {
 	nlohmann::ordered_json result;
@@ -770,7 +690,7 @@ static nlohmann::ordered_json serialize_coop_level(int level_num, const char *le
 		return result;
 	}
 	Current_level_num = level_num;
-	real_start_count = count_loaded_coop_start_objects();
+	real_start_count = level_report::count_coop_starts(0);
 	Game_mode = GM_NETWORK | GM_MULTI_ROBOTS | GM_MULTI_COOP;
 	gameseq_init_network_players();
 	Game_mode = previous_game_mode;
@@ -887,173 +807,6 @@ static nlohmann::ordered_json serialize_secret(
 	return result;
 }
 
-static const char *headless_metadata_key_name(int key_index)
-{
-	switch (key_index) {
-		case 0:
-			return "blue";
-		case 1:
-			return "red";
-		case 2:
-			return "gold";
-		default:
-			return "";
-	}
-}
-
-static nlohmann::ordered_json serialize_route_position(const int pos[3])
-{
-	return {
-		{ "x", pos[0] / LEVEL_METADATA_FIX_SCALE },
-		{ "y", pos[1] / LEVEL_METADATA_FIX_SCALE },
-		{ "z", pos[2] / LEVEL_METADATA_FIX_SCALE }
-	};
-}
-
-static nlohmann::ordered_json serialize_route_steps(const level_metadata_state *metadata)
-{
-	nlohmann::ordered_json steps = nlohmann::ordered_json::array();
-	int count;
-
-	if (!metadata)
-		return steps;
-	count = metadata->route_step_count;
-	if (count < 0)
-		count = 0;
-	if (count > LEVEL_METADATA_MAX_ROUTE_STEPS)
-		count = LEVEL_METADATA_MAX_ROUTE_STEPS;
-	for (int index = 0; index < count; ++index) {
-		const level_metadata_route_step &step = metadata->route_steps[index];
-		nlohmann::ordered_json item;
-		item["index"] = index;
-		item["kind"] = level_metadata_route_step_kind_name(step.kind);
-		item["activation_kind"] = level_metadata_route_activation_kind_name(step.activation_kind);
-		if (step.switch_shot_quality != LEVEL_METADATA_SWITCH_SHOT_NONE &&
-		    step.switch_shot_quality != LEVEL_METADATA_SWITCH_SHOT_CONFIRMED) {
-			item["switch_shot_quality"] =
-			    level_metadata_switch_shot_quality_name(
-			        step.switch_shot_quality);
-			item["switch_shot_incidence_cosine"] =
-			    static_cast<double>(step.switch_shot_incidence_cosine) /
-			    LEVEL_METADATA_SHOT_COSINE_ONE;
-		}
-		if (step.activation_kind ==
-		    LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER)
-			item["calculated"] = false;
-		if (step.label[0])
-			item["label"] = step.label;
-		if (step.seg >= 0)
-			item["seg"] = step.seg;
-		if (step.side >= 0)
-			item["side"] = step.side;
-		if (step.wall_num >= 0)
-			item["wall"] = step.wall_num;
-		if (step.label_pos_valid)
-			item["label_pos"] = serialize_route_position(step.label_pos);
-		if (step.distance_from_previous > 0.0)
-			item["distance"] = step.distance_from_previous;
-		if (step.kind == LEVEL_METADATA_ROUTE_KEY && step.key_index >= 0)
-			item["key"] = headless_metadata_key_name(step.key_index);
-		for (int i = 0; i < metadata->landing_departure_count; ++i) {
-			if (metadata->landing_departure_step[i] != index)
-				continue;
-			const auto &branch = metadata->landing_departures[i];
-			item["landing_departures"].push_back({ { "landing", branch.landing }, { "contact_side", branch.contact_side }, { "trigger", branch.trigger }, { "peer", branch.peer }, { "exit_side", branch.exit_side }, { "outside", branch.outside } });
-		}
-		if (step.can_be_bypassed)
-			item["can_be_bypassed"] = true;
-		if (step.kind == LEVEL_METADATA_ROUTE_POWERUP && step.key_carrier_objnum >= 0)
-			item["pickup_objnum"] = step.key_carrier_objnum;
-		else if (step.key_carrier_objnum >= 0)
-			item["key_carrier_objnum"] = step.key_carrier_objnum;
-		if (step.trigger_num >= 0)
-			item["trigger"] = step.trigger_num;
-		if (step.trigger_type >= 0)
-			item["trigger_type_id"] = step.trigger_type;
-		if (step.trigger_type_name[0])
-			item["trigger_type"] = step.trigger_type_name;
-		if (step.opened_link_count > 0) {
-			nlohmann::ordered_json opened = nlohmann::ordered_json::array();
-			for (int link = 0; link < step.opened_link_count; ++link) {
-				nlohmann::ordered_json open;
-				if (step.opened_link_seg[link] >= 0)
-					open["seg"] = step.opened_link_seg[link];
-				if (step.opened_link_side[link] >= 0)
-					open["side"] = step.opened_link_side[link];
-				if (step.opened_link_wall[link] >= 0)
-					open["wall"] = step.opened_link_wall[link];
-				opened.push_back(open);
-			}
-			const bool closes =
-			    strcmp(step.trigger_type_name, "close_wall") == 0 ||
-			    strcmp(step.trigger_type_name, "close_door") == 0;
-			item[closes ? "closes" : "opens"] = opened;
-		}
-		steps.push_back(item);
-	}
-	return steps;
-}
-
-static nlohmann::ordered_json serialize_metadata_notes(const level_metadata_state *metadata)
-{
-	nlohmann::ordered_json notes = nlohmann::ordered_json::array();
-
-	if (!metadata)
-		return notes;
-	if (metadata->route_note[0])
-		notes.push_back(metadata->route_note);
-	static const char *const key_names[] = { "blue", "red", "gold" };
-	for (int key = 0; key < 3; ++key)
-		if (metadata->unnecessary_key_mask & (1 << key))
-			notes.push_back(std::string(key_names[key]) + " key not necessary");
-	if (metadata->guidebot_placement_note[0] &&
-	    strcmp(metadata->guidebot_placement_note, metadata->route_note))
-		notes.push_back(metadata->guidebot_placement_note);
-	if (metadata->guidebot_note[0] && strcmp(metadata->guidebot_note, metadata->route_note))
-		notes.push_back(metadata->guidebot_note);
-	return notes;
-}
-
-static nlohmann::ordered_json serialize_level_data_warnings()
-{
-	nlohmann::ordered_json warnings = nlohmann::ordered_json::array();
-	char warning[128];
-	for (int index = 0; index < gamesave_level_data_warning_count(); ++index)
-		if (gamesave_level_data_warning_text(index, warning, sizeof(warning)))
-			warnings.push_back(warning);
-	return warnings;
-}
-
-struct LevelObjectCounts {
-	int player_starts = 0;
-	int coop_starts = 0;
-	int robots = 0;
-	int hostages = 0;
-	int powerups = 0;
-	int reactors = 0;
-};
-
-static LevelObjectCounts count_level_objects()
-{
-	LevelObjectCounts counts;
-
-	for (int objnum = 0; objnum <= Highest_object_index; ++objnum) {
-		const object *obj = &Objects[objnum];
-		if (obj->flags & OF_SHOULD_BE_DEAD)
-			continue;
-		switch (obj->type) {
-			case OBJ_PLAYER:
-			case OBJ_GHOST: ++counts.player_starts; break;
-			case OBJ_COOP: ++counts.coop_starts; break;
-			case OBJ_ROBOT: ++counts.robots; break;
-			case OBJ_HOSTAGE: ++counts.hostages; break;
-			case OBJ_POWERUP: ++counts.powerups; break;
-			case OBJ_CNTRLCEN: ++counts.reactors; break;
-		}
-	}
-	return counts;
-}
-
 static nlohmann::ordered_json serialize_current_level(
     int level_num, const char *level_file, int base_player_ship_radius,
     const level_statistics &statistics)
@@ -1061,7 +814,7 @@ static nlohmann::ordered_json serialize_current_level(
 	const level_metadata_state *metadata = level_metadata_get_canonical_state();
 	const secret_area_state *state = secret_area_get_state();
 	int total = secret_area_total(state);
-	const LevelObjectCounts object_counts = count_level_objects();
+	const auto object_counts = level_report::count_level_objects();
 	nlohmann::ordered_json result;
 	nlohmann::ordered_json secrets = nlohmann::ordered_json::array();
 	char display_level_name[256];
@@ -1105,8 +858,8 @@ static nlohmann::ordered_json serialize_current_level(
 	result["travel_distance"] = metadata ? metadata->travel_distance : 0.0;
 	result["travel_time_seconds"] = metadata ? metadata->travel_time_seconds : 0;
 	result["flyout"] = flyout_metadata::collect(level_num, level_file);
-	result["notes"] = serialize_metadata_notes(metadata);
-	result["data_warnings"] = serialize_level_data_warnings();
+	result["notes"] = route_metadata::notes(metadata);
+	result["data_warnings"] = level_report::data_warnings();
 	result["guidebot_count"] = metadata ? metadata->guidebot_count : 0;
 	result["guidebot_placed"] = metadata && metadata->guidebot_placed != 0;
 	result["guidebot_accessible"] = metadata && metadata->guidebot_accessible != 0;
@@ -1117,7 +870,7 @@ static nlohmann::ordered_json serialize_current_level(
 	result["route_note"] = metadata && metadata->route_note[0] ? metadata->route_note : "";
 	result["route_required_key_mask"] = metadata ? metadata->route_required_key_mask : 0;
 	result["route_completing_key_mask_set"] = metadata ? metadata->route_completing_key_mask_set : 0;
-	result["route_steps"] = serialize_route_steps(metadata);
+	result["route_steps"] = route_metadata::steps(metadata, route_metadata::Format::SecretAreaDump);
 #ifdef DXX_BUILD_DESCENT_II
 	result["replacements"] = nlohmann::ordered_json::array();
 	if (base_player_ship_radius > 0 && Player_ship &&
@@ -1240,7 +993,7 @@ static void set_mission_intent(
 }
 
 static int dump_level(nlohmann::ordered_json &levels, int level_num, const char *level_file,
-                      CoopStartRange *coop_start_range,
+                      level_report::CoopStartRange *coop_start_range,
                       benchmark_timing *timing = nullptr)
 {
 	const secret_area_state *state;
@@ -1292,7 +1045,7 @@ static int dump_level(nlohmann::ordered_json &levels, int level_num, const char 
 	    Segments, Num_segments, Num_walls, Num_triggers, num_objects,
 	    LEVEL_STATISTICS_TEXTURE_LIMIT);
 	if (coop_start_range)
-		coop_start_range->add(count_loaded_coop_start_objects());
+		coop_start_range->add(level_report::count_coop_starts(0));
 	trace_dump_init("rescan_level");
 	if (timing) {
 		Active_benchmark_timing = timing;
@@ -1335,7 +1088,7 @@ static nlohmann::ordered_json build_dump(int *total_secrets)
 	nlohmann::ordered_json root;
 	nlohmann::ordered_json levels = nlohmann::ordered_json::array();
 	int secret_total = 0;
-	CoopStartRange coop_start_range;
+	level_report::CoopStartRange coop_start_range;
 
 	root["schema"] = "dxx-secret-area-baseline-v1";
 	root["algorithm_version"] = 2;
@@ -1351,8 +1104,9 @@ static nlohmann::ordered_json build_dump(int *total_secrets)
 		secret_total += dump_level(levels, level, Level_names[level - 1], &coop_start_range);
 	for (int level = -1; level >= Last_secret_level; --level)
 		secret_total += dump_level(levels, level, Secret_level_names[-level - 1], &coop_start_range);
-	if (!coop_start_range.text().empty())
-		root["coop_starts"] = coop_start_range.text();
+	const std::string starts = coop_start_range.text();
+	if (!starts.empty())
+		root["coop_starts"] = starts;
 	root["music_tracks"] = serialize_active_music_metadata<nlohmann::ordered_json>();
 	root["levels"] = levels;
 	set_mission_intent(root, levels);
@@ -1374,7 +1128,7 @@ static nlohmann::ordered_json build_level_dump(
 	nlohmann::ordered_json levels = nlohmann::ordered_json::array();
 	const char *level_file = nullptr;
 	int secret_total;
-	CoopStartRange coop_start_range;
+	level_report::CoopStartRange coop_start_range;
 
 	if (level_num > 0 && level_num <= Last_level)
 		level_file = Level_names[level_num - 1];
@@ -1400,8 +1154,9 @@ static nlohmann::ordered_json build_level_dump(
 	                   ? dump_level(levels, level_num, level_file,
 	                                &coop_start_range, timing)
 	                   : 0;
-	if (!coop_start_range.text().empty())
-		root["coop_starts"] = coop_start_range.text();
+	const std::string starts = coop_start_range.text();
+	if (!starts.empty())
+		root["coop_starts"] = starts;
 	root["levels"] = levels;
 	set_mission_intent(root, levels);
 	root["problems"] = nlohmann::ordered_json::array();
@@ -1409,6 +1164,23 @@ static nlohmann::ordered_json build_level_dump(
 	if (total_secrets)
 		*total_secrets = secret_total;
 	return root;
+}
+
+template <typename BuildReport>
+static bool write_report(const char *name, const char *path, BuildReport build_report)
+{
+	std::ofstream stream(path);
+	if (!stream) {
+		fprintf(stderr, "%s could not open %s\n", name, path);
+		return false;
+	}
+	stream << metadata_json_dump(build_report()) << '\n';
+	stream.close();
+	if (!stream) {
+		fprintf(stderr, "%s could not write %s\n", name, path);
+		return false;
+	}
+	return !secret_area_dump_failed;
 }
 
 int main(int argc, char *argv[])
@@ -1429,14 +1201,10 @@ int main(int argc, char *argv[])
 		        argc > 0 ? argv[0] : "dxx-redux-headless-metadata");
 		return 1;
 	}
-	if (level_text) {
-		char *end = nullptr;
-		const long parsed = strtol(level_text, &end, 10);
-		if (!end || *end || parsed == 0 || parsed < INT_MIN || parsed > INT_MAX) {
-			fprintf(stderr, "SECRET-AREA-DUMP FAIL invalid -level value %s\n", level_text);
-			return 1;
-		}
-		selected_level = static_cast<int>(parsed);
+	if (find_arg_index(argc, argv, "-level") >= 0 &&
+	    (!parse_headless_int(level_text, selected_level) || selected_level == 0)) {
+		fprintf(stderr, "SECRET-AREA-DUMP FAIL invalid -level value %s\n", level_text ? level_text : "<missing>");
+		return 1;
 	}
 	if (timing_json_out && !selected_level) {
 		fprintf(stderr, "SECRET-AREA-DUMP FAIL -analysis-timing-json-out requires -level\n");
@@ -1457,57 +1225,28 @@ int main(int argc, char *argv[])
 
 	if (coop_starts_json_out) {
 		trace_dump_init("open_coop_starts_output");
-		std::ofstream stream(coop_starts_json_out);
-		if (!stream) {
-			fprintf(stderr, "COOP-START-DUMP FAIL output could not open %s\n", coop_starts_json_out);
+		if (!write_report("COOP-START-DUMP FAIL output", coop_starts_json_out, build_coop_start_dump))
 			return 1;
-		}
-		stream << dump_metadata_json(build_coop_start_dump()) << "\n";
-		if (secret_area_dump_failed)
-			return 1;
-		if (!stream) {
-			fprintf(stderr, "COOP-START-DUMP FAIL output could not write %s\n", coop_starts_json_out);
-			return 1;
-		}
 		printf("COOP-START-DUMP OK out=%s\n", coop_starts_json_out);
 		return 0;
 	}
 
 	trace_dump_init("open_output");
-	std::ofstream stream(json_out);
-	if (!stream) {
-		fprintf(stderr, "SECRET-AREA-DUMP FAIL output could not open %s\n", json_out);
-		return 1;
-	}
 	if (timing_json_out)
 		level_metadata_set_persistent_cache_enabled(0);
-	stream << dump_metadata_json(
-	              selected_level
-	                  ? build_level_dump(selected_level, &total_secrets,
-	                                     timing_json_out ? &timing : nullptr)
-	                  : build_dump(&total_secrets))
-	       << "\n";
-	if (secret_area_dump_failed)
+	auto report = [&]() {
+		return selected_level
+		           ? build_level_dump(selected_level, &total_secrets, timing_json_out ? &timing : nullptr)
+		           : build_dump(&total_secrets);
+	};
+	if (!write_report("SECRET-AREA-DUMP FAIL output", json_out, report))
 		return 1;
 	trace_dump_init("write_done");
-	if (!stream) {
-		fprintf(stderr, "SECRET-AREA-DUMP FAIL output could not write %s\n", json_out);
+	if (timing_json_out &&
+	    !write_report("SECRET-AREA-DUMP FAIL timing output", timing_json_out, [&]() {
+		    return serialize_benchmark_timing(timing, selected_level);
+	    }))
 		return 1;
-	}
-	if (timing_json_out) {
-		std::ofstream timing_stream(timing_json_out);
-		if (!timing_stream) {
-			fprintf(stderr, "SECRET-AREA-DUMP FAIL timing output could not open %s\n", timing_json_out);
-			return 1;
-		}
-		timing_stream << dump_metadata_json(
-		                     serialize_benchmark_timing(timing, selected_level))
-		              << "\n";
-		if (!timing_stream) {
-			fprintf(stderr, "SECRET-AREA-DUMP FAIL timing output could not write %s\n", timing_json_out);
-			return 1;
-		}
-	}
 	printf("SECRET-AREA-DUMP OK secrets=%d out=%s\n", total_secrets, json_out);
 	return 0;
 }

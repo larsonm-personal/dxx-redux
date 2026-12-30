@@ -6,11 +6,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "1999mg.rl2",
@@ -26,7 +25,8 @@
           "state": 3361779472,
           "calls": 183
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -288,17 +288,17 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "unsupported": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "acat-xl.rl2",
         "route_input_sha256": "FFF4E60A955B2A35F20FAC4110779560DD8E0DAA2A2F89EBED32602A0A7A592B",
         "status": "unsupported",
-        "problem": "unsupported level version 23 (maximum 8)"
+        "problem": "unsupported level version 23 (maximum 8)",
+        "exclusion_reason": "no_authored_exit"
       }
     ]
   },
@@ -1270,11 +1270,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "ambushed.rl2",
@@ -1290,7 +1289,8 @@
           "state": 1024943020,
           "calls": 139
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -1492,11 +1492,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "Ariel.rl2",
@@ -1512,7 +1511,8 @@
           "state": 2039062346,
           "calls": 589
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "sealed_normal_exit"
       }
     ]
   },
@@ -1523,11 +1523,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "azure.rl2",
@@ -1543,7 +1542,8 @@
           "state": 1302734860,
           "calls": 171
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -1554,11 +1554,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "azure.rl2",
@@ -1574,7 +1573,8 @@
           "state": 1302734860,
           "calls": 171
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -4727,11 +4727,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "booyah.rl2",
@@ -4747,7 +4746,8 @@
           "state": 4069012048,
           "calls": 119
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -4914,11 +4914,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "circmax.rl2",
@@ -4934,7 +4933,8 @@
           "state": 3871495338,
           "calls": 109
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -5035,11 +5035,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "colossus.rdl",
@@ -5055,7 +5054,8 @@
           "state": 1160857300,
           "calls": 195
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -5222,11 +5222,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "crown.rl2",
@@ -5242,7 +5241,8 @@
           "state": 2881533255,
           "calls": 418
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -5253,17 +5253,17 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "unsupported": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "crownx.rl2",
         "route_input_sha256": "06E5E553DFD53C346C5489D75466E72D61FAF4E09B822021CE1889E74E9A8C4E",
         "status": "unsupported",
-        "problem": "unsupported level version 11 (maximum 8)"
+        "problem": "unsupported level version 11 (maximum 8)",
+        "exclusion_reason": "no_authored_exit"
       }
     ]
   },
@@ -7135,11 +7135,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "dam.rl2",
@@ -7155,7 +7154,8 @@
           "state": 3826077128,
           "calls": 159
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -8637,11 +8637,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "DMNSIONS.RL2",
@@ -8657,7 +8656,8 @@
           "state": 3955614250,
           "calls": 237
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -11659,199 +11659,225 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "unsupported": 27
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 1,
         "level_file": "PDL8.RL2",
         "route_input_sha256": "EB3F12EFE8D4A17E660C737F51D8640DF721C207FB5E0AEB488255990843643A",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 2,
         "level_file": "PDL9.RL2",
         "route_input_sha256": "B51EFE26711B7E85A41E37795D42306CFE3E13D1EC16D018A5D3FA9D607E65A3",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 3,
         "level_file": "PDL10.RL2",
         "route_input_sha256": "33DC334C93FBF5F43EF60E814440108EA6D13957B865C7DC8E8607BB50FAF972",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 4,
         "level_file": "PDL11.RL2",
         "route_input_sha256": "74D946115D7E83C6EDA28AB69D7484BC31E0D365867D7FE81CA94CD65B04B22A",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 5,
         "level_file": "PDL12.RL2",
         "route_input_sha256": "1C821D61C4B9342884D0D97DC1343EBFD05A44B32EA4C1CDACD74FBC99CB7CDE",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 6,
         "level_file": "PDL13.RL2",
         "route_input_sha256": "DD2000B5307F88126672BF439EF300E760A08F870A12C0692355D14CE837F522",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 7,
         "level_file": "PDL14.RL2",
         "route_input_sha256": "C37BE6BBB19EEC1C526DE9117FE9B1BBA07A81B757E917EBFEB6877C6B007277",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 8,
         "level_file": "PDL15.RL2",
         "route_input_sha256": "CA938257C73CFB131839642DEFFB885CB6C08D40F2C8073DFC6065506AF648A6",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 9,
         "level_file": "PDL16.RL2",
         "route_input_sha256": "09F68255F4CF50D4E2DCD1FE37ED81929164C5CF808C45A051DAA1D7DD9EE80B",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 10,
         "level_file": "PDL17.RL2",
         "route_input_sha256": "F677E18A0D9D293123C5BF866C7AD05BE469511AEB6D5C0E727CE1F632155497",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 11,
         "level_file": "PDL18.RL2",
         "route_input_sha256": "CA2B5961F2945F8E4AB18BA6B8B0D63DF8D64E5D8B366B9AC08B67027A2A79D0",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 12,
         "level_file": "PDL19.RL2",
         "route_input_sha256": "3E39E3FFDD1399E616D44540225BFBE7CA1470EEF48A204059004E4E3B324507",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 13,
         "level_file": "PDL20.RL2",
         "route_input_sha256": "09C06D323CE91E785A84DE038E82EE1F5D772B81B3A19A020B761B5DB75A0D96",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 14,
         "level_file": "PDL21.RL2",
         "route_input_sha256": "D0099F906981C473703AF264266D39FF4F3F4DB66191F6059E969B21FC67CAF9",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 15,
         "level_file": "PDL22.RL2",
         "route_input_sha256": "E6CCB3AAED611B5732FF1487BE4DD014F4352CC7CB083C9C6C0EFC28782E4DF2",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 16,
         "level_file": "PDL23.RL2",
         "route_input_sha256": "F6DEC651D28223FA0E7696B0026D8A89DF04DBD4A2555EAE00020415698CBFD8",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 17,
         "level_file": "PDL24.RL2",
         "route_input_sha256": "6F8667387E4C13C5D9E978953B00BBCD3EC45681CC177DAF1686931F2F04AB39",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 18,
         "level_file": "AQUAPHNX.RL2",
         "route_input_sha256": "59EBE018CDB71C926B2DA500D37ED73B91C7F48303DFFAB660A10B7A46DA7BEA",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 19,
         "level_file": "PDL25-1.RL2",
         "route_input_sha256": "91D607ACE2AF19CFE26873F51F178CC6F2A005FACD30E2F97070359F144519D5",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 20,
         "level_file": "PDL25-2.RL2",
         "route_input_sha256": "F780C620BE4D2E06814C917C4AEAC4EBD1F8F7693C7E89112DC8253D3B7081C7",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 21,
         "level_file": "PDL26.RL2",
         "route_input_sha256": "F320C294523A6503CAC394597B8C62169F122E485404E3A3CC2EC30D28A6A09C",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 22,
         "level_file": "PDL27.RL2",
         "route_input_sha256": "A7989A690B25005D871242126023FF928232366548FAA878D7F395848447DD97",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 23,
         "level_file": "PDL28.RL2",
         "route_input_sha256": "78BA4A7DE960F3A805E7DF61E2270DB8F908AC9F30862FE9EDE4CE96E56AC9B5",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 24,
         "level_file": "PDL29.RL2",
         "route_input_sha256": "54EA596249ACEEFEE8A9963F7BEFD1A4BF5AA486FF73B2484B01C3FAFD715D64",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 25,
         "level_file": "PDL30.RL2",
         "route_input_sha256": "8AF6A4D8B142CB9E4E507FC3420AC3518A2DBFFFD793A0F6E0637142A10A6E38",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 26,
         "level_file": "PDL31.RL2",
         "route_input_sha256": "B49C8317A81D630B561C5B01725737552871DA2CA241AE54E5A36F9DC365F6DB",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       },
       {
         "level_num": 27,
         "level_file": "PDL32.RL2",
         "route_input_sha256": "F2BF1117DBEC885353ED7B305CD38C1BFA12F7352190F719E7EBB91E090C66B9",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       }
     ]
   },
@@ -12493,11 +12519,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "firsteel.rl2",
@@ -12513,7 +12538,8 @@
           "state": 755750178,
           "calls": 213
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -12536,11 +12562,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "fortress.rl2",
@@ -12556,7 +12581,8 @@
           "state": 1923026025,
           "calls": 344
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -12611,11 +12637,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "fubar.rl2",
@@ -12631,7 +12656,8 @@
           "state": 3826077128,
           "calls": 159
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -12642,11 +12668,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "fusion-b.rl2",
@@ -12662,7 +12687,8 @@
           "state": 3826077128,
           "calls": 159
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "sealed_normal_exit"
       }
     ]
   },
@@ -13455,11 +13481,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "glenbow.rl2",
@@ -13475,7 +13500,8 @@
           "state": 4247911497,
           "calls": 120
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -13579,11 +13605,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "GUIDED11.RL2",
@@ -13599,7 +13624,8 @@
           "state": 3834121963,
           "calls": 30
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -13803,11 +13829,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "hivewolf.rl2",
@@ -13823,7 +13848,8 @@
           "state": 1160857300,
           "calls": 195
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -13883,11 +13909,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "hod.rl2",
@@ -13903,7 +13928,8 @@
           "state": 3660534569,
           "calls": 152
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -13914,11 +13940,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "hunthall.rl2",
@@ -13934,7 +13959,8 @@
           "state": 3720683301,
           "calls": 92
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -16207,11 +16233,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "kadence.rl2",
@@ -16227,7 +16252,8 @@
           "state": 1024943020,
           "calls": 139
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -16526,11 +16552,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "kantata.rl2",
@@ -16546,7 +16571,8 @@
           "state": 2780109717,
           "calls": 108
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -16557,11 +16583,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "kastlek.rl2",
@@ -16577,7 +16602,8 @@
           "state": 3914758370,
           "calls": 21
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -16828,11 +16854,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "kegparty.rl2",
@@ -16848,7 +16873,8 @@
           "state": 1627576247,
           "calls": 50
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -17579,11 +17605,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "KORDIAL.RL2",
@@ -17599,7 +17624,8 @@
           "state": 3864791157,
           "calls": 140
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -17634,11 +17660,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "korporal.rl2",
@@ -17654,7 +17679,8 @@
           "state": 3040535893,
           "calls": 172
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -17665,11 +17691,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "kort12.rl2",
@@ -17685,7 +17710,8 @@
           "state": 752577037,
           "calls": 180
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -17696,11 +17722,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "kortege2.rl2",
@@ -17716,7 +17741,8 @@
           "state": 3040535893,
           "calls": 172
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -17727,11 +17753,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "kparty99.rl2",
@@ -17747,7 +17772,8 @@
           "state": 1627576247,
           "calls": 50
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -20150,11 +20176,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "lsrbase4.rl2",
@@ -20170,7 +20195,8 @@
           "state": 1,
           "calls": 0
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -20181,11 +20207,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "lsrbases.rl2",
@@ -20201,7 +20226,8 @@
           "state": 456633834,
           "calls": 45
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "secret_exit_only"
       }
     ]
   },
@@ -22190,11 +22216,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "midgard.rl2",
@@ -22210,7 +22235,8 @@
           "state": 1848832019,
           "calls": 118
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -22221,11 +22247,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "min2wolf.rl2",
@@ -22241,7 +22266,8 @@
           "state": 1621937922,
           "calls": 117
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -22252,11 +22278,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "minastir.rl2",
@@ -22272,7 +22297,8 @@
           "state": 1598124042,
           "calls": 141
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -22432,11 +22458,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "mothball.rdl",
@@ -22452,7 +22477,8 @@
           "state": 2720662152,
           "calls": 223
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -22507,11 +22533,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "mtmortus.rl2",
@@ -22527,7 +22552,8 @@
           "state": 769681363,
           "calls": 182
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -22538,11 +22564,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "mtombz.rl2",
@@ -22558,7 +22583,8 @@
           "state": 2780109717,
           "calls": 108
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -23048,11 +23074,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "observe.rl2",
@@ -23068,7 +23093,8 @@
           "state": 3871495338,
           "calls": 109
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -25061,17 +25087,17 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "unsupported": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "picasso.rl2",
         "route_input_sha256": "2DA4446CD79FD8EDA2DAD57B24F6BBCBE8964A354FE5CB49603455FBC5EA79BA",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       }
     ]
   },
@@ -25126,11 +25152,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "playgdd2.rl2",
@@ -25146,7 +25171,8 @@
           "state": 3536284836,
           "calls": 179
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -25181,11 +25207,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "playgrnd.rl2",
@@ -25201,7 +25226,8 @@
           "state": 3536284836,
           "calls": 179
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -26032,11 +26058,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "pray.rl2",
@@ -26052,7 +26077,8 @@
           "state": 909024364,
           "calls": 203
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -26530,11 +26556,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "pyrodrom.rl2",
@@ -26550,7 +26575,8 @@
           "state": 1024943020,
           "calls": 139
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -26561,11 +26587,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "pyrotech.rl2",
@@ -26581,7 +26606,8 @@
           "state": 519488550,
           "calls": 129
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -26592,11 +26618,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "qhunt.rl2",
@@ -26612,7 +26637,8 @@
           "state": 3720683301,
           "calls": 92
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -26623,11 +26649,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "qhunt1o1.rl2",
@@ -26643,7 +26668,8 @@
           "state": 3720683301,
           "calls": 92
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -26654,11 +26680,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "qtox1on1.rl2",
@@ -26674,7 +26699,8 @@
           "state": 2558427423,
           "calls": 202
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -26737,11 +26763,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "r-p-s.rl2",
@@ -26757,7 +26782,8 @@
           "state": 3864791157,
           "calls": 140
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -26872,17 +26898,17 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "unsupported": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "reflux.rl2",
         "route_input_sha256": "F0F2E95227FC0B1279902B9C8CCEC4023E5C1CEBD3A97F85678FE9BDBFB009C4",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       }
     ]
   },
@@ -26981,17 +27007,17 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "unsupported": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "rtarena.rl2",
         "route_input_sha256": "9241CF3D0BC7190F709A31BC62E83F0392867E2DCA973B66558217849332F1D4",
         "status": "unsupported",
-        "problem": "unsupported level version 15 (maximum 8)"
+        "problem": "unsupported level version 15 (maximum 8)",
+        "exclusion_reason": "no_authored_exit"
       }
     ]
   },
@@ -27437,11 +27463,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "shipwar.rl2",
@@ -27457,7 +27482,8 @@
           "state": 835903122,
           "calls": 37
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -27936,11 +27962,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "starship.rl2",
@@ -27956,7 +27981,8 @@
           "state": 3871495338,
           "calls": 109
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -28043,17 +28069,17 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "unsupported": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "Styx.rl2",
         "route_input_sha256": "BECFACE488A4506E6F7100B77134D809B04C255B9C904E1E2DDAC3695D70E8C1",
         "status": "unsupported",
-        "problem": "unsupported level version 23 (maximum 8)"
+        "problem": "unsupported level version 23 (maximum 8)",
+        "exclusion_reason": "no_authored_exit"
       }
     ]
   },
@@ -28164,11 +28190,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "tango2.rl2",
@@ -28184,7 +28209,8 @@
           "state": 3720683301,
           "calls": 92
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -28251,11 +28277,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "tearoom.rl2",
@@ -28271,7 +28296,8 @@
           "state": 2122112351,
           "calls": 138
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -28471,11 +28497,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "thustk.rl2",
@@ -28491,7 +28516,8 @@
           "state": 2078627975,
           "calls": 610
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "sealed_normal_exit"
       }
     ]
   },
@@ -29162,11 +29188,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "unreald2.rl2",
@@ -29182,7 +29207,8 @@
           "state": 3871495338,
           "calls": 109
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -30838,11 +30864,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "Vuck.rl2",
@@ -30858,7 +30883,8 @@
           "state": 3826077128,
           "calls": 159
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -30869,17 +30895,17 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "unsupported": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "wfc.rl2",
         "route_input_sha256": "7CE9AF9153BCFF6340406F1E97B72D69C7EE45B4BC604491E5D7911D66BE900F",
         "status": "unsupported",
-        "problem": "level file is missing"
+        "problem": "level file is missing",
+        "exclusion_reason": "missing_member"
       }
     ]
   },
@@ -30946,11 +30972,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 6
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 1,
         "level_file": "wlfhav1.rl2",
@@ -30966,7 +30991,8 @@
           "state": 2054802212,
           "calls": 51
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       },
       {
         "level_num": 2,
@@ -30983,7 +31009,8 @@
           "state": 2996623694,
           "calls": 121
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       },
       {
         "level_num": 3,
@@ -31000,7 +31027,8 @@
           "state": 1448521415,
           "calls": 34
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       },
       {
         "level_num": 4,
@@ -31017,7 +31045,8 @@
           "state": 4200531631,
           "calls": 58
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       },
       {
         "level_num": 5,
@@ -31034,7 +31063,8 @@
           "state": 3822763702,
           "calls": 49
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       },
       {
         "level_num": 6,
@@ -31051,7 +31081,8 @@
           "state": 3822763702,
           "calls": 49
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -31268,11 +31299,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "wtaurus.rl2",
@@ -31288,7 +31318,8 @@
           "state": 3826077128,
           "calls": 159
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },
@@ -31299,11 +31330,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "xabadu.rl2",
@@ -31319,7 +31349,8 @@
           "state": 3864791157,
           "calls": 140
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   },

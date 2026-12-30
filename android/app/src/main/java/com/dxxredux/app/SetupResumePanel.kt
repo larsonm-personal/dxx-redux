@@ -34,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +52,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -88,33 +91,34 @@ internal fun formatResumeDuration(totalSeconds: Long): String {
     }
 }
 
-internal fun decodeResumeSaveThumbnail(candidate: ResumeSaveBridge.ResumeSaveCandidate): Bitmap? {
-    val rgb = candidate.thumbnailRgb6 ?: return null
+@Composable
+internal fun rememberSaveThumbnail(candidate: SaveSummary?): Bitmap? {
+    if (candidate == null || !candidate.hasThumbnail) return null
+    var thumbnail by remember(candidate) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(candidate) {
+        thumbnail =
+            withContext(Dispatchers.IO) { decodeResumeSaveThumbnail(candidate, ResumeSaveBridge::readThumbnailRgb6) }
+    }
+    return thumbnail
+}
+
+internal fun decodeResumeSaveThumbnail(
+    candidate: SaveSummary,
+    readRgb6: (String) -> ByteArray?,
+): Bitmap? {
     val width = candidate.thumbnailWidth
     val height = candidate.thumbnailHeight
-    val pixelCount = width * height
-    val expectedBytes = pixelCount * 3
-    var hasVisiblePixel = false
-
-    if (
-        width != RESUME_SAVE_THUMBNAIL_WIDTH ||
-        height != RESUME_SAVE_THUMBNAIL_HEIGHT ||
-        rgb.size != RESUME_SAVE_THUMBNAIL_RGB6_BYTES ||
-        expectedBytes != RESUME_SAVE_THUMBNAIL_RGB6_BYTES
+    if (!candidate.hasThumbnail || candidate.path.isBlank() ||
+        width != RESUME_SAVE_THUMBNAIL_WIDTH || height != RESUME_SAVE_THUMBNAIL_HEIGHT
     ) {
         return null
     }
-    for (index in 0 until expectedBytes) {
-        if (rgb[index].toInt() != 0) {
-            hasVisiblePixel = true
-            break
-        }
-    }
-    if (!hasVisiblePixel) return null
+    val rgb = readRgb6(candidate.path) ?: return null
+    if (rgb.size != RESUME_SAVE_THUMBNAIL_RGB6_BYTES || rgb.all { it.toInt() == 0 }) return null
 
-    val pixels = IntArray(pixelCount)
+    val pixels = IntArray(width * height)
     var src = 0
-    for (index in 0 until pixelCount) {
+    for (index in pixels.indices) {
         val red = resumeSaveRgb6ChannelToRgb8(rgb[src++].toInt() and 0xFF)
         val green = resumeSaveRgb6ChannelToRgb8(rgb[src++].toInt() and 0xFF)
         val blue = resumeSaveRgb6ChannelToRgb8(rgb[src++].toInt() and 0xFF)
@@ -131,14 +135,14 @@ internal fun resumePanelCollapsedLabel(): String = "view saves"
 
 @Composable
 internal fun ResumeSavePanel(
-    candidate: ResumeSaveBridge.ResumeSaveCandidate,
-    thumbnail: Bitmap?,
+    candidate: SaveSummary,
     onLoad: () -> Unit,
     onOpenSaveExplorer: () -> Unit,
     onHide: () -> Unit,
 ) {
+    val thumbnail = rememberSaveThumbnail(candidate)
     val panelColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f)
-    var previewThumbnail by remember { mutableStateOf<Bitmap?>(null) }
+    var previewThumbnail by remember(candidate) { mutableStateOf<Bitmap?>(null) }
     val loadFocus = remember { FocusRequester() }
     RequestLauncherControllerFocus(loadFocus, true, candidate.path)
     ElevatedCard(
@@ -264,10 +268,10 @@ internal fun ResumeSavePanelCollapsed(onOpen: () -> Unit) {
 
 internal data class ResumeSaveChoiceRow(
     val label: String,
-    val candidate: ResumeSaveBridge.ResumeSaveCandidate,
+    val candidate: SaveSummary,
 )
 
-internal fun resumeSaveChoiceRows(options: ResumeSaveBridge.ResumeSaveOptions): List<ResumeSaveChoiceRow> =
+internal fun resumeSaveChoiceRows(options: ResumeSaveOptions): List<ResumeSaveChoiceRow> =
     listOfNotNull(
         options.highestProgress?.let { ResumeSaveChoiceRow("Highest Progress", it) },
         options.lastExit?.let { ResumeSaveChoiceRow("Last Exit Save", it) },
@@ -361,7 +365,7 @@ private fun ResumeSaveThumbnailPreview(
 
 internal fun resolveResumeSaveLaunchPath(
     filesDir: File,
-    candidate: ResumeSaveBridge.ResumeSaveCandidate,
+    candidate: SaveSummary,
 ): String? {
     candidate.relativePath.takeIf { it.isNotBlank() }?.let {
         return gameRootRelativeSavePath(candidate.game, it)
@@ -375,7 +379,7 @@ internal fun resolveResumeSaveLaunchPath(
     return relativeSavePathFromGameAnchor(candidate.game, absolutePath)
 }
 
-internal fun resolveResumeSaveLaunchCallsign(candidate: ResumeSaveBridge.ResumeSaveCandidate): String? {
+internal fun resolveResumeSaveLaunchCallsign(candidate: SaveSummary): String? {
     candidate.callsign.takeIf { it.isNotBlank() }?.let { return it }
     return callsignFromSavePath(candidate.relativePath)
         ?: callsignFromSavePath(candidate.path)
@@ -409,7 +413,7 @@ private fun callsignFromSavePath(path: String): String? {
     return fileName.substring(0, dotIndex).takeIf { it.isNotBlank() }
 }
 
-private fun resumePanelPrimaryLine(candidate: ResumeSaveBridge.ResumeSaveCandidate): String {
+private fun resumePanelPrimaryLine(candidate: SaveSummary): String {
     val callsign = resolveResumeSaveLaunchCallsign(candidate) ?: "unknown pilot"
     return buildString {
         append(candidate.description.ifBlank { "[auto] save" })
@@ -420,7 +424,7 @@ private fun resumePanelPrimaryLine(candidate: ResumeSaveBridge.ResumeSaveCandida
     }
 }
 
-private fun resumePanelSecondaryLine(candidate: ResumeSaveBridge.ResumeSaveCandidate): String =
+private fun resumePanelSecondaryLine(candidate: SaveSummary): String =
     buildString {
         append(saveMetadataKindLabel(candidate.saveKind))
         append(" | ")
@@ -435,7 +439,7 @@ private fun resumePanelSecondaryLine(candidate: ResumeSaveBridge.ResumeSaveCandi
         append(" total")
     }
 
-internal fun resumeChoiceLine(candidate: ResumeSaveBridge.ResumeSaveCandidate): String {
+internal fun resumeChoiceLine(candidate: SaveSummary): String {
     val callsign = resolveResumeSaveLaunchCallsign(candidate) ?: "unknown pilot"
     return buildString {
         append(resumeGameDisplayName(candidate.game))
@@ -448,7 +452,7 @@ internal fun resumeChoiceLine(candidate: ResumeSaveBridge.ResumeSaveCandidate): 
     }
 }
 
-internal fun resumeCandidateLogSummary(candidate: ResumeSaveBridge.ResumeSaveCandidate?): String {
+internal fun resumeCandidateLogSummary(candidate: SaveSummary?): String {
     if (candidate == null) return "none"
     val launchPath = candidate.relativePath.ifBlank { candidate.path }
     val callsign = candidate.callsign.ifBlank { "-" }

@@ -2,6 +2,8 @@
 #define RBAUDIO_BIN_H
 
 /* Track control (multi-source support) */
+/* Search in either direction (+1 or -1), skipping data tracks. Zero means none. */
+int RBAFindAdjacentAudioTrack(int current, int direction);
 int RBANextTrack(void);
 int RBAPrevTrack(void);
 int RBAPlaySpecificTrack(int track);

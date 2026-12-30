@@ -1,65 +1,11 @@
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(_WIN32)
-#include <direct.h>
-#else
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-
 #include <string>
 
 #include "input_demo_result.h"
-
-static int report_failure(const char *message)
-{
-	fprintf(stderr, "%s\n", message);
-	return 1;
-}
-
-static int report_failure_string(const std::string &message)
-{
-	return report_failure(message.c_str());
-}
-
-static bool read_text_file(const char *path, std::string *text)
-{
-	FILE *f = fopen(path, "rb");
-	char buffer[256];
-	size_t bytes;
-
-	if (!f)
-		return false;
-	text->clear();
-	while ((bytes = fread(buffer, 1, sizeof(buffer), f)) != 0)
-		text->append(buffer, bytes);
-	fclose(f);
-	return true;
-}
-
-static int make_test_dir(const char *path)
-{
-#if defined(_WIN32)
-	if (_mkdir(path) == 0 || errno == EEXIST)
-		return 1;
-#else
-	if (mkdir(path, 0777) == 0 || errno == EEXIST)
-		return 1;
-#endif
-	return 0;
-}
-
-static void remove_test_dir(const char *path)
-{
-#if defined(_WIN32)
-	_rmdir(path);
-#else
-	rmdir(path);
-#endif
-}
+#include "input_demo_test_support.hpp"
 
 static int expect_result_writer(void)
 {
@@ -105,7 +51,7 @@ static int expect_result_writer(void)
 	result.level_summary.control_center_destroyed = 1;
 	if (!input_demo_result_write_json_file(result_path.c_str(), &result, error, sizeof(error))) {
 		remove_test_dir(dir);
-		return report_failure_string(std::string("result write failed: ") + error);
+		return report_failure(std::string("result write failed: ") + error);
 	}
 	if (!read_text_file(result_path.c_str(), &text)) {
 		remove_test_dir(dir);
@@ -187,17 +133,17 @@ static int expect_result_writer(void)
 	if (text != expected) {
 		remove(result_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("unexpected result output: ") + text);
+		return report_failure(std::string("unexpected result output: ") + text);
 	}
 	if (!input_demo_result_read_json_file(result_path.c_str(), &parsed, error, sizeof(error))) {
 		remove(result_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("result read failed: ") + error);
+		return report_failure(std::string("result read failed: ") + error);
 	}
 	if (!input_demo_result_compare(&result, &parsed, error, sizeof(error))) {
 		remove(result_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("result round-trip compare failed: ") + error);
+		return report_failure(std::string("result round-trip compare failed: ") + error);
 	}
 	remove(result_path.c_str());
 	remove_test_dir(dir);
@@ -224,7 +170,7 @@ static int expect_result_compare(void)
 	expected.frame_count = 3;
 	if (!input_demo_result_write_json_file(expected_path.c_str(), &expected, error, sizeof(error))) {
 		remove_test_dir(dir);
-		return report_failure_string(std::string("minimal expected result write failed: ") + error);
+		return report_failure(std::string("minimal expected result write failed: ") + error);
 	}
 
 	input_demo_result_clear(&actual);
@@ -240,13 +186,13 @@ static int expect_result_compare(void)
 	if (!input_demo_result_write_json_file(actual_path.c_str(), &actual, error, sizeof(error))) {
 		remove(expected_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("actual result write failed: ") + error);
+		return report_failure(std::string("actual result write failed: ") + error);
 	}
 	if (!input_demo_result_compare_files(expected_path.c_str(), actual_path.c_str(), error, sizeof(error))) {
 		remove(expected_path.c_str());
 		remove(actual_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("baseline-driven compare unexpectedly failed: ") + error);
+		return report_failure(std::string("baseline-driven compare unexpectedly failed: ") + error);
 	}
 
 	expected.player0.present = 1;
@@ -255,14 +201,14 @@ static int expect_result_compare(void)
 		remove(expected_path.c_str());
 		remove(actual_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("richer expected result write failed: ") + error);
+		return report_failure(std::string("richer expected result write failed: ") + error);
 	}
 	actual.player0.score = 12501;
 	if (!input_demo_result_write_json_file(actual_path.c_str(), &actual, error, sizeof(error))) {
 		remove(expected_path.c_str());
 		remove(actual_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("mismatch actual result write failed: ") + error);
+		return report_failure(std::string("mismatch actual result write failed: ") + error);
 	}
 	if (input_demo_result_compare_files(expected_path.c_str(), actual_path.c_str(), error, sizeof(error))) {
 		remove(expected_path.c_str());
@@ -274,7 +220,7 @@ static int expect_result_compare(void)
 		remove(expected_path.c_str());
 		remove(actual_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("result compare mismatch label missing: ") + error);
+		return report_failure(std::string("result compare mismatch label missing: ") + error);
 	}
 
 	remove(expected_path.c_str());
@@ -305,11 +251,11 @@ static int expect_snapshot_round_trip_and_compare(void)
 	expected.level_summary.present = 1;
 	expected.level_summary.robots_alive = 23;
 	if (!input_demo_result_snapshot_to_json_text(expected, &text, &error))
-		return report_failure_string(std::string("snapshot write failed: ") + error);
+		return report_failure(std::string("snapshot write failed: ") + error);
 	if (!input_demo_result_parse_snapshot_json_text(text, &parsed, &error))
-		return report_failure_string(std::string("snapshot parse failed: ") + error);
+		return report_failure(std::string("snapshot parse failed: ") + error);
 	if (!input_demo_result_compare_snapshot(&expected, &parsed, compare_error, sizeof(compare_error)))
-		return report_failure_string(std::string("snapshot round-trip compare failed: ") + compare_error);
+		return report_failure(std::string("snapshot round-trip compare failed: ") + compare_error);
 
 	input_demo_result_clear(&actual);
 	snprintf(actual.game, sizeof(actual.game), "%s", "other");
@@ -329,12 +275,12 @@ static int expect_snapshot_round_trip_and_compare(void)
 	actual.level_summary.present = 1;
 	actual.level_summary.robots_alive = 23;
 	if (!input_demo_result_compare_snapshot(&expected, &actual, compare_error, sizeof(compare_error)))
-		return report_failure_string(std::string("snapshot compare should ignore metadata mismatches: ") + compare_error);
+		return report_failure(std::string("snapshot compare should ignore metadata mismatches: ") + compare_error);
 	actual.player0.score = 12501;
 	if (input_demo_result_compare_snapshot(&expected, &actual, compare_error, sizeof(compare_error)))
 		return report_failure("snapshot compare unexpectedly passed a player score mismatch");
 	if (!strstr(compare_error, "player0.score"))
-		return report_failure_string(std::string("snapshot mismatch label missing: ") + compare_error);
+		return report_failure(std::string("snapshot mismatch label missing: ") + compare_error);
 	return 0;
 }
 

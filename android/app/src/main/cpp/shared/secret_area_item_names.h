@@ -5,7 +5,7 @@
 extern "C" {
 #endif
 
-const char *secret_area_fallback_powerup_name(int descent2, int id);
+const char *secret_area_powerup_name(void *user, int id);
 
 #ifdef __cplusplus
 }

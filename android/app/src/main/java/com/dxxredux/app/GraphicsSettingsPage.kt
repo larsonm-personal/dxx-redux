@@ -4,14 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.*
@@ -95,30 +90,7 @@ fun GraphicsSettingsPage(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .safeDrawingPadding()
-                    .padding(16.dp)
-                    .repeatVerticalDpadFocus(),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = onBack, modifier = Modifier.focusRequester(initialFocus).tvFocusBorder()) {
-                    Text("< Back", fontSize = 12.sp)
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    "Graphics",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-
+        SettingsPageColumn("Graphics", initialFocus, onBack, compact = true) {
             Spacer(modifier = Modifier.height(3.dp))
 
             Box(modifier = Modifier.weight(1f)) {
@@ -282,7 +254,7 @@ fun GraphicsSettingsPage(
                         Spacer(modifier = Modifier.height(16.dp))
                     }
                 }
-                ScrollArrows(scrollState)
+                SharedScrollArrows(scrollState)
             }
         }
     }
@@ -367,16 +339,7 @@ private fun ResolutionSection(
     val validValues = remember(options) { options.map { it.first }.toSet() }
     val defaultValue = remember(options) { options.firstOrNull()?.first ?: "640x480" }
     var selected by remember {
-        val width = readConfigValue(filesDir, "ResolutionX")
-        val height = readConfigValue(filesDir, "ResolutionY")
-        val stored =
-            if (width != null &&
-                height != null
-            ) {
-                "${width}x$height"
-            } else {
-                prefs.getString("render_resolution", null) ?: ""
-            }
+        val stored = readConfigResolution(filesDir) ?: prefs.getString("render_resolution", null).orEmpty()
         mutableStateOf(if (stored in validValues) stored else defaultValue)
     }
     options.forEachIndexed { index, (value, label) ->
@@ -888,40 +851,6 @@ private fun DebugOptionRow(
         Column(modifier = Modifier.padding(start = 8.dp)) {
             Text(text = title, fontSize = 10.sp)
             Text(text = detail, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-private fun BoxScope.ScrollArrows(scrollState: ScrollState) {
-    if (scrollState.canScrollBackward) {
-        Surface(
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            shadowElevation = 2.dp,
-        ) {
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowUp,
-                contentDescription = "Scroll up",
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-    if (scrollState.canScrollForward) {
-        Surface(
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            shadowElevation = 2.dp,
-        ) {
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = "Scroll down",
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

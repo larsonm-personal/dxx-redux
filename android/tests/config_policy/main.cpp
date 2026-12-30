@@ -23,6 +23,7 @@ static void require(bool value, const char *message)
 	}
 }
 #include "../config_policy_fixture.hpp"
+#include "../save_catalog_fixture.hpp"
 int main(int argc, char **argv)
 {
 	if (argc != 2) return 1;
@@ -31,6 +32,7 @@ int main(int argc, char **argv)
 	// Android accepts null when this native process has no Java Activity
 	require(PHYSFS_init(nullptr) && PHYSFS_setWriteDir(".") && PHYSFS_mount(".", nullptr, 1), "initialize isolated config fixture directory");
 	test_config_policy(argv[1]);
+	test_save_catalog();
 	PHYSFS_deinit();
 	return 0;
 }

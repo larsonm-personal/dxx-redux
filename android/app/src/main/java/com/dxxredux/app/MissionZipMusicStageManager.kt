@@ -2,7 +2,6 @@ package com.dxxredux.app
 
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.Locale
@@ -44,66 +43,23 @@ class MissionZipMusicStageManager private constructor(
             val temporaryDirectory = AtomicFilePublication.uniqueSibling(targetDirectory, "tmp")
             check(temporaryDirectory.mkdir()) { "Could not create temporary music cache generation" }
             val temporaryOutput = File(temporaryDirectory, output.name)
-            val budget = ExtractionBudget()
             try {
-                val ok =
-                    runCatching {
-                        if (track.sourceFilePath != null && archive.isFile) {
-                            extractFromSourceFile(archive, track, temporaryOutput, budget)
-                        } else if (archive.isDirectory) {
-                            extractFromDirectory(archive, track, temporaryOutput, budget)
-                        } else {
-                            ArchiveFiles.open(archive).use { archiveFile ->
-                                when {
-                                    track.hogEntryName != null && track.nestedEntryPath != null -> {
-                                        archiveFile.openEntryStream(track.archiveEntryPath)?.use { dxa ->
-                                            extractFromDxaHog(
-                                                dxa,
-                                                track.nestedEntryPath,
-                                                track.hogEntryName,
-                                                temporaryOutput,
-                                                budget,
-                                            )
-                                        } ?: false
-                                    }
-
-                                    track.hogEntryName != null -> {
-                                        archiveFile.openEntryStream(track.archiveEntryPath)?.use { hog ->
-                                            extractFromHog(hog, track.hogEntryName, temporaryOutput, budget)
-                                        } ?: false
-                                    }
-
-                                    track.nestedEntryPath != null -> {
-                                        archiveFile.openEntryStream(track.archiveEntryPath)?.use { dxa ->
-                                            extractFromDxa(dxa, track.nestedEntryPath, temporaryOutput, budget)
-                                        } ?: false
-                                    }
-
-                                    else -> {
-                                        archiveFile.openEntryStream(track.archiveEntryPath)?.use { input ->
-                                            copyTrack(
-                                                input,
-                                                temporaryOutput,
-                                                track.sizeBytes,
-                                                track.archiveEntryPath,
-                                                budget,
-                                            )
-                                            true
-                                        } ?: false
-                                    }
-                                }
-                            }
+                runCatching {
+                    withTrack(archive, track) { input, _, _ ->
+                        FileOutputStream(temporaryOutput).use { stream ->
+                            input.copyTo(stream, 64 * 1024)
+                            stream.fd.sync()
                         }
-                    }.getOrDefault(false)
-                if (!ok || !validSize(temporaryOutput, track.sizeBytes)) return@transaction null
-                FileOutputStream(temporaryOutput, true).use { it.fd.sync() }
+                    }
+                }.getOrNull() ?: return@transaction null
+                if (!validSize(temporaryOutput, track.sizeBytes)) return@transaction null
                 val marker = identityFile(temporaryOutput)
                 FileOutputStream(marker).use { stream ->
                     stream.write("$cacheIdentity\n${temporaryOutput.length()}".toByteArray(Charsets.US_ASCII))
                     stream.fd.sync()
                 }
                 AtomicFilePublication.publishDirectory(temporaryDirectory, targetDirectory, beforePublish)
-                stagedFile(cacheIdentity, track).takeIf {
+                output.takeIf {
                     isCompleteGeneration(it, cacheIdentity, track.sizeBytes)
                 }
             } finally {
@@ -120,39 +76,9 @@ class MissionZipMusicStageManager private constructor(
         val archive = track.sourceFilePath?.let(::File) ?: File(catalog.archivePath)
         if (!archive.isFile && !archive.isDirectory) return null
         return runCatching {
-            val budget = ExtractionBudget()
-            if (track.sourceFilePath != null && archive.isFile) {
-                readFromSourceFile(archive, track, budget)
-            } else if (archive.isDirectory) {
-                readFromDirectory(archive, track, budget)
-            } else {
-                ArchiveFiles.open(archive).use { archiveFile ->
-                    when {
-                        track.hogEntryName != null && track.nestedEntryPath != null -> {
-                            archiveFile.openEntryStream(track.archiveEntryPath)?.use { dxa ->
-                                readFromDxaHog(dxa, track.nestedEntryPath, track.hogEntryName, budget)
-                            }
-                        }
-
-                        track.hogEntryName != null -> {
-                            archiveFile.openEntryStream(track.archiveEntryPath)?.use { hog ->
-                                readFromHog(hog, track.hogEntryName, budget)
-                            }
-                        }
-
-                        track.nestedEntryPath != null -> {
-                            archiveFile.openEntryStream(track.archiveEntryPath)?.use { dxa ->
-                                readFromDxa(dxa, track.nestedEntryPath, budget)
-                            }
-                        }
-
-                        else -> {
-                            archiveFile.openEntryStream(track.archiveEntryPath)?.use {
-                                readTrack(it, track.sizeBytes, track.archiveEntryPath, budget)
-                            }
-                        }
-                    }
-                }
+            withTrack(archive, track) { input, size, label ->
+                val expectedSize = track.sizeBytes.takeIf { it > 0 } ?: size
+                input.readBytesBounded(MAX_MIDI_BYTES, label, expectedSizeBytes = expectedSize)
             }
         }.getOrNull()
     }
@@ -164,17 +90,17 @@ class MissionZipMusicStageManager private constructor(
     ) {
         require(maxAgeMs >= 0L && maxBytes >= 0L && requiredBytes >= 0L)
         val cutoff = System.currentTimeMillis() - maxAgeMs
-        val children = root.listFiles().orEmpty()
-        children.forEach { child ->
-            if (child.lastModified() < cutoff) child.deleteRecursively()
+        val retained = mutableMapOf<File, Long>()
+        for (child in root.listFiles().orEmpty()) {
+            if (child.lastModified() < cutoff && child.deleteRecursively()) continue
+            retained[child] = fileTreeBytes(child)
         }
-        val retained = root.listFiles().orEmpty().sortedWith(compareBy<File> { it.lastModified() }.thenBy { it.name })
-        var total = retained.sumOf(::fileTreeBytes)
-        val target = (maxBytes - requiredBytes.coerceAtMost(maxBytes)).coerceAtLeast(0L)
-        for (child in retained) {
+        var total = retained.values.sum()
+        val target = (maxBytes - requiredBytes).coerceAtLeast(0L)
+        if (total <= target) return
+        for (child in retained.keys.sortedWith(compareBy<File> { it.lastModified() }.thenBy { it.name })) {
+            if (child.deleteRecursively()) total -= retained.getValue(child)
             if (total <= target) break
-            val bytes = fileTreeBytes(child)
-            if (child.deleteRecursively()) total = (total - bytes).coerceAtLeast(0L)
         }
     }
 
@@ -229,288 +155,100 @@ class MissionZipMusicStageManager private constructor(
         relativePath: String,
     ): File? {
         val rootCanonical = rootDir.canonicalFile
-        val file = File(rootCanonical, normalizePath(relativePath).replace('/', File.separatorChar)).canonicalFile
+        val file =
+            File(
+                rootCanonical,
+                normalizeArchivePath(relativePath).lowercase(Locale.US).replace('/', File.separatorChar),
+            ).canonicalFile
         if (!file.path.startsWith(rootCanonical.path + File.separator)) return null
         return file.takeIf { it.isFile }
     }
 
-    private fun extractFromDirectory(
-        rootDir: File,
+    /** The stream is valid only during consume. A track can be stored directly,
+     * inside a HOG, or at either of those locations inside a DXA
+     */
+    private fun <T : Any> withTrack(
+        archive: File,
         track: MissionZipMusicTrack,
-        output: File,
-        budget: ExtractionBudget,
-    ): Boolean {
-        val file = sourceFile(rootDir, track.archiveEntryPath) ?: return false
-        return when {
-            track.hogEntryName != null && track.nestedEntryPath != null -> {
-                file.inputStream().use {
-                    extractFromDxaHog(
-                        it,
-                        track.nestedEntryPath,
-                        track.hogEntryName,
-                        output,
-                        budget,
-                    )
+        consume: (InputStream, Long, String) -> T,
+    ): T? {
+        val budget = ExtractionBudget()
+
+        fun readEntry(
+            input: InputStream,
+            size: Long,
+            label: String,
+        ): T? {
+            val hogName = track.hogEntryName ?: return consume(input, size, label)
+            val key = NativeHogArchive.key(hogName)
+            var result: T? = null
+            NativeHogArchive.visit(input, "music archive", budget) { entry, payload ->
+                if (NativeHogArchive.key(entry.name) == key) {
+                    result = consume(payload, entry.size, entry.name)
                 }
             }
+            return result
+        }
 
-            track.hogEntryName != null -> {
-                file.inputStream().use { extractFromHog(it, track.hogEntryName, output, budget) }
-            }
+        fun readSource(
+            input: InputStream,
+            size: Long,
+            label: String,
+        ): T? {
+            val nested = track.nestedEntryPath
+            if (nested != null) return withDxaEntry(input, nested, budget, ::readEntry)
+            // NativeHogArchive accounts for its own payloads
+            if (track.hogEntryName != null) return readEntry(input, size, label)
+            budget.registerEntry(size, size, label)
+            return consume(BudgetedEntryInputStream(input, budget, label, size), size, label)
+        }
 
-            track.nestedEntryPath != null -> {
-                file.inputStream().use { extractFromDxa(it, track.nestedEntryPath, output, budget) }
+        val file =
+            when {
+                archive.isDirectory -> sourceFile(archive, track.archiveEntryPath) ?: return null
+                track.sourceFilePath != null -> archive
+                else -> null
             }
-
-            else -> {
-                file.inputStream().use { input -> copyTrack(input, output, file.length(), file.name, budget) }
-                true
-            }
+        if (file != null) {
+            return file.inputStream().use { readSource(it, file.length(), file.name) }
+        }
+        return ArchiveFiles.open(archive).use { container ->
+            val entry = container.findEntry(track.archiveEntryPath) ?: return null
+            if (entry.isDirectory) return null
+            container.openInputStream(entry).use { readSource(it, entry.sizeBytes, entry.path) }
         }
     }
 
-    private fun readFromDirectory(
-        rootDir: File,
-        track: MissionZipMusicTrack,
+    private fun <T : Any> withDxaEntry(
+        input: InputStream,
+        nestedPath: String,
         budget: ExtractionBudget,
-    ): ByteArray? {
-        val file = sourceFile(rootDir, track.archiveEntryPath) ?: return null
-        return when {
-            track.hogEntryName != null && track.nestedEntryPath != null -> {
-                file.inputStream().use { readFromDxaHog(it, track.nestedEntryPath, track.hogEntryName, budget) }
-            }
-
-            track.hogEntryName != null -> {
-                file.inputStream().use { readFromHog(it, track.hogEntryName, budget) }
-            }
-
-            track.nestedEntryPath != null -> {
-                file.inputStream().use { readFromDxa(it, track.nestedEntryPath, budget) }
-            }
-
-            else -> {
-                file.inputStream().use { readTrack(it, file.length(), file.name, budget) }
-            }
-        }
-    }
-
-    private fun extractFromSourceFile(
-        file: File,
-        track: MissionZipMusicTrack,
-        output: File,
-        budget: ExtractionBudget,
-    ): Boolean =
-        when {
-            track.hogEntryName != null && track.nestedEntryPath != null -> {
-                file.inputStream().use {
-                    extractFromDxaHog(
-                        it,
-                        track.nestedEntryPath,
-                        track.hogEntryName,
-                        output,
-                        budget,
-                    )
-                }
-            }
-
-            track.hogEntryName != null -> {
-                file.inputStream().use { extractFromHog(it, track.hogEntryName, output, budget) }
-            }
-
-            track.nestedEntryPath != null -> {
-                file.inputStream().use { extractFromDxa(it, track.nestedEntryPath, output, budget) }
-            }
-
-            else -> {
-                file.inputStream().use { input -> copyTrack(input, output, file.length(), file.name, budget) }
-                true
-            }
-        }
-
-    private fun readFromSourceFile(
-        file: File,
-        track: MissionZipMusicTrack,
-        budget: ExtractionBudget,
-    ): ByteArray? =
-        when {
-            track.hogEntryName != null && track.nestedEntryPath != null -> {
-                file.inputStream().use { readFromDxaHog(it, track.nestedEntryPath, track.hogEntryName, budget) }
-            }
-
-            track.hogEntryName != null -> {
-                file.inputStream().use { readFromHog(it, track.hogEntryName, budget) }
-            }
-
-            track.nestedEntryPath != null -> {
-                file.inputStream().use { readFromDxa(it, track.nestedEntryPath, budget) }
-            }
-
-            else -> {
-                file.inputStream().use { readTrack(it, file.length(), file.name, budget) }
-            }
-        }
-
-    private fun extractFromDxa(
-        dxa: InputStream,
-        nestedEntryPath: String,
-        output: File,
-        budget: ExtractionBudget,
-    ): Boolean {
-        openZipInputStreamSkippingPreamble(dxa, maxSourceBytes = ExtractionLimits.MAX_ENTRY_BYTES).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
+        consume: (InputStream, Long, String) -> T?,
+    ): T? {
+        val wanted = normalizeArchivePath(nestedPath)
+        withStagedZip(input, maxSourceBytes = ExtractionLimits.MAX_ENTRY_BYTES) { zip, _ ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
                 budget.registerEntry(
                     if (entry.isDirectory) 0 else entry.size,
                     if (entry.isDirectory) 0 else entry.compressedSize,
                     entry.name,
                 )
-                if (!entry.isDirectory && normalizePath(entry.name).equals(nestedEntryPath, ignoreCase = true)) {
-                    val expanded =
-                        FileOutputStream(output).use {
-                            zip.copyToBounded(it, budget, entry.compressedSize, entry.name)
-                        }
+                if (entry.isDirectory || !normalizeArchivePath(entry.name).equals(wanted, ignoreCase = true)) {
                     zip.closeEntry()
-                    if (entry.size < 0 || entry.size != expanded) return false
-                    budget.validateExpansion(expanded, entry.compressedSize, entry.name)
-                    return true
+                    continue
                 }
+                val expanded = BudgetedEntryInputStream(zip, budget, entry.name, entry.compressedSize)
+                val result = consume(expanded, entry.size, entry.name)
+                // Streaming ZIP entries can report their sizes only after the data descriptor
+                expanded.drain()
                 zip.closeEntry()
-                entry = zip.nextEntry
-            }
-        }
-        return false
-    }
-
-    private fun readFromDxa(
-        dxa: InputStream,
-        nestedEntryPath: String,
-        budget: ExtractionBudget,
-    ): ByteArray? {
-        openZipInputStreamSkippingPreamble(dxa, maxSourceBytes = ExtractionLimits.MAX_ENTRY_BYTES).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                budget.registerEntry(
-                    if (entry.isDirectory) 0 else entry.size,
-                    if (entry.isDirectory) 0 else entry.compressedSize,
-                    entry.name,
-                )
-                if (!entry.isDirectory && normalizePath(entry.name).equals(nestedEntryPath, ignoreCase = true)) {
-                    val result =
-                        zip.readBytesBounded(
-                            MAX_MIDI_BYTES,
-                            entry.name,
-                            budget,
-                            entry.compressedSize,
-                            expectedSizeBytes = entry.size,
-                        )
-                    zip.closeEntry()
-                    if (entry.size < 0 || entry.size != result.size.toLong()) return null
-                    budget.validateExpansion(result.size.toLong(), entry.compressedSize, entry.name)
-                    return result
-                }
-                zip.closeEntry()
-                entry = zip.nextEntry
+                if (entry.size != expanded.entryBytes) return null
+                budget.validateExpansion(expanded.entryBytes, entry.compressedSize, entry.name)
+                return result
             }
         }
         return null
-    }
-
-    private fun readFromDxaHog(
-        dxa: InputStream,
-        nestedEntryPath: String,
-        hogEntryName: String,
-        budget: ExtractionBudget,
-    ): ByteArray? {
-        openZipInputStreamSkippingPreamble(dxa, maxSourceBytes = ExtractionLimits.MAX_ENTRY_BYTES).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                budget.registerEntry(
-                    if (entry.isDirectory) 0 else entry.size,
-                    if (entry.isDirectory) 0 else entry.compressedSize,
-                    entry.name,
-                )
-                if (!entry.isDirectory && normalizePath(entry.name).equals(nestedEntryPath, ignoreCase = true)) {
-                    val expanded = BudgetedEntryInputStream(zip, budget, entry.name, entry.compressedSize)
-                    val result = readFromHog(expanded, hogEntryName, budget)
-                    expanded.drain()
-                    zip.closeEntry()
-                    budget.validateExpansion(expanded.entryBytes, entry.compressedSize, entry.name)
-                    return result
-                }
-                zip.closeEntry()
-                entry = zip.nextEntry
-            }
-        }
-        return null
-    }
-
-    private fun readFromHog(
-        hog: InputStream,
-        hogEntryName: String,
-        budget: ExtractionBudget,
-    ): ByteArray? {
-        var result: ByteArray? = null
-        NativeHogArchive.visit(hog, "music archive", budget) { entry, payload ->
-            if (NativeHogArchive.key(entry.name) == NativeHogArchive.key(hogEntryName)) {
-                result = payload.readBytesBounded(MAX_MIDI_BYTES, entry.name, expectedSizeBytes = entry.size)
-            }
-        }
-        return result
-    }
-
-    private fun extractFromDxaHog(
-        dxa: InputStream,
-        nestedEntryPath: String,
-        hogEntryName: String,
-        output: File,
-        budget: ExtractionBudget,
-    ): Boolean {
-        openZipInputStreamSkippingPreamble(dxa, maxSourceBytes = ExtractionLimits.MAX_ENTRY_BYTES).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                budget.registerEntry(
-                    if (entry.isDirectory) 0 else entry.size,
-                    if (entry.isDirectory) 0 else entry.compressedSize,
-                    entry.name,
-                )
-                if (!entry.isDirectory && normalizePath(entry.name).equals(nestedEntryPath, ignoreCase = true)) {
-                    val expanded = BudgetedEntryInputStream(zip, budget, entry.name, entry.compressedSize)
-                    val result = extractFromHog(expanded, hogEntryName, output, budget)
-                    expanded.drain()
-                    zip.closeEntry()
-                    budget.validateExpansion(expanded.entryBytes, entry.compressedSize, entry.name)
-                    return result
-                }
-                zip.closeEntry()
-                entry = zip.nextEntry
-            }
-        }
-        return false
-    }
-
-    private fun extractFromHog(
-        hog: InputStream,
-        hogEntryName: String,
-        output: File,
-        budget: ExtractionBudget,
-    ): Boolean {
-        var found = false
-        NativeHogArchive.visit(hog, "music archive", budget) { entry, payload ->
-            if (NativeHogArchive.key(entry.name) == NativeHogArchive.key(hogEntryName)) {
-                FileOutputStream(output).use { out -> payload.copyTo(out) }
-                found = true
-            }
-        }
-        return found
-    }
-
-    private fun ReadableArchiveFile.openEntryStream(path: String): InputStream? {
-        val normalized = normalizePath(path)
-        val entry =
-            findEntry(normalized) ?: entries.firstOrNull {
-                !it.isDirectory && normalizePath(it.path).equals(normalized, ignoreCase = true)
-            }
-        return entry?.let { openInputStream(it) }
     }
 
     private class BudgetedEntryInputStream(
@@ -551,57 +289,11 @@ class MissionZipMusicStageManager private constructor(
         }
     }
 
-    private fun InputStream.copyLimitedTo(
-        output: FileOutputStream,
-        byteCount: Long,
-        budget: ExtractionBudget,
-        label: String,
-    ) {
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-        var remaining = byteCount
-        while (remaining > 0) {
-            val read = read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-            if (read < 0) throw IOException("Unexpected end of $label")
-            budget.accountActual(read, byteCount - remaining + read, byteCount, label)
-            output.write(buffer, 0, read)
-            remaining -= read.toLong()
-        }
-    }
-
-    private fun copyTrack(
-        input: InputStream,
-        output: File,
-        declaredSize: Long,
-        label: String,
-        budget: ExtractionBudget,
-    ) {
-        budget.registerEntry(declaredSize, declaredSize, label)
-        FileOutputStream(output).use { input.copyToBounded(it, budget, declaredSize, label) }
-    }
-
-    private fun readTrack(
-        input: InputStream,
-        declaredSize: Long,
-        label: String,
-        budget: ExtractionBudget,
-    ): ByteArray {
-        budget.registerEntry(declaredSize, declaredSize, label)
-        return input.readBytesBounded(
-            MAX_MIDI_BYTES,
-            label,
-            budget,
-            declaredSize,
-            expectedSizeBytes = declaredSize,
-        )
-    }
-
     private fun sha256(text: String): String =
         MessageDigest
             .getInstance("SHA-256")
             .digest(text.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-
-    private fun normalizePath(path: String): String = path.replace('\\', '/').trim('/').lowercase(Locale.US)
 
     private companion object {
         const val MAX_CACHE_BYTES = 256L * 1024L * 1024L

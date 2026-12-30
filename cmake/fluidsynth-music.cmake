@@ -44,11 +44,10 @@ function(dxx_add_fluidsynth)
     endforeach()
     set(BUILD_SHARED_LIBS ON)
     set(osal cpp11 CACHE STRING "No GLib dependency" FORCE)
-    FetchContent_Declare(fluid URL "${FLUIDSYNTH_URL}" URL_HASH "SHA256=${FLUIDSYNTH_SHA256}"
-                         SOURCE_SUBDIR dxx-populate-only DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
+    dxx_declare_archive(fluid "${FLUIDSYNTH_URL}" "${FLUIDSYNTH_SHA256}" SOURCE_SUBDIR
+                        dxx-populate-only)
     # Match upstream's pinned Apache-2.0 compile-time math dependency, fetched with TLS verification
-    FetchContent_Declare(gcem URL "${GCEM_URL}" URL_HASH "SHA256=${GCEM_SHA256}"
-                         SOURCE_SUBDIR dxx-populate-only DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
+    dxx_declare_archive(gcem "${GCEM_URL}" "${GCEM_SHA256}" SOURCE_SUBDIR dxx-populate-only)
     set(CMAKE_TLS_VERIFY ON)
     FetchContent_MakeAvailable(gcem)
     set(GCEM_INCLUDE_DIR "${gcem_SOURCE_DIR}/include" CACHE PATH "Pinned GCEM" FORCE)

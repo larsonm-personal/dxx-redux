@@ -1,118 +1,93 @@
-import re
 import threading
 import unittest
 from pathlib import Path
+
+from native_source import function_body, require_order
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_PATH = REPO_ROOT / "android/app/src/main/cpp/shared/cd_preview.c"
 
 
-def function_body(source: str, name: str) -> str:
-    match = re.search(rf"\b{name}\s*\([^;]*?\)\s*\{{", source, re.DOTALL)
-    if not match:
-        raise AssertionError(f"missing function {name}")
-    start = match.end() - 1
-    depth = 0
-    for index in range(start, len(source)):
-        if source[index] == "{":
-            depth += 1
-        elif source[index] == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start + 1 : index]
-    raise AssertionError(f"unterminated function {name}")
-
-
-def require_order(test: unittest.TestCase, text: str, *needles: str) -> None:
-    position = 0
-    for needle in needles:
-        found = text.find(needle, position)
-        test.assertNotEqual(-1, found, f"missing ordered token: {needle}")
-        position = found + len(needle)
-
-
 class CdPreviewSynchronizationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.source = SOURCE_PATH.read_text(encoding="utf-8")
+        cls.output = (SOURCE_PATH.parent / "preview_output.c").read_text(encoding="utf-8")
 
     def test_render_serializes_decoder_and_ring_publication(self) -> None:
-        body = function_body(self.source, "render_thread_func")
         require_order(
             self,
-            body,
+            function_body(self.source, "render_thread_func"),
             "pthread_mutex_lock(&s_playback_mutex)",
             "render_cd_frames(buf, CHUNK, &source_finished)",
-            "pcm_ring_write(&s_rb, buf, got * 2)",
+            "preview_output_publish(&s_output, buf, got, source_finished)",
             "pthread_mutex_unlock(&s_playback_mutex)",
         )
 
     def test_seek_replaces_decoder_ring_and_opensl_queue_atomically(self) -> None:
-        body = function_body(self.source, "cd_preview_seek")
         require_order(
             self,
-            body,
+            function_body(self.source, "cd_preview_seek"),
             "pthread_mutex_lock(&s_control_mutex)",
             "pthread_mutex_lock(&s_playback_mutex)",
-            "__atomic_store_n(&s_output_enabled, 0",
-            "pthread_mutex_lock(&s_ring_reset_mutex)",
             "s_read_sector = target",
-            "pcm_ring_reset(&s_rb)",
-            "osl_reprime_queue_locked()",
-            "__atomic_store_n(&s_output_enabled, s_paused ? 0 : 1",
-            "pthread_mutex_unlock(&s_ring_reset_mutex)",
+            "preview_output_seek(&s_output,",
             "pthread_mutex_unlock(&s_playback_mutex)",
             "pthread_mutex_unlock(&s_control_mutex)",
         )
+        require_order(
+            self,
+            function_body(self.output, "preview_output_seek"),
+            "pthread_mutex_lock(&output->queue_mutex)",
+            "SL_PLAYSTATE_PAUSED",
+            "->Clear",
+            "prime_queue(output, queue, frame)",
+            "pthread_mutex_unlock(&output->queue_mutex)",
+            "SL_PLAYSTATE_PLAYING",
+        )
 
     def test_callback_serializes_read_and_enqueue_without_blocking(self) -> None:
-        body = function_body(self.source, "osl_callback")
+        body = function_body(self.output, "preview_output_callback")
         require_order(
             self,
             body,
-            "pthread_mutex_trylock(&s_ring_reset_mutex)",
-            "pcm_ring_read(&s_rb, buf, needed)",
-            "(*bq)->Enqueue",
-            "pthread_mutex_unlock(&s_ring_reset_mutex)",
+            "pthread_mutex_trylock(&output->queue_mutex)",
+            "pcm_ring_read",
+            "->Enqueue",
+            "pthread_mutex_unlock(&output->queue_mutex)",
         )
-        self.assertNotIn("pthread_mutex_lock(&s_playback_mutex)", body)
-        self.assertNotIn("pthread_mutex_lock(&s_ring_reset_mutex)", body)
+        self.assertNotIn("pthread_mutex_lock(", body)
 
     def test_stop_does_not_join_while_holding_playback_lock(self) -> None:
         body = function_body(self.source, "cd_preview_stop_internal")
+        self.assertNotIn("pthread_mutex_lock(", body)
+        require_order(self, body, "preview_output_stop(&s_output)", "fclose(s_track_file)")
         require_order(
             self,
-            body,
-            "pthread_mutex_lock(&s_playback_mutex)",
-            "s_playing = 0",
-            "pthread_mutex_unlock(&s_playback_mutex)",
-            "render_thread_stop()",
-            "osl_shutdown()",
-            "pthread_mutex_lock(&s_playback_mutex)",
-            "close_bin_files()",
-            "pthread_mutex_unlock(&s_playback_mutex)",
+            function_body(self.output, "preview_output_stop"),
+            "mark_stopped",
+            "pthread_join",
+            "destroy_device",
+            "pcm_ring_reset",
         )
 
-    def test_state_snapshot_uses_control_and_playback_lock_order(self) -> None:
-        body = function_body(self.source, "cd_preview_get_state")
+    def test_state_snapshot_uses_control_lock_and_atomic_counters(self) -> None:
         require_order(
             self,
-            body,
+            function_body(self.source, "cd_preview_get_state"),
             "pthread_mutex_lock(&s_control_mutex)",
-            "pthread_mutex_lock(&s_playback_mutex)",
             "s_num_sectors",
-            "s_output_frames",
-            "s_playing",
-            "s_paused",
-            "pthread_mutex_unlock(&s_playback_mutex)",
+            "preview_output_state",
+            "preview_output_position_ms",
             "pthread_mutex_unlock(&s_control_mutex)",
         )
 
     def test_ui_controls_serialize_with_lifecycle_changes(self) -> None:
+        for name in ("cd_preview_start", "cd_preview_start_multi", "cd_preview_start_fd", "cd_preview_start_multi_fd"):
+            self.assertIn("start_bins(", function_body(self.source, name))
         for name in (
-            "cd_preview_start_multi",
-            "cd_preview_start_multi_fd",
+            "start_bins",
             "cd_preview_stop",
             "cd_preview_pause",
             "cd_preview_resume",
@@ -155,81 +130,99 @@ class CdPreviewSynchronizationTest(unittest.TestCase):
         self.assertFalse(seek_thread.is_alive())
         self.assertEqual(["new-silence-0", "new-silence-1"], queue)
 
-    def test_opensl_graph_is_checked_before_global_publication(self) -> None:
-        body = function_body(self.source, "osl_init")
+    def test_opensl_graph_is_checked_before_publication(self) -> None:
+        body = function_body(self.output, "preview_output_start")
         require_order(
             self,
             body,
-            "r = slCreateEngine(&engine_obj",
-            "if (r != SL_RESULT_SUCCESS || !engine_obj)",
-            "(*engine_obj)->Realize",
-            "(*engine_obj)->GetInterface",
+            "slCreateEngine(&device.engine",
+            "if (r != SL_RESULT_SUCCESS || !device.engine)",
+            "(*device.engine)->Realize",
+            "if (r != SL_RESULT_SUCCESS)",
+            "(*device.engine)->GetInterface",
             "if (r != SL_RESULT_SUCCESS || !engine)",
             "(*engine)->CreateOutputMix",
-            "if (r != SL_RESULT_SUCCESS || !outmix_obj)",
-            "(*outmix_obj)->Realize",
+            "if (r != SL_RESULT_SUCCESS || !device.mix)",
+            "(*device.mix)->Realize",
+            "if (r != SL_RESULT_SUCCESS)",
             "(*engine)->CreateAudioPlayer",
-            "if (r != SL_RESULT_SUCCESS || !player_obj)",
-            "(*player_obj)->Realize",
+            "if (r != SL_RESULT_SUCCESS || !device.player)",
+            "(*device.player)->Realize",
+            "if (r != SL_RESULT_SUCCESS)",
             "SL_IID_PLAY",
-            "if (r != SL_RESULT_SUCCESS || !player_play)",
+            "if (r != SL_RESULT_SUCCESS || !device.play)",
             "SL_IID_BUFFERQUEUE",
-            "if (r != SL_RESULT_SUCCESS || !player_bq)",
-            "(*player_bq)->RegisterCallback",
-            "r = (*player_bq)->Enqueue",
-            "(*player_play)->SetPlayState",
-            "s_engine_obj = engine_obj",
+            "if (r != SL_RESULT_SUCCESS || !device.queue)",
+            "->RegisterCallback",
+            "if (r != SL_RESULT_SUCCESS)",
+            "if (!prime_queue(output, device.queue, 0)) goto fail",
+            "SL_PLAYSTATE_PLAYING",
+            "if (r != SL_RESULT_SUCCESS)",
+            "goto fail",
+            "output->device = device",
+            "pthread_create",
+        )
+        self.assertNotIn("output->device", body[: body.index("output->device = device")])
+        require_order(
+            self,
+            function_body(self.output, "prime_queue"),
+            "pcm_ring_reset",
+            "i < PREVIEW_BUFFER_COUNT",
+            "->Enqueue",
+            "if (r != SL_RESULT_SUCCESS)",
+            "return 0",
         )
 
     def test_opensl_failure_unwinds_and_thread_failure_rejects_start(self) -> None:
-        init = function_body(self.source, "osl_init")
-        failure = init[init.index("fail:") :]
+        start = function_body(self.output, "preview_output_start")
+        require_order(self, start, "pthread_create", "preview_output_stop(output)", "return 0")
+        require_order(self, start, "fail:", "mark_stopped", "destroy_device(&device)", "return 0")
         require_order(
             self,
-            failure,
-            "(*player_obj)->Destroy(player_obj)",
-            "(*outmix_obj)->Destroy(outmix_obj)",
-            "(*engine_obj)->Destroy(engine_obj)",
-            "return 0",
+            function_body(self.output, "destroy_device"),
+            "if (device->player)",
+            "->Destroy(device->player)",
+            "if (device->mix)",
+            "->Destroy(device->mix)",
+            "if (device->engine)",
+            "->Destroy(device->engine)",
         )
-        thread_start = function_body(self.source, "render_thread_start")
         require_order(
             self,
-            thread_start,
-            "pthread_create",
-            "__atomic_store_n(&s_render_running, 0",
-            "return 0",
+            function_body(self.source, "start_bins"),
+            "result = preview_output_start(",
+            "if (result)",
+            "s_track_file = NULL",
+            "fclose(files[i])",
+            "return result",
         )
-        start = function_body(self.source, "cd_preview_start_common")
+
+    def test_source_eof_follows_the_final_write(self) -> None:
         require_order(
             self,
-            start,
-            "if (!osl_init(sample_rate))",
-            "return 0",
-            "if (!render_thread_start())",
-            "cd_preview_stop_internal()",
-            "return 0",
-            "return 1",
+            function_body(self.output, "preview_output_publish"),
+            "pcm_ring_write",
+            "if (end)",
+            "__atomic_store_n(&output->source_finished",
+        )
+        require_order(
+            self,
+            function_body(self.output, "finish_if_drained"),
+            "preview_output_draining",
+            "pcm_ring_available",
+            "output->queued_frames",
+            "PREVIEW_STOPPED",
         )
 
     def test_runtime_enqueue_failure_reaches_terminal_state(self) -> None:
-        callback = function_body(self.source, "osl_callback")
         require_order(
             self,
-            callback,
-            "r = (*bq)->Enqueue",
+            function_body(self.output, "preview_output_callback"),
+            "->Enqueue",
             "if (r != SL_RESULT_SUCCESS)",
-            "__atomic_store_n(&s_output_enabled, 0",
-            "__atomic_store_n(&s_output_failed, 1",
+            "mark_stopped(output)",
         )
-        render = function_body(self.source, "render_thread_func")
-        require_order(
-            self,
-            render,
-            "__atomic_load_n(&s_output_failed",
-            "s_playing = 0",
-            "stop = 1",
-        )
+        self.assertIn("!= PREVIEW_STOPPED", function_body(self.source, "render_thread_func"))
 
 
 if __name__ == "__main__":

@@ -3,14 +3,19 @@ package com.dxxredux.app
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class LevelPreviewRequestStoreTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun directHogRequestMountsAdjacentMissionDescriptor() {
-        val root = testRoot("adjacent-descriptor")
+        val root = temporaryFolder.root
         val cacheDir = File(root, "cache").apply { mkdirs() }
         val dataDir = File(root, "data").apply { mkdirs() }
         val hog = File(dataDir, "chaos.hog").apply { writeBytes(byteArrayOf(1, 2, 3)) }
@@ -28,7 +33,7 @@ class LevelPreviewRequestStoreTest {
             )
         val target = requireNotNull(LevelMetadataTargets.directFile(hog, dataDir, metadata))
 
-        val launch = LevelPreviewRequestStore.create(cacheDir, target, levelRow("chaos1.rdl"))
+        val launch = LevelPreviewRequestStore.create(cacheDir, target, previewLevelRow("chaos1.rdl"))
         val request = JSONObject(launch.requestFile.readText())
 
         assertEquals(hog.canonicalPath, request.getString("hog_path"))
@@ -39,7 +44,7 @@ class LevelPreviewRequestStoreTest {
 
     @Test
     fun requestUsesCanonicalInputsAndIsolatedWriteDirectory() {
-        val root = testRoot("create")
+        val root = temporaryFolder.root
         val cacheDir = File(root, "cache").apply { mkdirs() }
         val dataDir = File(root, "data").apply { mkdirs() }
         val level = File(dataDir, "preview.rl2").apply { writeBytes(byteArrayOf(1, 2, 3)) }
@@ -52,7 +57,7 @@ class LevelPreviewRequestStoreTest {
                 dataDir = dataDir.path,
                 levelFile = level.name,
             )
-        val row = levelRow(level.name)
+        val row = previewLevelRow(level.name)
 
         val launch = LevelPreviewRequestStore.create(cacheDir, target, row)
         val request = JSONObject(launch.requestFile.readText())
@@ -74,7 +79,7 @@ class LevelPreviewRequestStoreTest {
 
     @Test
     fun requestMountsManagedDescriptorDirectoryAlongsideRootHog() {
-        val root = testRoot("managed-descriptor")
+        val root = temporaryFolder.root
         val cacheDir = File(root, "cache").apply { mkdirs() }
         val dataDir = File(root, "data").apply { mkdirs() }
         val descriptorDir = File(dataDir, ".content/vertigo/payload/missions").apply { mkdirs() }
@@ -93,7 +98,7 @@ class LevelPreviewRequestStoreTest {
                 levelFile = "d2xlvl01.rl2",
             )
 
-        val launch = LevelPreviewRequestStore.create(cacheDir, target, levelRow("d2xlvl01.rl2"))
+        val launch = LevelPreviewRequestStore.create(cacheDir, target, previewLevelRow("d2xlvl01.rl2"))
         val request = JSONObject(launch.requestFile.readText())
 
         assertEquals(hog.canonicalPath, request.getString("hog_path"))
@@ -102,49 +107,41 @@ class LevelPreviewRequestStoreTest {
     }
 
     @Test
+    fun failedRequestLeavesNoWorkingDirectoryAndPreservesOtherPreviews() {
+        val cache = temporaryFolder.newFolder("cache")
+        val data = temporaryFolder.newFolder("data")
+        val level = File(data, "level.rl2").apply { writeText("level") }
+        val target =
+            LevelMetadataTarget(
+                displayName = level.name,
+                game = "d2",
+                sourceType = "level",
+                sourcePath = level.path,
+                dataDir = data.path,
+                levelFile = level.name,
+            )
+        val row = previewLevelRow(level.name)
+        val existing = LevelPreviewRequestStore.create(cache, target, row).requestFile
+        val invalid = target.copy(archivePath = File(data, "missing.zip").path)
+        assertThrows(IllegalArgumentException::class.java) { LevelPreviewRequestStore.create(cache, invalid, row) }
+        assertEquals(
+            listOf(existing.parentFile),
+            existing.parentFile!!
+                .parentFile!!
+                .listFiles()!!
+                .toList(),
+        )
+        assertTrue(existing.isFile)
+        assertFalse(RobotPreviewRequestStore.delete(cache, existing.path))
+    }
+
+    @Test
     fun cleanupRefusesARequestOutsidePreviewCache() {
-        val root = testRoot("cleanup-scope")
+        val root = temporaryFolder.root
         val cacheDir = File(root, "cache").apply { mkdirs() }
         val outside = File(root, "request.json").apply { writeText("keep") }
 
         assertFalse(LevelPreviewRequestStore.delete(cacheDir, outside.absolutePath))
         assertTrue(outside.isFile)
     }
-
-    private fun levelRow(levelFile: String) =
-        LevelMetadataLevelRow(
-            levelNum = 1,
-            secret = false,
-            levelName = "Preview",
-            levelFile = levelFile,
-            robots = 0,
-            hostages = 0,
-            secrets = 0,
-            matcens = 0,
-            energyCenters = 0,
-            mineVolume = 0.0,
-            mineVolumeNormalized = 0.0,
-            mineVolumeText = "",
-            travelDistance = 0.0,
-            travelTimeSeconds = 0,
-            travelTimeText = "",
-            guidebotCount = 0,
-            guidebotPlaced = false,
-            guidebotAccessible = false,
-            guidebotPlacementNote = "",
-            guidebotNote = "",
-            routeStatus = "ok",
-            routeProblem = "",
-            routeNote = "",
-            routeSteps = emptyList(),
-            status = "ok",
-            problems = emptyList(),
-            notes = emptyList(),
-        )
-
-    private fun testRoot(name: String): File =
-        File("build/test-level-preview-request/$name").absoluteFile.apply {
-            deleteRecursively()
-            mkdirs()
-        }
 }

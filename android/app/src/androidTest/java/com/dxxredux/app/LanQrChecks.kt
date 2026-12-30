@@ -169,7 +169,11 @@ internal class LanQrChecks(
                 val until = System.currentTimeMillis() + 10_000
                 var rejected = false
                 while (!rejected && System.currentTimeMillis() < until) {
-                    rejected = onMain { launcher.findButtonByText("Scan again", exactOnly = true) != null }
+                    rejected =
+                        onMain {
+                            launcher.collectAccessibleButtons().findButtonByText("Scan again", exactOnly = true) !=
+                                null
+                        }
                     if (!rejected) Thread.sleep(100)
                 }
                 check(rejected) { "Scanner result did not reach the invitation validator" }

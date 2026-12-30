@@ -33,10 +33,6 @@
 #include "playsave.h"
 #include "hud_layout_shared.h"
 #include "boss_hud.h"
-#ifdef __ANDROID__
-#include "coop_save.h"
-#include "coop/coop_restore_hud.h"
-#endif
 
 typedef struct hudmsg
 {
@@ -51,14 +47,6 @@ static int HUD_nmessages = 0;
 static int HUD_color = -1;
 static int HUD_message_start = 0;
 static int HUD_message_y = 0;
-static int HUD_nmessage_rects = 0;
-static hud_layout_rect HUD_message_rects[HUD_MAX_NUM_DISP + 2];
-#ifdef __ANDROID__
-static const char *HUD_restore_status_message;
-static int HUD_restore_status_error;
-static int HUD_restore_download_percent;
-static int HUD_restore_status_y = -1;
-#endif
 static int HUD_init_message_literal_worth_showing(int class_flag, const char *message);
 
 void HUD_clear_messages()
@@ -66,9 +54,8 @@ void HUD_clear_messages()
 	HUD_nmessages = 0;
 	HUD_message_start = 0;
 	HUD_message_y = 0;
-	HUD_nmessage_rects = 0;
-	memset(&HUD_messages, 0, sizeof(struct hudmsg)*HUD_MAX_NUM_STOR);
-	memset(&HUD_message_rects, 0, sizeof(HUD_message_rects));
+	hud_layout_reset();
+	memset(HUD_messages, 0, sizeof(HUD_messages));
 	HUD_color = -1;
 }
 
@@ -78,7 +65,6 @@ void HUD_clear_messages()
 void HUD_prepare_message_frame()
 {
 	grs_font *saved_font;
-	int boss_visible;
 	int queued_capacity;
 	int i;
 	int y;
@@ -106,101 +92,20 @@ void HUD_prepare_message_frame()
 		i++;
 	}
 
-	boss_visible = boss_hud_is_visible();
 	queued_capacity = boss_hud_message_capacity(HUD_MAX_NUM_DISP);
 	HUD_message_start = HUD_nmessages > queued_capacity ? HUD_nmessages - queued_capacity : 0;
 	y = is_observer() ? Observer_message_y_start : FSPACY(1);
-	HUD_nmessage_rects = 0;
-	memset(&HUD_message_rects, 0, sizeof(HUD_message_rects));
-#ifdef __ANDROID__
-	HUD_restore_status_message = coop_restore_status_message(&HUD_restore_status_error);
-	multi_save_transfer_status(&HUD_restore_download_percent);
-	HUD_restore_status_y = -1;
-#endif
+	hud_layout_reset();
 	saved_font = grd_curcanv->cv_font;
 	gr_set_curfont(GAME_FONT);
-	if (boss_hud_prepare_row(y, queued_capacity, HUD_nmessages - HUD_message_start,
-	                         &HUD_message_rects[HUD_nmessage_rects])) {
-		HUD_nmessage_rects++;
-		y += LINE_SPACING;
-	}
-	if (HUD_nmessages < 1 && !boss_visible
+	y = hud_layout_boss_row(y, queued_capacity, HUD_nmessages - HUD_message_start);
 #ifdef __ANDROID__
-	    && !HUD_restore_status_message
-#endif
-	) {
-		gr_set_curfont(saved_font);
-		return;
-	}
-#ifdef __ANDROID__
-	if (HUD_restore_status_message) {
-		const int pad_x = FSPACX(1);
-		const int pad_y = FSPACY(1);
-		int w, h;
-		hud_layout_rect *rect = &HUD_message_rects[HUD_nmessage_rects++];
-
-		gr_get_string_drawn_size(HUD_restore_status_message, &w, &h);
-		rect->x = (grd_curcanv->cv_bitmap.bm_w - w) / 2 - pad_x;
-		rect->y = y - pad_y;
-		rect->w = w + 2 * pad_x;
-		rect->h = h + 2 * pad_y;
-		HUD_restore_status_y = y;
-		if (HUD_restore_download_percent >= 0) {
-			rect->h += FSPACY(5);
-			y += FSPACY(5);
-		}
-		y += LINE_SPACING;
-	}
+	y = hud_layout_restore_row(y);
 #endif
 	HUD_message_y = y;
-	for (i = HUD_message_start; i < HUD_nmessages; i++) {
-		const int pad_x = FSPACX(1);
-		const int pad_y = FSPACY(1);
-		int w, h;
-		hud_layout_rect *rect = &HUD_message_rects[HUD_nmessage_rects++];
-
-		gr_get_string_drawn_size(HUD_messages[i].message, &w, &h);
-		rect->x = (grd_curcanv->cv_bitmap.bm_w - w) / 2 - pad_x;
-		rect->y = y - pad_y;
-		rect->w = w + 2 * pad_x;
-		rect->h = h + 2 * pad_y;
-		y += LINE_SPACING;
-	}
+	for (i = HUD_message_start; i < HUD_nmessages; i++)
+		y = hud_layout_message_row(y, HUD_messages[i].message);
 	gr_set_curfont(saved_font);
-}
-
-int HUD_message_area_intersects(int x, int y, int w, int h)
-{
-	const hud_layout_rect candidate = { x, y, w, h };
-	int i;
-
-	for (i = 0; i < HUD_nmessage_rects; i++)
-		if (hud_layout_rects_intersect(&candidate, &HUD_message_rects[i]))
-			return 1;
-	return 0;
-}
-
-int HUD_get_message_rect_count(void)
-{
-	return HUD_nmessage_rects;
-}
-
-int HUD_get_message_rect(int index, int *x, int *y, int *w, int *h)
-{
-	const hud_layout_rect *rect;
-
-	if (index < 0 || index >= HUD_nmessage_rects)
-		return 0;
-	rect = &HUD_message_rects[index];
-	if (x)
-		*x = rect->x;
-	if (y)
-		*y = rect->y;
-	if (w)
-		*w = rect->w;
-	if (h)
-		*h = rect->h;
-	return 1;
 }
 
 // ----------------------------------------------------------------------------
@@ -210,11 +115,7 @@ void HUD_render_message_frame()
 	int i;
 	int y = HUD_message_y;
 
-	if (HUD_nmessages < 1 && !boss_hud_row_is_prepared()
-#ifdef __ANDROID__
-	    && !HUD_restore_status_message
-#endif
-	)
+	if (HUD_nmessages < 1 && !HUD_get_message_rect_count())
 		return;
 	if (HUD_color == -1)
 		HUD_color = BM_XRGB(0,28,0);
@@ -222,11 +123,7 @@ void HUD_render_message_frame()
 	gr_set_curfont(GAME_FONT);
 	boss_hud_render(HUD_color);
 #ifdef __ANDROID__
-	if (HUD_restore_status_message) {
-		gr_set_fontcolor(HUD_restore_status_error ? BM_XRGB(31,0,0) : BM_XRGB(31,24,0), -1);
-		gr_string(0x8000, HUD_restore_status_y, HUD_restore_status_message);
-		coop_restore_draw_download_bar(HUD_restore_status_message, HUD_restore_status_y, HUD_restore_download_percent);
-	}
+	hud_layout_draw_restore();
 #endif
 	gr_set_fontcolor(HUD_color, -1);
 	for (i = HUD_message_start; i < HUD_nmessages; i++) {

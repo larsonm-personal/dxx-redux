@@ -1,6 +1,7 @@
 package com.dxxredux.app
 
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -67,11 +68,14 @@ class CustomAudioSetManager(
         val referencedUris: Map<String, String> = emptyMap(),
     )
 
-    private var sets: MutableList<AudioSet> = mutableListOf()
-
-    init {
-        load()
-    }
+    @Volatile
+    private var sets: List<AudioSet> =
+        try {
+            AtomicFilePublication.transaction { readSets() }
+        } catch (e: Exception) {
+            logError("Failed to load $SETS_FILE", e)
+            emptyList()
+        }
 
     fun getSets(): List<AudioSet> = sets.sortedBy { it.order }
 
@@ -87,86 +91,89 @@ class CustomAudioSetManager(
             }
         }
 
-    fun addSet(set: AudioSet) {
-        sets.removeAll { it.id == set.id }
-        sets.add(set)
-        save()
-        logInfo("Added set: ${set.label} (${set.files.size} files)")
+    fun addSet(set: AudioSet) =
+        withCurrentSets {
+            save(sets.filterNot { it.id == set.id } + set)
+            logInfo("Added set: ${set.label} (${set.files.size} files)")
+        }
+
+    /** Recheck the destination after slow copies and fingerprint matching. */
+    internal fun importTracks(
+        incoming: AudioSet,
+        append: Boolean,
+        staged: Map<String, File>,
+    ) = withCurrentSets {
+        val existing = sets.firstOrNull { it.id == incoming.id }
+        check(!append || existing != null) { "The selected audio set no longer exists" }
+        check(append || existing == null) { "The new audio set already exists" }
+
+        val destination = setDir(incoming.id)
+        val collision = findAudioImportCollision(destination, existing?.files.orEmpty(), incoming.files)
+        check(collision == null) { "Audio file already exists in this set: $collision" }
+        val files =
+            incoming.files
+                .filterNot { it in incoming.referencedUris }
+                .map { staged.getValue(it) to File(destination, it) }
+        val updated =
+            if (existing == null) {
+                sets + incoming.copy(order = sets.size)
+            } else {
+                sets.map { if (it.id == incoming.id) it.append(incoming) else it }
+            }
+        save(updated, files)
     }
 
-    /** Append files to an existing set */
-    fun addFilesToSet(
-        id: String,
-        newFiles: List<String>,
-        newRefs: Map<String, String> = emptyMap(),
-        newTrackNames: Map<String, String> = emptyMap(),
-        newEmbeddedTrackNames: Map<String, String> = emptyMap(),
-        newConfidences: Map<String, Float> = emptyMap(),
-        newTrackNumbers: Map<String, Int> = emptyMap(),
-    ) {
-        val existing = sets.firstOrNull { it.id == id } ?: return
-        val merged =
-            existing.copy(
-                files = existing.files + newFiles,
-                trackNames = existing.trackNames + newTrackNames,
-                embeddedTrackNames = existing.embeddedTrackNames + newEmbeddedTrackNames,
-                trackConfidences = existing.trackConfidences + newConfidences,
-                trackNumbers = existing.trackNumbers + newTrackNumbers,
-                referencedUris = existing.referencedUris + newRefs,
-            )
-        sets.replaceAll { if (it.id == id) merged else it }
-        save()
-        logInfo("Added ${newFiles.size} files to set '${existing.label}'")
-    }
+    private fun AudioSet.append(other: AudioSet): AudioSet =
+        copy(
+            files = files + other.files,
+            trackNames = trackNames + other.trackNames,
+            embeddedTrackNames = embeddedTrackNames + other.embeddedTrackNames,
+            trackConfidences = trackConfidences + other.trackConfidences,
+            trackNumbers = trackNumbers + other.trackNumbers,
+            referencedUris = referencedUris + other.referencedUris,
+        )
 
     fun removeSet(
         id: String,
         deleteFiles: Boolean = false,
-    ) {
-        val set = sets.firstOrNull { it.id == id }
-        if (deleteFiles && set != null) {
+    ) = withCurrentSets {
+        val set = sets.firstOrNull { it.id == id } ?: return@withCurrentSets
+        save(sets - set)
+        if (deleteFiles) {
             // Only delete the set directory (copied files). Referenced files stay
             val dir = setDir(id)
             if (dir.exists()) dir.deleteRecursively()
         }
-        sets.removeAll { it.id == id }
-        save()
     }
 
     fun removeReferencedFile(
         id: String,
         filename: String,
-    ) {
-        val set = sets.firstOrNull { it.id == id } ?: return
+    ) = withCurrentSets {
+        val set = sets.firstOrNull { it.id == id } ?: return@withCurrentSets
         val updated = removeReferencedFileFromSet(set, filename)
         if (updated == null) {
-            sets.removeAll { it.id == id }
-            save()
+            save(sets - set)
             logInfo("Removed final referenced file '$filename' and deleted set '${set.label}'")
-            return
+            return@withCurrentSets
         }
-        sets.replaceAll { if (it.id == id) updated else it }
-        save()
+        save(sets.map { if (it.id == id) updated else it })
         logInfo("Removed referenced file '$filename' from set '${set.label}'")
     }
 
     fun setEnabled(
         id: String,
         enabled: Boolean,
-    ) {
-        sets.replaceAll {
-            if (it.id == id) it.copy(enabled = enabled) else it
-        }
-        save()
+    ) = withCurrentSets {
+        save(sets.map { if (it.id == id) it.copy(enabled = enabled) else it })
     }
 
-    fun reorder(orderedIds: List<String>) {
-        orderedIds.forEachIndexed { index, id ->
-            sets.replaceAll {
-                if (it.id == id) it.copy(order = index) else it
-            }
-        }
-        save()
+    fun swapOrder(
+        firstId: String,
+        secondId: String,
+    ) = withCurrentSets {
+        val order = swappedAudioOrder(getSets().map { it.id }, firstId, secondId) ?: return@withCurrentSets
+        save(sets.map { it.copy(order = order.getValue(it.id)) })
     }
 
     /** Directory where a set's files are stored */
@@ -176,7 +183,7 @@ class CustomAudioSetManager(
      * Write an M3U playlist from all enabled sets' files, sorted alphabetically.
      * Referenced (non-copied) files are staged to a temp directory so the C
      * engine can read them by filesystem path.
-     * Returns the playlist path relative to filesDir, or null if no files.
+     * Returns the absolute playlist path, or null if no files
      */
     fun writeM3U(
         context: android.content.Context? = null,
@@ -206,84 +213,82 @@ class CustomAudioSetManager(
         referenceStager: ((String, File, String) -> Unit)?,
         embeddedNameReader: (File, String) -> String?,
     ): String? {
-        val enabled = getLevelMusicSets()
-        val allFiles = mutableListOf<Pair<String, String>>() // (sortKey, absolutePath)
-        val embeddedNameUpdates = mutableMapOf<Pair<String, String>, String>()
+        val paths = mutableListOf<String>()
+        val names = mutableListOf<MusicNameSidecar.Record>()
+        val embeddedNameUpdates = mutableMapOf<String, MutableMap<String, String>>()
         val stageDir = File(filesDir, "custom_music_stage")
-        for (set in enabled) {
+        // Preserve set order. Resolve each playable track once for both the playlist and its names
+        for (set in getLevelMusicSets()) {
             val dir = setDir(set.id)
-            for (f in set.files.sorted()) {
-                val refUri = set.referencedUris[f]
-                if (refUri != null && referenceStager != null) {
-                    // Stage referenced file to temp dir
+            for (filename in set.files.sorted()) {
+                val refUri = set.referencedUris[filename]
+                val staged = refUri != null && referenceStager != null
+                val file = if (staged) File(stageDir, "${set.id}_$filename") else File(dir, filename)
+                if (staged) {
                     stageDir.mkdirs()
-                    val staged = File(stageDir, "${set.id}_$f")
                     try {
-                        referenceStager(refUri, staged, f)
-                        allFiles.add(f.lowercase() to staged.absolutePath)
-                        embeddedNameReader(staged, f.substringAfterLast('.', ""))
-                            ?.takeIf { it.isNotBlank() }
-                            ?.let { embeddedNameUpdates[set.id to f] = it }
+                        referenceStager(refUri, file, filename)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: InsufficientStorageException) {
                         throw e
                     } catch (e: Exception) {
-                        logWarn("Failed to stage referenced file $f: ${e.message}")
-                    }
-                } else {
-                    val path = File(dir, f)
-                    if (path.exists()) {
-                        allFiles.add(f.lowercase() to path.absolutePath)
+                        logWarn("Failed to stage referenced file $filename: ${e.message}")
+                        continue
                     }
                 }
-            }
-        }
-        if (allFiles.isEmpty()) {
-            return null
-        }
-        // No global sort -- sets are sequential in their configured order,
-        // tracks within each set are already sorted alphabetically above
-        val m3u = StringBuilder("# Custom audio playlist\n")
-        for ((_, path) in allFiles) {
-            m3u.appendLine(path)
-        }
-        val nameRecords = mutableListOf<MusicNameSidecar.Record>()
-        for (set in enabled) {
-            val dir = setDir(set.id)
-            for (f in set.files) {
-                val name =
-                    set.trackNames[f] ?: embeddedNameUpdates[set.id to f] ?: set.embeddedTrackNames[f] ?: continue
-                val refUri = set.referencedUris[f]
-                val absPath =
-                    if (refUri != null) {
-                        File(stageDir, "${set.id}_$f").absolutePath
-                    } else {
-                        File(dir, f).absolutePath
+                if (!file.isFile) continue
+                paths += file.absolutePath
+                if (staged) {
+                    try {
+                        embeddedNameReader(file, GameFileFormats.extensionOf(filename)).usableTrackName()?.let {
+                            embeddedNameUpdates.getOrPut(set.id) { mutableMapOf() }[filename] = it
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logWarn("Could not read embedded title for $filename: ${e.message}")
                     }
-                nameRecords += MusicNameSidecar.Record(listOf(absPath), emptyList(), name)
+                }
+                val name =
+                    set.trackNames[filename].usableTrackName()
+                        ?: embeddedNameUpdates[set.id]?.get(filename)
+                        ?: set.embeddedTrackNames[filename].usableTrackName()
+                        ?: continue
+                names += MusicNameSidecar.Record(listOf(file.absolutePath), emptyList(), name)
             }
         }
-        val namesText = nameRecords.takeIf { it.isNotEmpty() }?.let(MusicNameSidecar::encode)
-        AtomicFilePublication.writeUtf8(File(filesDir, PLAYLIST_FILE), m3u.toString())
-        if (namesText != null) {
-            AtomicFilePublication.writeUtf8(File(filesDir, NAMES_FILE), namesText)
+        if (paths.isEmpty()) return null
+        val playlist = File(filesDir, PLAYLIST_FILE)
+        val namesFile = File(filesDir, NAMES_FILE)
+        val m3u = paths.joinToString("\n", prefix = "# Custom audio playlist\n", postfix = "\n")
+        if (names.isEmpty()) {
+            AtomicFilePublication.writeUtf8(playlist, m3u)
+            namesFile.delete()
         } else {
-            File(filesDir, NAMES_FILE).delete()
+            AtomicFilePublication.writeUtf8Batch(listOf(playlist to m3u, namesFile to MusicNameSidecar.encode(names)))
         }
         if (embeddedNameUpdates.isNotEmpty()) {
-            sets.replaceAll { set ->
-                val additions = embeddedNameUpdates.filterKeys { it.first == set.id }.mapKeys { it.key.second }
-                if (additions.isEmpty()) set else set.copy(embeddedTrackNames = set.embeddedTrackNames + additions)
+            withCurrentSets {
+                save(
+                    sets.map { set ->
+                        val additions = embeddedNameUpdates[set.id] ?: return@map set
+                        val retained = additions.filterKeys { it in set.referencedUris }
+                        set.copy(embeddedTrackNames = set.embeddedTrackNames + retained)
+                    },
+                )
             }
-            save()
         }
-        logInfo("Wrote $PLAYLIST_FILE with ${allFiles.size} tracks, ${nameRecords.size} names")
-        return File(filesDir, PLAYLIST_FILE).absolutePath
+        logInfo("Wrote $PLAYLIST_FILE with ${paths.size} tracks, ${names.size} names")
+        return playlist.absolutePath
     }
 
     data class TrackDetail(
         val filename: String,
         val setId: String,
         val setLabel: String,
+        val file: File,
+        val referencedUri: String?,
         val matchedName: String?,
         val embeddedName: String? = null,
         val confidence: Float? = null,
@@ -298,141 +303,94 @@ class CustomAudioSetManager(
 
     /** Get detailed track list including fingerprint-matched names */
     fun getDetailedTrackList(): List<TrackDetail> {
-        val enabled = getLevelMusicSets()
         val tracks = mutableListOf<TrackDetail>()
-        for (set in enabled) {
-            for (f in set.files.sorted()) {
-                tracks.add(
+        for (set in getLevelMusicSets()) {
+            val dir = setDir(set.id)
+            for (filename in set.files.sorted()) {
+                tracks +=
                     TrackDetail(
-                        f,
-                        set.id,
-                        set.label,
-                        set.trackNames[f],
-                        set.embeddedTrackNames[f],
-                        set.trackConfidences[f],
-                        set.trackNumbers[f],
-                    ),
-                )
+                        filename = filename,
+                        setId = set.id,
+                        setLabel = set.label,
+                        file = File(dir, filename),
+                        referencedUri = set.referencedUris[filename],
+                        matchedName = set.trackNames[filename].usableTrackName(),
+                        embeddedName = set.embeddedTrackNames[filename].usableTrackName(),
+                        confidence = set.trackConfidences[filename],
+                        trackNum = set.trackNumbers[filename],
+                    )
             }
         }
-        // No global sort -- sets are sequential in their configured order,
-        // tracks within each set are already sorted alphabetically above
         return tracks
     }
 
     // ── Persistence ───────────────────────────────────────────────
 
-    private fun load() {
-        val file = File(storageDir, SETS_FILE)
-        if (!file.exists()) {
-            sets = mutableListOf()
-            return
+    // Setup, the music picker and playlist generation each own a manager.
+    // Read the latest catalog under the same lock as the write.
+    private fun withCurrentSets(edit: () -> Unit) =
+        AtomicFilePublication.transaction {
+            sets = readSets()
+            edit()
         }
-        try {
-            val json = JSONObject(file.readText())
-            val arr = json.getJSONArray("sets")
-            sets =
-                (0 until arr.length())
-                    .map { i ->
-                        val obj = arr.getJSONObject(i)
-                        val filesArr = obj.getJSONArray("files")
-                        val namesObj = obj.optJSONObject("trackNames")
-                        val names =
-                            if (namesObj != null) {
-                                namesObj.keys().asSequence().associateWith { namesObj.getString(it) }
-                            } else {
-                                emptyMap()
-                            }
-                        val embeddedNamesObj = obj.optJSONObject("embeddedTrackNames")
-                        val embeddedNames =
-                            if (embeddedNamesObj != null) {
-                                embeddedNamesObj.keys().asSequence().associateWith { embeddedNamesObj.getString(it) }
-                            } else {
-                                emptyMap()
-                            }
-                        val confObj = obj.optJSONObject("trackConfidences")
-                        val confidences =
-                            if (confObj != null) {
-                                confObj.keys().asSequence().associateWith { confObj.getDouble(it).toFloat() }
-                            } else {
-                                emptyMap()
-                            }
-                        val numsObj = obj.optJSONObject("trackNumbers")
-                        val trackNums =
-                            if (numsObj != null) {
-                                numsObj.keys().asSequence().associateWith { numsObj.getInt(it) }
-                            } else {
-                                emptyMap()
-                            }
-                        val refsObj = obj.optJSONObject("referencedUris")
-                        val refs =
-                            if (refsObj != null) {
-                                refsObj.keys().asSequence().associateWith { refsObj.getString(it) }
-                            } else {
-                                emptyMap()
-                            }
-                        AudioSet(
-                            id = obj.getString("id"),
-                            label = obj.optString("label", "Unnamed"),
-                            files = (0 until filesArr.length()).map { filesArr.getString(it) },
-                            enabled = obj.optBoolean("enabled", true),
-                            order = obj.optInt("order", 0),
-                            trackNames = names,
-                            embeddedTrackNames = embeddedNames,
-                            trackConfidences = confidences,
-                            trackNumbers = trackNums,
-                            referencedUris = refs,
-                        )
-                    }.toMutableList()
-            logInfo("Loaded ${sets.size} custom audio sets")
-        } catch (e: Exception) {
-            logError("Failed to load $SETS_FILE", e)
-            sets = mutableListOf()
+
+    private fun readSets(): List<AudioSet> {
+        val file = File(storageDir, SETS_FILE)
+        if (!file.exists()) return emptyList()
+        val records = JSONObject(file.readText()).getJSONArray("sets")
+        return List(records.length()) { index ->
+            val obj = records.getJSONObject(index)
+            val files = obj.getJSONArray("files")
+            AudioSet(
+                id = obj.getString("id"),
+                label = obj.optString("label", "Unnamed"),
+                files = List(files.length()) { files.getString(it) },
+                enabled = obj.optBoolean("enabled", true),
+                order = obj.optInt("order", 0),
+                trackNames = obj.trackMap("trackNames") { getString(it) },
+                embeddedTrackNames = obj.trackMap("embeddedTrackNames") { getString(it) },
+                trackConfidences = obj.trackMap("trackConfidences") { getDouble(it).toFloat() },
+                trackNumbers = obj.trackMap("trackNumbers") { getInt(it) },
+                referencedUris = obj.trackMap("referencedUris") { getString(it) },
+            )
         }
     }
 
-    private fun save() {
-        storageDir.mkdirs()
-        val json = JSONObject()
-        val arr = JSONArray()
-        for (set in sets) {
+    private fun <T> JSONObject.trackMap(
+        name: String,
+        value: JSONObject.(String) -> T,
+    ): Map<String, T> {
+        val entries = optJSONObject(name) ?: return emptyMap()
+        return entries.keys().asSequence().associateWith { entries.value(it) }
+    }
+
+    private fun save(
+        updated: List<AudioSet>,
+        stagedFiles: List<Pair<File, File>> = emptyList(),
+    ) {
+        val records = JSONArray()
+        for (set in updated) {
             val obj = JSONObject()
             obj.put("id", set.id)
             obj.put("label", set.label)
-            val filesArr = JSONArray()
-            set.files.forEach { filesArr.put(it) }
-            obj.put("files", filesArr)
+            obj.put("files", JSONArray(set.files))
             obj.put("enabled", set.enabled)
             obj.put("order", set.order)
-            if (set.trackNames.isNotEmpty()) {
-                val namesObj = JSONObject()
-                set.trackNames.forEach { (k, v) -> namesObj.put(k, v) }
-                obj.put("trackNames", namesObj)
-            }
-            if (set.embeddedTrackNames.isNotEmpty()) {
-                val namesObj = JSONObject()
-                set.embeddedTrackNames.forEach { (k, v) -> namesObj.put(k, v) }
-                obj.put("embeddedTrackNames", namesObj)
-            }
+            if (set.trackNames.isNotEmpty()) obj.put("trackNames", JSONObject(set.trackNames))
+            if (set.embeddedTrackNames.isNotEmpty()) obj.put("embeddedTrackNames", JSONObject(set.embeddedTrackNames))
             if (set.trackConfidences.isNotEmpty()) {
-                val confObj = JSONObject()
-                set.trackConfidences.forEach { (k, v) -> confObj.put(k, v.toDouble()) }
-                obj.put("trackConfidences", confObj)
+                obj.put("trackConfidences", JSONObject(set.trackConfidences.mapValues { it.value.toDouble() }))
             }
-            if (set.trackNumbers.isNotEmpty()) {
-                val numsObj = JSONObject()
-                set.trackNumbers.forEach { (k, v) -> numsObj.put(k, v) }
-                obj.put("trackNumbers", numsObj)
-            }
-            if (set.referencedUris.isNotEmpty()) {
-                val refsObj = JSONObject()
-                set.referencedUris.forEach { (k, v) -> refsObj.put(k, v) }
-                obj.put("referencedUris", refsObj)
-            }
-            arr.put(obj)
+            if (set.trackNumbers.isNotEmpty()) obj.put("trackNumbers", JSONObject(set.trackNumbers))
+            if (set.referencedUris.isNotEmpty()) obj.put("referencedUris", JSONObject(set.referencedUris))
+            records.put(obj)
         }
-        json.put("sets", arr)
-        AtomicFilePublication.writeUtf8(File(storageDir, SETS_FILE), json.toString(2) + "\n")
+        val text = JSONObject().put("sets", records).toString(2) + "\n"
+        AtomicFilePublication.writeBytesBatch(
+            listOf(File(storageDir, SETS_FILE) to text.toByteArray()),
+            stagedFiles = stagedFiles,
+        )
+        sets = updated
     }
 }
 

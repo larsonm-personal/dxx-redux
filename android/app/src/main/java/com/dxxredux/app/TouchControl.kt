@@ -1268,8 +1268,15 @@ data class TouchLayout(
                 key: String,
                 parse: (JSONObject) -> T,
             ): List<T> {
-                val arr = j.optJSONArray(key) ?: return emptyList()
-                return (0 until arr.length()).map { parse(arr.getJSONObject(it)) }
+                if (!j.has(key)) return emptyList()
+                val arr = j.getJSONArray(key)
+                return (0 until arr.length()).map { index ->
+                    try {
+                        parse(arr.getJSONObject(index))
+                    } catch (e: Exception) {
+                        throw IllegalArgumentException("$key[$index]: ${e.message}", e)
+                    }
+                }
             }
             val layout =
                 TouchLayout(

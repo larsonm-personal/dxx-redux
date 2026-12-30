@@ -15,13 +15,33 @@ import android.view.KeyEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+internal fun previewSampleRate(context: Context): Int =
+    context
+        .getSystemService(AudioManager::class.java)
+        .getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
+        ?.toIntOrNull()
+        ?.takeIf { it > 0 } ?: 48000
+
+internal val previewAudioAttributes: AudioAttributes =
+    AudioAttributes
+        .Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .build()
 
 @Suppress("DEPRECATION")
 internal class LauncherPreviewMediaSession(
@@ -30,14 +50,11 @@ internal class LauncherPreviewMediaSession(
     private val transport: () -> PreviewTransport,
 ) {
     private val audio = context.getSystemService(AudioManager::class.java)
-    private val attributes =
-        AudioAttributes
-            .Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
+    var playback by mutableStateOf(PreviewSnapshot(PreviewStatus.STOPPED))
+        private set
+    private var metadataDuration: Int? = null
     private val session = MediaSession(context, "Launcher music preview")
-    private var owned = false
+    private var active = false
     private var focused = false
     private var released = false
     var foreground = true
@@ -54,7 +71,7 @@ internal class LauncherPreviewMediaSession(
         if (Build.VERSION.SDK_INT >= 26) {
             AudioFocusRequest
                 .Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(attributes)
+                .setAudioAttributes(previewAudioAttributes)
                 .setWillPauseWhenDucked(true)
                 .setOnAudioFocusChangeListener(focusListener, Handler(Looper.getMainLooper()))
                 .build()
@@ -65,7 +82,7 @@ internal class LauncherPreviewMediaSession(
     init {
         // Required on API 24/25; newer Android versions enable these automatically
         session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS)
-        session.setPlaybackToLocal(attributes)
+        session.setPlaybackToLocal(previewAudioAttributes)
         session.setCallback(
             object : MediaSession.Callback() {
                 override fun onPlay() = play()
@@ -82,13 +99,7 @@ internal class LauncherPreviewMediaSession(
 
                 override fun onRewind() = skip(-1)
 
-                override fun onSeekTo(pos: Long) {
-                    if (owned) {
-                        val duration = transport().snapshot().durationMs
-                        if (duration > 0) transport().seek(pos.coerceIn(0, duration.toLong()).toInt())
-                        refresh()
-                    }
-                }
+                override fun onSeekTo(pos: Long) = seekTo(pos)
 
                 @Suppress("DEPRECATION")
                 override fun onMediaButtonEvent(intent: Intent): Boolean {
@@ -115,14 +126,14 @@ internal class LauncherPreviewMediaSession(
         }
         if (current !== this) current?.stop()
         current = this
-        owned = true
+        active = true
         session.isActive = true
-        if (transport().snapshot().status !in listOf(PreviewStatus.PLAYING, PreviewStatus.LOADING)) transport().start()
+        if (!transport().snapshot().canPause) transport().start()
         refresh()
     }
 
     fun pause() {
-        if (!owned || released) return
+        if (!active || released) return
         transport().cancelPendingNavigation()
         when (transport().snapshot().status) {
             PreviewStatus.PLAYING -> transport().pause()
@@ -133,39 +144,66 @@ internal class LauncherPreviewMediaSession(
     }
 
     fun toggle() {
-        if (transport().snapshot().status in listOf(PreviewStatus.PLAYING, PreviewStatus.LOADING)) pause() else play()
+        if (active && transport().snapshot().canPause) pause() else play()
+    }
+
+    fun seekTo(positionMs: Long) {
+        if (!active || released || !foreground) return
+        transport().seekTo(positionMs)
+        refresh()
     }
 
     fun skip(direction: Int) {
-        if (!owned || released || !foreground) return
+        if (!active || released || !foreground) return
         transport().skip(direction)
         refresh()
     }
 
     fun stop() {
-        if (released) return
+        // A released dialog may share its native player with the current preview
+        if (released || current !== this) return
+        current = null
         transport().cancelPendingNavigation()
         transport().stop()
+        playback = PreviewSnapshot(PreviewStatus.STOPPED)
         deactivate()
     }
 
     fun refresh() {
-        if (released || !owned) return
+        if (released || !active) return
         val state = transport().snapshot()
+        val changed = playback != state
+        playback = state
         val platformState =
             when (state.status) {
-                PreviewStatus.STOPPED -> PlaybackState.STATE_STOPPED
-                PreviewStatus.LOADING -> PlaybackState.STATE_BUFFERING
-                PreviewStatus.PLAYING -> PlaybackState.STATE_PLAYING
-                PreviewStatus.PAUSED -> PlaybackState.STATE_PAUSED
+                PreviewStatus.STOPPED -> {
+                    deactivate()
+                    return
+                }
+
+                PreviewStatus.LOADING -> {
+                    PlaybackState.STATE_BUFFERING
+                }
+
+                PreviewStatus.PLAYING -> {
+                    PlaybackState.STATE_PLAYING
+                }
+
+                PreviewStatus.PAUSED -> {
+                    PlaybackState.STATE_PAUSED
+                }
             }
-        session.setMetadata(
-            MediaMetadata
-                .Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, state.durationMs.toLong())
-                .build(),
-        )
+        if (!changed) return
+        if (metadataDuration != state.durationMs) {
+            session.setMetadata(
+                MediaMetadata
+                    .Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, state.durationMs.toLong())
+                    .build(),
+            )
+            metadataDuration = state.durationMs
+        }
         session.setPlaybackState(
             PlaybackState
                 .Builder()
@@ -178,25 +216,16 @@ internal class LauncherPreviewMediaSession(
                 ).setState(
                     platformState,
                     state.positionMs.toLong(),
-                    if (state.status ==
-                        PreviewStatus.PLAYING
-                    ) {
-                        1f
-                    } else {
-                        0f
-                    },
+                    if (state.status == PreviewStatus.PLAYING) 1f else 0f,
                 ).build(),
         )
-        if (state.status == PreviewStatus.STOPPED) deactivate()
     }
 
     @Suppress("DEPRECATION")
     private fun abandonFocus() {
         if (!focused) return
         focused = false
-        if (Build.VERSION.SDK_INT >=
-            26
-        ) {
+        if (Build.VERSION.SDK_INT >= 26) {
             audio.abandonAudioFocusRequest(focusRequest!!)
         } else {
             audio.abandonAudioFocus(focusListener)
@@ -204,11 +233,10 @@ internal class LauncherPreviewMediaSession(
     }
 
     private fun deactivate() {
-        owned = false
+        active = false
         session.isActive = false
         session.setPlaybackState(PlaybackState.Builder().setState(PlaybackState.STATE_STOPPED, 0, 0f).build())
         abandonFocus()
-        if (current === this) current = null
     }
 
     fun release() {
@@ -219,7 +247,7 @@ internal class LauncherPreviewMediaSession(
     }
 
     private fun handleKey(event: KeyEvent): Boolean {
-        if (!owned || !foreground) return false
+        if (!active || !foreground) return false
         if (event.keyCode !in mediaKeys) return false
         // Consume both halves and repeats, but execute once per press
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -236,6 +264,7 @@ internal class LauncherPreviewMediaSession(
     }
 
     companion object {
+        // Keep the player owner across focus loss, even when its media keys are inactive
         private var current: LauncherPreviewMediaSession? = null
         private val mediaKeys =
             setOf(
@@ -255,6 +284,26 @@ internal class LauncherPreviewMediaSession(
 }
 
 @Composable
+internal fun rememberNativePreviewSession(
+    title: String,
+    autoPlay: Boolean,
+    player: NativePreviewBridge,
+    onSkip: ((Int) -> Unit)?,
+    onCancelPending: () -> Unit = {},
+    start: suspend (Long) -> Unit,
+): LauncherPreviewMediaSession {
+    val scope = rememberCoroutineScope()
+    var preparation by remember(player) { mutableStateOf<Job?>(null) }
+    return rememberPreviewMediaSession(
+        title,
+        autoPlay,
+        player.transport({ preparation }, onSkip, onCancelPending) { generation ->
+            preparation = scope.launch { start(generation) }
+        },
+    )
+}
+
+@Composable
 internal fun rememberPreviewMediaSession(
     title: String,
     autoPlay: Boolean,
@@ -263,7 +312,7 @@ internal fun rememberPreviewMediaSession(
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val latest = rememberUpdatedState(transport)
-    val media = remember { LauncherPreviewMediaSession(context, title) { latest.value } }
+    val media = remember(context, lifecycle, title) { LauncherPreviewMediaSession(context, title) { latest.value } }
     DisposableEffect(media, lifecycle) {
         media.foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         val observer =

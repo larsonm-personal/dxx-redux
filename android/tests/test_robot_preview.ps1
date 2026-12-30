@@ -158,10 +158,16 @@ try {
         throw "Robot preview did not report a valid navigation list"
     }
     if (-not $BaseGame) {
-        $requestState =
-        Read-AppJson -Path "cache/robot_preview/$([string]$selection.request_id)/request.json"
+        $requestState = Read-AppJson -Path "cache/robot_preview/$([string]$selection.request_id)/request.json"
+        if (-not $requestState -or $requestState.request_id -ne $selection.request_id -or
+            $requestState.game -ne $Game -or $selection.game -ne $Game -or
+            $requestState.level_num -ne $selection.level_num -or
+            $requestState.level_file -ne $selection.level_file -or
+            $initial.level_preview.level_file -ne $selection.level_file) {
+            throw "The selected replacement, preview request and loaded level disagree"
+        }
         $requestedNumbers = @($requestState.robot_navigation | ForEach-Object { $_.robot_number })
-        if (-not $requestState -or $requestedNumbers.Count -le 0 -or
+        if ($requestedNumbers.Count -le 0 -or $requestedNumbers.Count -gt $selection.candidate_robot_count -or
             (@($requestedNumbers | ForEach-Object { [int]$_ }) -join ",") -ne
             (@($navigationNumbers | ForEach-Object { [int]$_ }) -join ",")) {
             throw "Mod robot navigation did not match the modified-robot list"

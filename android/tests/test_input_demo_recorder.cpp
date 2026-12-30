@@ -1,14 +1,6 @@
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#if defined(_WIN32)
-#include <direct.h>
-#else
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 
 #include <string>
 #include <chrono>
@@ -27,141 +19,11 @@
 #include "input_demo_rng_trace.h"
 #include "input_demo_result.h"
 #include "input_demo_state_trace.h"
-
-#ifndef DXX_INPUT_DEMO_BUILD_NUMBERi
-#define DXX_INPUT_DEMO_BUILD_NUMBERi 0
-#endif
-
-#ifndef DXX_INPUT_DEMO_GIT_VERSION
-#define DXX_INPUT_DEMO_GIT_VERSION "unknown"
-#endif
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-#include "maths.h"
-#ifdef __cplusplus
-}
-#endif
-
-static int report_failure(const char *message)
-{
-	fprintf(stderr, "%s\n", message);
-	return 1;
-}
-
-static int report_failure_string(const std::string &message)
-{
-	return report_failure(message.c_str());
-}
-
-static bool read_text_file(const char *path, std::string *text)
-{
-	FILE *f = fopen(path, "rb");
-	char buffer[256];
-	size_t bytes;
-
-	if (!f)
-		return false;
-	text->clear();
-	while ((bytes = fread(buffer, 1, sizeof(buffer), f)) != 0)
-		text->append(buffer, bytes);
-	fclose(f);
-	return true;
-}
-
-static bool write_text_file(const char *path, const char *text)
-{
-	FILE *file = fopen(path, "wb");
-	if (!file) return false;
-	const size_t length = strlen(text);
-	const bool written = fwrite(text, 1, length, file) == length;
-	return fclose(file) == 0 && written;
-}
-
-static const char *input_demo_test_game_name(void)
-{
-#if defined(INPUT_DEMO_TEST_D2)
-	return "d2";
-#else
-	return "d1";
-#endif
-}
-
-static int input_demo_test_game_id(void)
-{
-#if defined(INPUT_DEMO_TEST_D2)
-	return INPUT_DEMO_GAME_D2;
-#else
-	return INPUT_DEMO_GAME_D1;
-#endif
-}
-
-static const char *input_demo_test_rng_mode(void)
-{
-	return d_rand_get_replay_mode() == D_RAND_REPLAY_MODE_LCG_STATE ? "lcg_state" : "libc_reseed";
-}
-
-static int input_demo_test_build_number(void)
-{
-	return DXX_INPUT_DEMO_BUILD_NUMBERi;
-}
-
-static const char *input_demo_test_git_version(void)
-{
-	return DXX_INPUT_DEMO_GIT_VERSION;
-}
-
-static const char *input_demo_test_arch(void)
-{
-#if defined(__aarch64__) || defined(_M_ARM64)
-	return "arm64";
-#elif defined(__arm__) || defined(_M_ARM)
-	return "arm";
-#elif defined(__x86_64__) || defined(_M_X64)
-	return "x86_64";
-#elif defined(__i386__) || defined(_M_IX86)
-	return "x86";
-#else
-	return "unknown";
-#endif
-}
+#include "input_demo_test_state.hpp"
 
 static std::string input_demo_test_unknown_assets_header_json(void)
 {
 	return std::string(",\"asset_fingerprints\":{\"status\":\"unknown\",\"mode\":\"native_") + input_demo_test_game_name() + "\",\"files\":[],\"error\":\"no engine asset sources\"}";
-}
-
-static void fill_test_player_cfg(input_demo_player_cfg *player_cfg)
-{
-#if defined(INPUT_DEMO_TEST_D2)
-	static const uint8_t primary_order[] = { 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 255 };
-	static const uint8_t secondary_order[] = { 9, 8, 4, 3, 1, 5, 0, 255, 7, 6, 2 };
-#else
-	static const uint8_t primary_order[] = { 4, 3, 2, 1, 0, 255, 16 };
-	static const uint8_t secondary_order[] = { 4, 3, 1, 0, 255, 2 };
-#endif
-	size_t i;
-
-	input_demo_player_cfg_clear(player_cfg);
-	player_cfg->auto_leveling = 1;
-	player_cfg->persistent_debris = 1;
-#if defined(INPUT_DEMO_TEST_D2)
-	player_cfg->has_headlight_active_default = 1;
-	player_cfg->headlight_active_default = 0;
-#endif
-	player_cfg->no_fire_autoselect = 1;
-	player_cfg->cycle_autoselect_only = 1;
-	player_cfg->select_after_fire = 0;
-	player_cfg->classic_autoselect_weapon = 1;
-	player_cfg->autoselect_only_once = 1;
-	player_cfg->original_homing = 1;
-	player_cfg->primary_order_count = (uint8_t) (sizeof(primary_order) / sizeof(primary_order[0]));
-	player_cfg->secondary_order_count = (uint8_t) (sizeof(secondary_order) / sizeof(secondary_order[0]));
-	for (i = 0; i != sizeof(primary_order) / sizeof(primary_order[0]); ++i)
-		player_cfg->primary_order[i] = primary_order[i];
-	for (i = 0; i != sizeof(secondary_order) / sizeof(secondary_order[0]); ++i)
-		player_cfg->secondary_order[i] = secondary_order[i];
 }
 
 static std::string input_demo_test_player_cfg_header_json(void)
@@ -171,36 +33,6 @@ static std::string input_demo_test_player_cfg_header_json(void)
 #else
 	return ",\"player_cfg\":{\"auto_leveling\":1,\"persistent_debris\":1,\"no_fire_autoselect\":1,\"cycle_autoselect_only\":1,\"select_after_fire\":0,\"classic_autoselect_weapon\":1,\"autoselect_only_once\":1,\"original_homing\":1,\"guidebot_routing_mode\":1,\"primary_order\":[4,3,2,1,0,255,16],\"secondary_order\":[4,3,1,0,255,2]}";
 #endif
-}
-
-static void fill_test_frame_state(input_demo_result *result, int frame_index)
-{
-	input_demo_result_clear(result);
-	result->has_game_time64 = 1;
-	result->game_time64 = 3276 + (int64_t) frame_index * 3276;
-	result->player0.present = 1;
-	result->player0.energy = 67 - frame_index;
-	result->player0.shields = 42 + frame_index;
-	result->player0.score = 12500 + frame_index;
-	result->player0.lives = 3;
-	result->player0.laser_level = 1 + frame_index;
-	result->player0.primary_weapon = 0;
-	result->player0.secondary_weapon = frame_index;
-	result->player0.primary_ammo[1] = (uint16_t) (200 + frame_index);
-	result->player0.secondary_ammo[0] = (uint16_t) (4 + frame_index);
-	result->position.present = 1;
-	result->position.segment = 142 + frame_index;
-	result->position.x = 12345678 + frame_index;
-	result->position.y = -8765432 - frame_index;
-	result->position.z = 3456789 + frame_index;
-	result->position.has_forward = 1;
-	result->position.fx = 65536;
-	result->level_summary.present = 1;
-	result->level_summary.robots_alive = 23 - frame_index;
-	result->level_summary.robots_killed = 8 + frame_index;
-	result->level_summary.hostages_remaining = 2;
-	result->level_summary.powerups_remaining = 15 - frame_index;
-	result->level_summary.control_center_destroyed = frame_index == 2 ? 1 : 0;
 }
 
 static std::string input_demo_test_frame_state_json(int frame_index)
@@ -213,27 +45,6 @@ static std::string input_demo_test_frame_state_json(int frame_index)
 	if (!input_demo_result_snapshot_to_json_text(result, &text, &error))
 		return std::string();
 	return text;
-}
-
-static int make_test_dir(const char *path)
-{
-#if defined(_WIN32)
-	if (_mkdir(path) == 0 || errno == EEXIST)
-		return 1;
-#else
-	if (mkdir(path, 0777) == 0 || errno == EEXIST)
-		return 1;
-#endif
-	return 0;
-}
-
-static void remove_test_dir(const char *path)
-{
-#if defined(_WIN32)
-	_rmdir(path);
-#else
-	rmdir(path);
-#endif
 }
 
 static int expect_record_and_flush(void)
@@ -264,9 +75,10 @@ static int expect_record_and_flush(void)
 	settings.has_player_cfg = 1;
 	settings.record_per_frame_state = 1;
 	fill_test_player_cfg(&settings.player_cfg);
+	settings.player_cfg.autoselect_only_once = 1;
 	if (!input_demo_recorder_start(&settings, error, sizeof(error))) {
 		remove_test_dir(dir);
-		return report_failure_string(std::string("recorder start failed: ") + error);
+		return report_failure(std::string("recorder start failed: ") + error);
 	}
 	input_demo_rng_trace_set_context(0, 3276);
 	d_srand(1234);
@@ -276,17 +88,17 @@ static int expect_record_and_flush(void)
 	state.forward_thrust_time = 44;
 	fill_test_frame_state(&frame_state, 0);
 	if (!input_demo_recorder_capture_frame(3276, &state, &pulse, 100, 0, 0, &frame_state, NULL, error, sizeof(error)))
-		return report_failure_string(std::string("capture frame 0 failed: ") + error);
+		return report_failure(std::string("capture frame 0 failed: ") + error);
 	input_demo_control_pulse_clear(&pulse);
 	pulse.fire_primary_count = 1;
 	fill_test_frame_state(&frame_state, 1);
 	if (!input_demo_recorder_capture_frame(3276, &state, &pulse, 100, 0, 0, &frame_state, NULL, error, sizeof(error)))
-		return report_failure_string(std::string("capture frame 1 failed: ") + error);
+		return report_failure(std::string("capture frame 1 failed: ") + error);
 	input_demo_control_state_clear(&state);
 	input_demo_control_pulse_clear(&pulse);
 	fill_test_frame_state(&frame_state, 2);
 	if (!input_demo_recorder_capture_frame(3276, &state, &pulse, 102, 0, 0, &frame_state, NULL, error, sizeof(error)))
-		return report_failure_string(std::string("capture frame 2 failed: ") + error);
+		return report_failure(std::string("capture frame 2 failed: ") + error);
 	input_demo_result_clear(&result);
 	snprintf(result.game, sizeof(result.game), "%s", input_demo_test_game_name());
 	snprintf(result.mission, sizeof(result.mission), "%s", input_demo_test_game_name());
@@ -317,7 +129,7 @@ static int expect_record_and_flush(void)
 	result.level_summary.powerups_remaining = 15;
 	result.level_summary.control_center_destroyed = 1;
 	if (!input_demo_recorder_flush_with_result(demo_path.c_str(), &result, error, sizeof(error)))
-		return report_failure_string(std::string("recorder flush failed: ") + error);
+		return report_failure(std::string("recorder flush failed: ") + error);
 	if (input_demo_recorder_is_active())
 		return report_failure("recorder should be inactive after flush");
 	if (!read_text_file(demo_path.c_str(), &text))
@@ -334,7 +146,7 @@ static int expect_record_and_flush(void)
 	           "\",\"mission\":\"" + input_demo_test_game_name() +
 	           "\",\"level\":1,\"difficulty\":2,\"frame_count\":3,\"game_time64\":120,\"player0\":{\"energy\":67,\"shields\":42,\"score\":12500,\"lives\":3,\"laser_level\":1,\"primary_weapon\":0,\"secondary_weapon\":1,\"flags\":0,\"hostages\":0,\"primary_ammo\":[0,200,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"secondary_ammo\":[4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},\"position\":{\"segment\":142,\"x\":12345678,\"y\":-8765432,\"z\":3456789,\"forward_x\":65536,\"forward_y\":0,\"forward_z\":0},\"level_summary\":{\"robots_alive\":23,\"robots_killed\":8,\"hostages_remaining\":2,\"powerups_remaining\":15,\"control_center_destroyed\":true,\"endlevel_completed\":false}}}\n";
 	if (text != expected)
-		return report_failure_string(std::string("unexpected recorder demo file: ") + text);
+		return report_failure(std::string("unexpected recorder demo file: ") + text);
 	if (!read_text_file(trace_path.c_str(), &text))
 		return report_failure("could not read recorder rng trace file");
 	if (text.find("\"type\":\"meta\"") == std::string::npos ||
@@ -342,9 +154,9 @@ static int expect_record_and_flush(void)
 	    text.find("\"type\":\"rand\"") == std::string::npos ||
 	    text.find("\"func\":\"expect_record_and_flush\"") == std::string::npos ||
 	    text.find("\"gt\":3276") == std::string::npos)
-		return report_failure_string(std::string("unexpected recorder rng trace file: ") + text);
+		return report_failure(std::string("unexpected recorder rng trace file: ") + text);
 	if (!input_demo_file_read(demo_path.c_str(), &parsed, &read_error))
-		return report_failure_string(std::string("recorder demo read failed: ") + read_error);
+		return report_failure(std::string("recorder demo read failed: ") + read_error);
 	if (parsed.frames.size() != 3 || parsed.frames[2].rng.state != 102 || !parsed.frames[1].has_state ||
 	    parsed.frames[1].state.player0.score != 12501 || parsed.result.player0.score != 12500)
 		return report_failure("recorder demo round trip mismatch");
@@ -382,6 +194,7 @@ static int expect_record_and_flush_checkpoint(void)
 	settings.has_player_cfg = 1;
 	settings.record_per_frame_state = 1;
 	fill_test_player_cfg(&settings.player_cfg);
+	settings.player_cfg.autoselect_only_once = 1;
 	settings.checkpoint_save_name = "inputdemo_start.dgss";
 	settings.checkpoint_data = checkpoint_data;
 	settings.checkpoint_size = sizeof(checkpoint_data);
@@ -389,7 +202,7 @@ static int expect_record_and_flush_checkpoint(void)
 	settings.checkpoint_start_gt = 124125;
 	if (!input_demo_recorder_start(&settings, error, sizeof(error))) {
 		remove_test_dir(dir);
-		return report_failure_string(std::string("checkpoint recorder start failed: ") + error);
+		return report_failure(std::string("checkpoint recorder start failed: ") + error);
 	}
 	input_demo_control_state_clear(&state);
 	input_demo_control_pulse_clear(&pulse);
@@ -398,12 +211,12 @@ static int expect_record_and_flush_checkpoint(void)
 	if (!input_demo_recorder_capture_frame(3276, &state, &pulse, 100, 0, 0, &frame_state, NULL, error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("checkpoint capture frame failed: ") + error);
+		return report_failure(std::string("checkpoint capture frame failed: ") + error);
 	}
 	if (!input_demo_recorder_flush(demo_path.c_str(), error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("checkpoint recorder flush failed: ") + error);
+		return report_failure(std::string("checkpoint recorder flush failed: ") + error);
 	}
 	if (!read_text_file(demo_path.c_str(), &text)) {
 		remove(demo_path.c_str());
@@ -424,13 +237,13 @@ static int expect_record_and_flush_checkpoint(void)
 		remove(demo_path.c_str());
 		remove(trace_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("unexpected checkpoint recorder demo file: ") + text);
+		return report_failure(std::string("unexpected checkpoint recorder demo file: ") + text);
 	}
 	if (!input_demo_file_read(demo_path.c_str(), &parsed, &read_error)) {
 		remove(demo_path.c_str());
 		remove(trace_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("checkpoint recorder demo read failed: ") + read_error);
+		return report_failure(std::string("checkpoint recorder demo read failed: ") + read_error);
 	}
 	remove(demo_path.c_str());
 	remove(trace_path.c_str());
@@ -471,7 +284,7 @@ static int expect_stage_consumed_pulse(void)
 	settings.rng_mode = input_demo_test_rng_mode();
 	if (!input_demo_recorder_start(&settings, error, sizeof(error))) {
 		remove_test_dir(dir);
-		return report_failure_string(std::string("staged pulse recorder start failed: ") + error);
+		return report_failure(std::string("staged pulse recorder start failed: ") + error);
 	}
 	input_demo_control_state_clear(&state);
 	input_demo_control_pulse_clear(&pulse);
@@ -484,19 +297,19 @@ static int expect_stage_consumed_pulse(void)
 	if (!input_demo_recorder_capture_frame(3276, &state, &pulse, 100, 0, 0, &frame_state, NULL, error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("staged pulse capture frame 0 failed: ") + error);
+		return report_failure(std::string("staged pulse capture frame 0 failed: ") + error);
 	}
 	input_demo_control_pulse_clear(&pulse);
 	fill_test_frame_state(&frame_state, 1);
 	if (!input_demo_recorder_capture_frame(3276, &state, &pulse, 101, 0, 0, &frame_state, NULL, error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("staged pulse capture frame 1 failed: ") + error);
+		return report_failure(std::string("staged pulse capture frame 1 failed: ") + error);
 	}
 	if (!input_demo_recorder_flush(demo_path.c_str(), error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("staged pulse recorder flush failed: ") + error);
+		return report_failure(std::string("staged pulse recorder flush failed: ") + error);
 	}
 	if (!read_text_file(demo_path.c_str(), &text)) {
 		remove(demo_path.c_str());
@@ -510,13 +323,13 @@ static int expect_stage_consumed_pulse(void)
 		remove(demo_path.c_str());
 		remove(trace_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("unexpected staged pulse recorder demo file: ") + text);
+		return report_failure(std::string("unexpected staged pulse recorder demo file: ") + text);
 	}
 	if (!input_demo_file_read(demo_path.c_str(), &parsed, &read_error)) {
 		remove(demo_path.c_str());
 		remove(trace_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("staged pulse recorder demo read failed: ") + read_error);
+		return report_failure(std::string("staged pulse recorder demo read failed: ") + read_error);
 	}
 	remove(demo_path.c_str());
 	remove(trace_path.c_str());
@@ -556,7 +369,7 @@ static int expect_truncate_recording(void)
 	settings.rng_mode = input_demo_test_rng_mode();
 	if (!input_demo_recorder_start(&settings, error, sizeof(error))) {
 		remove_test_dir(dir);
-		return report_failure_string(std::string("truncate recorder start failed: ") + error);
+		return report_failure(std::string("truncate recorder start failed: ") + error);
 	}
 	input_demo_control_state_clear(&state);
 	input_demo_control_pulse_clear(&pulse);
@@ -564,31 +377,31 @@ static int expect_truncate_recording(void)
 	if (!input_demo_recorder_capture_frame(3276, &state, &pulse, 100, 0, 0, NULL, NULL, error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("truncate capture frame 0 failed: ") + error);
+		return report_failure(std::string("truncate capture frame 0 failed: ") + error);
 	}
 	input_demo_control_pulse_clear(&pulse);
 	pulse.fire_primary_count = 1;
 	if (!input_demo_recorder_stage_direct_command_change_difficulty(3, error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("truncate stage difficulty command failed: ") + error);
+		return report_failure(std::string("truncate stage difficulty command failed: ") + error);
 	}
 	if (!input_demo_recorder_capture_frame(3276, &state, &pulse, 101, 0, 0, NULL, NULL, error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("truncate capture frame 1 failed: ") + error);
+		return report_failure(std::string("truncate capture frame 1 failed: ") + error);
 	}
 	input_demo_control_state_clear(&state);
 	input_demo_control_pulse_clear(&pulse);
 	if (!input_demo_recorder_capture_frame(3276, &state, &pulse, 102, 0, 0, NULL, NULL, error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("truncate capture frame 2 failed: ") + error);
+		return report_failure(std::string("truncate capture frame 2 failed: ") + error);
 	}
 	if (!input_demo_recorder_stage_direct_command_death_abort(error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("truncate stage pending death command failed: ") + error);
+		return report_failure(std::string("truncate stage pending death command failed: ") + error);
 	}
 	input_demo_rng_trace_set_context(0, 3276);
 	input_demo_rng_trace_record_srand(0, __FILE__, __func__, __LINE__, 1, 1, 11, 1, 12, 1234);
@@ -611,18 +424,18 @@ static int expect_truncate_recording(void)
 	if (!input_demo_recorder_capture_frame(3276, &state, &pulse, 103, 0, 0, NULL, NULL, error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("truncate replacement capture failed: ") + error);
+		return report_failure(std::string("truncate replacement capture failed: ") + error);
 	}
 	if (!input_demo_recorder_flush(demo_path.c_str(), error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("truncate recorder flush failed: ") + error);
+		return report_failure(std::string("truncate recorder flush failed: ") + error);
 	}
 	if (!input_demo_file_read(demo_path.c_str(), &parsed, &read_error)) {
 		remove(demo_path.c_str());
 		remove(trace_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("truncate recorder demo read failed: ") + read_error);
+		return report_failure(std::string("truncate recorder demo read failed: ") + read_error);
 	}
 	if (!read_text_file(trace_path.c_str(), &text)) {
 		remove(demo_path.c_str());
@@ -641,7 +454,7 @@ static int expect_truncate_recording(void)
 	if (text.find("\"events\":1") == std::string::npos ||
 	    text.find("\"seq\":0") == std::string::npos ||
 	    text.find("\"seq\":1") != std::string::npos)
-		return report_failure_string(std::string("unexpected truncate recorder rng trace file: ") + text);
+		return report_failure(std::string("unexpected truncate recorder rng trace file: ") + text);
 	return 0;
 }
 
@@ -718,12 +531,12 @@ static int expect_write_state_trace(void)
 	                                  error,
 	                                  sizeof(error))) {
 		remove_test_dir(dir);
-		return report_failure_string(std::string("state trace start failed: ") + error);
+		return report_failure(std::string("state trace start failed: ") + error);
 	}
 	if (!input_demo_state_trace_write_frame(810, 2622, 2636896831u, 1, 22066u, &diag, &state, error, sizeof(error))) {
 		input_demo_state_trace_stop();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("state trace write failed: ") + error);
+		return report_failure(std::string("state trace write failed: ") + error);
 	}
 	input_demo_state_trace_stop();
 	if (!read_text_file(trace_path.c_str(), &text)) {
@@ -748,7 +561,7 @@ static int expect_write_state_trace(void)
 	    text.find("\"object_slot_hashes\":[101") == std::string::npos ||
 	    text.find("\"segment_object_list_hash\":5678") == std::string::npos ||
 	    text.find("\"game_time64\":2233467") == std::string::npos)
-		return report_failure_string(std::string("unexpected state trace text: ") + text);
+		return report_failure(std::string("unexpected state trace text: ") + text);
 	return 0;
 }
 
@@ -778,7 +591,7 @@ static int expect_record_and_flush_events(void)
 	settings.record_per_frame_state = 1;
 	if (!input_demo_recorder_start(&settings, error, sizeof(error))) {
 		remove_test_dir(dir);
-		return report_failure_string(std::string("events recorder start failed: ") + error);
+		return report_failure(std::string("events recorder start failed: ") + error);
 	}
 	input_demo_control_state_clear(&state);
 	input_demo_control_pulse_clear(&pulse);
@@ -786,32 +599,32 @@ static int expect_record_and_flush_events(void)
 	if (!input_demo_recorder_capture_frame(3276, &state, &pulse, 100, 0, 0, &frame_state, NULL, error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("events capture frame 0 failed: ") + error);
+		return report_failure(std::string("events capture frame 0 failed: ") + error);
 	}
 	if (!input_demo_recorder_append_frame_event_json(
 	        "{\"kind\":\"score\",\"gt\":3276,\"score_kind\":\"normal\",\"delta\":200,\"score\":12700}",
 	        error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("append score event failed: ") + error);
+		return report_failure(std::string("append score event failed: ") + error);
 	}
 	fill_test_frame_state(&frame_state, 1);
 	if (!input_demo_recorder_capture_frame(3276, &state, &pulse, 101, 0, 0, &frame_state, NULL, error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("events capture frame 1 failed: ") + error);
+		return report_failure(std::string("events capture frame 1 failed: ") + error);
 	}
 	if (!input_demo_recorder_append_frame_event_json(
 	        "{\"kind\":\"robot_damage\",\"gt\":6552,\"robot_obj\":68,\"robot_sig\":3769,\"robot_id\":39,\"damage\":589824,\"shields_before\":1900544,\"shields_after\":1310720,\"dead\":false,\"x\":-22577346,\"y\":-2494632,\"z\":-11045352}",
 	        error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("append robot damage event failed: ") + error);
+		return report_failure(std::string("append robot damage event failed: ") + error);
 	}
 	if (!input_demo_recorder_flush(demo_path.c_str(), error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("events recorder flush failed: ") + error);
+		return report_failure(std::string("events recorder flush failed: ") + error);
 	}
 	if (!read_text_file(demo_path.c_str(), &text)) {
 		remove(demo_path.c_str());
@@ -825,13 +638,13 @@ static int expect_record_and_flush_events(void)
 		remove(demo_path.c_str());
 		remove(trace_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("unexpected recorder events demo file: ") + text);
+		return report_failure(std::string("unexpected recorder events demo file: ") + text);
 	}
 	if (!input_demo_file_read(demo_path.c_str(), &parsed, &read_error)) {
 		remove(demo_path.c_str());
 		remove(trace_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("events recorder demo read failed: ") + read_error);
+		return report_failure(std::string("events recorder demo read failed: ") + read_error);
 	}
 	remove(demo_path.c_str());
 	remove(trace_path.c_str());
@@ -871,7 +684,7 @@ static int expect_record_and_flush_diag(void)
 	settings.record_per_frame_state = 1;
 	if (!input_demo_recorder_start(&settings, error, sizeof(error))) {
 		remove_test_dir(dir);
-		return report_failure_string(std::string("diag recorder start failed: ") + error);
+		return report_failure(std::string("diag recorder start failed: ") + error);
 	}
 	input_demo_control_state_clear(&state);
 	input_demo_control_pulse_clear(&pulse);
@@ -952,18 +765,18 @@ static int expect_record_and_flush_diag(void)
 	if (!input_demo_state_trace_diag_to_json_text(&diag, &diag_text, &read_error) ||
 	    !input_demo_sha256_hex(reinterpret_cast<const unsigned char *>(diag_text.data()),
 	                           diag_text.size(), &diag_hash, &read_error))
-		return report_failure_string(read_error);
+		return report_failure(read_error);
 	// Preserve every diagnostic field and array, including canonical key order
 	if (diag_hash != "0f4d4f46a42cede41acb27d773a59861d792e73f0876e067bbd4bc10fbf04430")
-		return report_failure_string("diagnostic serialization changed: " + diag_hash);
+		return report_failure("diagnostic serialization changed: " + diag_hash);
 	if (!input_demo_recorder_capture_frame(3276, &state, &pulse, 100, 0, 0, &frame_state, &diag, error, sizeof(error))) {
 		input_demo_recorder_cancel();
 		remove_test_dir(dir);
-		return report_failure_string(std::string("diag capture frame failed: ") + error);
+		return report_failure(std::string("diag capture frame failed: ") + error);
 	}
 	if (!input_demo_recorder_flush(demo_path.c_str(), error, sizeof(error))) {
 		remove_test_dir(dir);
-		return report_failure_string(std::string("diag recorder flush failed: ") + error);
+		return report_failure(std::string("diag recorder flush failed: ") + error);
 	}
 	if (!read_text_file(demo_path.c_str(), &text)) {
 		remove(demo_path.c_str());
@@ -986,13 +799,13 @@ static int expect_record_and_flush_diag(void)
 		remove(demo_path.c_str());
 		remove(trace_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("unexpected recorder diag demo file: ") + text);
+		return report_failure(std::string("unexpected recorder diag demo file: ") + text);
 	}
 	if (!input_demo_file_read(demo_path.c_str(), &parsed, &read_error)) {
 		remove(demo_path.c_str());
 		remove(trace_path.c_str());
 		remove_test_dir(dir);
-		return report_failure_string(std::string("diag recorder demo read failed: ") + read_error);
+		return report_failure(std::string("diag recorder demo read failed: ") + read_error);
 	}
 	remove(demo_path.c_str());
 	remove(trace_path.c_str());
@@ -1066,7 +879,7 @@ static int expect_long_recording(void)
 	       std::chrono::duration<double>(captured - start).count(),
 	       std::chrono::duration<double>(flushed - captured).count());
 	if (!input_demo_file_read(path, &parsed, &read_error))
-		return report_failure_string(read_error);
+		return report_failure(read_error);
 	remove(path);
 	remove((std::string(path) + INPUT_DEMO_RNG_TRACE_SUFFIX).c_str());
 	if (parsed.frames.size() != frame_count || parsed.result.frame_count != frame_count)
@@ -1105,11 +918,11 @@ static int expect_ordered_rewind_cancellation(void)
 		pulse = {};
 		if (!input_demo_recorder_start(&settings, error, sizeof(error)) ||
 		    !input_demo_recorder_capture_frame(3276, &state, &pulse, 100, 1, 1, nullptr, nullptr, error, sizeof(error)) ||
-		    !input_demo_recorder_begin_input_batch(100, 1, 3276, error, sizeof(error))) return report_failure_string(error);
+		    !input_demo_recorder_begin_input_batch(100, 1, 3276, error, sizeof(error))) return report_failure(error);
 		if (fire) {
 			state.fire_secondary_state = 1;
 			pulse.fire_secondary_count = 1;
-			if (!input_demo_recorder_stage_input_sample(3276, &state, &pulse, error, sizeof(error))) return report_failure_string(error);
+			if (!input_demo_recorder_stage_input_sample(3276, &state, &pulse, error, sizeof(error))) return report_failure(error);
 		}
 		if (!input_demo_recorder_cancel_for_rewind() || input_demo_recorder_is_active() || input_demo_recorder_frame_count() ||
 		    input_demo_recorder_capture_frame(3276, &state, &pulse, 100, 1, 1, nullptr, nullptr, error, sizeof(error)) ||
@@ -1256,10 +1069,10 @@ static int expect_ordered_all_weapons_recording(void)
 	    !input_demo_recorder_stage_direct_command_grant_all_weapons(first, error, sizeof(error)) ||
 	    !input_demo_recorder_finish_input_tail(&state, &pulse, 1, 0, error, sizeof(error)) ||
 	    !input_demo_recorder_flush(path, error, sizeof(error)))
-		return report_failure_string(error);
+		return report_failure(error);
 	input_demo_file parsed;
 	std::string text, detail;
-	if (!input_demo_file_read(path, &parsed, &detail) || !read_text_file(path, &text)) return report_failure_string(detail);
+	if (!input_demo_file_read(path, &parsed, &detail) || !read_text_file(path, &text)) return report_failure(detail);
 	const auto &ops = parsed.frames[0].dispatch.operations;
 	if (parsed.metadata.version != 5 || ops.size() != 6 || parsed.input_tail.dispatch.operations.size() != 1 ||
 	    ops[0].command.kind != INPUT_DEMO_REPLAY_DIRECT_COMMAND_ENABLE_CHEATS ||
@@ -1270,7 +1083,7 @@ static int expect_ordered_all_weapons_recording(void)
 	    parsed.input_tail.dispatch.operations[0].command.value0 != first ||
 	    parsed.input_tail.dispatch.operations[0].frame_time != 10 || !parsed.frames[0].events.empty())
 		return report_failure("all-weapons recording changed order, repetitions or tail commands");
-	if (!input_demo_replay_load(path, error, sizeof(error))) return report_failure_string(error);
+	if (!input_demo_replay_load(path, error, sizeof(error))) return report_failure(error);
 	for (uint32_t i = 0; i < ops.size(); ++i) {
 		input_demo_input_operation actual = {};
 		if (!input_demo_replay_get_input_operation(0, i, &actual, error, sizeof(error)) ||
@@ -1289,7 +1102,7 @@ static int expect_ordered_all_weapons_recording(void)
 			legacy.metadata.version = version;
 			legacy.has_input_tail = false;
 			legacy.frames[0].dispatch = input_demo_input_batch();
-			if (!input_demo_file_to_text(legacy, &text, &detail)) return report_failure_string(detail);
+			if (!input_demo_file_to_text(legacy, &text, &detail)) return report_failure(detail);
 			std::vector<json> rows;
 			std::istringstream lines(text);
 			for (std::string line; std::getline(lines, line);)
@@ -1304,7 +1117,7 @@ static int expect_ordered_all_weapons_recording(void)
 		}
 	}
 	settings.ordered_input = 0;
-	if (!input_demo_recorder_start(&settings, error, sizeof(error))) return report_failure_string(error);
+	if (!input_demo_recorder_start(&settings, error, sizeof(error))) return report_failure(error);
 	if (input_demo_recorder_stage_direct_command_enable_cheats(error, sizeof(error)) ||
 	    input_demo_recorder_stage_direct_command_grant_all_weapons(first, error, sizeof(error)))
 		return report_failure("legacy recorder accepted all-weapons staging API");
@@ -1318,7 +1131,7 @@ static int expect_ordered_all_weapons_recording(void)
 	settings.ordered_input = 1;
 	for (int grant : { -1, 0, 4, INT32_MAX, settings.game == INPUT_DEMO_GAME_D1 ? 3 : -2 }) {
 		if (!input_demo_recorder_start(&settings, error, sizeof(error)) ||
-		    !input_demo_recorder_begin_input_batch(1, 0, 1, error, sizeof(error))) return report_failure_string(error);
+		    !input_demo_recorder_begin_input_batch(1, 0, 1, error, sizeof(error))) return report_failure(error);
 		if (input_demo_recorder_stage_direct_command_grant_all_weapons(grant, error, sizeof(error)) ||
 		    input_demo_recorder_capture_frame(1, &state, &pulse, 1, 1, 0, nullptr, nullptr, error, sizeof(error)))
 			return report_failure("invalid all-weapons grant did not poison ordered recording");
@@ -1347,7 +1160,7 @@ static int expect_cockpit_projection_codec(void)
 	input_demo_recorder_cancel();
 	if (input_demo_recorder_get_view_projection(&actual)) return report_failure("inactive recorder exposed projection");
 	if (!input_demo_recorder_start(&settings, error, sizeof(error)) ||
-	    !input_demo_recorder_begin_input_batch(100, 2, 0, error, sizeof(error))) return report_failure_string(error);
+	    !input_demo_recorder_begin_input_batch(100, 2, 0, error, sizeof(error))) return report_failure(error);
 	settings.view_projection.screen_width = 800;
 	if (!input_demo_recorder_get_view_projection(&actual) || input_demo_recorder_get_view_projection(nullptr) ||
 	    memcmp(&actual, &initial, sizeof(initial))) return report_failure("recorder projection is absent or aliases mutable caller settings");
@@ -1355,16 +1168,16 @@ static int expect_cockpit_projection_codec(void)
 	const int cockpit_modes[] = { 0, 2, 3 };
 	for (int current : cockpit_modes)
 		for (int preferred : cockpit_modes)
-			if (!input_demo_recorder_stage_input_cockpit(current * 1234, current, preferred, error, sizeof(error))) return report_failure_string(error);
+			if (!input_demo_recorder_stage_input_cockpit(current * 1234, current, preferred, error, sizeof(error))) return report_failure(error);
 	if (!input_demo_recorder_capture_frame(2000, &state, &pulse, 100, 1, 2, nullptr, nullptr, error, sizeof(error)) ||
 	    !input_demo_recorder_begin_input_batch(100, 2, 0, error, sizeof(error)) ||
 	    !input_demo_recorder_stage_input_cockpit(65536, 3, 0, error, sizeof(error)) ||
 	    !input_demo_recorder_finish_input_tail(&state, &pulse, 100, 2, error, sizeof(error)) ||
-	    !input_demo_recorder_flush(path, error, sizeof(error))) return report_failure_string(error);
+	    !input_demo_recorder_flush(path, error, sizeof(error))) return report_failure(error);
 	input_demo_file demo;
 	std::string text, detail;
 	if (!input_demo_file_read(path, &demo, &detail) || !input_demo_file_to_text(demo, &text, &detail) ||
-	    !write_text_file(path, text.c_str()) || !input_demo_replay_load(path, error, sizeof(error))) return report_failure_string(detail + error);
+	    !write_text_file(path, text) || !input_demo_replay_load(path, error, sizeof(error))) return report_failure(detail + error);
 	if (!input_demo_replay_get_view_projection(&actual) || input_demo_replay_get_view_projection(nullptr) || memcmp(&actual, &initial, sizeof(initial)))
 		return report_failure("projection replay getter changed recorded geometry");
 	for (int index = 0; index != 9; ++index) {
@@ -1389,7 +1202,7 @@ static int expect_cockpit_projection_codec(void)
 	for (auto field = maxima.begin(); field != maxima.end(); ++field) {
 		auto valid = rows;
 		valid[0]["view_projection"][field.key()] = field.value();
-		if (!parses(valid)) return report_failure_string("supported projection bound rejected: " + detail);
+		if (!parses(valid)) return report_failure("supported projection bound rejected: " + detail);
 		for (const auto &value : json::array({ -1, field.value().get<int>() + 1, UINT64_MAX, false, 1.0, "1", nullptr })) {
 			auto bad = rows;
 			bad[0]["view_projection"][field.key()] = value;
@@ -1427,8 +1240,8 @@ static int expect_cockpit_projection_codec(void)
 	bad[1]["dispatch"]["ops"][0]["s"] = json::object();
 	if (parses(bad)) return report_failure("cockpit operation accepted controls payload");
 	demo.metadata.has_view_projection = false;
-	if (!input_demo_file_to_text(demo, &text, &detail) || !write_text_file(path, text.c_str()) ||
-	    !input_demo_replay_load(path, error, sizeof(error))) return report_failure_string(detail + error);
+	if (!input_demo_file_to_text(demo, &text, &detail) || !write_text_file(path, text) ||
+	    !input_demo_replay_load(path, error, sizeof(error))) return report_failure(detail + error);
 	actual = initial;
 	if (input_demo_replay_get_view_projection(&actual) || memcmp(&actual, &initial, sizeof(initial)))
 		return report_failure("absent projection changed native startup output");
@@ -1445,7 +1258,7 @@ static int expect_cockpit_projection_codec(void)
 	if (input_demo_recorder_start(&settings, error, sizeof(error))) return report_failure("recorder accepted unsupported projection");
 	settings.view_projection = initial;
 	if (!input_demo_recorder_start(&settings, error, sizeof(error)) ||
-	    !input_demo_recorder_begin_input_batch(100, 2, 0, error, sizeof(error))) return report_failure_string(error);
+	    !input_demo_recorder_begin_input_batch(100, 2, 0, error, sizeof(error))) return report_failure(error);
 	if (input_demo_recorder_stage_input_cockpit(0, 5, 0, error, sizeof(error)) ||
 	    input_demo_recorder_finish_input_tail(&state, &pulse, 100, 2, error, sizeof(error)))
 		return report_failure("invalid cockpit operation did not poison capture");
@@ -1487,7 +1300,7 @@ static int expect_pending_input_operation_count(void)
 	input_demo_recorder_cancel();
 	if (!input_demo_recorder_start(&settings, error, sizeof(error)) ||
 	    !input_demo_recorder_begin_input_batch(100, 2, 0, error, sizeof(error)) ||
-	    !input_demo_recorder_stage_input_reset(0, error, sizeof(error))) return report_failure_string(error);
+	    !input_demo_recorder_stage_input_reset(0, error, sizeof(error))) return report_failure(error);
 	input_demo_recorder_cancel();
 	if (input_demo_recorder_pending_input_operation_count() || input_demo_recorder_is_active())
 		return report_failure("cancellation retained pending operations");
@@ -1510,20 +1323,20 @@ static int expect_ordered_rear_view_codec(void)
 	input_demo_control_pulse pulse = {};
 	char error[256] = "";
 	if (!input_demo_recorder_start(&settings, error, sizeof(error)) ||
-	    !input_demo_recorder_begin_input_batch(100, 2, 0, error, sizeof(error))) return report_failure_string(error);
+	    !input_demo_recorder_begin_input_batch(100, 2, 0, error, sizeof(error))) return report_failure(error);
 	const int actions[] = { INPUT_DEMO_REAR_VIEW_ARM, INPUT_DEMO_REAR_VIEW_RELEASE_OFF, INPUT_DEMO_REAR_VIEW_ENTER,
 		                    INPUT_DEMO_REAR_VIEW_TOGGLE_OFF, INPUT_DEMO_REAR_VIEW_RESET };
 	for (int action : actions)
-		if (!input_demo_recorder_stage_input_rear_view(action * 1234, action, error, sizeof(error))) return report_failure_string(error);
+		if (!input_demo_recorder_stage_input_rear_view(action * 1234, action, error, sizeof(error))) return report_failure(error);
 	if (!input_demo_recorder_capture_frame(2000, &state, &pulse, 100, 1, 2, nullptr, nullptr, error, sizeof(error)) ||
 	    !input_demo_recorder_begin_input_batch(100, 2, 0, error, sizeof(error)) ||
 	    !input_demo_recorder_stage_input_rear_view(0, INPUT_DEMO_REAR_VIEW_ENTER, error, sizeof(error)) ||
 	    !input_demo_recorder_finish_input_tail(&state, &pulse, 100, 2, error, sizeof(error)) ||
-	    !input_demo_recorder_flush(path, error, sizeof(error))) return report_failure_string(error);
+	    !input_demo_recorder_flush(path, error, sizeof(error))) return report_failure(error);
 	input_demo_file demo;
 	std::string text, detail;
 	if (!input_demo_file_read(path, &demo, &detail) || !input_demo_file_to_text(demo, &text, &detail) ||
-	    !write_text_file(path, text.c_str()) || !input_demo_replay_load(path, error, sizeof(error))) return report_failure_string(detail + error);
+	    !write_text_file(path, text) || !input_demo_replay_load(path, error, sizeof(error))) return report_failure(detail + error);
 	input_demo_rear_view_baseline baseline = {};
 	if (!input_demo_replay_get_rear_view_baseline(&baseline) || input_demo_replay_get_rear_view_baseline(nullptr) ||
 	    std::memcmp(&baseline, &settings.rear_view_baseline, sizeof(baseline)))
@@ -1569,8 +1382,8 @@ static int expect_ordered_rear_view_codec(void)
 	if (parses(bad)) return report_failure("rear-view baseline accepted unknown wall-clock field");
 	// An absent baseline must remain absent, not silently install a zero state
 	demo.metadata.has_rear_view_baseline = false;
-	if (!input_demo_file_to_text(demo, &text, &detail) || !write_text_file(path, text.c_str()) ||
-	    !input_demo_replay_load(path, error, sizeof(error))) return report_failure_string(detail + error);
+	if (!input_demo_file_to_text(demo, &text, &detail) || !write_text_file(path, text) ||
+	    !input_demo_replay_load(path, error, sizeof(error))) return report_failure(detail + error);
 	baseline = { 1, 1, 4, 3 };
 	if (input_demo_replay_get_rear_view_baseline(&baseline) || baseline.active != 1 || baseline.leave_mode != 1 || baseline.current_cockpit != 4 || baseline.preferred_cockpit != 3)
 		return report_failure("absent rear-view baseline changed output state");
@@ -1579,7 +1392,7 @@ static int expect_ordered_rear_view_codec(void)
 	remove((std::string(path) + INPUT_DEMO_RNG_TRACE_SUFFIX).c_str());
 	for (int action : { 0, -1, 6, INT32_MAX }) {
 		if (!input_demo_recorder_start(&settings, error, sizeof(error)) ||
-		    !input_demo_recorder_begin_input_batch(100, 2, 0, error, sizeof(error))) return report_failure_string(error);
+		    !input_demo_recorder_begin_input_batch(100, 2, 0, error, sizeof(error))) return report_failure(error);
 		if (input_demo_recorder_stage_input_rear_view(1, action, error, sizeof(error)) ||
 		    input_demo_recorder_finish_input_tail(&state, &pulse, 100, 2, error, sizeof(error)))
 			return report_failure("invalid rear-view action did not poison capture");
@@ -1612,21 +1425,21 @@ static int expect_ordered_automap_codec(void)
 	    !input_demo_recorder_stage_input_clear(102, error, sizeof(error)) ||
 	    !input_demo_recorder_stage_input_automap(103, INPUT_DEMO_AUTOMAP_DEPTHS, error, sizeof(error)) ||
 	    !input_demo_recorder_stage_input_automap(104, INPUT_DEMO_AUTOMAP_ACTIVE, error, sizeof(error)) ||
-	    !input_demo_recorder_stage_input_automap(105, INPUT_DEMO_AUTOMAP_CLOSE, error, sizeof(error))) return report_failure_string(error);
-	if (settings.game == INPUT_DEMO_GAME_D2 && !input_demo_recorder_stage_direct_command_delete_marker(8, 12345, error, sizeof(error))) return report_failure_string(error);
+	    !input_demo_recorder_stage_input_automap(105, INPUT_DEMO_AUTOMAP_CLOSE, error, sizeof(error))) return report_failure(error);
+	if (settings.game == INPUT_DEMO_GAME_D2 && !input_demo_recorder_stage_direct_command_delete_marker(8, 12345, error, sizeof(error))) return report_failure(error);
 	if (!input_demo_recorder_capture_frame(2000, &state, &pulse, 100, 1, 2, nullptr, nullptr, error, sizeof(error)) ||
 	    !input_demo_recorder_begin_input_batch(100, 2, 2000, error, sizeof(error)) ||
-	    !input_demo_recorder_stage_input_automap(0, INPUT_DEMO_AUTOMAP_BEGIN, error, sizeof(error))) return report_failure_string(error);
+	    !input_demo_recorder_stage_input_automap(0, INPUT_DEMO_AUTOMAP_BEGIN, error, sizeof(error))) return report_failure(error);
 	state = {};
 	pulse = {};
 	if (!input_demo_recorder_stage_input_controls(INPUT_DEMO_FRAME_TIME_MAX, &state, &pulse, error, sizeof(error)) ||
 	    !input_demo_recorder_stage_input_automap(65536, INPUT_DEMO_AUTOMAP_DEPTHS, error, sizeof(error)) ||
 	    !input_demo_recorder_stage_input_automap(65536, INPUT_DEMO_AUTOMAP_ACTIVE, error, sizeof(error)) ||
 	    !input_demo_recorder_finish_input_tail(&state, &pulse, 100, 2, error, sizeof(error)) ||
-	    !input_demo_recorder_flush(path, error, sizeof(error))) return report_failure_string(error);
+	    !input_demo_recorder_flush(path, error, sizeof(error))) return report_failure(error);
 	input_demo_file demo;
 	std::string detail, text;
-	if (!input_demo_file_read(path, &demo, &detail)) return report_failure_string(detail);
+	if (!input_demo_file_read(path, &demo, &detail)) return report_failure(detail);
 	if (demo.frames[0].dispatch.operations[0].kind != INPUT_DEMO_INPUT_CONTROLS ||
 	    demo.frames[0].dispatch.operations[3].automap_phase != INPUT_DEMO_AUTOMAP_DEPTHS ||
 	    demo.input_tail.dispatch.operations[0].automap_phase != INPUT_DEMO_AUTOMAP_BEGIN)
@@ -1634,8 +1447,8 @@ static int expect_ordered_automap_codec(void)
 	// The same alias resolves against current residual controls for either controls operation
 	demo.frames[0].dispatch.operations[0].state_is_residual = 1;
 	demo.input_tail.dispatch.operations[1].state_is_residual = 1;
-	if (!input_demo_file_to_text(demo, &text, &detail) || !write_text_file(path, text.c_str()) ||
-	    !input_demo_replay_load(path, error, sizeof(error))) return report_failure_string(detail + error);
+	if (!input_demo_file_to_text(demo, &text, &detail) || !write_text_file(path, text) ||
+	    !input_demo_replay_load(path, error, sizeof(error))) return report_failure(detail + error);
 	input_demo_input_operation op = {};
 	if (!input_demo_replay_get_input_operation(0, 0, &op, error, sizeof(error)) ||
 	    op.kind != INPUT_DEMO_INPUT_CONTROLS || op.state.fire_secondary_state != 3 || op.pulse.fire_secondary_count != 4 ||
@@ -1675,7 +1488,7 @@ static int expect_ordered_automap_codec(void)
 		auto valid = rows;
 		valid[1]["dispatch"]["ops"] = json::array();
 		for (const auto &phase : sequence) valid[1]["dispatch"]["ops"].push_back({ { "k", "automap" }, { "ft", 1 }, { "phase", phase } });
-		if (!parses(valid)) return report_failure_string("partial automap entry rejected: " + detail);
+		if (!parses(valid)) return report_failure("partial automap entry rejected: " + detail);
 	}
 	for (const char *key : { "s", "p", "event" }) {
 		auto bad = rows;
@@ -1702,7 +1515,7 @@ static int expect_ordered_automap_codec(void)
 	}
 	for (int phase : { 0, -1, 5, INT32_MAX }) {
 		if (!input_demo_recorder_start(&settings, error, sizeof(error)) ||
-		    !input_demo_recorder_begin_input_batch(100, 2, 0, error, sizeof(error))) return report_failure_string(error);
+		    !input_demo_recorder_begin_input_batch(100, 2, 0, error, sizeof(error))) return report_failure(error);
 		if (input_demo_recorder_stage_input_automap(1, phase, error, sizeof(error)) ||
 		    input_demo_recorder_finish_input_tail(&state, &pulse, 100, 2, error, sizeof(error)))
 			return report_failure("invalid automap phase did not poison capture");
@@ -1710,7 +1523,7 @@ static int expect_ordered_automap_codec(void)
 	}
 	if (!input_demo_recorder_start(&settings, error, sizeof(error)) ||
 	    !input_demo_recorder_begin_input_batch(100, 2, 0, error, sizeof(error)) ||
-	    !input_demo_recorder_stage_input_automap(1, INPUT_DEMO_AUTOMAP_BEGIN, error, sizeof(error))) return report_failure_string(error);
+	    !input_demo_recorder_stage_input_automap(1, INPUT_DEMO_AUTOMAP_BEGIN, error, sizeof(error))) return report_failure(error);
 	if (input_demo_recorder_capture_frame(2000, &state, &pulse, 100, 1, 2, nullptr, nullptr, error, sizeof(error)))
 		return report_failure("recorder accepted simulation while automap is open");
 	input_demo_recorder_cancel();
@@ -1749,10 +1562,10 @@ static int expect_ordered_input_diagnostics(void)
 	    !input_demo_recorder_finish_input_tail(&state, &pulse, 102, 3, error, sizeof(error)) ||
 	    input_demo_recorder_diagnostic_frame_index() != 2 ||
 	    !input_demo_recorder_flush(path, error, sizeof(error)))
-		return report_failure_string(std::string("ordered input diagnostics: ") + error);
+		return report_failure(std::string("ordered input diagnostics: ") + error);
 	input_demo_file parsed;
 	std::string detail, text;
-	if (!input_demo_file_read(path, &parsed, &detail) || !read_text_file(path, &text)) return report_failure_string(detail);
+	if (!input_demo_file_read(path, &parsed, &detail) || !read_text_file(path, &text)) return report_failure(detail);
 	remove(path);
 	remove((std::string(path) + INPUT_DEMO_RNG_TRACE_SUFFIX).c_str());
 	const std::vector<std::string> first = { "{\"kind\":\"pre0\"}", "{\"kind\":\"sim0\"}" };
@@ -1824,7 +1637,7 @@ static int expect_ordered_input_codec(void)
 	    !check(input_demo_recorder_flush(path, error, sizeof(error)))) return 1;
 	input_demo_file parsed;
 	std::string text, detail;
-	if (!input_demo_file_read(path, &parsed, &detail) || !read_text_file(path, &text)) return report_failure_string(detail);
+	if (!input_demo_file_read(path, &parsed, &detail) || !read_text_file(path, &text)) return report_failure(detail);
 	if (parsed.metadata.version != 5 || !parsed.has_input_tail || parsed.frames.size() != 2 ||
 	    parsed.frames[0].dispatch.operations.size() != 4 || parsed.frames[0].dispatch.pre_rng_state != 100 ||
 	    parsed.frames[0].dispatch.pre_rng_count != 2 || parsed.frames[0].input.pulse.fire_primary_count != 2 ||
@@ -1882,14 +1695,14 @@ static int expect_ordered_input_codec(void)
 		if (invalid_count.is_number_integer() && invalid_count == 0) {
 			std::string candidate;
 			for (const auto &row : tail_only) candidate += row.dump() + "\n";
-			if (!write_text_file(path, candidate.c_str()) || input_demo_replay_load(path, error, sizeof(error)) ||
+			if (!write_text_file(path, candidate) || input_demo_replay_load(path, error, sizeof(error)) ||
 			    input_demo_replay_is_loaded() || !strstr(error, "frame_count must be positive"))
 				return report_failure("zero-frame replay was not explicitly rejected before runtime");
 			remove(path);
 		}
 	}
 	input_demo_file empty_demo;
-	if (!input_demo_file_parse_text(text, &empty_demo, &detail)) return report_failure_string(detail);
+	if (!input_demo_file_parse_text(text, &empty_demo, &detail)) return report_failure(detail);
 	empty_demo.metadata.frame_count = 0;
 	empty_demo.frames.clear();
 	empty_demo.result.frame_count = 0;
@@ -1986,7 +1799,7 @@ static int expect_ordered_input_codec(void)
 	    !input_demo_file_parse_text(alias_text, &parsed, &detail) ||
 	    !parsed.frames[1].dispatch.pre_rng_is_post || !parsed.frames[1].dispatch.operations[0].state_is_residual ||
 	    !input_demo_file_write(path, parsed, &detail) || !check(input_demo_replay_load(path, error, sizeof(error))))
-		return report_failure_string("ordered alias round trip: " + detail);
+		return report_failure("ordered alias round trip: " + detail);
 	if (!check(input_demo_replay_get_input_batch_info(1, &info, error, sizeof(error))) ||
 	    info.pre_rng_state != 102 || info.pre_rng_count != 4 ||
 	    !check(input_demo_replay_get_input_operation(1, 0, &operation, error, sizeof(error))) ||
@@ -2212,7 +2025,7 @@ static int expect_environment_recording(void)
 	input_demo_replay_unload();
 	input_demo_file recorded;
 	std::string detail, text;
-	if (!input_demo_file_read(path, &recorded, &detail)) return report_failure_string(detail);
+	if (!input_demo_file_read(path, &recorded, &detail)) return report_failure(detail);
 	{
 		auto envelope = recorded;
 		envelope.frames.clear();
@@ -2263,7 +2076,7 @@ static int expect_environment_recording(void)
 	    !check(input_demo_recorder_observe_environment("tail_end", -1, 0, &settings.environment, error, sizeof(error))) ||
 	    !check(input_demo_recorder_finish_input_tail(&state, &pulse, 1, 0, error, sizeof(error))) ||
 	    !check(input_demo_recorder_flush(path, error, sizeof(error)))) return 1;
-	if (!input_demo_file_read(path, &recorded, &detail)) return report_failure_string(detail);
+	if (!input_demo_file_read(path, &recorded, &detail)) return report_failure(detail);
 	const auto &ops = recorded.frames[0].dispatch.operations;
 	if (recorded.metadata.player_cfg.auto_leveling || ops.size() != 3 ||
 	    ops[0].kind != INPUT_DEMO_INPUT_PLAYER_CFG || !ops[0].player_cfg.auto_leveling ||
@@ -2279,7 +2092,7 @@ static int expect_environment_recording(void)
 	if (!input_demo_replay_get_player_cfg(&latest) || memcmp(&latest, &changed, sizeof(latest)))
 		return report_failure("replay lost its current configuration across pilot reload");
 	input_demo_replay_unload();
-	if (!input_demo_file_to_text(recorded, &text, &detail)) return report_failure_string(detail);
+	if (!input_demo_file_to_text(recorded, &text, &detail)) return report_failure(detail);
 	std::vector<nlohmann::ordered_json> rows;
 	std::istringstream stream(text);
 	for (std::string line; std::getline(stream, line);) rows.push_back(nlohmann::ordered_json::parse(line));

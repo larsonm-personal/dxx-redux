@@ -6,6 +6,9 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#ifdef DXX_XL_RUNTIME
+#include <filesystem>
+#endif
 #include <string>
 #include <vector>
 
@@ -53,6 +56,7 @@ extern "C" {
 #include "weapon.h"
 #include "vclip.h"
 
+#include "android_gamepad_config.h"
 #include "android_log.h"
 #include "android_loading_progress.h"
 #include "level_metadata_scan.h"
@@ -60,6 +64,11 @@ extern "C" {
 
 #ifdef DXX_BUILD_DESCENT_II
 extern "C" void piggy_init_pigfile(char *filename);
+#endif
+
+#include "level_request.hpp"
+#ifdef DXX_XL_RUNTIME
+#include "../../../../../XL_compat/runtime/staged_mission.hpp"
 #endif
 
 using json = nlohmann::ordered_json;
@@ -306,44 +315,46 @@ static const char *physfs_error(void)
 	return error ? error : "unknown error";
 }
 
-static std::vector<std::string> json_strings(const json &request, const char *name)
+static int mount_preview_content(const json &request, std::string &staged_descriptor)
 {
-	std::vector<std::string> values;
-	const json::const_iterator found = request.find(name);
-	if (found == request.end() || !found->is_array())
-		return values;
-	for (const json &value : *found)
-		if (value.is_string())
-			values.push_back(value.get<std::string>());
-	return values;
-}
+	const std::string write_dir = request.value("preview_write_dir", "");
+	if (write_dir.empty() || !PHYSFS_setWriteDir(write_dir.c_str()) ||
+	    !PHYSFS_addToSearchPath(write_dir.c_str(), 0))
+		return preview_fail(std::string("Could not isolate preview writes: ") + physfs_error());
 
-static int mount_preview_content(const json &request)
-{
 	const std::string extra_data_dir = request.value("extra_data_dir", "");
-	std::vector<std::string> hog_paths = json_strings(request, "hog_paths");
-	if (hog_paths.empty()) {
-		const std::string hog_path = request.value("hog_path", "");
-		if (!hog_path.empty())
-			hog_paths.push_back(hog_path);
-	}
 	if (!extra_data_dir.empty()) {
 		const int mounted = PHYSFS_addToSearchPath(extra_data_dir.c_str(), 0);
 		if (!mounted)
 			return preview_fail(std::string("Could not mount preview mission files: ") + physfs_error());
 	}
 	// Same support-archive scope as the metadata worker and selected mission
-	for (const std::string &path : json_strings(request, "asset_archive_paths"))
+	for (const std::string &path : level_request::strings(request, "asset_archive_paths"))
 		if (!PHYSFS_mount(path.c_str(), NULL, 0))
 			return preview_fail(std::string("Could not mount preview mission assets: ") + physfs_error());
-	for (const std::string &hog_path : hog_paths)
+	for (const auto &hog_path : level_request::hog_paths(request)) {
+#ifdef DXX_XL_RUNTIME
+		// Leave the companion archive for the mission loader, as in the metadata worker
+		if (staged_descriptor.empty()) {
+			staged_descriptor = xl::staged_companion_descriptor(request, request.value("content_game", "d2"), hog_path);
+			if (!staged_descriptor.empty())
+				continue;
+		}
+#endif
 		if (!PHYSFS_mount(hog_path.c_str(), NULL, 0))
 			return preview_fail(std::string("Could not mount preview HOG: ") + physfs_error());
+	}
 	return 0;
 }
 
-static int load_preview_mission(const json &request)
+static int load_preview_mission(const json &request, std::string &staged_descriptor)
 {
+	if (!staged_descriptor.empty()) {
+		if (!load_mission_from_current_dir(staged_descriptor.data()))
+			return preview_fail(std::string("Could not load staged mission ") + staged_descriptor);
+		return 0;
+	}
+
 	std::string mission = request.value("mission_name", "");
 	if (mission.empty())
 		return 0;
@@ -365,6 +376,32 @@ static int load_preview_mission(const json &request)
 	                         : load_mission_by_name_from_current_dir(mission_name.data())))
 		return preview_fail(std::string("Could not load preview mission ") + mission);
 	return 0;
+}
+
+static int initialize_preview_game(const json &request, preview_loading_progress_guard &loading, bool base_game)
+{
+	loading.update(base_game ? "Preparing base game" : "Mounting mission files", 5);
+	std::string staged_descriptor;
+	if (mount_preview_content(request, staged_descriptor))
+		return 1;
+
+	loading.update("Loading game data", 10);
+	gamedata_init();
+	texmerge_init(10);
+#ifdef DXX_BUILD_DESCENT_II
+	char groupa_pig[] = "groupa.pig";
+	piggy_init_pigfile(groupa_pig);
+#endif
+	loading.update("Initializing game", 25);
+	init_game();
+	/* Supply the in-memory sensitivity/deadzone defaults normally established
+	 * when a pilot is created, without reading or writing any pilot file */
+	new_player_config();
+	Players[Player_num].callsign[0] = '\0';
+	if (base_game)
+		return 0;
+	loading.update("Loading mission", 30);
+	return load_preview_mission(request, staged_descriptor);
 }
 
 static int select_preview_player(void)
@@ -404,15 +441,9 @@ static void configure_preview_touch_axes(void)
 	 * writing a pilot profile.  Preview processes are deliberately isolated. */
 	PlayerCfg.ControlType = CONTROL_USING_JOYSTICK;
 	PlayerCfg.AutomapFreeFlight = 1;
-	kconfig_get_default_settings(
+	android_default_key_settings(
 	    PlayerCfg.KeySettings[0], PlayerCfg.KeySettings[1], PlayerCfg.KeySettings[2]);
 	kc_set_controls();
-	kconfig_set_joystick_item(13, 3);
-	kconfig_set_joystick_item(15, 2);
-	kconfig_set_joystick_item(17, 0);
-	kconfig_set_joystick_item(19, 7);
-	kconfig_set_joystick_item(21, 6);
-	kconfig_set_joystick_item(23, 1);
 }
 
 static void load_preview_palette(void)
@@ -1600,32 +1631,10 @@ static int run_robot_preview(
 	Robot_preview_navigation_numbers.clear();
 	Robot_preview_attack_was_enabled = Robot_preview_attack_enabled.load(std::memory_order_relaxed);
 	robot_preview_reset_attack_state();
-	loading.update(base_game ? "Preparing base game" : "Mounting mission files", 5);
-
-	const std::string preview_write_dir = request.value("preview_write_dir", "");
-	if (preview_write_dir.empty() || !PHYSFS_setWriteDir(preview_write_dir.c_str()) ||
-	    !PHYSFS_addToSearchPath(preview_write_dir.c_str(), 0))
-		return preview_fail(std::string("Could not isolate robot preview writes: ") + physfs_error());
-	if (mount_preview_content(request))
+	if (initialize_preview_game(request, loading, base_game))
 		return 1;
-
-	loading.update("Loading game data", 15);
-	gamedata_init();
-	texmerge_init(10);
-#ifdef DXX_BUILD_DESCENT_II
-	{
-		char groupa_pig[] = "groupa.pig";
-		piggy_init_pigfile(groupa_pig);
-	}
-#endif
-	loading.update("Initializing game", 35);
-	init_game();
-	new_player_config();
-	Players[Player_num].callsign[0] = '\0';
 	const std::string level_file = request.value("level_file", "");
 	if (!base_game) {
-		if (load_preview_mission(request))
-			return 1;
 		if (level_file.empty() || !PHYSFSX_exists(level_file.c_str(), 1))
 			return preview_fail("Robot preview source level is missing");
 		loading.update(level_file.c_str(), 55);
@@ -1729,32 +1738,7 @@ extern "C" int android_level_preview_run(const char *request_path)
 	if (request.value("schema", "") != "dxx-level-preview-request-v1")
 		return preview_fail("Unsupported preview request schema");
 	Level_preview_request = request;
-	loading_progress.update("Mounting mission files", 5);
-
-	const std::string preview_write_dir = request.value("preview_write_dir", "");
-	if (preview_write_dir.empty() || !PHYSFS_setWriteDir(preview_write_dir.c_str()) ||
-	    !PHYSFS_addToSearchPath(preview_write_dir.c_str(), 0))
-		return preview_fail(std::string("Could not isolate preview writes: ") + physfs_error());
-	if (mount_preview_content(request))
-		return 1;
-
-	loading_progress.update("Loading game data", 10);
-	gamedata_init();
-	texmerge_init(10);
-#ifdef DXX_BUILD_DESCENT_II
-	{
-		char groupa_pig[] = "groupa.pig";
-		piggy_init_pigfile(groupa_pig);
-	}
-#endif
-	loading_progress.update("Initializing game", 25);
-	init_game();
-	/* Supply the in-memory sensitivity/deadzone defaults normally established
-	 * when a pilot is created, without reading or writing any pilot file. */
-	new_player_config();
-	Players[Player_num].callsign[0] = '\0';
-	loading_progress.update("Loading mission", 30);
-	if (load_preview_mission(request))
+	if (initialize_preview_game(request, loading_progress, false))
 		return 1;
 
 	const std::string level_file = request.value("level_file", "");

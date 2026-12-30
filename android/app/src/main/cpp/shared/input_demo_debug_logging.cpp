@@ -24,12 +24,28 @@ extern "C" {
 static int g_input_demo_debug_enabled = 0;
 static unsigned int g_robot_watch_frame = (unsigned int) -1;
 static unsigned int g_robot_watch_log_count = 0;
-static int g_robot_watch_valid[MAX_OBJECTS];
-static vms_vector g_robot_watch_pos[MAX_OBJECTS];
-static vms_vector g_robot_watch_velocity[MAX_OBJECTS];
-static int g_robot_watch_seg[MAX_OBJECTS];
-static int g_robot_watch_shields[MAX_OBJECTS];
-static int g_robot_watch_flags[MAX_OBJECTS];
+static constexpr unsigned int robot_watch_log_limit = 96;
+
+struct robot_watch_snapshot {
+	bool valid;
+	int signature;
+	vms_vector pos;
+	vms_vector velocity;
+	int seg;
+	int shields;
+	int flags;
+
+	bool changed(const object &robot) const
+	{
+		// A slot can be reassigned between two observations of the same frame
+		return valid && signature == robot.signature &&
+		       (seg != robot.segnum || flags != robot.flags || shields != robot.shields ||
+		        !vm_vec_equal(&pos, &robot.pos) ||
+		        !vm_vec_equal(&velocity, &robot.mtype.phys_info.velocity));
+	}
+};
+
+static robot_watch_snapshot g_robot_watch[MAX_OBJECTS];
 static int g_robot_watch_record_error_logged = 0;
 
 int input_demo_debug_is_enabled(void)
@@ -75,6 +91,7 @@ int input_demo_debug_replay_frame_in_range(unsigned int start_frame, unsigned in
 void input_demo_debug_set_enabled(int enabled)
 {
 	g_input_demo_debug_enabled = enabled ? 1 : 0;
+	g_robot_watch_frame = (unsigned int) -1;
 }
 
 void input_demo_debug_printf(const char *fmt, ...)
@@ -190,47 +207,28 @@ static int input_demo_debug_robot_watch_source_interesting(const object *source)
 
 void input_demo_debug_log_object_watch_after_slot(int moved_slot)
 {
-	const unsigned int frame = input_demo_debug_frame_index();
-	object *source = NULL;
-	int objnum;
-
 	if (!input_demo_debug_activity_probe_active())
 		return;
-	if (moved_slot >= 0 && moved_slot <= Highest_object_index)
-		source = &Objects[moved_slot];
+	const unsigned int frame = input_demo_debug_frame_index();
 	if (g_robot_watch_frame != frame) {
-		memset(g_robot_watch_valid, 0, sizeof(g_robot_watch_valid));
+		for (auto &previous : g_robot_watch)
+			previous.valid = false;
 		g_robot_watch_frame = frame;
 		g_robot_watch_log_count = 0;
 	}
-	if (g_robot_watch_log_count >= 96)
+	if (g_robot_watch_log_count >= robot_watch_log_limit)
 		return;
 
-	for (objnum = 0; objnum <= Highest_object_index; ++objnum) {
-		object *watch_obj = &Objects[objnum];
-		const int changed =
-		    g_robot_watch_valid[objnum] &&
-		    (g_robot_watch_velocity[objnum].x !=
-		         watch_obj->mtype.phys_info.velocity.x ||
-		     g_robot_watch_velocity[objnum].y !=
-		         watch_obj->mtype.phys_info.velocity.y ||
-		     g_robot_watch_velocity[objnum].z !=
-		         watch_obj->mtype.phys_info.velocity.z ||
-		     g_robot_watch_pos[objnum].x != watch_obj->pos.x ||
-		     g_robot_watch_pos[objnum].y != watch_obj->pos.y ||
-		     g_robot_watch_pos[objnum].z != watch_obj->pos.z ||
-		     g_robot_watch_seg[objnum] != watch_obj->segnum ||
-		     g_robot_watch_shields[objnum] != watch_obj->shields ||
-		     g_robot_watch_flags[objnum] != watch_obj->flags);
-
-		if (watch_obj->type != OBJ_ROBOT ||
-		    (watch_obj->flags & OF_SHOULD_BE_DEAD)) {
-			g_robot_watch_valid[objnum] = 0;
+	const object *source = moved_slot >= 0 && moved_slot <= Highest_object_index ? &Objects[moved_slot] : nullptr;
+	const bool interesting = input_demo_debug_robot_watch_source_interesting(source);
+	for (int objnum = 0; objnum <= Highest_object_index; ++objnum) {
+		const object *watch_obj = &Objects[objnum];
+		auto &previous = g_robot_watch[objnum];
+		if (watch_obj->type != OBJ_ROBOT || (watch_obj->flags & OF_SHOULD_BE_DEAD)) {
+			previous.valid = false;
 			continue;
 		}
-		if (changed &&
-		    (input_demo_debug_robot_watch_near_player(watch_obj) ||
-		     input_demo_debug_robot_watch_source_interesting(source))) {
+		if (previous.changed(*watch_obj) && (interesting || input_demo_debug_robot_watch_near_player(watch_obj))) {
 			char json[1200];
 
 			snprintf(
@@ -247,23 +245,23 @@ void input_demo_debug_log_object_watch_after_slot(int moved_slot)
 			    watch_obj->id,
 			    watch_obj->signature,
 			    watch_obj->segnum,
-			    g_robot_watch_seg[objnum],
+			    previous.seg,
 			    watch_obj->pos.x,
 			    watch_obj->pos.y,
 			    watch_obj->pos.z,
-			    g_robot_watch_pos[objnum].x,
-			    g_robot_watch_pos[objnum].y,
-			    g_robot_watch_pos[objnum].z,
+			    previous.pos.x,
+			    previous.pos.y,
+			    previous.pos.z,
 			    watch_obj->mtype.phys_info.velocity.x,
 			    watch_obj->mtype.phys_info.velocity.y,
 			    watch_obj->mtype.phys_info.velocity.z,
-			    g_robot_watch_velocity[objnum].x,
-			    g_robot_watch_velocity[objnum].y,
-			    g_robot_watch_velocity[objnum].z,
+			    previous.velocity.x,
+			    previous.velocity.y,
+			    previous.velocity.z,
 			    watch_obj->flags,
-			    g_robot_watch_flags[objnum],
+			    previous.flags,
 			    watch_obj->shields,
-			    g_robot_watch_shields[objnum]);
+			    previous.shields);
 			input_demo_debug_record_frame_event_json(json);
 			input_demo_debug_printf(
 			    "Input demo robot watch delta: mode=%s frame=%u gt=%lld after_slot=%d source=%d/%d/%d sig=%d robot=%d/%d sig=%d seg=%d old_seg=%d pos=(%d,%d,%d) old_pos=(%d,%d,%d) vel=(%d,%d,%d) old_vel=(%d,%d,%d) flags=0x%x old_flags=0x%x shields=%d old_shields=%d player_seg=%d player_pos=(%d,%d,%d)\n",
@@ -279,38 +277,32 @@ void input_demo_debug_log_object_watch_after_slot(int moved_slot)
 			    watch_obj->id,
 			    watch_obj->signature,
 			    watch_obj->segnum,
-			    g_robot_watch_seg[objnum],
+			    previous.seg,
 			    watch_obj->pos.x,
 			    watch_obj->pos.y,
 			    watch_obj->pos.z,
-			    g_robot_watch_pos[objnum].x,
-			    g_robot_watch_pos[objnum].y,
-			    g_robot_watch_pos[objnum].z,
+			    previous.pos.x,
+			    previous.pos.y,
+			    previous.pos.z,
 			    watch_obj->mtype.phys_info.velocity.x,
 			    watch_obj->mtype.phys_info.velocity.y,
 			    watch_obj->mtype.phys_info.velocity.z,
-			    g_robot_watch_velocity[objnum].x,
-			    g_robot_watch_velocity[objnum].y,
-			    g_robot_watch_velocity[objnum].z,
+			    previous.velocity.x,
+			    previous.velocity.y,
+			    previous.velocity.z,
 			    watch_obj->flags,
-			    g_robot_watch_flags[objnum],
+			    previous.flags,
 			    watch_obj->shields,
-			    g_robot_watch_shields[objnum],
+			    previous.shields,
 			    ConsoleObject ? ConsoleObject->segnum : -1,
 			    ConsoleObject ? ConsoleObject->pos.x : 0,
 			    ConsoleObject ? ConsoleObject->pos.y : 0,
 			    ConsoleObject ? ConsoleObject->pos.z : 0);
-			g_robot_watch_log_count++;
-			if (g_robot_watch_log_count >= 96)
+			if (++g_robot_watch_log_count >= robot_watch_log_limit)
 				return;
 		}
-
-		g_robot_watch_valid[objnum] = 1;
-		g_robot_watch_pos[objnum] = watch_obj->pos;
-		g_robot_watch_velocity[objnum] = watch_obj->mtype.phys_info.velocity;
-		g_robot_watch_seg[objnum] = watch_obj->segnum;
-		g_robot_watch_shields[objnum] = watch_obj->shields;
-		g_robot_watch_flags[objnum] = watch_obj->flags;
+		previous = { true, watch_obj->signature, watch_obj->pos, watch_obj->mtype.phys_info.velocity,
+			         watch_obj->segnum, watch_obj->shields, watch_obj->flags };
 	}
 }
 

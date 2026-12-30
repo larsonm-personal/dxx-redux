@@ -233,10 +233,8 @@ internal fun remainingKeyTouchActions(
             }
         }
     return candidateBindings
-        .filter { binding ->
-            gameVariant != "d1" ||
-                (binding !in TouchBindings.D2_ONLY_BUTTONS && binding !in TouchBindings.D2_ONLY_META_ACTIONS)
-        }.filter { touchBindingEnabled(it, rewindEnabled, enhancedGuidebotRouting) }
+        .filter { gameVariant != "d1" || it !in TouchBindings.D2_ONLY_BINDINGS }
+        .filter { touchBindingEnabled(it, rewindEnabled, enhancedGuidebotRouting) }
         .filter { it !in boundBindings }
         .distinct()
         .map { RemainingTouchAction(remainingActionLabel(it, gameVariant, weaponState), binding = it) }

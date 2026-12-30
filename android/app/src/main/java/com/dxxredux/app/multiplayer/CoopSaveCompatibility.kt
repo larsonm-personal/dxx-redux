@@ -24,7 +24,7 @@ internal object CoopSaveCompatibility {
             filesDir,
             game,
             mission,
-            CoopRestoreSelection(save.slot.takeIf { it >= 0 }, save.checkpointId),
+            save.restoreSelection(),
             catalog,
         )
     }

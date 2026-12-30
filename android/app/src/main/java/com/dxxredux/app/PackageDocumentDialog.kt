@@ -84,7 +84,7 @@ internal fun PackageDocumentDialog(
                         }
                         if (documents.isEmpty()) Text("No documents found")
                     }
-                    SetupScrollArrows(scroll)
+                    SharedScrollArrows(scroll)
                 }
             },
         )
@@ -247,7 +247,7 @@ internal fun PackageDocumentTextDialog(
                         )
                     }
                 }
-                SetupScrollArrows(scrollState)
+                SharedScrollArrows(scrollState)
             }
         },
     )

@@ -1159,15 +1159,17 @@ extern int netplayerinfo_on;
 
 window *game_setup(void)
 {
-	window *game_wind;
+	window *game_wind = NULL;
 
 	PlayerCfg.CurrentCockpitMode = PlayerCfg.PreferredCockpitMode;
 	last_drawn_cockpit = -1;	// Force cockpit to redraw next time a frame renders.
 	Endlevel_sequence = 0;
 
-	game_wind = window_create(&grd_curscreen->sc_canvas, 0, 0, SWIDTH, SHEIGHT, game_handler, NULL);
-	if (!game_wind)
-		return NULL;
+	if (!GameArg.SysInputDemoNoRender || input_demo_replay_is_loaded()) {
+		game_wind = window_create(&grd_curscreen->sc_canvas, 0, 0, SWIDTH, SHEIGHT, game_handler, NULL);
+		if (!game_wind)
+			return NULL;
+	}
 
 	reset_palette_add();
 	init_cockpit();
@@ -1454,8 +1456,9 @@ int game_handler(window *wind, d_event *event, void *data)
 #endif
 					restore_game_menus();
 			input_demo_record_reset_input_phase();
+			// The window is already unlinked and longjmp skips window_close's final free
+			d_free(wind);
 			longjmp(LeaveEvents, 0);
-			break;
 
 		default:
 			break;

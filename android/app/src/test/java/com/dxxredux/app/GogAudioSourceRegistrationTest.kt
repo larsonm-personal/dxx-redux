@@ -3,15 +3,18 @@ package com.dxxredux.app
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class GogAudioSourceRegistrationTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun registersGogInstPairWithActualFilenames() {
-        val filesDir = File("build/test-gog-audio-register-pair").absoluteFile
+        val filesDir = temporaryFolder.root
         val setDir = File(filesDir, "sets/default")
-        filesDir.deleteRecursively()
         setDir.mkdirs()
         File(setDir, "CUSTOM_DISC.GOG").writeText("bin")
         File(setDir, "CUSTOM_DISC.INST").writeText(
@@ -33,9 +36,8 @@ class GogAudioSourceRegistrationTest {
 
     @Test
     fun createsKnownD2CueWhenMacPkgOnlyHasGogImage() {
-        val filesDir = File("build/test-gog-audio-register-synthetic").absoluteFile
+        val filesDir = temporaryFolder.root
         val setDir = File(filesDir, "sets/default")
-        filesDir.deleteRecursively()
         setDir.mkdirs()
         File(setDir, "DESCENT_II.gog").writeText("bin")
 

@@ -8,7 +8,6 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -16,12 +15,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -39,6 +35,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -51,74 +48,6 @@ import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.pow
 import com.dxxredux.app.NavigationAlertDialog as AlertDialog
-
-@Composable
-internal fun BoxScope.SetupScrollArrows(scrollState: ScrollState) {
-    if (scrollState.canScrollBackward) {
-        Surface(
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            shadowElevation = 2.dp,
-        ) {
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowUp,
-                contentDescription = "Scroll up",
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-    if (scrollState.canScrollForward) {
-        Surface(
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            shadowElevation = 2.dp,
-        ) {
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = "Scroll down",
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun BoxScope.SetupHorizontalScrollArrows(scrollState: ScrollState) {
-    if (scrollState.canScrollBackward) {
-        Surface(
-            modifier = Modifier.align(Alignment.CenterStart).padding(start = 4.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            shadowElevation = 2.dp,
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                contentDescription = "Scroll left",
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-    if (scrollState.canScrollForward) {
-        Surface(
-            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 4.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            shadowElevation = 2.dp,
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = "Scroll right",
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
 
 private data class MissionZipViewAction(
     val label: String,
@@ -192,6 +121,7 @@ internal fun ModsSection(
     filesDir: File,
     setDir: File,
     refreshTrigger: Int,
+    onAudioChanged: () -> Unit,
 ) {
     val context = LocalContext.current
     val modManager = remember(setDir.absolutePath) { ModManager(filesDir, context, setDir) }
@@ -242,7 +172,7 @@ internal fun ModsSection(
     LaunchedEffect(refreshTrigger, setDir.absolutePath) {
         modManager.reload()
         mods = modManager.listMods()
-        val result = withContext(kotlinx.coroutines.Dispatchers.IO) { contentManager.reconcile() }
+        val result = withContext(Dispatchers.IO) { contentManager.reconcile() }
         contentEntries = result.entries
         contentConflicts = result.conflicts
         customAudioSets = customAudioManager.getSets()
@@ -256,7 +186,7 @@ internal fun ModsSection(
         detailLoading = detailInfo == null
         detailProgress = MetadataLoadProgress("Reading mod metadata", 1, 3)
         detailInfo =
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 modManager.getModDetails(target, setDir)
             }
         detailProgress = MetadataLoadProgress("Preparing metadata view", 2, 3)
@@ -275,7 +205,7 @@ internal fun ModsSection(
                 ) {
                     val file = modManager.modFile(mod.filename)
                     val scanResult =
-                        withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        withContext(Dispatchers.IO) {
                             DxaTextureScanner.scan(file)
                         }
                     if (scanResult != null) {
@@ -287,10 +217,64 @@ internal fun ModsSection(
         }
     }
 
-    val demoEntries = contentEntries.filter { it.kind == FileSetContentCatalog.KIND_DEMO }
-    val regularContentEntries = contentEntries.filter { it.kind != FileSetContentCatalog.KIND_DEMO }
-    val levelMods = mods.filter { it.isLevel }
-    val regularMods = mods.filterNot { it.isLevel }
+    fun updateContent(edit: FileSetContentManager.() -> Unit) {
+        scope.launch {
+            contentEntries =
+                withContext(Dispatchers.IO) {
+                    contentManager.edit()
+                    contentManager.listEntries()
+                }
+        }
+    }
+
+    @Composable
+    fun ModRows(group: List<ModManager.ModInfo>) {
+        group.forEachIndexed { index, mod ->
+            LoadOrderRow(
+                displayName = mod.displayName,
+                description = "${setupSectionFormatSize(mod.sizeBytes)} - ${mod.game.uppercase()}",
+                detailsLabel = "Mod details",
+                enabled = mod.enabled,
+                scanResult = scanCache[mod.filename],
+                index = index,
+                total = group.size,
+                onToggle = { enabled ->
+                    modManager.setEnabled(mod.filename, enabled)
+                    mods = modManager.listMods()
+                },
+                onMove = { target ->
+                    modManager.swapOrder(mod.filename, group[target].filename)
+                    mods = modManager.listMods()
+                },
+                onDetails = { detailTarget = mod },
+                onDelete = { deleteTarget = mod.filename },
+            )
+        }
+    }
+
+    @Composable
+    fun ContentRows(group: List<FileSetContentEntry>) {
+        group.forEachIndexed { index, entry ->
+            ContentEntryRow(
+                entry = entry,
+                index = index,
+                total = group.size,
+                onToggle = { enabled -> updateContent { setEnabled(entry.id, enabled) } },
+                onMove = { target -> updateContent { swapOrder(entry.id, group[target].id) } },
+                onDetails = {
+                    showDemos = false
+                    contentDetailTarget = entry
+                },
+                onDelete = {
+                    showDemos = false
+                    contentDeleteTarget = entry
+                },
+            )
+        }
+    }
+
+    val (demoEntries, regularContentEntries) = contentEntries.partition { it.kind == FileSetContentCatalog.KIND_DEMO }
+    val (levelMods, regularMods) = mods.partition { it.isLevel }
     val enabledCount =
         mods.count { it.enabled } + contentEntries.count { it.enabled } + customAudioSets.count { it.enabled }
     val totalCount = mods.size + contentEntries.size + customAudioSets.size
@@ -328,106 +312,21 @@ internal fun ModsSection(
             if (regularMods.isNotEmpty()) {
                 Text("Mods", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
-            regularMods.forEachIndexed { index, mod ->
-                ModRow(
-                    mod = mod,
-                    isFirst = index == 0,
-                    isLast = index == regularMods.size - 1,
-                    scanResult = scanCache[mod.filename],
-                    onToggle = { enabled ->
-                        modManager.setEnabled(mod.filename, enabled)
-                        mods = modManager.listMods()
-                    },
-                    onMoveUp = {
-                        modManager.swapOrder(mod.filename, regularMods[index - 1].filename)
-                        mods = modManager.listMods()
-                    },
-                    onMoveDown = {
-                        modManager.swapOrder(mod.filename, regularMods[index + 1].filename)
-                        mods = modManager.listMods()
-                    },
-                    onDetails = { detailTarget = mod },
-                    onDelete = { deleteTarget = mod.filename },
-                )
-            }
+            ModRows(regularMods)
             if (levelMods.isNotEmpty() || regularContentEntries.isNotEmpty() || demoEntries.isNotEmpty()) {
                 Text("Levels and file-set content", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
-            levelMods.forEachIndexed { index, mod ->
-                ModRow(
-                    mod = mod,
-                    isFirst = index == 0,
-                    isLast = index == levelMods.size - 1,
-                    scanResult = scanCache[mod.filename],
-                    onToggle = { enabled ->
-                        modManager.setEnabled(mod.filename, enabled)
-                        mods = modManager.listMods()
-                    },
-                    onMoveUp = {
-                        modManager.swapOrder(mod.filename, levelMods[index - 1].filename)
-                        mods = modManager.listMods()
-                    },
-                    onMoveDown = {
-                        modManager.swapOrder(mod.filename, levelMods[index + 1].filename)
-                        mods = modManager.listMods()
-                    },
-                    onDetails = { detailTarget = mod },
-                    onDelete = { deleteTarget = mod.filename },
-                )
-            }
+            ModRows(levelMods)
             if (demoEntries.isNotEmpty()) {
                 DemoGroupRow(
                     demos = demoEntries,
                     onToggle = { enabled ->
-                        scope.launch {
-                            contentEntries =
-                                withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    contentManager.setKindEnabled(FileSetContentCatalog.KIND_DEMO, enabled)
-                                    contentManager.listEntries()
-                                }
-                        }
+                        updateContent { setKindEnabled(FileSetContentCatalog.KIND_DEMO, enabled) }
                     },
                     onOpen = { showDemos = true },
                 )
             }
-            regularContentEntries.forEachIndexed { index, entry ->
-                ContentEntryRow(
-                    entry = entry,
-                    isFirst = index == 0,
-                    isLast = index == regularContentEntries.size - 1,
-                    onToggle = { enabled ->
-                        scope.launch {
-                            contentEntries =
-                                withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    contentManager.setEnabled(entry.id, enabled)
-                                    contentManager.listEntries()
-                                }
-                        }
-                    },
-                    onMoveUp = {
-                        scope.launch {
-                            contentEntries =
-                                withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    val target = regularContentEntries[index - 1]
-                                    contentManager.move(entry.id, contentEntries.indexOfFirst { it.id == target.id })
-                                    contentManager.listEntries()
-                                }
-                        }
-                    },
-                    onMoveDown = {
-                        scope.launch {
-                            contentEntries =
-                                withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    val target = regularContentEntries[index + 1]
-                                    contentManager.move(entry.id, contentEntries.indexOfFirst { it.id == target.id })
-                                    contentManager.listEntries()
-                                }
-                        }
-                    },
-                    onDetails = { contentDetailTarget = entry },
-                    onDelete = { contentDeleteTarget = entry },
-                )
-            }
+            ContentRows(regularContentEntries)
             if (customAudioSets.isNotEmpty()) {
                 Text("Custom music", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
@@ -435,22 +334,15 @@ internal fun ModsSection(
                 val entry = customAudioSetEntry(customAudioManager, audioSet)
                 ContentEntryRow(
                     entry = entry,
-                    isFirst = index == 0,
-                    isLast = index == customAudioSets.size - 1,
+                    index = index,
+                    total = customAudioSets.size,
                     onToggle = { enabled ->
                         customAudioManager.setEnabled(audioSet.id, enabled)
                         customAudioSets = customAudioManager.getSets()
+                        onAudioChanged()
                     },
-                    onMoveUp = {
-                        val ids = customAudioSets.map { it.id }.toMutableList()
-                        ids.add(index - 1, ids.removeAt(index))
-                        customAudioManager.reorder(ids)
-                        customAudioSets = customAudioManager.getSets()
-                    },
-                    onMoveDown = {
-                        val ids = customAudioSets.map { it.id }.toMutableList()
-                        ids.add(index + 1, ids.removeAt(index))
-                        customAudioManager.reorder(ids)
+                    onMove = { target ->
+                        customAudioManager.swapOrder(audioSet.id, customAudioSets[target].id)
                         customAudioSets = customAudioManager.getSets()
                     },
                     onDetails = { contentDetailTarget = entry },
@@ -522,62 +414,7 @@ internal fun ModsSection(
             title = { Text("Demos", fontWeight = FontWeight.Bold) },
             text = {
                 Column(modifier = Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
-                    demoEntries.forEachIndexed { index, entry ->
-                        ContentEntryRow(
-                            entry = entry,
-                            isFirst = index == 0,
-                            isLast = index == demoEntries.size - 1,
-                            onToggle = { enabled ->
-                                scope.launch {
-                                    contentEntries =
-                                        withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                            contentManager.setEnabled(entry.id, enabled)
-                                            contentManager.listEntries()
-                                        }
-                                }
-                            },
-                            onMoveUp = {
-                                scope.launch {
-                                    contentEntries =
-                                        withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                            val target = demoEntries[index - 1]
-                                            contentManager.move(
-                                                entry.id,
-                                                contentEntries.indexOfFirst {
-                                                    it.id ==
-                                                        target.id
-                                                },
-                                            )
-                                            contentManager.listEntries()
-                                        }
-                                }
-                            },
-                            onMoveDown = {
-                                scope.launch {
-                                    contentEntries =
-                                        withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                            val target = demoEntries[index + 1]
-                                            contentManager.move(
-                                                entry.id,
-                                                contentEntries.indexOfFirst {
-                                                    it.id ==
-                                                        target.id
-                                                },
-                                            )
-                                            contentManager.listEntries()
-                                        }
-                                }
-                            },
-                            onDetails = {
-                                showDemos = false
-                                contentDetailTarget = entry
-                            },
-                            onDelete = {
-                                showDemos = false
-                                contentDeleteTarget = entry
-                            },
-                        )
-                    }
+                    ContentRows(demoEntries)
                 }
             },
         )
@@ -619,12 +456,13 @@ internal fun ModsSection(
                     contentDeleteTarget = null
                     scope.launch {
                         contentEntries =
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            withContext(Dispatchers.IO) {
                                 contentManager.deleteEntry(entry.id)
                                 AudioSourceManager(filesDir, setDir).pruneMissingSources(setDir)
                                 contentManager.listEntries()
                             }
                         if (contentDetailTarget?.id == entry.id) contentDetailTarget = null
+                        onAudioChanged()
                     }
                 }) { Text("Delete") }
             },
@@ -642,6 +480,7 @@ internal fun ModsSection(
             confirmButton = {
                 TextButton(onClick = {
                     customAudioManager.removeSet(audioSet.id, deleteFiles = true)
+                    onAudioChanged()
                     customAudioSets = customAudioManager.getSets()
                     if (contentDetailTarget?.id == "custom-audio:${audioSet.id}") contentDetailTarget = null
                     customAudioDeleteTarget = null
@@ -1050,7 +889,7 @@ internal fun ModDetailsDialog(
                                         }
                                     }
                                 }
-                                SetupScrollArrows(fileListScrollState)
+                                SharedScrollArrows(fileListScrollState)
                             }
                         } else if (details.categories.isEmpty()) {
                             ModDetailLine("No readable archive entries")
@@ -1157,7 +996,7 @@ internal fun ModDetailsDialog(
                             details.notes.forEach { note -> ModDetailLine(note) }
                         }
                     }
-                    SetupScrollArrows(scrollState)
+                    SharedScrollArrows(scrollState)
                 }
             }
         },
@@ -1271,12 +1110,12 @@ private fun MissionZipMusicDialog(
     val busy = stagingTrackId != null
 
     suspend fun loadMidiMetadata(track: MissionZipMusicTrack): MidiMetadata? =
-        withContext(kotlinx.coroutines.Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             val directBytes = stageManager.readMidiTrackBytes(catalog, track) ?: return@withContext null
             val direct =
                 MidiMetadataBridge.parse(
                     directBytes,
-                    track.extension == "hmp" || track.extension == "hmq",
+                    GameFileFormats.isHmpExtension(track.extension),
                     track.sourceRelativeName,
                 ) ?: return@withContext null
             if (direct.text_events.isNotEmpty() || track.extension != "hmp") return@withContext direct
@@ -1292,13 +1131,13 @@ private fun MissionZipMusicDialog(
         }
 
     suspend fun identifyTrack(track: MissionZipMusicTrack): MissionZipAudioFingerprintCache.Entry? =
-        withContext(kotlinx.coroutines.Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             try {
                 stageManager.cleanupOldFiles()
                 val staged = stageManager.stageCompressedAudioTrack(catalog, track) ?: return@withContext null
                 fingerprintCache.identifyLocal(context, catalog, track, staged)
             } catch (e: InsufficientStorageException) {
-                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                withContext(Dispatchers.Main) {
                     storageFailureMessage = ImportStorageGuard.messageForFailure(e)
                     stagingProblem = "Not enough free space"
                     musicProgress = null
@@ -1312,7 +1151,7 @@ private fun MissionZipMusicDialog(
         }
 
     suspend fun lookupTrack(track: MissionZipMusicTrack): MissionZipAudioFingerprintCache.Entry? =
-        withContext(kotlinx.coroutines.Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             if (!acoustIdAvailable) return@withContext null
             val cached = identifyTrack(track) ?: return@withContext null
             if (cached.chromaprint.isBlank()) return@withContext null
@@ -1412,7 +1251,7 @@ private fun MissionZipMusicDialog(
                             try {
                                 val staged =
                                     if (next.kind == MissionZipMusic.KIND_COMPRESSED_AUDIO) {
-                                        withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        withContext(Dispatchers.IO) {
                                             stageManager.stageCompressedAudioTrack(catalog, next)
                                         }
                                             ?: throw java.io.IOException("Could not stage ${next.displayName}")
@@ -1477,7 +1316,7 @@ private fun MissionZipMusicDialog(
                         "Source: ${track.archiveEntryPath}",
                         missionZipMusicTrackSubtitle(track),
                     ),
-                isHmp = track.extension == "hmp" || track.extension == "hmq",
+                isHmp = GameFileFormats.isHmpExtension(track.extension),
                 loadBytes = { stageManager.readMidiTrackBytes(catalog, track) },
                 loadMetadata = { loadMidiMetadata(track) },
                 onDismiss = { closePreview() },
@@ -1661,7 +1500,7 @@ private fun MissionZipMusicDialog(
                                             scope.launch {
                                                 val staged =
                                                     try {
-                                                        withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                        withContext(Dispatchers.IO) {
                                                             stageManager.cleanupOldFiles()
                                                             stageManager.stageCompressedAudioTrack(catalog, track)
                                                         }
@@ -1774,44 +1613,31 @@ internal fun missionZipMusicTracksNeedingLocalAnalysis(
             )
     }
 
-internal fun missionZipMusicDecodedName(
-    entry: MissionZipAudioFingerprintCache.Entry,
-    allowAcoustIdLookups: Boolean = false,
-): String? =
-    entry.localMatchName
-        ?.trim()
-        ?.takeIf { it.isNotBlank() && it != "[unknown] - [untitled]" }
-        ?: entry.acoustIdName
-            .takeIf { allowAcoustIdLookups }
-            ?.trim()
-            ?.takeIf { it.isNotBlank() && it != "[unknown] - [untitled]" }
-        ?: entry.embeddedDisplayName.trim().takeIf { it.isNotBlank() }
-
 private fun missionZipMusicFingerprintLine(
     entry: MissionZipAudioFingerprintCache.Entry,
     allowAcoustIdLookups: Boolean,
 ): String =
     buildString {
+        val local = entry.localMatchName.usableTrackName()
+        val web = entry.acoustIdName.takeIf { allowAcoustIdLookups }.usableTrackName()
         if (entry.chromaprint.isBlank()) {
             append("Fingerprint unavailable")
-        } else if (entry.localMatchName.isNullOrBlank()) {
+        } else if (local == null) {
             append("Fingerprint cached; not in bundled database")
         } else {
-            append("Matched: ${entry.localMatchName}")
+            append("Matched: $local")
             entry.localMatchTrack?.let { append(" (Track $it)") }
             entry.localMatchConfidence?.let { append(" [${(it * 100).toInt()}%]") }
         }
         if (entry.durationMs > 0) {
             append(" - ${formatMissionZipMusicDuration(entry.durationMs)}")
         }
-        if (entry.localMatchName.isNullOrBlank() && entry.acoustIdName.isNullOrBlank() &&
-            entry.embeddedDisplayName.isNotBlank()
-        ) {
-            append(" - Embedded: ${entry.embeddedDisplayName}")
+        if (local == null && web == null) {
+            entry.embeddedDisplayName.usableTrackName()?.let { append(" - Embedded: $it") }
         }
         when (entry.acoustIdLookupStatus.takeIf { allowAcoustIdLookups }) {
             MissionZipAudioFingerprintCache.ACOUSTID_STATUS_OK -> {
-                val name = entry.acoustIdName.orEmpty().ifBlank { "matched" }
+                val name = web ?: "matched"
                 append(" - AcoustID: $name")
             }
 
@@ -1875,7 +1701,7 @@ private fun MissionZipConstituentDialog(
         }
         metadataProgress = MetadataLoadProgress("Locating metadata source", 0, 4)
         val extractedEntry =
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 missionZipExtractedStoreForArchivePath(archive)
                     ?.extractedEntryForArchiveEntry(archive, constituent.path)
             }
@@ -1892,7 +1718,7 @@ private fun MissionZipConstituentDialog(
         val readStarted = android.os.SystemClock.elapsedRealtime()
         RouteMetadataDiagnostics.log("File metadata start path=${constituent.path} extracted=${extractedEntry != null}")
         val readResult =
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 runCatching {
                     GameFileMetadata.summarizeZipConstituent(
                         File(archive),
@@ -1910,7 +1736,7 @@ private fun MissionZipConstituentDialog(
         )
         metadataProgress = MetadataLoadProgress("Preparing level metadata entry", 2, 4)
         val target =
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 runCatching { LevelMetadataTargets.zipConstituent(archive, setDir, constituent, metadata) }.getOrNull()
             }
         metadataProgress = MetadataLoadProgress("Preparing metadata view", 3, 4)
@@ -1979,7 +1805,7 @@ private fun MissionZipConstituentDialog(
                         FileMetadataDetails(loadedMetadata.metadata)
                     }
                 }
-                SetupScrollArrows(scrollState)
+                SharedScrollArrows(scrollState)
             }
         },
     )
@@ -2058,7 +1884,7 @@ internal fun DemosSection(
 
     LaunchedEffect(refreshTrigger) {
         demoFiles =
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 (
                     demosDir.listFiles()?.mapNotNull { file ->
                         file
@@ -2161,7 +1987,7 @@ internal fun DemosSection(
                     deleteAllConfirm = false
                     val targets = demoFiles.map { it.file }
                     scope.launch {
-                        withContext(kotlinx.coroutines.Dispatchers.IO) { targets.forEach { it.delete() } }
+                        withContext(Dispatchers.IO) { targets.forEach { it.delete() } }
                         onRefresh()
                     }
                 }) { Text("Delete") }
@@ -2181,7 +2007,7 @@ internal fun DemosSection(
                 TextButton(onClick = {
                     deleteSingleTarget = null
                     scope.launch {
-                        withContext(kotlinx.coroutines.Dispatchers.IO) { file.delete() }
+                        withContext(Dispatchers.IO) { file.delete() }
                         onRefresh()
                     }
                 }) { Text("Delete") }
@@ -2194,16 +2020,44 @@ internal fun DemosSection(
 }
 
 @Composable
-private fun ModRow(
-    mod: ModManager.ModInfo,
-    isFirst: Boolean,
-    isLast: Boolean,
-    scanResult: DxaTextureScanner.ScanResult? = null,
+private fun ContentEntryRow(
+    entry: FileSetContentEntry,
+    index: Int,
+    total: Int,
     onToggle: (Boolean) -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
+    onMove: (Int) -> Unit,
     onDetails: () -> Unit,
     onDelete: () -> Unit,
+) {
+    LoadOrderRow(
+        displayName = entry.displayName,
+        description = "${contentKindLabel(
+            entry,
+        )} - ${setupSectionFormatSize(entry.totalBytes)} - ${entry.game.uppercase()}",
+        detailsLabel = "Content details",
+        enabled = entry.enabled,
+        index = index,
+        total = total,
+        onToggle = onToggle,
+        onMove = onMove,
+        onDetails = onDetails,
+        onDelete = onDelete,
+    )
+}
+
+@Composable
+private fun LoadOrderRow(
+    displayName: String,
+    description: String,
+    detailsLabel: String,
+    enabled: Boolean,
+    index: Int,
+    total: Int,
+    onToggle: (Boolean) -> Unit,
+    onMove: (Int) -> Unit,
+    onDetails: () -> Unit,
+    onDelete: () -> Unit,
+    scanResult: DxaTextureScanner.ScanResult? = null,
 ) {
     Row(
         modifier =
@@ -2213,9 +2067,9 @@ private fun ModRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(
-            checked = mod.enabled,
+            checked = enabled,
             onCheckedChange = onToggle,
-            enabled = mod.enabled || scanResult?.canEnable != false,
+            enabled = enabled || scanResult?.canEnable != false,
             modifier = Modifier.size(20.dp).tvFocusBorder(),
         )
         Spacer(modifier = Modifier.width(6.dp))
@@ -2227,17 +2081,17 @@ private fun ModRow(
                     .padding(vertical = 2.dp),
         ) {
             Text(
-                text = mod.displayName,
+                text = displayName,
                 fontSize = 12.sp,
                 color =
-                    if (mod.enabled) {
+                    if (enabled) {
                         MaterialTheme.colorScheme.onSurface
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
             )
             Text(
-                text = "${setupSectionFormatSize(mod.sizeBytes)} - ${mod.game.uppercase()}",
+                text = description,
                 fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -2265,97 +2119,9 @@ private fun ModRow(
             }
         }
         IconButton(onClick = onDetails, modifier = Modifier.size(24.dp)) {
-            Icon(Icons.Filled.Info, "Mod details", modifier = Modifier.size(15.dp))
+            Icon(Icons.Filled.Info, detailsLabel, modifier = Modifier.size(15.dp))
         }
-        if (!isFirst) {
-            IconButton(onClick = onMoveUp, modifier = Modifier.size(24.dp)) {
-                Icon(Icons.Filled.KeyboardArrowUp, "Move up", modifier = Modifier.size(16.dp))
-            }
-        } else {
-            Spacer(modifier = Modifier.size(24.dp))
-        }
-        if (!isLast) {
-            IconButton(onClick = onMoveDown, modifier = Modifier.size(24.dp)) {
-                Icon(Icons.Filled.KeyboardArrowDown, "Move down", modifier = Modifier.size(16.dp))
-            }
-        } else {
-            Spacer(modifier = Modifier.size(24.dp))
-        }
-        TextButton(
-            onClick = onDelete,
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-            modifier = Modifier.height(24.dp),
-        ) {
-            Text("\u2717", fontSize = 12.sp, color = Color(0xFFFF5252))
-        }
-    }
-}
-
-@Composable
-private fun ContentEntryRow(
-    entry: FileSetContentEntry,
-    isFirst: Boolean,
-    isLast: Boolean,
-    onToggle: (Boolean) -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-    onDetails: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(
-            checked = entry.enabled,
-            onCheckedChange = onToggle,
-            modifier = Modifier.size(20.dp).tvFocusBorder(),
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Column(
-            modifier = Modifier.weight(1f).clickable(onClick = onDetails).padding(vertical = 2.dp),
-        ) {
-            Text(
-                entry.displayName,
-                fontSize = 12.sp,
-                color =
-                    if (entry.enabled) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-            )
-            Text(
-                "${contentKindLabel(entry)} - ${setupSectionFormatSize(entry.totalBytes)} - " +
-                    entry.game.uppercase(),
-                fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        IconButton(onClick = onDetails, modifier = Modifier.size(24.dp)) {
-            Icon(Icons.Filled.Info, "Content details", modifier = Modifier.size(15.dp))
-        }
-        if (!isFirst) {
-            IconButton(onClick = onMoveUp, modifier = Modifier.size(24.dp)) {
-                Icon(Icons.Filled.KeyboardArrowUp, "Move up", modifier = Modifier.size(16.dp))
-            }
-        } else {
-            Spacer(modifier = Modifier.size(24.dp))
-        }
-        if (!isLast) {
-            IconButton(onClick = onMoveDown, modifier = Modifier.size(24.dp)) {
-                Icon(Icons.Filled.KeyboardArrowDown, "Move down", modifier = Modifier.size(16.dp))
-            }
-        } else {
-            Spacer(modifier = Modifier.size(24.dp))
-        }
-        TextButton(
-            onClick = onDelete,
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-            modifier = Modifier.height(24.dp),
-        ) {
-            Text("\u2717", fontSize = 12.sp, color = Color(0xFFFF5252))
-        }
+        LoadOrderButtons(index, total, onMove, onDelete)
     }
 }
 
@@ -2406,7 +2172,7 @@ private fun ContentEntryDetailsDialog(
     LaunchedEffect(entry.id) {
         loading = true
         availableTarget =
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 entry.files
                     .firstOrNull {
                         GameFileFormats.isMetadataInspectable(it.name) || LevelMetadataTargets.canAnalyzeFile(it.name)
@@ -2497,7 +2263,6 @@ internal fun MusicInfoSection(
     setDir: File,
     refreshTrigger: Int,
     hasMidiSource: Boolean = false,
-    onEditMusic: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -2507,24 +2272,42 @@ internal fun MusicInfoSection(
     }
     var audioMutationActive by remember { mutableStateOf(false) }
     var pendingAudioSourceRemoval by remember { mutableStateOf<AudioSourceManager.AudioSource?>(null) }
-    LaunchedEffect(filesDir.absolutePath, setDir, refreshTrigger) {
-        val loaded =
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val manager = AudioSourceManager(filesDir, setDir)
-                manager to manager.getSources()
+    var hasCustomAudio by remember(setDir, refreshTrigger) { mutableStateOf(false) }
+
+    LaunchedEffect(filesDir, setDir, refreshTrigger) {
+        val manager = withContext(Dispatchers.IO) { AudioSourceManager(filesDir, setDir) }
+        audioSrcManager = manager
+        audioSources = manager.getSources()
+        hasCustomAudio =
+            withContext(Dispatchers.IO) {
+                CustomAudioSetManager(filesDir, setDir).hasUsableTrack { uri ->
+                    runCatching {
+                        context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")?.use { true }
+                            ?: false
+                    }.getOrDefault(false)
+                }
             }
-        audioSrcManager = loaded.first
-        audioSources = loaded.second
     }
-    val hasCdAudio = audioSources.any { it.enabled }
-    val hasCustomAudio =
-        CustomAudioSetManager(filesDir, setDir).hasUsableTrack { uri ->
-            runCatching {
-                context.contentResolver.openFileDescriptor(android.net.Uri.parse(uri), "r")?.use { true } ?: false
-            }.getOrDefault(false)
+
+    fun updateAudio(change: AudioSourceManager.() -> Unit) {
+        val manager = audioSrcManager ?: return
+        if (audioMutationActive) return
+        audioMutationActive = true
+        scope.launch {
+            try {
+                audioSources =
+                    withContext(Dispatchers.IO) {
+                        manager.change()
+                        manager.getSources()
+                    }
+            } finally {
+                audioMutationActive = false
+            }
         }
+    }
+
+    val hasCdAudio = audioSources.any { it.enabled }
     var expanded by remember { mutableStateOf(false) }
-    var detailStatus by remember { mutableStateOf<FileStatus?>(null) }
 
     val prefs = context.getSharedPreferences("dxx_prefs", android.content.Context.MODE_PRIVATE)
     val musicMode = prefs.getString("music_mode", "midi") ?: "midi"
@@ -2578,15 +2361,6 @@ internal fun MusicInfoSection(
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(modifier = Modifier.width(4.dp))
-        if (onEditMusic != null) {
-            TextButton(
-                onClick = onEditMusic,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                modifier = Modifier.height(28.dp),
-            ) {
-                Text("Settings", fontSize = 12.sp)
-            }
-        }
         TextButton(
             onClick = { expanded = !expanded },
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
@@ -2619,108 +2393,19 @@ internal fun MusicInfoSection(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
             )
-            audioSources.forEachIndexed { index, src ->
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(start = 8.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(
-                        checked = src.enabled,
-                        enabled = !audioMutationActive,
-                        onCheckedChange = { checked ->
-                            val manager = audioSrcManager ?: return@Checkbox
-                            audioMutationActive = true
-                            scope.launch {
-                                audioSources =
-                                    withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        manager.setEnabled(src.id, checked)
-                                        manager.getSources()
-                                    }
-                                audioMutationActive = false
-                            }
-                        },
-                        modifier = Modifier.size(20.dp).tvFocusBorder(),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "${src.discLabel} (${src.audioTrackCount} tracks)",
-                        fontSize = 12.sp,
-                        color =
-                            if (src.enabled) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (index > 0) {
-                        IconButton(
-                            enabled = !audioMutationActive,
-                            onClick = {
-                                val manager = audioSrcManager ?: return@IconButton
-                                val ids = audioSources.map { it.id }.toMutableList()
-                                ids[index] = ids[index - 1].also { ids[index - 1] = ids[index] }
-                                audioMutationActive = true
-                                scope.launch {
-                                    audioSources =
-                                        withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                            manager.reorder(ids)
-                                            manager.getSources()
-                                        }
-                                    audioMutationActive = false
-                                }
-                            },
-                            modifier = Modifier.size(24.dp),
-                        ) {
-                            Icon(
-                                Icons.Filled.KeyboardArrowUp,
-                                "Move up",
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.size(24.dp))
-                    }
-                    if (index < audioSources.size - 1) {
-                        IconButton(
-                            enabled = !audioMutationActive,
-                            onClick = {
-                                val manager = audioSrcManager ?: return@IconButton
-                                val ids = audioSources.map { it.id }.toMutableList()
-                                ids[index] = ids[index + 1].also { ids[index + 1] = ids[index] }
-                                audioMutationActive = true
-                                scope.launch {
-                                    audioSources =
-                                        withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                            manager.reorder(ids)
-                                            manager.getSources()
-                                        }
-                                    audioMutationActive = false
-                                }
-                            },
-                            modifier = Modifier.size(24.dp),
-                        ) {
-                            Icon(
-                                Icons.Filled.KeyboardArrowDown,
-                                "Move down",
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.size(24.dp))
-                    }
-                    TextButton(
-                        enabled = !audioMutationActive,
-                        onClick = { pendingAudioSourceRemoval = src },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                        modifier = Modifier.height(24.dp),
-                    ) {
-                        Text("Remove", fontSize = 12.sp, color = Color(0xFFFF5252))
-                    }
-                }
+            val sources = audioSources
+            sources.forEachIndexed { index, src ->
+                AudioSourceRow(
+                    src = src,
+                    index = index,
+                    total = sources.size,
+                    enabled = !audioMutationActive,
+                    onToggle = { checked -> updateAudio { setEnabled(src.id, checked) } },
+                    onMove = { target -> updateAudio { swapOrder(src.id, sources[target].id) } },
+                    onRemove = { pendingAudioSourceRemoval = src },
+                    removeLabel = "Remove",
+                    startPadding = 8.dp,
+                )
             }
         }
     }
@@ -2738,31 +2423,14 @@ internal fun MusicInfoSection(
                 TextButton(
                     enabled = !audioMutationActive,
                     onClick = {
-                        val manager = audioSrcManager ?: return@TextButton
                         pendingAudioSourceRemoval = null
-                        audioMutationActive = true
-                        scope.launch {
-                            audioSources =
-                                withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    manager.removeSource(source.id, context)
-                                    manager.getSources()
-                                }
-                            audioMutationActive = false
-                        }
+                        updateAudio { removeSource(source.id, context) }
                     },
                 ) { Text("Remove") }
             },
             dismissButton = {
                 TextButton(onClick = { pendingAudioSourceRemoval = null }) { Text("Cancel") }
             },
-        )
-    }
-    detailStatus?.let { status ->
-        FileDetailDialog(
-            status = status,
-            setDir = setDir,
-            refreshTrigger = refreshTrigger,
-            onDismiss = { detailStatus = null },
         )
     }
 }
@@ -2779,7 +2447,7 @@ private fun setupSectionFormatSize(bytes: Long): String = formatBinarySize(bytes
 internal fun missionDescriptorForStatus(
     status: FileStatus,
     setDir: File,
-): GameFileFormats.MissionDescriptor? {
+): ParsedMissionDescriptor? {
     val name = status.foundName ?: status.manifestEntry?.filename ?: status.info.filename
     if (!GameFileFormats.isMissionDescriptor(name)) return null
     val localName = status.foundName ?: status.manifestEntry?.filename ?: return null
@@ -2801,12 +2469,12 @@ internal fun missionDescriptorForStatus(
                 if (total > maxBytes) return null
                 buffer.copyOf(total)
             }
-        MissionZip.parseMissionDescriptor(name, bytes)
+        MissionDescriptorPolicy.parse(name, bytes)
     }.getOrNull()
 }
 
 private data class FileDetailSources(
-    val missionDescriptor: GameFileFormats.MissionDescriptor?,
+    val missionDescriptor: ParsedMissionDescriptor?,
     val metadataSourceFile: File?,
 )
 
@@ -2852,7 +2520,7 @@ internal fun FileDetailDialog(
     ) {
         detailSources = null
         detailSources =
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 val localName = status.foundName ?: status.manifestEntry?.filename
                 val actualName = localName?.let { findFile(setDir, it) ?: it }
                 val file = actualName?.let { File(setDir, it) }
@@ -2891,7 +2559,7 @@ internal fun FileDetailDialog(
         }
         fileMetadataProgress = MetadataLoadProgress("Reading file metadata", 1, 3)
         val metadata =
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 if (GameFileFormats.isMetadataInspectable(file.name)) {
                     runCatching { GameFileMetadata.summarizeLocalFile(file) }.getOrNull()
                 } else {
@@ -2900,7 +2568,7 @@ internal fun FileDetailDialog(
             }
         fileMetadataProgress = MetadataLoadProgress("Preparing level metadata entry", 2, 3)
         val target =
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 runCatching { LevelMetadataTargets.directFile(file, setDir, metadata) }.getOrNull()
             }
         fileMetadataResult = MetadataDetailLoadResult(metadata, target)
@@ -3119,10 +2787,58 @@ internal fun FileDetailDialog(
                         }
                     }
                 }
-                SetupScrollArrows(scrollState)
+                SharedScrollArrows(scrollState)
             }
         },
     )
+}
+
+private class PreviewLauncher(
+    val preparing: Boolean,
+    val error: String?,
+    val launch: (() -> PreviewLaunchRequest) -> Unit,
+)
+
+@Composable
+private fun rememberPreviewLauncher(): PreviewLauncher {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var preparing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var pending by remember { mutableStateOf<PreviewLaunchRequest?>(null) }
+    val launcher =
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val request = pending ?: return@rememberLauncherForActivityResult
+            pending = null
+            preparing = false
+            if (result.resultCode != Activity.RESULT_OK) {
+                error = result.data?.getStringExtra(request.store.errorExtra)
+                    ?: "Preview process ended before reporting a result"
+            }
+            // Usually removed by the preview itself, unless its process ended early
+            scope.launch(Dispatchers.IO) { request.delete(context.cacheDir) }
+        }
+    return PreviewLauncher(preparing, error) { prepare ->
+        if (!preparing) {
+            preparing = true
+            error = null
+            scope.launch {
+                try {
+                    launchPreviewRequest(context.cacheDir, prepare) { request ->
+                        pending = request
+                        launcher.launch(request.createIntent(context))
+                        (context as? SetupActivity)?.onPreviewLaunched()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    pending = null
+                    preparing = false
+                    error = e.message ?: "Could not launch preview"
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -3132,35 +2848,19 @@ private fun BaseGameRobotBrowserDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val robots = remember(game) { RobotNameCatalog.load(context, game) }
-    var previewRequestPath by remember { mutableStateOf<String?>(null) }
-    var previewPreparing by remember { mutableStateOf(false) }
-    var previewError by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
-    val previewLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            previewRequestPath?.let { RobotPreviewRequestStore.delete(context.cacheDir, it) }
-            previewRequestPath = null
-            previewPreparing = false
-            previewError =
-                if (result.resultCode == Activity.RESULT_OK) {
-                    null
-                } else {
-                    result.data?.getStringExtra(RobotPreviewActivity.EXTRA_ERROR)
-                        ?: "Robot preview process ended before reporting a result"
-                }
-        }
+    val preview = key(game, dataDir) { rememberPreviewLauncher() }
 
     AlertDialog(
-        onDismissRequest = { if (!previewPreparing) onDismiss() },
+        onDismissRequest = { if (!preview.preparing) onDismiss() },
         title = { Text(if (game == GameFileFormats.GAME_D1) "Descent robots" else "Descent 2 robots") },
         confirmButton = {
-            TextButton(onClick = onDismiss, enabled = !previewPreparing) { Text("Close") }
+            TextButton(onClick = onDismiss, enabled = !preview.preparing) { Text("Close") }
         },
         text = {
             Column {
-                previewError?.let {
+                preview.error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
                     Spacer(Modifier.height(6.dp))
                 }
@@ -3177,40 +2877,24 @@ private fun BaseGameRobotBrowserDialog(
                                     TextButton(
                                         modifier = Modifier.height(28.dp),
                                         contentPadding = PaddingValues(horizontal = 10.dp),
-                                        enabled = !previewPreparing,
+                                        enabled = !preview.preparing,
                                         onClick = {
-                                            previewPreparing = true
-                                            previewError = null
-                                            scope.launch {
-                                                val request =
-                                                    runCatching {
-                                                        withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                            RobotPreviewRequestStore.createBase(
-                                                                context.cacheDir,
-                                                                game,
-                                                                dataDir,
-                                                                robot.number,
-                                                                label,
-                                                            )
-                                                        }
-                                                    }.getOrElse { error ->
-                                                        previewPreparing = false
-                                                        previewError =
-                                                            error.message ?: "Could not prepare robot preview"
-                                                        return@launch
-                                                    }
-                                                previewRequestPath = request.requestFile.absolutePath
-                                                previewLauncher.launch(
-                                                    RobotPreviewActivity.createIntent(context, request),
+                                            preview.launch {
+                                                RobotPreviewRequestStore.createBase(
+                                                    context.cacheDir,
+                                                    game,
+                                                    dataDir,
+                                                    robot.number,
+                                                    label,
                                                 )
                                             }
                                         },
-                                    ) { Text(if (previewPreparing) "Preparing" else "Preview") }
+                                    ) { Text(if (preview.preparing) "Preparing" else "Preview") }
                                 }
                             }
                         }
                     }
-                    SharedLazyListScrollArrows(listState)
+                    SharedScrollArrows(listState)
                 }
             }
         },
@@ -3253,10 +2937,7 @@ private fun LevelMetadataDialog(
             ),
         )
     }
-    var previewPreparing by remember(target) { mutableStateOf(false) }
-    var previewError by remember(target) { mutableStateOf<String?>(null) }
-    var previewRequestPath by remember(target) { mutableStateOf<String?>(null) }
-    var robotPreviewRequestPath by remember(target) { mutableStateOf<String?>(null) }
+    val preview = key(target) { rememberPreviewLauncher() }
     val scope = rememberCoroutineScope()
     DisposableEffect(target) {
         RouteMetadataPrecomputeFocusBroker.focus(target)
@@ -3271,33 +2952,6 @@ private fun LevelMetadataDialog(
             )
         }
     }
-    val previewLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { activityResult ->
-            previewRequestPath?.let { LevelPreviewRequestStore.delete(context.cacheDir, it) }
-            previewRequestPath = null
-            previewPreparing = false
-            previewError =
-                if (activityResult.resultCode == Activity.RESULT_OK) {
-                    null
-                } else {
-                    activityResult.data?.getStringExtra(LevelPreviewActivity.EXTRA_ERROR)
-                        ?: "Preview process ended before reporting a result"
-                }
-        }
-    val robotPreviewLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { activityResult ->
-            robotPreviewRequestPath?.let { RobotPreviewRequestStore.delete(context.cacheDir, it) }
-            robotPreviewRequestPath = null
-            previewPreparing = false
-            previewError =
-                if (activityResult.resultCode == Activity.RESULT_OK) {
-                    null
-                } else {
-                    activityResult.data?.getStringExtra(RobotPreviewActivity.EXTRA_ERROR)
-                        ?: "Robot preview process ended before reporting a result"
-                }
-        }
-
     LaunchedEffect(target) {
         RouteMetadataDiagnostics.log(
             "Level metadata dialog analyze id=$dialogIdentity source=${target.displayName}",
@@ -3321,7 +2975,7 @@ private fun LevelMetadataDialog(
         movieScanning = false
         result =
             LevelMetadataAnalyzer.analyze(context, target) { update ->
-                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                withContext(Dispatchers.Main) {
                     progress = update
                 }
             }
@@ -3407,65 +3061,21 @@ private fun LevelMetadataDialog(
                         LevelMetadataResultContent(
                             result = result,
                             target = target,
-                            previewPreparing = previewPreparing,
-                            previewError = previewError,
+                            previewPreparing = preview.preparing,
+                            previewError = preview.error,
                             onPreview = { row ->
-                                if (!previewPreparing) {
-                                    previewPreparing = true
-                                    previewError = null
-                                    scope.launch {
-                                        val launchRequest =
-                                            runCatching {
-                                                withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                    LevelPreviewRequestStore.create(context.cacheDir, target, row)
-                                                }
-                                            }.getOrElse { error ->
-                                                previewPreparing = false
-                                                previewError = error.message ?: "Could not prepare level preview"
-                                                return@launch
-                                            }
-                                        previewRequestPath = launchRequest.requestFile.absolutePath
-                                        (context as? SetupActivity)?.prepareForLevelPreviewLaunch()
-                                        previewLauncher.launch(
-                                            LevelPreviewActivity.createIntent(context, launchRequest),
-                                        )
-                                    }
-                                }
+                                preview.launch { LevelPreviewRequestStore.create(context.cacheDir, target, row) }
                             },
                             onRobotPreview = { row, item, label ->
-                                if (!previewPreparing) {
-                                    previewPreparing = true
-                                    previewError = null
-                                    scope.launch {
-                                        val launchRequest =
-                                            runCatching {
-                                                withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                    RobotPreviewRequestStore.create(
-                                                        context.cacheDir,
-                                                        target,
-                                                        row,
-                                                        item,
-                                                        label,
-                                                        result?.levels.orEmpty(),
-                                                    )
-                                                }
-                                            }.getOrElse { error ->
-                                                previewPreparing = false
-                                                previewError = error.message ?: "Could not prepare robot preview"
-                                                return@launch
-                                            }
-                                        robotPreviewRequestPath = launchRequest.requestFile.absolutePath
-                                        (context as? SetupActivity)?.prepareForLevelPreviewLaunch()
-                                        robotPreviewLauncher.launch(
-                                            RobotPreviewActivity.createIntent(context, launchRequest),
-                                        )
-                                    }
+                                val levels = result?.levels.orEmpty()
+                                preview.launch {
+                                    RobotPreviewRequestStore.create(context.cacheDir, target, row, item, label, levels)
                                 }
                             },
                         )
                     }
                 }
-                SetupScrollArrows(scrollState)
+                SharedScrollArrows(scrollState)
             }
         },
     )
@@ -3684,7 +3294,7 @@ private fun MissionIntentDialog(
                         )
                     }
                 }
-                SetupScrollArrows(scroll)
+                SharedScrollArrows(scroll)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
@@ -3725,7 +3335,7 @@ private fun LevelMetadataMusicDialog(
                         }
                     }
                 }
-                SetupScrollArrows(scroll)
+                SharedScrollArrows(scroll)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
@@ -3925,10 +3535,10 @@ private fun LevelMetadataTable(
                         )
                     }
                 }
-                SetupScrollArrows(vertical)
+                SharedScrollArrows(vertical)
             }
         }
-        SetupHorizontalScrollArrows(horizontal)
+        SharedHorizontalScrollArrows(horizontal)
     }
 }
 
@@ -4017,7 +3627,7 @@ private fun LevelMetadataLevelDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         },
         dismissButton = {
-            if (row.status.equals("ok", ignoreCase = true) && target.game.isNotBlank()) {
+            if (row.isPreviewable() && target.game.isNotBlank()) {
                 TextButton(onClick = onPreview, enabled = !previewPreparing) {
                     Text(if (previewPreparing) "Preparing preview" else "Preview map")
                 }
@@ -4099,9 +3709,9 @@ private fun LevelMetadataLevelDialog(
                                     modifier = Modifier.padding(start = 16.dp, bottom = 3.dp),
                                 )
                             }
-                            step.routeOpenSummary().takeIf { it.isNotBlank() }?.let { opens ->
+                            step.routeLinkSummary().takeIf { it.isNotBlank() }?.let { links ->
                                 Text(
-                                    opens,
+                                    links,
                                     fontSize = 10.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(start = 16.dp, bottom = 3.dp),
@@ -4110,7 +3720,7 @@ private fun LevelMetadataLevelDialog(
                         }
                     }
                 }
-                SetupScrollArrows(scrollState)
+                SharedScrollArrows(scrollState)
             }
         },
     )
@@ -4215,7 +3825,65 @@ private fun LevelMetadataLevelRow.metadataNotes(): List<String> {
 }
 
 private fun LevelMetadataRouteStep.routeStepTitle(): String =
-    routeActivationLabel().ifBlank { label.ifBlank { routeStepFallbackLabel() } }
+    when (requiredWeapon) {
+        "guided_missile" -> {
+            "Shoot using guided missile"
+        }
+
+        "vulcan" -> {
+            label.ifBlank { "Shoot using the Vulcan cannon" }
+        }
+
+        "phoenix" -> {
+            label.ifBlank { "Shoot using the Phoenix cannon" }
+        }
+
+        else -> {
+            when (activationKind) {
+                "pickup_key" -> {
+                    if (key.isBlank()) {
+                        "Collect key"
+                    } else {
+                        "Collect ${key.replaceFirstChar {
+                            it.uppercase()
+                        }} key"
+                    }
+                }
+
+                "shoot_switch" -> {
+                    "Shoot switch"
+                }
+
+                "fly_through_trigger" -> {
+                    "Fly through trigger"
+                }
+
+                "pass_through_trigger" -> {
+                    "Pass through trigger"
+                }
+
+                "open_hidden_door" -> {
+                    "Open hidden door"
+                }
+
+                "destroy_reactor" -> {
+                    "Destroy reactor"
+                }
+
+                "destroy_boss" -> {
+                    "Destroy boss"
+                }
+
+                "enter_exit" -> {
+                    "Enter exit"
+                }
+
+                else -> {
+                    label.ifBlank { routeStepFallbackLabel() }
+                }
+            }
+        }
+    }
 
 internal fun levelMetadataRouteStepHeadings(steps: List<LevelMetadataRouteStep>): List<String> {
     var objectiveNumber = 0
@@ -4245,52 +3913,6 @@ private fun LevelMetadataRouteStep.routeStepDetails(): String =
         if (distance > 0.0) add("${"%.0f".format(Locale.US, distance)} units")
     }.joinToString(", ")
 
-private fun LevelMetadataRouteStep.routeActivationLabel(): String =
-    if (requiredWeapon == "guided_missile") {
-        "Shoot using guided missile"
-    } else {
-        when (activationKind) {
-            "pickup_key" -> {
-                key
-                    .ifBlank { "" }
-                    .replaceFirstChar { it.uppercase() }
-                    .let { if (it.isBlank()) "Collect key" else "Collect $it key" }
-            }
-
-            "shoot_switch" -> {
-                "Shoot switch"
-            }
-
-            "fly_through_trigger" -> {
-                "Fly through trigger"
-            }
-
-            "pass_through_trigger" -> {
-                "Pass through trigger"
-            }
-
-            "open_hidden_door" -> {
-                "Open hidden door"
-            }
-
-            "destroy_reactor" -> {
-                "Destroy reactor"
-            }
-
-            "destroy_boss" -> {
-                "Destroy boss"
-            }
-
-            "enter_exit" -> {
-                "Enter exit"
-            }
-
-            else -> {
-                ""
-            }
-        }
-    }
-
 private fun LevelMetadataRouteStep.routeStepFallbackLabel(): String =
     when (kind) {
         "start" -> "Start"
@@ -4304,16 +3926,18 @@ private fun LevelMetadataRouteStep.routeStepFallbackLabel(): String =
         else -> kind.ifBlank { "Step" }.replace('_', ' ').replaceFirstChar { it.uppercase() }
     }
 
-private fun LevelMetadataRouteStep.routeOpenSummary(): String =
-    opens
-        .takeIf { it.isNotEmpty() }
-        ?.joinToString(prefix = "Opens: ") { link ->
-            buildList {
-                if (link.seg >= 0) add("segment ${link.seg}")
-                if (link.side >= 0) add("side ${link.side}")
-                if (link.wall >= 0) add("wall ${link.wall}")
-            }.joinToString(" ").ifBlank { "target" }
-        }.orEmpty()
+internal fun LevelMetadataRouteStep.routeLinkSummary(): String =
+    buildList {
+        if (opens.isNotEmpty()) add(opens.joinToString(prefix = "Opens ") { it.description() })
+        if (closes.isNotEmpty()) add(closes.joinToString(prefix = "Closes ") { it.description() })
+    }.joinToString("\n")
+
+private fun LevelMetadataRouteLink.description(): String =
+    buildList {
+        if (seg >= 0) add("segment $seg")
+        if (side >= 0) add("side $side")
+        if (wall >= 0) add("wall $wall")
+    }.joinToString(" ").ifBlank { "target" }
 
 @Composable
 private fun FileMetadataDetails(metadata: GameFileMetadata.Summary?) {

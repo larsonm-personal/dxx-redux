@@ -62,15 +62,13 @@ class MultiplayerResumePrefsTest {
     fun coopRestoreSlotFreshSelectionIsExplicitButNotASlot() {
         val filesDir = tempFolder.newFolder()
 
-        writeCoopRestoreSlot(filesDir, "d2", 7)
+        writeCoopRestoreChoice(filesDir, "d2", CoopRestoreSelection(7))
 
-        assertEquals(7, readCoopRestoreSlot(filesDir, "d2"))
         assertEquals(7, readCoopRestoreSelection(filesDir, "d2")?.slot)
 
-        writeCoopRestoreSlot(filesDir, "d2", null)
+        writeCoopRestoreChoice(filesDir, "d2", null)
 
         val freshSelection = readCoopRestoreSelection(filesDir, "d2") ?: error("fresh selection missing")
-        assertNull(readCoopRestoreSlot(filesDir, "d2"))
         assertNull(freshSelection.slot)
     }
 
@@ -78,7 +76,7 @@ class MultiplayerResumePrefsTest {
     fun retainedLevelStartSelectionRoundTripsAsTypedChoice() {
         val filesDir = tempFolder.newFolder()
 
-        writeCoopRestoreCheckpoint(filesDir, "d2", "d2")
+        writeCoopRestoreChoice(filesDir, "d2", CoopRestoreSelection(null, "d2"))
 
         val selection = readCoopRestoreSelection(filesDir, "d2") ?: error("retained selection missing")
         assertNull(selection.slot)
@@ -234,6 +232,106 @@ class MultiplayerResumePrefsTest {
     }
 
     @Test
+    fun recentSaveWinsOverNewerSaveAndDoesNotFollowReusedSlot() {
+        val requested = coopSave(4, 100)
+        val other = requested.copy(slot = 7, timestamp = 200)
+        val recycled = requested.copy(timestamp = 300)
+        assertEquals(requested, initialCoopSaveSelection(listOf(other, requested.copy()), requested))
+        assertNull(initialCoopSaveSelection(listOf(other, recycled), requested))
+    }
+
+    @Test
+    fun recentAndMissionHistoryAgreeOnLocalPlayersAndBuiltInMission() {
+        val dir = tempFolder.newFolder()
+        val history = dir.resolve("d1x-redux/coop_autosave_history.json")
+        history.parentFile?.mkdirs()
+        history.writeText(
+            """
+            [
+              {"mission":"", "client_ids":["peer","local"], "slot":3, "level":4, "timestamp":10, "callsigns":["Miner","Wing"]},
+              null,
+              {"mission":"mine", "client_ids":["peer"], "slot":4, "timestamp":30},
+              {"mission":"Mine", "client_ids":["local"], "slot":5, "timestamp":20},
+              {"mission":"Mine", "slot":6, "timestamp":40}
+            ]
+            """.trimIndent(),
+        )
+        val recent = readCoopAutosaveHistory(dir, "d1", "local")
+        assertEquals(listOf(5, 3), recent.map { it.slot })
+        assertEquals(listOf("Miner", "Wing"), recent.last().callsigns)
+        assertEquals(listOf("peer", "local"), recent.last().clientIds)
+        assertEquals(recent.last(), readCoopAutosaveHistory(dir, "d1", "local", "").single())
+        assertEquals(recent.first(), readCoopAutosaveHistory(dir, "d1", "local", "mine").single())
+        history.writeText("[")
+        assertTrue(readCoopAutosaveHistory(dir, "d1", "local").isEmpty())
+    }
+
+    @Test
+    fun progressRequiresMatchingMissionAndParticipantButAcceptsLegacyProgress() {
+        val dir = tempFolder.newFolder()
+        val progress = dir.resolve("d2x-redux/coop_progress.json")
+        progress.parentFile?.mkdirs()
+
+        fun readProgress() = readCoopProgressAsEntry(dir, "d2", "d2", "local")
+        progress.writeText("""{"mission":"D2","last_completed_level":5,"client_ids":["peer"]}""")
+        assertNull(readProgress())
+        progress.writeText("""{"mission":"other","last_completed_level":6,"client_ids":["local"]}""")
+        assertNull(readProgress())
+        progress.writeText("""{"mission":"D2","last_completed_level":7,"client_ids":["local"]}""")
+        assertEquals(7, readProgress()?.level)
+        progress.writeText("""{"mission":"D2","last_completed_level":8}""")
+        assertEquals(8, readProgress()?.level)
+    }
+
+    @Test
+    fun parallelLoadingIsOnlyForFreshLanCoop() {
+        val launch =
+            GameLaunchInfo(
+                game = "d2",
+                mission = "d2",
+                mode = "coop",
+                difficulty = 1,
+                levelNum = 4,
+                maxPlayers = 4,
+                yourSlot = 0,
+                isHost = true,
+                peers = emptyList(),
+                isLan = true,
+            )
+        assertTrue(launch.canLoadLevelInParallel(null))
+        assertTrue(launch.canLoadLevelInParallel(CoopRestoreSelection(null)))
+        assertFalse(launch.canLoadLevelInParallel(CoopRestoreSelection(0)))
+        assertFalse(launch.canLoadLevelInParallel(CoopRestoreSelection(null, "retained")))
+        assertFalse(launch.copy(hostObserver = true).canLoadLevelInParallel(null))
+        assertFalse(launch.copy(mode = "anarchy").canLoadLevelInParallel(null))
+        assertFalse(launch.copy(isLan = false).canLoadLevelInParallel(null))
+    }
+
+    @Test
+    fun restoreChoiceAcceptsOldSlotsAndRejectsInvalidEntries() {
+        val dir = tempFolder.newFolder()
+        val file = dir.resolve("d1x-redux/coop_restore_slot.txt")
+        file.parentFile?.mkdirs()
+
+        fun selection() = readCoopRestoreSelection(dir, "d1")
+        assertNull(selection())
+        file.writeText("-1")
+        assertEquals(CoopRestoreSelection(null), selection())
+        file.writeText("9")
+        assertEquals(CoopRestoreSelection(9), selection())
+        for (bad in listOf(
+            "10",
+            "-2",
+            "{",
+            """{"kind":"slot"}""",
+            """{"kind":"level_start_highest","checkpoint_id":null}""",
+        )) {
+            file.writeText(bad)
+            assertNull(selection())
+        }
+    }
+
+    @Test
     fun initialCoopSaveSelectionSupportsRetainedLevelStart() {
         val fullSave =
             CoopSaveEntry(
@@ -311,7 +409,14 @@ class MultiplayerResumePrefsTest {
         assertEquals(-2, resumed.coopRestoreLevel)
         assertEquals(5, resumed.coopRestoreSlot)
         assertTrue(resumed.restoreWasSelected)
-        assertEquals(1, resumed.toGameInfoJson()["level_num"]?.jsonPrimitive?.intOrNull)
+        assertEquals(
+            1,
+            resumed
+                .toHostSettings()
+                .toGameInfoJson()["level_num"]
+                ?.jsonPrimitive
+                ?.intOrNull,
+        )
         assertEquals(resumed, decodeMultiplayerResumeRecord(encodeMultiplayerResumeRecord(resumed)))
         assertEquals("1", coopLevelTextAfterSaveSelection("1", null))
     }
@@ -484,6 +589,7 @@ class MultiplayerResumePrefsTest {
         val gameInfo =
             onlineClientRecord()
                 .copy(difficulty = 3, levelNum = 5, clientsCanRequestRewind = true)
+                .toHostSettings()
                 .toGameInfoJson()
 
         assertEquals("d2", gameInfo["game"]?.jsonPrimitive?.content)
@@ -492,6 +598,40 @@ class MultiplayerResumePrefsTest {
         assertEquals(5, gameInfo["level_num"]?.jsonPrimitive?.intOrNull)
         assertEquals("true", gameInfo["player_spew_no_expire"]?.jsonPrimitive?.content)
         assertEquals("true", gameInfo["clients_can_request_rewind"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun newAndResumedHostsPublishTheSameGameplayOptions() {
+        val record =
+            hostResumeRecord(4).copy(
+                mission = "",
+                game = "d1",
+                coopQol = false,
+                duplicateEnergyShields = true,
+                fullDeathSpew = false,
+                coopBriefings = true,
+                allowSecretWarps = false,
+                playerSpewNoExpire = true,
+                clientsCanRequestRewind = false,
+                restrictNonCoopFovToBase = true,
+            )
+        val settings =
+            HostGameSettings(
+                game = "d1",
+                levelNum = 4,
+                coopQol = false,
+                duplicateEnergyShields = true,
+                fullDeathSpew = false,
+                allowSecretWarps = false,
+                restrictNonCoopFovToBase = true,
+            )
+        val fields = settings.toGameInfoJson()
+        assertEquals(fields, record.toHostSettings().toGameInfoJson())
+        assertEquals("", fields["mission"]?.jsonPrimitive?.content)
+        assertEquals("true", fields["duplicate_energy_shields"]?.jsonPrimitive?.content)
+        assertEquals("false", fields["full_death_spew"]?.jsonPrimitive?.content)
+        assertEquals("false", fields["allow_secret_warps"]?.jsonPrimitive?.content)
+        assertEquals("true", fields["restrict_noncoop_fov_to_base"]?.jsonPrimitive?.content)
     }
 
     private fun hostResumeRecord(level: Int): MultiplayerResumeRecord =

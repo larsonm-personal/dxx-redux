@@ -224,6 +224,10 @@ class AudioSourceManager(
 
     internal fun sourceFilesAvailable(source: AudioSource): Boolean = sourceFilesAvailable(source, activeSetDirOrNull())
 
+    private fun logInfo(message: String) {
+        runCatching { Log.i(TAG, message) }
+    }
+
     /** Add a new audio source */
     fun addSource(source: AudioSource) {
         AtomicFilePublication.transaction {
@@ -233,7 +237,7 @@ class AudioSourceManager(
             sources.add(source)
             save()
         }
-        Log.i(TAG, "Added source: ${source.discLabel} (${source.audioTrackCount} audio tracks)")
+        logInfo("Added source: ${source.discLabel} (${source.audioTrackCount} audio tracks)")
     }
 
     /** Remove an audio source by id */
@@ -387,7 +391,7 @@ class AudioSourceManager(
                 }
             for (src in toRemove) {
                 pruned.add(src.discLabel)
-                Log.i(TAG, "Pruning stale source: ${src.discLabel} (${src.id})")
+                logInfo("Pruning stale source: ${src.discLabel} (${src.id})")
             }
             if (toRemove.isNotEmpty()) {
                 sources.removeAll(toRemove.toSet())
@@ -410,15 +414,14 @@ class AudioSourceManager(
         }
     }
 
-    /** Update ordering */
-    fun reorder(orderedIds: List<String>) {
+    fun swapOrder(
+        firstId: String,
+        secondId: String,
+    ) {
         AtomicFilePublication.transaction {
             reloadIfChanged()
-            orderedIds.forEachIndexed { index, id ->
-                sources.replaceAll {
-                    if (it.id == id) it.copy(order = index) else it
-                }
-            }
+            val order = swappedAudioOrder(getSources().map { it.id }, firstId, secondId) ?: return@transaction
+            sources.replaceAll { it.copy(order = order.getValue(it.id)) }
             save()
         }
     }
@@ -466,7 +469,7 @@ class AudioSourceManager(
         json.put("sources", arr)
 
         AtomicFilePublication.writeUtf8(playlistFile, json.toString(2))
-        runCatching { Log.i(TAG, "Wrote $PLAYLIST_FILE with ${enabled.size} sources (${activePfds.size} SAF fds)") }
+        logInfo("Wrote $PLAYLIST_FILE with ${enabled.size} sources (${activePfds.size} SAF fds)")
         return true
     }
 
@@ -642,7 +645,7 @@ class AudioSourceManager(
                             cueContentUri = obj.optString("cue_content_uri", "").ifEmpty { null },
                         )
                     }.toMutableList()
-            runCatching { Log.i(TAG, "Loaded ${sources.size} audio sources") }
+            logInfo("Loaded ${sources.size} audio sources")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load $SOURCES_FILE", e)
             sources = mutableListOf()
@@ -696,4 +699,20 @@ class AudioSourceManager(
         val current = sourcesFile.takeIf(File::isFile)?.readBytes()
         if (!java.util.Arrays.equals(current, loadedRegistryBytes)) load()
     }
+}
+
+/** Use the current display order so tied or sparse saved ranks become consecutive.
+ * A removed source makes a pending move a no-op
+ */
+internal fun swappedAudioOrder(
+    ids: List<String>,
+    firstId: String,
+    secondId: String,
+): Map<String, Int>? {
+    val order = ids.withIndex().associateTo(mutableMapOf()) { (index, id) -> id to index }
+    val first = order[firstId] ?: return null
+    val second = order[secondId] ?: return null
+    order[firstId] = second
+    order[secondId] = first
+    return order
 }

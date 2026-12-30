@@ -3,7 +3,6 @@ package com.dxxredux.app.multiplayer
 import android.Manifest
 import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -52,7 +51,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dxxredux.app.BuildInfo
 import com.dxxredux.app.Button
 import com.dxxredux.app.ModManager
@@ -80,12 +79,10 @@ private val LanIpsPrefs = RecentAddressPrefs.LAN_IPS
 private var defaultIpPrefix: String? = null
 private var defaultIpPrefixInitialized = false
 
-private fun Context.findLifecycleOwner(): LifecycleOwner? =
-    when (this) {
-        is LifecycleOwner -> this
-        is ContextWrapper -> baseContext.findLifecycleOwner()
-        else -> null
-    }
+private fun Context.hasLanPermission(): Boolean =
+    Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(this, Manifest.permission.NEARBY_WIFI_DEVICES) ==
+        PackageManager.PERMISSION_GRANTED
 
 private fun getDefaultIpPrefix(): String {
     if (!defaultIpPrefixInitialized) {
@@ -112,11 +109,10 @@ fun LanDiscoveryTab(
 ) {
     val joinedLobby by LobbyService.joinedLobby.collectAsState()
     val context = LocalContext.current
-    val lifecycleOwner = remember(context) { context.findLifecycleOwner() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val currentCallsign by rememberUpdatedState(callsign)
 
-    DisposableEffect(lifecycleOwner, context) {
-        val owner = lifecycleOwner ?: return@DisposableEffect onDispose {}
+    DisposableEffect(lifecycle, context) {
         val observer =
             LifecycleEventObserver { _, event ->
                 when (event) {
@@ -125,8 +121,8 @@ fun LanDiscoveryTab(
                     else -> Unit
                 }
             }
-        owner.lifecycle.addObserver(observer)
-        onDispose { owner.lifecycle.removeObserver(observer) }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
 
     if (joinedLobby != null) {
@@ -403,67 +399,47 @@ private fun LanDiscoveryView(
     var lastJoinAddress by rememberSaveable { mutableStateOf<String?>(null) }
     var scanError by remember { mutableStateOf<String?>(null) }
     var resumed by remember { mutableStateOf(false) }
-    val hostDefaults = remember { HostGameDefaults.load(context) }
-    var hostedGame by remember { mutableStateOf(hostDefaults.game) }
-    var hostedMode by remember { mutableStateOf(hostDefaults.mode) }
-    var hostedMission by remember { mutableStateOf(hostDefaults.mission) }
-    var hostedDifficulty by remember { mutableStateOf(hostDefaults.difficulty) }
-    var hostedLevelNum by remember { mutableStateOf(hostDefaults.levelNum) }
-    var hostedCoopQol by remember { mutableStateOf(hostDefaults.coopQol) }
-    var hostedDuplicateEnergyShields by remember { mutableStateOf(hostDefaults.duplicateEnergyShields) }
-    var hostedFullDeathSpew by remember { mutableStateOf(hostDefaults.fullDeathSpew) }
-    var hostedCoopBriefings by remember { mutableStateOf(hostDefaults.coopBriefings) }
-    var hostedAllowSecretWarps by remember { mutableStateOf(hostDefaults.allowSecretWarps) }
-    var hostedPlayerSpewNoExpire by remember { mutableStateOf(hostDefaults.playerSpewNoExpire) }
-    var hostedClientsCanRequestRewind by remember { mutableStateOf(hostDefaults.clientsCanRequestRewind) }
-    var hostedRestrictNonCoopFovToBase by remember { mutableStateOf(hostDefaults.restrictNonCoopFovToBase) }
+    var hostedSettings by remember { mutableStateOf(HostGameDefaults.load(context)) }
     var hostedVisualSummary by remember { mutableStateOf(ModManager.VisualReplacementSummary()) }
     var dismissResumeOffer by remember { mutableStateOf(false) }
     var resumeStatus by remember { mutableStateOf<String?>(null) }
-    val resumeRecord = remember { MultiplayerResumePrefs.load(context) }
-    val resolvedResumeRecord = remember(resumeRecord) { resumeRecord?.let { resolveCoopHostResumeRecord(context, it) } }
+    val offerRecord = rememberResumeOffer()?.takeIf { it.isHostLanCoop() || it.isClientLanCoop() }
     val recentIps = remember { mutableStateOf(LanIpsPrefs.load(context)) }
-    var permissionGranted by remember {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= 33) {
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.NEARBY_WIFI_DEVICES,
-                ) == PackageManager.PERMISSION_GRANTED
-            } else {
-                true // Pre-33 devices don't need runtime permission for this
-            },
-        )
-    }
+    var permissionGranted by remember(context) { mutableStateOf(context.hasLanPermission()) }
+    var afterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
     var permissionPermanentlyDenied by remember { mutableStateOf(false) }
     val localIpLabel = remember { getLocalIpLabel() }
     val focusTarget = lanDiscoveryInitialFocusTarget(permissionGranted)
-    val permissionActionHasInitialFocus = focusTarget == LanDiscoveryInitialFocusTarget.PERMISSION_ACTION
     val lanActionHasInitialFocus = focusTarget == LanDiscoveryInitialFocusTarget.PRIMARY_ACTION
 
     RequestControllerInitialFocus(actionFocus, focusTarget, revealFocusOnRequest = false)
 
+    fun ensureDiscovery(name: String) {
+        if (!LobbyService.isDiscovering.value) LobbyService.startDiscovery(context, name)
+    }
+
     val permissionLauncher =
-        rememberLauncherForActivityResult(
-            ActivityResultContracts.RequestPermission(),
-        ) { granted ->
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val action = afterPermission
+            afterPermission = null
             permissionGranted = granted
-            if (granted) {
-                permissionPermanentlyDenied = false
-                if (!isDiscovering) {
-                    LobbyService.startDiscovery(context, callsign)
-                }
-            } else if (Build.VERSION.SDK_INT >= 33) {
-                val activity = context as? Activity
-                if (activity != null &&
-                    !activity.shouldShowRequestPermissionRationale(
-                        Manifest.permission.NEARBY_WIFI_DEVICES,
-                    )
-                ) {
-                    permissionPermanentlyDenied = true
-                }
-            }
+            permissionPermanentlyDenied =
+                !granted && Build.VERSION.SDK_INT >= 33 &&
+                (context as? Activity)?.shouldShowRequestPermissionRationale(
+                    Manifest.permission.NEARBY_WIFI_DEVICES,
+                ) ==
+                false
+            if (granted) action?.invoke()
         }
+
+    fun withLanPermission(action: () -> Unit) {
+        if (permissionGranted || Build.VERSION.SDK_INT < 33) {
+            action()
+        } else {
+            afterPermission = action
+            permissionLauncher.launch(Manifest.permission.NEARBY_WIFI_DEVICES)
+        }
+    }
 
     fun joinAddress(hostAddr: String) {
         showJoinByIpDialog = false
@@ -525,26 +501,40 @@ private fun LanDiscoveryView(
         )
     }
 
-    DisposableEffect(context) {
-        val lifecycle = context.findLifecycleOwner()?.lifecycle
-        resumed = lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, context) {
         val observer =
             LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) resumed = true
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    resumed = true
+                    permissionGranted = context.hasLanPermission()
+                    if (permissionGranted) permissionPermanentlyDenied = false
+                }
                 if (event == Lifecycle.Event.ON_PAUSE) resumed = false
             }
-        lifecycle?.addObserver(observer)
+        lifecycle.addObserver(observer)
         onDispose {
-            lifecycle?.removeObserver(observer)
+            lifecycle.removeObserver(observer)
             manualJoinJob?.cancel()
         }
     }
-    LaunchedEffect(lanJoinRequest?.id, pendingQrAddress, resumed, permissionGranted, isDiscovering, callsign) {
+    LaunchedEffect(permissionGranted) {
+        if (permissionGranted) ensureDiscovery(callsign)
+    }
+    LaunchedEffect(
+        lanJoinRequest?.id,
+        pendingQrAddress,
+        resumed,
+        permissionGranted,
+        isDiscovering,
+        isHosting,
+        callsign,
+    ) {
         val address = lanJoinRequest?.address ?: pendingQrAddress ?: return@LaunchedEffect
         if (!resumed || callsign.isBlank() || isHosting) return@LaunchedEffect
         if (!permissionGranted) return@LaunchedEffect
         if (!isDiscovering) {
-            LobbyService.startDiscovery(context, callsign)
+            ensureDiscovery(callsign)
             return@LaunchedEffect
         }
         LobbyService.notifyAppResumed(context, callsign)
@@ -568,61 +558,53 @@ private fun LanDiscoveryView(
         )
     }
 
-    fun hostResume(record: MultiplayerResumeRecord) {
-        coroutineScope.launch {
-            val hostCallsign = record.localCallsign
-            HostGameDefaults.save(context, record.toHostDefaults())
-            writeCoopRestoreChoice(context.filesDir, record.game, record.coopRestoreSelection())
-            CallsignPrefs.save(context, hostCallsign)
-            MatchmakingStateHolder.update { it.copy(callsign = hostCallsign) }
-            hostedGame = record.game
-            hostedMode = record.mode
-            hostedMission = record.mission
-            hostedDifficulty = record.difficulty
-            hostedLevelNum = record.levelNum
-            hostedCoopQol = record.coopQol
-            hostedDuplicateEnergyShields = record.duplicateEnergyShields
-            hostedFullDeathSpew = record.fullDeathSpew
-            hostedCoopBriefings = record.coopBriefings
-            hostedAllowSecretWarps = record.allowSecretWarps
-            hostedPlayerSpewNoExpire = record.playerSpewNoExpire
-            hostedClientsCanRequestRewind = record.clientsCanRequestRewind
-            hostedRestrictNonCoopFovToBase = record.restrictNonCoopFovToBase
-            val visualSummary = VisualReplacementPolicy.summaryForPvp(context, record.game, record.mode)
-            hostedVisualSummary = visualSummary
-            if (!LobbyService.isDiscovering.value) {
-                LobbyService.startDiscovery(context, hostCallsign)
-            }
-            val missionInfo =
-                MissionCatalog.load(context, record.game).find(record.mission, record.mode)
-                    ?: return@launch
-            val requirement = MissionScanner.requirement(record.game, missionInfo, offerDownload = true)
-            withContext(Dispatchers.IO) {
-                LobbyService.hostLobby(
-                    hostCallsign,
-                    record.game,
-                    record.mission,
-                    record.mode,
-                    record.maxPlayers,
-                    missionRequirement = requirement,
-                    restrictNonCoopFovToBase = record.restrictNonCoopFovToBase,
-                    stockVisualsEnforced = visualSummary.hasOmittedVisuals,
-                    omittedVisualModCount = visualSummary.omittedModCount,
-                    omittedVisualTextureCount = visualSummary.omittedTextureCount,
-                    omittedVisualModNames = visualSummary.omittedModNames,
-                )
-            }
+    suspend fun hostGame(
+        hostCallsign: String,
+        settings: HostGameSettings,
+        requirement: MissionRequirement,
+    ) {
+        val visuals = VisualReplacementPolicy.summaryForPvp(context, settings.game, settings.mode)
+        hostedSettings = settings
+        hostedVisualSummary = visuals
+        ensureDiscovery(hostCallsign)
+        withContext(Dispatchers.IO) {
+            LobbyService.hostLobby(
+                hostCallsign,
+                settings.game,
+                requirement.missionKey,
+                settings.mode,
+                settings.maxPlayers,
+                missionRequirement = requirement,
+                restrictNonCoopFovToBase = settings.restrictNonCoopFovToBase,
+                stockVisualsEnforced = visuals.hasOmittedVisuals,
+                omittedVisualModCount = visuals.omittedModCount,
+                omittedVisualTextureCount = visuals.omittedTextureCount,
+                omittedVisualModNames = visuals.omittedModNames,
+            )
         }
     }
 
-    fun clientResume(record: MultiplayerResumeRecord) {
-        val hostAddr = record.lanHostAddr ?: return
+    fun resumeGame(record: MultiplayerResumeRecord) {
         val resumeCallsign = record.localCallsign
         CallsignPrefs.save(context, resumeCallsign)
         MatchmakingStateHolder.update { it.copy(callsign = resumeCallsign) }
-        if (!LobbyService.isDiscovering.value) {
-            LobbyService.startDiscovery(context, resumeCallsign)
+        if (record.isHostLanCoop()) {
+            coroutineScope.launch {
+                val mission = MissionCatalog.load(context, record.game).find(record.mission, record.mode)
+                if (mission == null) {
+                    resumeStatus = "Last mission not found"
+                    return@launch
+                }
+                val settings = record.toHostSettings()
+                HostGameDefaults.save(context, settings)
+                writeCoopRestoreChoice(context.filesDir, record.game, record.coopRestoreSelection())
+                val requirement = MissionScanner.requirement(record.game, mission, offerDownload = true)
+                hostGame(resumeCallsign, settings, requirement)
+            }
+            return
         }
+        val hostAddr = record.lanHostAddr ?: return
+        ensureDiscovery(resumeCallsign)
         resumeStatus = "Looking for last host"
         coroutineScope.launch(Dispatchers.IO) {
             val foundLobby =
@@ -633,36 +615,6 @@ private fun LanDiscoveryView(
                 resumeStatus = if (foundLobby) null else "Last host not found"
             }
         }
-    }
-
-    // Start/stop discovery with lifecycle
-    DisposableEffect(permissionGranted) {
-        if (permissionGranted && !isDiscovering) {
-            LobbyService.startDiscovery(context, callsign)
-        }
-        onDispose {
-            // Don't stop discovery on recomposition, only when leaving the screen
-        }
-    }
-
-    // Re-check permission when returning from Settings
-    val lifecycleOwner = remember(context) { context.findLifecycleOwner() }
-    DisposableEffect(lifecycleOwner, context) {
-        val owner = lifecycleOwner ?: return@DisposableEffect onDispose {}
-        val observer =
-            LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME && Build.VERSION.SDK_INT >= 33) {
-                    val granted =
-                        ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.NEARBY_WIFI_DEVICES,
-                        ) == PackageManager.PERMISSION_GRANTED
-                    permissionGranted = granted
-                    if (granted) permissionPermanentlyDenied = false
-                }
-            }
-        owner.lifecycle.addObserver(observer)
-        onDispose { owner.lifecycle.removeObserver(observer) }
     }
 
     // Consume LAN launch events (from host Start or joiner receiving START)
@@ -779,13 +731,7 @@ private fun LanDiscoveryView(
                             }
                         } else {
                             Button(
-                                onClick = {
-                                    if (Build.VERSION.SDK_INT >= 33) {
-                                        permissionLauncher.launch(
-                                            Manifest.permission.NEARBY_WIFI_DEVICES,
-                                        )
-                                    }
-                                },
+                                onClick = { withLanPermission { ensureDiscovery(callsign) } },
                                 modifier = Modifier.focusRequester(actionFocus),
                             ) {
                                 Text("Grant Permission")
@@ -798,19 +744,12 @@ private fun LanDiscoveryView(
         }
 
         // -- Action buttons --
-        val offerRecord = resolvedResumeRecord?.takeIf { it.isHostLanCoop() || it.isClientLanCoop() }
         if (!dismissResumeOffer && offerRecord != null && !isHosting) {
             item {
                 MultiplayerResumeOfferCard(
                     record = offerRecord,
                     primaryLabel = if (offerRecord.isHostLanCoop()) "Host Last Coop" else "Find Last Host",
-                    onPrimary = {
-                        if (permissionGranted || Build.VERSION.SDK_INT < 33) {
-                            if (offerRecord.isHostLanCoop()) hostResume(offerRecord) else clientResume(offerRecord)
-                        } else {
-                            permissionLauncher.launch(Manifest.permission.NEARBY_WIFI_DEVICES)
-                        }
-                    },
+                    onPrimary = { withLanPermission { resumeGame(offerRecord) } },
                     onDismiss = { dismissResumeOffer = true },
                 )
                 resumeStatus?.let {
@@ -826,78 +765,16 @@ private fun LanDiscoveryView(
         }
 
         item {
+            val focus = if (lanActionHasInitialFocus) Modifier.focusRequester(actionFocus) else Modifier
             if (isHosting) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                OutlinedButton(
+                    onClick = {
+                        LobbyService.stopHosting()
+                        hostedVisualSummary = ModManager.VisualReplacementSummary()
+                    },
+                    modifier = Modifier.fillMaxWidth().then(focus),
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            LobbyService.stopHosting()
-                            hostedVisualSummary = ModManager.VisualReplacementSummary()
-                        },
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .then(if (lanActionHasInitialFocus) Modifier.focusRequester(actionFocus) else Modifier),
-                    ) {
-                        Text("Stop Hosting")
-                    }
-                }
-            } else if (isLandscape) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Button(
-                        onClick = {
-                            if (permissionGranted || Build.VERSION.SDK_INT < 33) {
-                                showHostDialog = true
-                            } else {
-                                permissionLauncher.launch(
-                                    Manifest.permission.NEARBY_WIFI_DEVICES,
-                                )
-                            }
-                        },
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .then(if (lanActionHasInitialFocus) Modifier.focusRequester(actionFocus) else Modifier),
-                    ) {
-                        Text("Host LAN Game")
-                    }
-                    if (!isDiscovering) {
-                        Button(
-                            onClick = {
-                                if (permissionGranted) {
-                                    LobbyService.startDiscovery(context, callsign)
-                                } else if (Build.VERSION.SDK_INT >= 33) {
-                                    permissionLauncher.launch(
-                                        Manifest.permission.NEARBY_WIFI_DEVICES,
-                                    )
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("Start Scanning")
-                        }
-                    } else {
-                        OutlinedButton(
-                            onClick = { LobbyService.stopDiscovery() },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("Stop Scanning")
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = { showJoinByIpDialog = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Join by IP")
-                    }
+                    Text("Stop Hosting")
                 }
             } else {
                 Row(
@@ -905,44 +782,28 @@ private fun LanDiscoveryView(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Button(
-                        onClick = {
-                            if (permissionGranted || Build.VERSION.SDK_INT < 33) {
-                                showHostDialog = true
-                            } else {
-                                permissionLauncher.launch(
-                                    Manifest.permission.NEARBY_WIFI_DEVICES,
-                                )
-                            }
-                        },
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .then(if (lanActionHasInitialFocus) Modifier.focusRequester(actionFocus) else Modifier),
+                        onClick = { withLanPermission { showHostDialog = true } },
+                        modifier = Modifier.weight(1f).then(focus),
                     ) {
                         Text("Host LAN Game")
                     }
-                    if (!isDiscovering) {
+                    if (isDiscovering) {
+                        OutlinedButton(onClick = { LobbyService.stopDiscovery() }, modifier = Modifier.weight(1f)) {
+                            Text("Stop Scanning")
+                        }
+                    } else {
                         Button(
-                            onClick = {
-                                if (permissionGranted) {
-                                    LobbyService.startDiscovery(context, callsign)
-                                } else if (Build.VERSION.SDK_INT >= 33) {
-                                    permissionLauncher.launch(
-                                        Manifest.permission.NEARBY_WIFI_DEVICES,
-                                    )
-                                }
-                            },
+                            onClick = { withLanPermission { ensureDiscovery(callsign) } },
                             modifier = Modifier.weight(1f),
                         ) {
                             Text("Start Scanning")
                         }
-                    } else {
-                        OutlinedButton(
-                            onClick = { LobbyService.stopDiscovery() },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("Stop Scanning")
-                        }
+                    }
+                }
+                if (isLandscape) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { showJoinByIpDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Join by IP")
                     }
                 }
             }
@@ -1009,8 +870,8 @@ private fun LanDiscoveryView(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                if (hostedMode == "coop") {
-                    CoopRestoreSelectionSummary(hostedGame, hostedLevelNum)
+                if (hostedSettings.mode == "coop") {
+                    CoopRestoreSelectionSummary(hostedSettings.game, hostedSettings.levelNum)
                 }
                 if (saveChecking) Text("Checking save...")
                 saveWarning?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -1021,19 +882,20 @@ private fun LanDiscoveryView(
                 }
                 Button(
                     onClick = {
-                        onLaunchRequested(hostedGame)
+                        val settings = hostedSettings
+                        onLaunchRequested(settings.game)
                         coroutineScope.launch(Dispatchers.IO) {
                             LobbyService.startGame(
-                                hostedDifficulty,
-                                hostedLevelNum,
-                                coopQol = hostedCoopQol,
-                                duplicateEnergyShields = hostedDuplicateEnergyShields,
-                                fullDeathSpew = hostedFullDeathSpew,
-                                coopBriefings = hostedCoopBriefings,
-                                allowSecretWarps = hostedAllowSecretWarps,
-                                playerSpewNoExpire = hostedPlayerSpewNoExpire,
-                                clientsCanRequestRewind = hostedClientsCanRequestRewind,
-                                restrictNonCoopFovToBase = hostedRestrictNonCoopFovToBase,
+                                settings.difficulty,
+                                settings.levelNum,
+                                coopQol = settings.coopQol,
+                                duplicateEnergyShields = settings.duplicateEnergyShields,
+                                fullDeathSpew = settings.fullDeathSpew,
+                                coopBriefings = settings.coopBriefings,
+                                allowSecretWarps = settings.allowSecretWarps,
+                                playerSpewNoExpire = settings.playerSpewNoExpire,
+                                clientsCanRequestRewind = settings.clientsCanRequestRewind,
+                                restrictNonCoopFovToBase = settings.restrictNonCoopFovToBase,
                             )
                         }
                     },
@@ -1114,56 +976,9 @@ private fun LanDiscoveryView(
             title = "Host LAN Game",
             confirmLabel = "Host",
             missionDownloadSupported = true,
-            onCreate = {
-                game,
-                mission,
-                missionRequirement,
-                mode,
-                maxPlayers,
-                difficulty,
-                levelNum,
-                coopQol,
-                duplicateEnergyShields,
-                fullDeathSpew,
-                coopBriefings,
-                allowSecretWarps,
-                playerSpewNoExpire,
-                clientsCanRequestRewind,
-                restrictNonCoopFovToBase,
-                ->
+            onCreate = { settings, requirement ->
                 showHostDialog = false
-                hostedGame = game
-                hostedMode = mode
-                hostedMission = mission
-                hostedDifficulty = difficulty
-                hostedLevelNum = levelNum
-                hostedCoopQol = coopQol
-                hostedDuplicateEnergyShields = duplicateEnergyShields
-                hostedFullDeathSpew = fullDeathSpew
-                hostedCoopBriefings = coopBriefings
-                hostedAllowSecretWarps = allowSecretWarps
-                hostedPlayerSpewNoExpire = playerSpewNoExpire
-                hostedClientsCanRequestRewind = clientsCanRequestRewind
-                hostedRestrictNonCoopFovToBase = restrictNonCoopFovToBase
-                coroutineScope.launch {
-                    val visualSummary = VisualReplacementPolicy.summaryForPvp(context, game, mode)
-                    hostedVisualSummary = visualSummary
-                    withContext(Dispatchers.IO) {
-                        LobbyService.hostLobby(
-                            callsign,
-                            game,
-                            mission ?: "",
-                            mode,
-                            maxPlayers,
-                            missionRequirement = missionRequirement,
-                            restrictNonCoopFovToBase = restrictNonCoopFovToBase,
-                            stockVisualsEnforced = visualSummary.hasOmittedVisuals,
-                            omittedVisualModCount = visualSummary.omittedModCount,
-                            omittedVisualTextureCount = visualSummary.omittedTextureCount,
-                            omittedVisualModNames = visualSummary.omittedModNames,
-                        )
-                    }
-                }
+                coroutineScope.launch { hostGame(callsign, settings, requirement) }
             },
             onDismiss = { showHostDialog = false },
         )

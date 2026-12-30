@@ -16,7 +16,7 @@ try {
     foreach ($mode in @('pool', 'stage', 'error', 'exit', 'timeout')) {
         $directory = New-Item -ItemType Directory -Path (Join-Path $output $mode)
         $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
-        Set-HeadlessProcessArguments -StartInfo $start -Arguments @('-NoProfile', '-File', $fixture, '-Mode', $mode, '-OutputRoot', $directory.FullName)
+        Set-CompatibleProcessArguments -StartInfo $start -Arguments @('-NoProfile', '-File', $fixture, '-Mode', $mode, '-OutputRoot', $directory.FullName)
         $start.UseShellExecute = $false
         $start.CreateNoWindow = $true
         $owner = [Diagnostics.Process]::Start($start)

@@ -1,7 +1,6 @@
 /* Shared Android music controls for d1/main/songs.c and d2/main/songs.c. */
 
 #include <stdio.h>
-#include <string.h>
 
 #include "config.h"
 #include "music_track_json.h"
@@ -100,118 +99,49 @@ static int redbook_play_track_with_resume(int track)
 	return 0;
 }
 
-static int redbook_find_adjacent_audio_track(int direction)
+static int songs_step_track(int direction)
 {
-	int total_tracks, current_track, i;
-
-	if (!RBAEnabled())
-		return 0;
-	total_tracks = RBAGetNumberOfTracks();
-	if (total_tracks <= 0)
-		return 0;
-	current_track = RBAGetTrackNum();
-	if (current_track < 1 || current_track > total_tracks)
-		current_track = 1;
-
-	for (i = 1; i <= total_tracks; i++) {
-		int track = current_track + direction * i;
-		while (track < 1)
-			track += total_tracks;
-		while (track > total_tracks)
-			track -= total_tracks;
-		if (RBAIsAudioTrack(track))
-			return track;
+	switch (GameCfg.MusicType) {
+		case MUSIC_TYPE_BUILTIN: {
+			int track = Song_playing;
+			if (track < SONG_FIRST_LEVEL_SONG || track >= Num_bim_songs)
+				return songs_play_specific_track(SONG_FIRST_LEVEL_SONG);
+			track += direction;
+			if (track < SONG_FIRST_LEVEL_SONG)
+				track = Num_bim_songs - 1;
+			else if (track >= Num_bim_songs)
+				track = SONG_FIRST_LEVEL_SONG;
+			return songs_play_specific_track(track);
+		}
+		case MUSIC_TYPE_REDBOOK: {
+			int track = RBAFindAdjacentAudioTrack(RBAGetTrackNum(), direction);
+			// The CD controls return the selected track number on success.
+			return track && redbook_play_track_with_resume(track) ? track : 0;
+		}
+#ifdef USE_SDLMIXER
+		case MUSIC_TYPE_CUSTOM: {
+			const int count = GameCfg.CMLevelMusicTrack[1];
+			const int current = GameCfg.CMLevelMusicTrack[0];
+			if (count <= 0)
+				return 0;
+			if (direction > 0)
+				return songs_play_specific_track(current < 0 || current >= count - 1 ? 0 : current + 1);
+			return songs_play_specific_track(current <= 0 || current >= count ? count - 1 : current - 1);
+		}
+#endif
+		default:
+			return 0;
 	}
-
-	return 0;
 }
 
 int songs_next_track(void)
 {
-	int n_level_songs;
-
-	switch (GameCfg.MusicType) {
-		case MUSIC_TYPE_BUILTIN: {
-			int track;
-			n_level_songs = Num_bim_songs - SONG_FIRST_LEVEL_SONG;
-			if (n_level_songs <= 0)
-				return 0;
-			if (Song_playing < SONG_FIRST_LEVEL_SONG)
-				track = SONG_FIRST_LEVEL_SONG;
-			else
-				track = SONG_FIRST_LEVEL_SONG +
-				        ((Song_playing - SONG_FIRST_LEVEL_SONG + 1) % n_level_songs);
-			if (songs_play_file(BIMSongs[track].filename, 1, NULL)) {
-				Song_playing = track;
-				track_overlay_notify_mission_music(BIMSongs[track].filename, track);
-				return 1;
-			}
-			return 0;
-		}
-
-		case MUSIC_TYPE_REDBOOK: {
-			int track = redbook_find_adjacent_audio_track(1);
-			if (track > 0 && redbook_play_track_with_resume(track))
-				return track;
-			return 0;
-		}
-
-#ifdef USE_SDLMIXER
-		case MUSIC_TYPE_CUSTOM:
-			if (!jukebox_is_loaded() || GameCfg.CMLevelMusicTrack[1] <= 0)
-				return 0;
-			GameCfg.CMLevelMusicTrack[0]++;
-			if (GameCfg.CMLevelMusicTrack[0] >= GameCfg.CMLevelMusicTrack[1])
-				GameCfg.CMLevelMusicTrack[0] = 0;
-			return jukebox_play();
-#endif
-		default:
-			return 0;
-	}
+	return songs_step_track(1);
 }
 
 int songs_prev_track(void)
 {
-	int n_level_songs;
-
-	switch (GameCfg.MusicType) {
-		case MUSIC_TYPE_BUILTIN: {
-			int track;
-			n_level_songs = Num_bim_songs - SONG_FIRST_LEVEL_SONG;
-			if (n_level_songs <= 0)
-				return 0;
-			if (Song_playing < SONG_FIRST_LEVEL_SONG)
-				track = SONG_FIRST_LEVEL_SONG;
-			else
-				track = SONG_FIRST_LEVEL_SONG +
-				        ((Song_playing - SONG_FIRST_LEVEL_SONG - 1 + n_level_songs) % n_level_songs);
-			if (songs_play_file(BIMSongs[track].filename, 1, NULL)) {
-				Song_playing = track;
-				track_overlay_notify_mission_music(BIMSongs[track].filename, track);
-				return 1;
-			}
-			return 0;
-		}
-
-		case MUSIC_TYPE_REDBOOK: {
-			int track = redbook_find_adjacent_audio_track(-1);
-			if (track > 0 && redbook_play_track_with_resume(track))
-				return track;
-			return 0;
-		}
-
-#ifdef USE_SDLMIXER
-		case MUSIC_TYPE_CUSTOM:
-			if (!jukebox_is_loaded() || GameCfg.CMLevelMusicTrack[1] <= 0)
-				return 0;
-			GameCfg.CMLevelMusicTrack[0]--;
-			if (GameCfg.CMLevelMusicTrack[0] < 0)
-				GameCfg.CMLevelMusicTrack[0] = GameCfg.CMLevelMusicTrack[1] - 1;
-			return jukebox_play();
-#endif
-		default:
-			return 0;
-	}
+	return songs_step_track(-1);
 }
 
 int songs_play_specific_track(int track)
@@ -242,9 +172,18 @@ int songs_play_specific_track(int track)
 	}
 }
 
+static const char *builtin_track_name(int track)
+{
+	const char *filename = BIMSongs[track].filename;
+	const char *name = mission_music_names_lookup(filename);
+	return name && name[0] ? name : filename;
+}
+
 int songs_get_track_info(int *out_type, int *out_track, int *out_total,
                          char *out_name, int name_size)
 {
+	if (!out_type || !out_track || !out_total || !out_name || name_size <= 0)
+		return -1;
 	*out_type = GameCfg.MusicType;
 	*out_name = '\0';
 
@@ -254,37 +193,31 @@ int songs_get_track_info(int *out_type, int *out_track, int *out_total,
 				return -1;
 			*out_track = Song_playing;
 			*out_total = Num_bim_songs - SONG_FIRST_LEVEL_SONG;
-			{
-				const char *decoded = mission_music_names_lookup(BIMSongs[Song_playing].filename);
-				strncpy(out_name, decoded && decoded[0] ? decoded : BIMSongs[Song_playing].filename, name_size - 1);
-			}
-			out_name[name_size - 1] = '\0';
+			snprintf(out_name, name_size, "%s", builtin_track_name(Song_playing));
 			return 0;
 
 		case MUSIC_TYPE_REDBOOK: {
-			int src_idx = 0;
-			if (RBAGetCurrentTrackInfo(out_track, out_name, name_size, &src_idx) != 0)
+			if (RBAGetCurrentTrackInfo(out_track, out_name, name_size, NULL) != 0)
 				return -1;
 			*out_total = RBAGetNumberOfTracks();
 			return 0;
 		}
 
 #ifdef USE_SDLMIXER
-		case MUSIC_TYPE_CUSTOM:
-			if (!jukebox_is_loaded() || GameCfg.CMLevelMusicTrack[0] < 0)
+		case MUSIC_TYPE_CUSTOM: {
+			const int current = GameCfg.CMLevelMusicTrack[0];
+			const int count = GameCfg.CMLevelMusicTrack[1];
+			if (!jukebox_is_loaded() || current < 0 || current >= count)
 				return -1;
-			*out_track = GameCfg.CMLevelMusicTrack[0];
-			*out_total = GameCfg.CMLevelMusicTrack[1];
-			{
-				char *cur = jukebox_current();
-				const char *decoded = cur ? jukebox_names_lookup(cur) : NULL;
-				if (decoded && decoded[0]) {
-					strncpy(out_name, decoded, name_size - 1);
-				} else if (cur)
-					strncpy(out_name, cur, name_size - 1);
-				out_name[name_size - 1] = '\0';
+			*out_track = current;
+			*out_total = count;
+			const char *file = jukebox_current();
+			if (file) {
+				const char *name = jukebox_names_lookup(file);
+				snprintf(out_name, name_size, "%s", name && name[0] ? name : file);
 			}
 			return 0;
+		}
 #endif
 		default:
 			return -1;
@@ -299,15 +232,10 @@ int songs_get_track_list(char *buf, size_t buf_size)
 	music_track_json_begin(&writer, buf, buf_size);
 
 	switch (GameCfg.MusicType) {
-		case MUSIC_TYPE_BUILTIN: {
-			int n = Num_bim_songs - SONG_FIRST_LEVEL_SONG;
-			for (i = 0; i < n; i++) {
-				const char *name = mission_music_names_lookup(BIMSongs[SONG_FIRST_LEVEL_SONG + i].filename);
-				music_track_json_add(&writer, SONG_FIRST_LEVEL_SONG + i,
-				                     name && name[0] ? name : BIMSongs[SONG_FIRST_LEVEL_SONG + i].filename);
-			}
+		case MUSIC_TYPE_BUILTIN:
+			for (i = SONG_FIRST_LEVEL_SONG; i < Num_bim_songs; ++i)
+				music_track_json_add(&writer, i, builtin_track_name(i));
 			break;
-		}
 		case MUSIC_TYPE_REDBOOK: {
 			int total = RBAGetNumberOfTracks();
 			for (i = 1; i <= total; i++) {

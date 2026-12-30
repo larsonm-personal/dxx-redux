@@ -10,7 +10,7 @@ class AutoselectOrderValidationTest(unittest.TestCase):
         source = (REPO_ROOT / "android/app/src/main/cpp/android_autoselect.cpp").read_text(encoding="utf-8")
         writer = source.index("JNI_FUNC(nativeWriteAutoselect)")
         validation = source.index("read_valid_order", writer)
-        scan = source.index("for_each_pilot", validation)
+        scan = source.index("const pilot_files files(", validation)
 
         self.assertLess(validation, scan)
         self.assertIn("raw[i] < 0 || raw[i] > 255", source)
@@ -32,8 +32,8 @@ class AutoselectOrderValidationTest(unittest.TestCase):
     def test_summary_uses_nanoseconds_and_a_stable_exact_tie_breaker(self) -> None:
         source = (REPO_ROOT / "android/app/src/main/cpp/android_autoselect.cpp").read_text(encoding="utf-8")
 
-        self.assertIn("st.st_mtim.tv_nsec", source)
-        self.assertIn("strcmp(path, rc->newest_path) < 0", source)
+        self.assertIn("std::tie(time.tv_sec, time.tv_nsec)", source)
+        self.assertIn("stamp == best && path < newest_path", source)
 
     def test_gameplay_stops_autoselect_at_separator(self) -> None:
         for game in ("d1", "d2"):

@@ -19,26 +19,24 @@ private const val ZIP64_SENTINEL_16 = 0xffff
 private const val ZIP64_SENTINEL_32 = 0xffffffffL
 private const val ZIP_SUPPORTED_FLAGS = 0x080e
 
-internal fun openZipInputStreamSkippingPreamble(
+// Own the temporary file for exactly as long as the reader needs its ZIP stream
+internal inline fun <T> withStagedZip(
     input: InputStream,
     stagingDirectory: File? = null,
     maxSourceBytes: Long = ExtractionLimits.MAX_ZIP_SOURCE_BYTES,
-): ZipInputStream {
+    read: (ZipInputStream, Long) -> T,
+): T {
     val staged = File.createTempFile("dxx-zip-", ".tmp", stagingDirectory)
     try {
-        stageBoundedZip(input, staged, maxSourceBytes)
+        val sourceBytes = stageBoundedZip(input, staged, maxSourceBytes)
         val firstLocalHeader = validateZipAndFindFirstLocalHeader(staged)
-        val stagedInput = FileInputStream(staged)
-        return try {
-            stagedInput.channel.position(firstLocalHeader)
-            StagedZipInputStream(stagedInput, staged)
-        } catch (e: Exception) {
-            stagedInput.close()
-            throw e
+        return FileInputStream(staged).use { file ->
+            file.channel.position(firstLocalHeader)
+            // Legacy ZIP names use CP437. ZipInputStream honors the per-entry UTF-8 flag
+            ZipInputStream(file, Charset.forName("IBM437")).use { zip -> read(zip, sourceBytes) }
         }
-    } catch (e: Exception) {
+    } finally {
         staged.delete()
-        throw e
     }
 }
 
@@ -46,7 +44,7 @@ private fun stageBoundedZip(
     input: InputStream,
     staged: File,
     maxSourceBytes: Long,
-) {
+): Long {
     // A one-shot stream cannot prove its trailing central directory before it is staged
     require(maxSourceBytes > 0L) { "ZIP source limit must be positive" }
     val buffer = ByteArray(64 * 1024)
@@ -55,7 +53,9 @@ private fun stageBoundedZip(
         staged.outputStream().buffered().use { output ->
             while (true) {
                 val remaining = maxSourceBytes - total
-                val count = source.read(buffer, 0, minOf(buffer.size.toLong(), remaining + 1).toInt())
+                // Read one extra byte at the limit so an exact fit can be distinguished from excess data
+                val requested = if (remaining >= buffer.size) buffer.size else remaining.toInt() + 1
+                val count = source.read(buffer, 0, requested)
                 if (count < 0) break
                 if (count == 0) continue
                 if (count.toLong() > remaining) throw ZipException("ZIP source exceeds $maxSourceBytes bytes")
@@ -64,6 +64,7 @@ private fun stageBoundedZip(
             }
         }
     }
+    return total
 }
 
 private fun validateZipAndFindFirstLocalHeader(staged: File): Long =
@@ -213,17 +214,3 @@ private fun RandomAccessFile.readU16(): Int {
 }
 
 private fun RandomAccessFile.readU32(): Long = readU16().toLong() or (readU16().toLong() shl 16)
-
-// Legacy ZIP names use CP437; ZipInputStream still honors the per-entry UTF-8 flag
-private class StagedZipInputStream(
-    input: FileInputStream,
-    private val staged: File,
-) : ZipInputStream(input, Charset.forName("IBM437")) {
-    override fun close() {
-        try {
-            super.close()
-        } finally {
-            staged.delete()
-        }
-    }
-}

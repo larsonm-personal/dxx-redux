@@ -4,10 +4,14 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class AudioSourceManagerPersistenceTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun importedCdAudioTracksContributeToFingerprintInventory() {
         fun source(
@@ -30,8 +34,7 @@ class AudioSourceManagerPersistenceTest {
 
     @Test
     fun fileSetScopedRegistriesKeepSourcesIsolated() {
-        val filesDir = File("build/test-audiosrc-file-set-isolation").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.root
         val setA = File(filesDir, "sets/a").apply { mkdirs() }
         val setB = File(filesDir, "sets/b").apply { mkdirs() }
         val managerA = AudioSourceManager(filesDir, setA)
@@ -47,14 +50,7 @@ class AudioSourceManagerPersistenceTest {
                 audioTrackCount = 1,
                 legacyDiscId = 0L,
             )
-        AudioSourceManager::class.java.getDeclaredField("sources").apply {
-            isAccessible = true
-            set(managerA, mutableListOf(source))
-        }
-        AudioSourceManager::class.java.getDeclaredMethod("save").apply {
-            isAccessible = true
-            invoke(managerA)
-        }
+        managerA.addSource(source)
 
         assertEquals(listOf("set-a-disc"), AudioSourceManager(filesDir, setA).getSources().map { it.id })
         assertTrue(managerB.getSources().isEmpty())
@@ -65,8 +61,7 @@ class AudioSourceManagerPersistenceTest {
 
     @Test
     fun managedCueBundleRemainsRegisteredWhenItsContentEntryIsDisabled() {
-        val filesDir = File("build/test-audiosrc-managed-content-toggle").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.root
         val setDir = File(filesDir, "sets/default").apply { mkdirs() }
         File(setDir, "disc.cue").writeText("FILE disc.bin BINARY\n  TRACK 01 MODE1/2352\n")
         File(setDir, "disc.bin").writeText("disc")
@@ -89,14 +84,7 @@ class AudioSourceManagerPersistenceTest {
                 audioTrackCount = 1,
                 legacyDiscId = 0L,
             )
-        AudioSourceManager::class.java.getDeclaredField("sources").apply {
-            isAccessible = true
-            set(audioManager, mutableListOf(source))
-        }
-        AudioSourceManager::class.java.getDeclaredMethod("save").apply {
-            isAccessible = true
-            invoke(audioManager)
-        }
+        audioManager.addSource(source)
 
         assertTrue(audioManager.writePlaylist())
         contentManager.setEnabled(contentId, false)
@@ -107,9 +95,7 @@ class AudioSourceManagerPersistenceTest {
 
     @Test
     fun savesMultipleBinContentUris() {
-        val filesDir = File("build/test-audiosrc-persistence-multibin").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.root
 
         val manager = AudioSourceManager(filesDir)
         val source =
@@ -126,14 +112,7 @@ class AudioSourceManagerPersistenceTest {
                 binContentUris = listOf("content://disc-a", "content://disc-b"),
                 cueContentUri = "content://disc-cue",
             )
-        AudioSourceManager::class.java.getDeclaredField("sources").apply {
-            isAccessible = true
-            set(manager, mutableListOf(source))
-        }
-        AudioSourceManager::class.java.getDeclaredMethod("save").apply {
-            isAccessible = true
-            invoke(manager)
-        }
+        manager.addSource(source)
 
         val saved = JSONObject(File(filesDir, "audio_sources.json").readText())
         val savedSource = saved.getJSONArray("sources").getJSONObject(0)
@@ -153,9 +132,7 @@ class AudioSourceManagerPersistenceTest {
 
     @Test
     fun removingSourceRetainsUrisOwnedByRemainingSources() {
-        val filesDir = File("build/test-audiosrc-remove-shared-tree").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.root
         val tree = "content://provider/tree/music"
         val firstBin = "$tree/document/music%2Ffirst.bin"
         val secondBin = "$tree/document/music%2Fsecond.bin"
@@ -176,10 +153,8 @@ class AudioSourceManagerPersistenceTest {
             binContentUris = listOf(binUri),
         )
 
-        AudioSourceManager::class.java.getDeclaredField("sources").apply {
-            isAccessible = true
-            set(manager, mutableListOf(source("first", firstBin), source("second", secondBin)))
-        }
+        manager.addSource(source("first", firstBin))
+        manager.addSource(source("second", secondBin))
 
         var removedUris: Collection<String> = emptyList()
         var retainedUris: Collection<String> = emptyList()
@@ -202,9 +177,7 @@ class AudioSourceManagerPersistenceTest {
 
     @Test
     fun emptyPlaylistGenerationPreservesLastPublishedPlaylist() {
-        val filesDir = File("build/test-audiosrc-preserve-playlist").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.root
         val playlist = File(filesDir, "audio_playlist.json")
         playlist.writeText("last-good\n")
 

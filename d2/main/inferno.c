@@ -541,7 +541,8 @@ int main(int argc, char *argv[])
 
 	con_printf(CON_VERBOSE, "Going into graphics mode...\n");
 	CHECKPOINT("calling gr_set_mode");
-	gr_set_mode(Game_screen_mode);
+	if (gr_set_mode(Game_screen_mode))
+		Error("%s (%ux%u)", TXT_CANNOT_SET_SCREEN, SM_W(Game_screen_mode), SM_H(Game_screen_mode));
 	CHECKPOINT("gr_set_mode done");
 
 	// Load the palette stuff. Returns non-zero if error.

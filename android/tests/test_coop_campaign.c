@@ -47,6 +47,8 @@ static void campaign_visits(void)
 	assert(world && world->size == sizeof(base) && !memcmp(world->data, base, sizeof(base)));
 	/* Return, then reach the same secret from a later base */
 	assert(coop_campaign_put_world(&campaign, -2, COOP_CAMPAIGN_AVAILABLE, secret, sizeof(secret)));
+	/* An empty first-visit destination cannot replace a stored snapshot */
+	assert(!coop_campaign_put_world(&campaign, -2, COOP_CAMPAIGN_AVAILABLE, NULL, 0));
 	coop_campaign_remove_world(&campaign, 10);
 	campaign.active_level = 11;
 	campaign.entered_from = 0;
@@ -143,6 +145,14 @@ static void prepared_travel(void)
 	/* Invalid replacement requests preserve an already prepared operation */
 	assert(!coop_campaign_prepare_enter(&live, 2, 0, base, sizeof(base), &travel));
 	assert(travel.action == COOP_CAMPAIGN_ENTER && travel.destination.level == -2);
+	/* A malformed operation must leave both owners intact for a retry */
+	travel.next.mission[1] = '1';
+	assert(!coop_campaign_commit_travel(&live, &travel));
+	travel.next.mission[1] = '2';
+	travel.action = COOP_CAMPAIGN_ENDGAME;
+	assert(!coop_campaign_commit_travel(&live, &travel));
+	travel.action = COOP_CAMPAIGN_ENTER;
+	assert(live.active_level == 10 && live.generation == generation && !live.world_count);
 	assert(coop_campaign_commit_travel(&live, &travel));
 	assert(!coop_campaign_commit_travel(&live, &travel));
 	assert(live.active_level == -2 && live.entered_from == 10 && live.base_returnable);
@@ -154,6 +164,13 @@ static void prepared_travel(void)
 	assert(travel.destination.size == sizeof(base) && !memcmp(travel.destination.data, base, sizeof(base)));
 	travel_roundtrip(&travel);
 	assert(live.active_level == -2 && coop_campaign_find_world(&live, 10));
+	/* The next archive and destination can agree but still refer to the wrong base */
+	travel.next.active_level = travel.destination.level = 11;
+	assert(!coop_campaign_can_commit_travel(&live, &travel));
+	assert(!coop_campaign_commit_travel(&live, &travel));
+	assert(live.active_level == -2 && coop_campaign_find_world(&live, 10));
+	travel.next.active_level = travel.destination.level = 10;
+	assert(coop_campaign_can_commit_travel(&live, &travel));
 	assert(coop_campaign_commit_travel(&live, &travel));
 	assert(live.active_level == 10 && !live.entered_from && !live.base_returnable);
 	world = coop_campaign_find_world(&live, -2);
@@ -187,6 +204,9 @@ static void prepared_travel(void)
 	assert(travel.action == COOP_CAMPAIGN_ADVANCE && travel.destination.level == 11);
 	assert(!travel.destination.data);
 	travel_roundtrip(&travel);
+	travel.next.active_level = travel.destination.level = 12;
+	assert(!coop_campaign_commit_travel(&live, &travel));
+	travel.next.active_level = travel.destination.level = 11;
 	assert(coop_campaign_commit_travel(&live, &travel));
 	assert(live.active_level == 11 && coop_campaign_find_world(&live, -2));
 	coop_campaign_clear(&live);

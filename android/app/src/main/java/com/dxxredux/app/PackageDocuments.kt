@@ -187,7 +187,7 @@ object PackageDocuments {
         } else {
             val truncated = bytes.size > limit
             MissionZip.TextFileContent(
-                MissionZip.decodeLegacyText(bytes.copyOf(minOf(bytes.size, limit)), truncated),
+                decodeLegacyText(bytes.copyOf(minOf(bytes.size, limit)), truncated),
                 truncated,
             )
         }

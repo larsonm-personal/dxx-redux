@@ -101,7 +101,6 @@ int main(int argc, char **argv)
 	auto *source_ham = PHYSFSX_openReadBuffered("UUD2.HAM");
 	require(source_ham && PHYSFS_seek(source_ham, 8), "open author's complete HAM");
 	free_polygon_models();
-	init_polygon_models();
 	bm_read_all(source_ham);
 	PHYSFS_close(source_ham);
 	require(converted_metadata == metadata(), "all texture, vclip, eclip and wall metadata matches author's HAM");

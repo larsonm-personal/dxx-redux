@@ -182,4 +182,30 @@ class ConfigImportExportPreferenceTest {
         assertTrue(ConfigImportExport.validateCombinedConfig(preference)?.contains("touch_overlay_enabled") == true)
         assertTrue(ConfigImportExport.validateCombinedConfig(host)?.contains("max_players") == true)
     }
+
+    @Test
+    fun hostDefaultsUseTheirStoredNamesAndRoundTripEveryDeclaredType() {
+        val fields = ConfigImportExport.HOST_PREFERENCES
+        val defaults = ConfigImportExport.exportPreferenceValues(emptyMap<String, Any>(), fields)
+        assertEquals(14, defaults.length())
+        assertEquals("d2", defaults.getString("game"))
+        assertEquals("coop", defaults.getString("mode"))
+        assertEquals("", defaults.getString("mission_d1"))
+        assertEquals("d2", defaults.getString("mission_d2"))
+        val stored =
+            fields.associate { field ->
+                val value =
+                    when (val default = defaults.get(field.key)) {
+                        is Boolean -> !default
+                        is Int -> default + 1
+                        else -> "custom"
+                    }
+                "host_${field.key}" to value
+            }
+        val exported = ConfigImportExport.exportPreferenceValues(stored, fields)
+        val decoded = ConfigImportExport.decodePreferenceValues(exported, fields)
+        assertNull(decoded.error)
+        assertEquals(stored, decoded.values.mapKeys { it.key.storageKey })
+        assertFalse(ConfigImportExport.exportPreferenceValues(stored).has("host_game"))
+    }
 }

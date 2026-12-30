@@ -37,6 +37,12 @@ function(dxx_verified_cached_file prefix suffix output)
                     "Cached ${prefix} SHA-256 mismatch: expected ${dependency_sha256}, got ${cached_sha256}"
             )
         endif()
+    elseif(FETCHCONTENT_FULLY_DISCONNECTED)
+        # This helper fetches files before FetchContent sees them.
+        message(
+            FATAL_ERROR
+                "FETCHCONTENT_FULLY_DISCONNECTED is ON and ${prefix} is missing from ${DXX_DEPENDENCY_CACHE_DIR}"
+        )
     else()
         string(RANDOM LENGTH 16 ALPHABET 0123456789abcdef operation_id)
         set(temporary_file "${cached_file}.${operation_id}.tmp")
@@ -81,12 +87,35 @@ function(dxx_verified_cached_file prefix suffix output)
     set(${output} "${cached_file}" PARENT_SCOPE)
 endfunction()
 
+# Use extraction time on new CMake. Older releases treat DOWNLOAD_EXTRACT_TIMESTAMP as part of the
+# URL hash.
+function(dxx_declare_archive name archive dependency_sha256)
+    if(POLICY CMP0135)
+        cmake_policy(SET CMP0135 NEW)
+    endif()
+    FetchContent_Declare(${name} URL "${archive}" URL_HASH "SHA256=${dependency_sha256}" ${ARGN})
+endfunction()
+
 function(dxx_verified_fetchcontent_declare name prefix)
     dxx_verified_cached_file(${prefix} "tar.gz" dependency_archive)
     dxx_dependency_value(${prefix}_SHA256 dependency_sha256)
-    FetchContent_Declare(${name} URL "${dependency_archive}" URL_HASH "SHA256=${dependency_sha256}"
-                         DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
+    dxx_declare_archive(${name} "${dependency_archive}" "${dependency_sha256}" ${ARGN})
 endfunction()
+
+# Expose the source directory without adding the upstream project's build targets. SOURCE_SUBDIR is
+# available starting with CMake 3.18.
+macro(dxx_verified_source_tree name prefix)
+    if(CMAKE_VERSION VERSION_LESS 3.18)
+        dxx_verified_fetchcontent_declare(${name} ${prefix})
+        FetchContent_GetProperties(${name})
+        if(NOT ${name}_POPULATED)
+            FetchContent_Populate(${name})
+        endif()
+    else()
+        dxx_verified_fetchcontent_declare(${name} ${prefix} SOURCE_SUBDIR dxx-populate-only)
+        FetchContent_MakeAvailable(${name})
+    endif()
+endmacro()
 
 function(dxx_verified_source prefix destination)
     dxx_verified_cached_file(${prefix} "source" cached_source)

@@ -121,13 +121,16 @@ bool hash_archive(const std::string &path, std::string &digest, uint64_t &size)
 	struct stat info{};
 	const auto total = fstat(fileno(file), &info) == 0 ? info.st_size : 0;
 #endif
-	for (size_t bytes; (bytes = std::fread(buffer, 1, sizeof(buffer), file)) != 0;) {
+	for (;;) {
+		const size_t bytes = std::fread(buffer, 1, sizeof(buffer), file);
+		if (!bytes) break;
 		hash.process(buffer, buffer + bytes);
 		size += bytes;
 #ifdef __ANDROID__
 		// Completion belongs to the enclosing load, not just its archive hash
 		android_loading_progress_update("Verifying mission archive", total > 0 ? (size >= static_cast<uint64_t>(total) ? 99 : static_cast<int>(size * 100 / total)) : 0, total > 0 ? 100 : 0);
 #endif
+		if (bytes < sizeof(buffer)) break;
 	}
 	const bool valid = !std::ferror(file);
 	const bool closed = std::fclose(file) == 0;

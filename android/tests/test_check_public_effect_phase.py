@@ -371,7 +371,6 @@ class EffectPhaseTests(unittest.TestCase):
             "type": "meta",
             "game": "d1",
             "mission": "d1",
-            "difficulty": 2,
             "level": 1,
             "difficulty": 2,
             "start_mode": "new_level",

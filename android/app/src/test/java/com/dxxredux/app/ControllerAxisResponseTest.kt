@@ -74,7 +74,11 @@ class ControllerAxisResponseTest {
                 bindings = mapOf("LS_X" to "Turn L/R", "RS_X" to "Slide L/R", "LT" to "Pitch Up", "RT" to "Reverse"),
                 axisResponses = mapOf("LS_X" to custom, "RS_X" to ControllerAxisResponse.FINE),
             )
-        val loaded = controllerConfigStateFromHumanJson(controllerConfigStateToHumanJson(config)).value!!
+        val loaded =
+            HumanReadableConfig
+                .humanJsonToControllerConfig(
+                    HumanReadableConfig.controllerConfigToHumanJson(config),
+                ).value!!
         assertEquals(custom, loaded.axisResponses["LS_X"])
         assertEquals(ControllerAxisResponse.FINE, loaded.axisResponses["RS_X"])
         assertEquals(ControllerAxisResponse.FINE, loaded.axisResponses["LT"])
@@ -88,7 +92,7 @@ class ControllerAxisResponseTest {
     fun shippedPresetExplicitlyUsesFineLookAndLinearMovement() {
         val json = JSONObject(File("src/main/assets/configs/controller/default.json").readText())
         val responses = json.getJSONObject("axis_responses")
-        val config = controllerConfigStateFromHumanJson(json).value!!
+        val config = HumanReadableConfig.humanJsonToControllerConfig(json).value!!
         for (axis in AXIS_CONTROLS.keys) {
             val expected =
                 if (axis == "RS_X" ||
@@ -144,7 +148,10 @@ class ControllerAxisResponseTest {
                 thresholds = mapOf("LT" to 0),
                 axisResponses = mapOf("LT" to ControllerAxisResponse(0.25f, 0.75f)),
             )
-        val parsed = controllerConfigStateFromHumanJson(controllerConfigStateToHumanJson(config))
+        val parsed =
+            HumanReadableConfig.humanJsonToControllerConfig(
+                HumanReadableConfig.controllerConfigToHumanJson(config),
+            )
         assertTrue(parsed.warnings.isEmpty())
         assertEquals(0, parsed.value?.thresholds?.get("LT"))
         assertEquals(config.axisResponses["LT"], parsed.value?.axisResponses?.get("LT"))
