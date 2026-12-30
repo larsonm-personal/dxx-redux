@@ -84,12 +84,14 @@ class IntrospectionAccessorContractsTest(unittest.TestCase):
             self.assertIn(symbol, menu_header + window_header)
 
         cmake = (REPO / "android/app/src/main/cpp/CMakeLists.txt").read_text(encoding="utf-8")
-        common = cmake[cmake.index("set(DXX_ANDROID_GAME_SOURCES") : cmake.index("function(dxx_configure_android_game")]
+        common = re.search(r"set\(DXX_ANDROID_GAME_SOURCES\s+([^)]+)\)", cmake)
+        self.assertIsNotNone(common)
         for source in ("game_menu_introspect_accessors.c", "game_window_introspect_accessors.c"):
-            self.assertEqual(common.count("shared/" + source), 1)
-        self.assertIn("set(_d1_android_game_sources ${DXX_ANDROID_GAME_SOURCES})", cmake)
-        self.assertIn("target_sources(dxx-redux-d1 PRIVATE ${_d1_android_game_sources})", cmake)
-        self.assertIn("target_sources(dxx-redux-d2 PRIVATE ${DXX_ANDROID_GAME_SOURCES})", cmake)
+            self.assertEqual(common.group(1).count("shared/" + source), 1)
+        consumers = re.findall(
+            r"target_sources\(\s*(dxx-redux-d[12])\s+PRIVATE\s+\$\{DXX_ANDROID_GAME_SOURCES\}", cmake
+        )
+        self.assertCountEqual(consumers, ["dxx-redux-d1", "dxx-redux-d2"])
 
 
 if __name__ == "__main__":
