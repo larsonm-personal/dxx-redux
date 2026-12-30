@@ -13,6 +13,58 @@ class AudioSourceManagerPersistenceTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
 
     @Test
+    fun failedWriteDoesNotLeaveAnUnpublishedSourceInMemory() {
+        val blocker = temporaryFolder.newFile("blocked")
+        val manager = AudioSourceManager(blocker)
+        val source = testDisc("unpublished")
+        assertTrue(runCatching { manager.addSource(source) }.isFailure)
+        assertTrue(manager.getSources().isEmpty())
+
+        check(blocker.delete() && blocker.mkdir())
+        val accepted = testDisc("accepted")
+        manager.addSource(accepted)
+        assertEquals(listOf(accepted), AudioSourceManager(blocker).getSources())
+    }
+
+    @Test
+    fun malformedRegistryCannotBeOverwrittenByAnUnrelatedEdit() {
+        val root = temporaryFolder.root
+        val manager = AudioSourceManager(root)
+        manager.addSource(testDisc("one"))
+        val registry = manager.registryFile()
+        val original = registry.readText()
+        registry.writeText("incomplete")
+        val edit = runCatching { manager.addSource(testDisc("two")) }
+        assertTrue(edit.isFailure)
+        assertEquals("incomplete", registry.readText())
+        registry.writeText(original)
+        manager.addSource(testDisc("three"))
+        assertEquals(listOf("one", "three"), AudioSourceManager(root).getSources().map { it.id })
+    }
+
+    @Test
+    fun startupPruningDoesNotRewriteAnUnreadableRegistry() {
+        val root = temporaryFolder.root
+        val registry = AudioSourceManager(root).registryFile().apply { writeText("incomplete") }
+        val manager = AudioSourceManager(root)
+        assertTrue(manager.getSources().isEmpty())
+        assertTrue(manager.pruneMissingSources().isEmpty())
+        assertEquals("incomplete", registry.readText())
+    }
+
+    private fun testDisc(id: String) =
+        AudioSourceManager.AudioSource(
+            id = id,
+            cuePath = "$id.cue",
+            binPaths = listOf("$id.bin"),
+            discLabel = id,
+            discId = "unknown",
+            trackCount = 2,
+            audioTrackCount = 1,
+            legacyDiscId = 0L,
+        )
+
+    @Test
     fun importedCdAudioTracksContributeToFingerprintInventory() {
         fun source(
             id: String,

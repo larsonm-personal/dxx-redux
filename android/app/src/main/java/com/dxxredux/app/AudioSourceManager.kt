@@ -203,14 +203,13 @@ class AudioSourceManager(
         val cueContentUri: String? = null,
     )
 
-    private var sources: MutableList<AudioSource> = mutableListOf()
-    private var loadedRegistryBytes: ByteArray? = null
-    private val sourcesFile
-        get() = File(setDir?.let { File(it, ".content/audio") } ?: filesDir, SOURCES_FILE)
+    private fun registryFor(directory: File?): File =
+        File(directory?.let { File(it, ".content/audio") } ?: filesDir, SOURCES_FILE)
 
-    init {
-        load()
-    }
+    private val sourcesFile = registryFor(setDir)
+
+    @Volatile
+    private var sources = AtomicFilePublication.transaction { readAvailableSources() }
 
     /** All registered audio sources, sorted by user order */
     fun getSources(): List<AudioSource> = sources.sortedBy { it.order }
@@ -230,12 +229,8 @@ class AudioSourceManager(
 
     /** Add a new audio source */
     fun addSource(source: AudioSource) {
-        AtomicFilePublication.transaction {
-            reloadIfChanged()
-            // Remove any existing source with the same id
-            sources.removeAll { it.id == source.id }
-            sources.add(source)
-            save()
+        withCurrentSources {
+            save(sources.filterNot { it.id == source.id } + source)
         }
         logInfo("Added source: ${source.discLabel} (${source.audioTrackCount} audio tracks)")
     }
@@ -255,58 +250,74 @@ class AudioSourceManager(
         revokePermissions: (removedTrackedUris: Collection<String>, retainedTrackedUris: Collection<String>) -> Unit,
     ) {
         val permissions =
-            AtomicFilePublication.transaction {
-                reloadIfChanged()
-                val source = sources.firstOrNull { it.id == id } ?: return@transaction null
-                val removedTrackedUris = source.trackedSafUris()
-                val retainedTrackedUris = sources.filterNot { it.id == id }.flatMap { it.trackedSafUris() }
-                releaseSourceResources(source)
-                sources.removeAll { it.id == id }
-                pruneOrphanedGeneratedMergedFiles()
-                save()
-                removedTrackedUris to retainedTrackedUris
+            withCurrentSources {
+                val removed = sources.filter { it.id == id }
+                if (removed.isEmpty()) return@withCurrentSources null
+                removeSources(removed, clear = false)
             } ?: return
         revokePermissions(permissions.first, permissions.second)
     }
-
-    fun getManagedInternalArtifactPaths(): Set<String> = getManagedInternalArtifactPaths(filesDir, sources)
 
     fun clearAll(
         context: Context? = null,
         retainedTrackedUris: Collection<String> = emptyList(),
     ) {
-        val removedTrackedUris =
-            AtomicFilePublication.transaction {
-                reloadIfChanged()
-                val removed = sources.flatMap { it.trackedSafUris() }
-                closeActivePfds()
-                sources.forEach(::releaseSourceResources)
-                sources.clear()
-                pruneOrphanedGeneratedMergedFiles()
-                sourcesFile.delete()
-                File(filesDir, PLAYLIST_FILE).delete()
-                removed
-            }
+        val (removed, retained) = withCurrentSources { removeSources(sources, clear = true) }
         context?.let {
-            revokeUnusedPersistedReadPermissions(it, removedTrackedUris, retainedTrackedUris)
+            revokeUnusedPersistedReadPermissions(it, removed, retained + retainedTrackedUris)
         }
-    }
-
-    private fun releaseSourceResources(source: AudioSource) {
-        val managedFiles = managedInternalFilesForSource(source)
-        managedFiles.forEach { file ->
-            if (file.exists() && isManagedCdArtifactFile(file, filesDir)) {
-                file.delete()
-            }
-        }
-        cleanupEmptyManagedDirs(managedFiles)
     }
 
     private fun AudioSource.trackedSafUris(): List<String> =
         (binContentUris + listOfNotNull(cueContentUri)).filterNot(::isLocalCdContentPath)
 
-    private fun managedInternalFilesForSource(source: AudioSource): List<File> =
-        getManagedInternalArtifactFilesForSource(filesDir, source)
+    private fun removeSources(
+        removed: List<AudioSource>,
+        clear: Boolean,
+    ): Pair<List<String>, List<String>> {
+        if (clear) {
+            check(!sourcesFile.exists() || sourcesFile.delete()) { "Could not clear $sourcesFile" }
+            sources = emptyList()
+            closeActivePfds()
+            File(filesDir, PLAYLIST_FILE).delete()
+        } else {
+            save(sources - removed.toSet())
+        }
+
+        val removedUris = removed.flatMap { it.trackedSafUris() }
+        val retainedUris = mutableListOf<String>()
+        val retainedFiles = mutableSetOf<File>()
+        try {
+            // Generated disc files and Android grants can be shared across file sets
+            val directories = mutableSetOf(null, setDir)
+            directories += FileSetManager(filesDir).existingSetDirectories()
+            for (directory in directories) {
+                val registry = registryFor(directory)
+                val remaining = if (sameFile(registry, sourcesFile)) sources else readSources(registry)
+                for (source in remaining) {
+                    retainedFiles += getManagedInternalArtifactFilesForSource(filesDir, source).map { it.canonicalFile }
+                    retainedUris += source.trackedSafUris()
+                }
+                if (removedUris.isNotEmpty()) {
+                    retainedUris += SafManifest.forDir(directory ?: filesDir).read().map { it.contentUri }
+                    retainedUris += CustomAudioSetManager(filesDir, directory).trackedSafUris()
+                }
+            }
+        } catch (e: Exception) {
+            // The registry change succeeded. Keep all files and grants when another owner cannot be read
+            runCatching { Log.w(TAG, "Keeping shared disc resources", e) }
+            return emptyList<String>() to emptyList()
+        }
+
+        val unused =
+            removed
+                .flatMap { getManagedInternalArtifactFilesForSource(filesDir, it) }
+                .filterNot { it.canonicalFile in retainedFiles }
+        unused.forEach { it.delete() }
+        cleanupEmptyManagedDirs(unused)
+        if (clear) pruneOrphanedGeneratedMergedFiles(retainedFiles)
+        return removedUris to retainedUris
+    }
 
     private fun cleanupEmptyManagedDirs(files: List<File>) {
         val cleanupRoots =
@@ -339,8 +350,7 @@ class AudioSourceManager(
             a.absoluteFile == b.absoluteFile
         }
 
-    private fun pruneOrphanedGeneratedMergedFiles() {
-        val referencedPaths = getManagedInternalArtifactPaths()
+    private fun pruneOrphanedGeneratedMergedFiles(retainedFiles: Set<File>) {
         val generatedRoot = generatedCdAudioArtifactsDir(filesDir)
         val scanDirs =
             listOf(filesDir, generatedRoot)
@@ -357,7 +367,7 @@ class AudioSourceManager(
                 if (!isOwnedGeneration) return@forEach
                 val binFile = File(cueFile.parentFile, "${cueFile.nameWithoutExtension}.bin")
                 if (!binFile.isFile) return@forEach
-                if (cueFile.absolutePath in referencedPaths || binFile.absolutePath in referencedPaths) return@forEach
+                if (cueFile.canonicalFile in retainedFiles || binFile.canonicalFile in retainedFiles) return@forEach
                 cueFile.delete()
                 binFile.delete()
             }
@@ -372,9 +382,9 @@ class AudioSourceManager(
      */
     fun pruneMissingSources(setDir: File? = null): List<String> =
         AtomicFilePublication.transaction {
-            reloadIfChanged()
+            sources = readAvailableSources()
+            if (sources.isEmpty()) return@transaction emptyList()
             val activeSetDir = setDir ?: activeSetDirOrNull()
-            val pruned = mutableListOf<String>()
             val toRemove =
                 sources.filter { src ->
                     val binContentUris = src.binContentUris
@@ -389,41 +399,24 @@ class AudioSourceManager(
                         resolveExistingFile(name, activeSetDir, includeDisabledManaged = true) == null
                     }
                 }
-            for (src in toRemove) {
-                pruned.add(src.discLabel)
-                logInfo("Pruning stale source: ${src.discLabel} (${src.id})")
-            }
-            if (toRemove.isNotEmpty()) {
-                sources.removeAll(toRemove.toSet())
-                save()
-            }
-            pruned
+            if (toRemove.isNotEmpty()) save(sources - toRemove.toSet())
+            toRemove.map { it.discLabel }
         }
 
     /** Toggle enabled state */
     fun setEnabled(
         id: String,
         enabled: Boolean,
-    ) {
-        AtomicFilePublication.transaction {
-            reloadIfChanged()
-            sources.replaceAll {
-                if (it.id == id) it.copy(enabled = enabled) else it
-            }
-            save()
-        }
+    ) = withCurrentSources {
+        save(sources.map { if (it.id == id) it.copy(enabled = enabled) else it })
     }
 
     fun swapOrder(
         firstId: String,
         secondId: String,
-    ) {
-        AtomicFilePublication.transaction {
-            reloadIfChanged()
-            val order = swappedAudioOrder(getSources().map { it.id }, firstId, secondId) ?: return@transaction
-            sources.replaceAll { it.copy(order = order.getValue(it.id)) }
-            save()
-        }
+    ) = withCurrentSources {
+        val order = swappedAudioOrder(getSources().map { it.id }, firstId, secondId) ?: return@withCurrentSources
+        save(sources.map { it.copy(order = order.getValue(it.id)) })
     }
 
     /**
@@ -601,62 +594,62 @@ class AudioSourceManager(
 
     // ── Persistence ───────────────────────────────────────────────
 
-    private fun load() {
-        val file = sourcesFile
-        loadedRegistryBytes = file.takeIf(File::isFile)?.readBytes()
-        if (!file.exists()) {
-            sources = mutableListOf()
-            return
+    // Always read the current registry under the write lock. An unreadable file must survive an edit
+    private fun <T> withCurrentSources(edit: () -> T): T =
+        AtomicFilePublication.transaction {
+            sources = readSources(sourcesFile)
+            edit()
         }
+
+    private fun readAvailableSources(): List<AudioSource> =
         try {
-            val json = JSONObject(file.readText())
-            val arr = json.getJSONArray("sources")
-            sources =
-                (0 until arr.length())
-                    .map { i ->
-                        val obj = arr.getJSONObject(i)
-                        val binArr = obj.getJSONArray("bins")
-                        val binContentUris =
-                            obj.optJSONArray("bin_content_uris")?.let { uriArr ->
-                                (0 until uriArr.length()).mapNotNull { index ->
-                                    uriArr.optString(index).ifEmpty { null }
-                                }
-                            } ?: emptyList()
-                        AudioSource(
-                            id = obj.getString("id"),
-                            cuePath = obj.getString("cue"),
-                            binPaths = (0 until binArr.length()).map { binArr.getString(it) },
-                            discLabel = obj.optString("label", "Unknown Disc"),
-                            discId = obj.optString("disc_id", "unknown"),
-                            trackCount = obj.optInt("track_count", 0),
-                            audioTrackCount = obj.optInt("audio_track_count", 0),
-                            audioTrackNumbers =
-                                obj.optJSONArray("audio_track_numbers")?.let { numbers ->
-                                    (0 until numbers.length()).map(numbers::getInt)
-                                } ?: emptyList(),
-                            legacyDiscId = obj.optLong("legacy_disc_id", 0),
-                            enabled = obj.optBoolean("enabled", true),
-                            order = obj.optInt("order", 0),
-                            trackNames =
-                                obj.optJSONObject("track_names")?.let { tn ->
-                                    tn.keys().asSequence().associate { k -> k.toInt() to tn.getString(k) }
-                                } ?: emptyMap(),
-                            binContentUris = binContentUris,
-                            cueContentUri = obj.optString("cue_content_uri", "").ifEmpty { null },
-                        )
-                    }.toMutableList()
-            logInfo("Loaded ${sources.size} audio sources")
+            readSources(sourcesFile)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to load $SOURCES_FILE", e)
-            sources = mutableListOf()
+            runCatching { Log.e(TAG, "Failed to load $SOURCES_FILE", e) }
+            emptyList()
+        }
+
+    private fun readSources(file: File): List<AudioSource> {
+        if (!file.exists()) return emptyList()
+        val arr = JSONObject(file.readText()).getJSONArray("sources")
+        return List(arr.length()) { i ->
+            val obj = arr.getJSONObject(i)
+            val binArr = obj.getJSONArray("bins")
+            val binContentUris =
+                obj.optJSONArray("bin_content_uris")?.let { uriArr ->
+                    (0 until uriArr.length()).mapNotNull { index ->
+                        uriArr.optString(index).ifEmpty { null }
+                    }
+                } ?: emptyList()
+            AudioSource(
+                id = obj.getString("id"),
+                cuePath = obj.getString("cue"),
+                binPaths = (0 until binArr.length()).map { binArr.getString(it) },
+                discLabel = obj.optString("label", "Unknown Disc"),
+                discId = obj.optString("disc_id", "unknown"),
+                trackCount = obj.optInt("track_count", 0),
+                audioTrackCount = obj.optInt("audio_track_count", 0),
+                audioTrackNumbers =
+                    obj.optJSONArray("audio_track_numbers")?.let { numbers ->
+                        (0 until numbers.length()).map(numbers::getInt)
+                    } ?: emptyList(),
+                legacyDiscId = obj.optLong("legacy_disc_id", 0),
+                enabled = obj.optBoolean("enabled", true),
+                order = obj.optInt("order", 0),
+                trackNames =
+                    obj.optJSONObject("track_names")?.let { tn ->
+                        tn.keys().asSequence().associate { k -> k.toInt() to tn.getString(k) }
+                    } ?: emptyMap(),
+                binContentUris = binContentUris,
+                cueContentUri = obj.optString("cue_content_uri", "").ifEmpty { null },
+            )
         }
     }
 
-    private fun save() {
-        sourcesFile.parentFile?.mkdirs()
+    private fun save(updated: List<AudioSource>) {
         val json = JSONObject()
         val arr = JSONArray()
-        for (src in sources) {
+        for (src in updated) {
             val obj = JSONObject()
             obj.put("id", src.id)
             obj.put("cue", src.cuePath)
@@ -690,14 +683,8 @@ class AudioSourceManager(
             arr.put(obj)
         }
         json.put("sources", arr)
-        val text = json.toString(2)
-        AtomicFilePublication.writeUtf8(sourcesFile, text)
-        loadedRegistryBytes = text.toByteArray(Charsets.UTF_8)
-    }
-
-    private fun reloadIfChanged() {
-        val current = sourcesFile.takeIf(File::isFile)?.readBytes()
-        if (!java.util.Arrays.equals(current, loadedRegistryBytes)) load()
+        AtomicFilePublication.writeUtf8(sourcesFile, json.toString(2))
+        sources = updated
     }
 }
 
