@@ -10,6 +10,11 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import java.io.File
 
+internal data class ConfigImportResult(
+    val message: String,
+    val updatedControls: List<ConfigSlotRepository<*>> = emptyList(),
+)
+
 /** Utilities for exporting and importing touch-layout and controller configs. */
 object ConfigImportExport {
     private const val TAG = "ConfigImportExport"
@@ -351,50 +356,46 @@ object ConfigImportExport {
             }
         }
 
-    suspend fun importFromUri(
+    internal suspend fun importFromUri(
         context: Context,
         uri: Uri,
-    ): String =
+    ): ConfigImportResult =
         when (val preparation = prepareFromUri(context, uri)) {
-            is ConfigImportPreparation.Error -> preparation.message
+            is ConfigImportPreparation.Error -> ConfigImportResult(preparation.message)
             is ConfigImportPreparation.Ready -> importPrepared(context, preparation.config)
         }
 
     internal suspend fun importPrepared(
         context: Context,
         prepared: PreparedConfigImport,
-    ): String =
+    ): ConfigImportResult =
         onConfigImportWorker {
+            val json = prepared.json
             try {
-                when (prepared.type) {
-                    "touch_layout" -> {
-                        TouchLayoutSlotRepository.prepareActiveImport(prepared.json).apply(context)
+                val controls =
+                    when (prepared.type) {
+                        "touch_layout" -> listOf(TouchLayoutSlotRepository.prepareActiveImport(json))
+                        "controller_config" -> listOf(ControllerConfigSlotRepository.prepareActiveImport(json))
+                        "combined_config" -> prepareCombinedConfig(json)
+                        else -> return@onConfigImportWorker ConfigImportResult("Error: unrecognized config type")
                     }
-
-                    "controller_config" -> {
-                        ControllerConfigSlotRepository
-                            .prepareActiveImport(
-                                prepared.json,
-                            ).apply(context)
+                val message =
+                    if (prepared.type == "combined_config") {
+                        importCombined(context, json, controls)
+                    } else {
+                        controls.single().save(context)
                     }
-
-                    "combined_config" -> {
-                        importCombined(context, prepared.json)
-                    }
-
-                    else -> {
-                        "Error: unrecognized config type"
-                    }
-                }
+                ConfigImportResult(message, controls.map { it.repository })
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
                 val title = prepared.type.replace('_', ' ').replaceFirstChar(Char::uppercaseChar)
                 val reason = failure.message ?: failure.javaClass.simpleName
+                val message = "$title import failed: $reason"
                 if (failure.suppressed.isNotEmpty()) {
                     Log.e(TAG, "Config import rollback was incomplete", failure)
-                    "$title import failed: $reason. Some changes could not be restored."
+                    ConfigImportResult("$message. Some changes could not be restored.")
                 } else {
-                    "$title import failed: $reason"
+                    ConfigImportResult(message)
                 }
             }
         }
@@ -402,8 +403,8 @@ object ConfigImportExport {
     private fun importCombined(
         context: Context,
         json: JSONObject,
+        controls: List<ConfigSlotImport>,
     ): String {
-        val controls = prepareCombinedConfig(json)
         val orders = mutableMapOf<String, Pair<IntArray, IntArray>>()
         for (game in listOf("d1", "d2")) {
             val key = "autoselect_$game"
@@ -419,18 +420,16 @@ object ConfigImportExport {
                     .parseWeaponEntries(
                         NativeAutoselectPatcher.getSecondaryWeaponEntries(game),
                     ).keys
-            if (values.length() != primary.size + secondary.size) {
-                return "Combined config import failed: $key has an invalid entry count"
-            }
+            require(values.length() == primary.size + secondary.size) { "$key has an invalid entry count" }
             val primaryValues = (0 until primary.size).map(values::getInt)
             val secondaryValues = (primary.size until values.length()).map(values::getInt)
-            if (primaryValues.toSet() != primary || secondaryValues.toSet() != secondary) {
-                return "Combined config import failed: $key is not a weapon-order permutation"
+            require(primaryValues.toSet() == primary && secondaryValues.toSet() == secondary) {
+                "$key is not a weapon-order permutation"
             }
             orders[game] = primaryValues.toIntArray() to secondaryValues.toIntArray()
         }
         return runCombinedImportTransaction(context, json) {
-            val results = controls.mapTo(mutableListOf()) { it.apply(context) }
+            val results = controls.mapTo(mutableListOf()) { it.save(context) }
             for ((game, order) in orders) {
                 val (primary, secondary) = order
                 val count =

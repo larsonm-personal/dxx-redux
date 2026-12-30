@@ -662,8 +662,8 @@ fun AdvancedSettingsPage(
                             ) { uri ->
                                 if (uri == null) return@rememberLauncherForActivityResult
                                 configImportScope.launch {
-                                    val msg = ConfigImportExport.importFromUri(ctx, uri)
-                                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                                    val result = ConfigImportExport.importFromUri(ctx, uri)
+                                    Toast.makeText(ctx, result.message, Toast.LENGTH_LONG).show()
                                 }
                             }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

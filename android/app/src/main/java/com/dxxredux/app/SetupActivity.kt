@@ -4948,7 +4948,7 @@ private fun SetupScreen(
                                     configImportName = null
                                     scope.launch {
                                         val result = ConfigImportExport.importPrepared(context, prepared)
-                                        Toast.makeText(context, result, Toast.LENGTH_LONG).show()
+                                        Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
                                     }
                                 },
                                 modifier = Modifier.focusRequester(configImportFocus),

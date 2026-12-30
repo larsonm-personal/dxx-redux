@@ -97,7 +97,7 @@ internal fun checkPilotFiles(context: Context) {
             runBlocking {
                 ConfigImportExport.importPrepared(privateContext, PreparedConfigImport(combined, "combined_config"))
             }
-        check(result.contains("Could not apply autoselect settings for d2")) { result }
+        check(result.message.contains("Could not apply autoselect settings for d2")) { result }
         check(second.readBytes().contentEquals(saved))
         check(first.lastModified() == 100000L && second.lastModified() == 102000L)
         check(orders.readAutoselect("d1", root.path).first() == 3)
@@ -153,6 +153,33 @@ private fun checkControllerSlots(context: Context) {
     check(repository.deleteActiveSlot(context).activeIndex == 0)
     check(repository.renameActiveSlot(context, "not allowed").activeSlot.name == DEFAULT_CONFIG_SLOT_NAME)
     check(repository.deleteActiveSlot(context).slots.size == 1 && active.isFile)
+
+    val oneSlot = slots.readBytes()
+    val activeBytes = active.readBytes()
+    val missing = runCatching { repository.selectSlot(context, 2) }
+    val broken = JSONObject(slots.readText()).put("active", "0").toString()
+    slots.writeText(broken)
+    check(repository.load(context).activeSlot.value == defaults.activeSlot.value)
+    val damaged = runCatching { repository.saveActive(context, custom) }
+    check(missing.isFailure && damaged.isFailure) {
+        "Missing slot accepted=${missing.isSuccess}, damaged list overwritten=${damaged.isSuccess}"
+    }
+    check(slots.readText() == broken && active.readBytes().contentEquals(activeBytes))
+    slots.writeBytes(oneSlot)
+
+    // New and switch preserve the outgoing draft, while Duplicate keeps it only in the copy
+    val added = repository.addDefaultSlot(context, "new", currentValue = custom)
+    check(added.activeIndex == 1 && added.slots.first().value == custom)
+    val edited = custom.copy(inverts = setOf("LS_Y"))
+    repository.selectSlot(context, 0, currentValue = edited)
+    val switched = repository.load(context)
+    check(switched.activeSlot.value == custom && switched.slots[1].value == edited)
+    check(readActiveControllerConfig(context) == custom)
+    val copied = repository.duplicateActiveSlot(context, "copied", edited)
+    check(copied.activeSlot.value == edited && copied.slots.first().value == custom)
+    check(readActiveControllerConfig(context) == edited)
+    repository.deleteActiveSlot(context)
+    repository.deleteActiveSlot(context)
 }
 
 private fun checkConfigImport(context: Context) {
@@ -170,7 +197,7 @@ private fun checkConfigImport(context: Context) {
             )
     val prepared = PreparedConfigImport(json, "combined_config")
     val result = runBlocking { ConfigImportExport.importPrepared(context, prepared) }
-    check(!result.contains("failed", ignoreCase = true)) { result }
+    check(result.updatedControls.isEmpty() && !result.message.contains("failed", ignoreCase = true)) { result }
     val prefs = context.getSharedPreferences("dxx_prefs", Context.MODE_PRIVATE)
     val host = HostGameDefaults.load(context)
     check(host.maxPlayers == 3 && !host.offerMissionDownload && host.restrictNonCoopFovToBase)
@@ -219,7 +246,7 @@ private fun checkConfigImport(context: Context) {
     )
     check(ConfigImportExport.prepareCombinedConfig(json).size == 1)
     val failed = runBlocking { ConfigImportExport.importPrepared(context, prepared) }
-    check(failed.contains("Combined config import failed")) { failed }
+    check(failed.updatedControls.isEmpty() && failed.message.contains("Combined config import failed")) { failed }
     check(slots.readBytes().contentEquals(originalSlots) && active.readBytes().contentEquals(originalActive))
     check(blocked.isDirectory && cfg.readBytes().contentEquals(originalCfg))
     check(HostGameDefaults.load(context) == host && unrelated.lastModified() == 100000L)
@@ -228,4 +255,19 @@ private fun checkConfigImport(context: Context) {
     check(readConfigResolution(context.filesDir) == "640x480" && cfg.readBytes().contentEquals(originalCfg)) {
         "Graphics recovery reapplied settings from a failed import"
     }
+
+    val settings = json.getJSONObject("app_settings")
+    settings.remove("render_resolution")
+    settings.remove("descent_cfg")
+    val saved = runBlocking { ConfigImportExport.importPrepared(context, prepared) }
+    check(saved.updatedControls == listOf(controller)) { saved }
+    check(controller.load(context).activeIndex == 1)
+
+    val malformed = JSONObject().put("bindings", JSONObject().put("A", 123))
+    val rejected =
+        runBlocking {
+            ConfigImportExport.importPrepared(context, PreparedConfigImport(malformed, "controller_config"))
+        }
+    check(rejected.updatedControls.isEmpty() && rejected.message.contains("bindings.A")) { rejected }
+    check(controller.load(context).activeIndex == 1)
 }

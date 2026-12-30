@@ -474,9 +474,9 @@ class TouchEditorZoneEdgeTest {
                 .single()
                 .zone
 
-        assertEquals(70f, zone?.leftPct ?: -1f, 0.001f)
-        assertEquals(90f, zone?.rightPct ?: -1f, 0.001f)
-        assertEquals(25f, zone?.topPct ?: -1f, 0.001f)
-        assertEquals(75f, zone?.bottomPct ?: -1f, 0.001f)
+        assertEquals(70f, zone.leftPct, 0.001f)
+        assertEquals(90f, zone.rightPct, 0.001f)
+        assertEquals(25f, zone.topPct, 0.001f)
+        assertEquals(75f, zone.bottomPct, 0.001f)
     }
 }
