@@ -10,10 +10,12 @@ if (-not $tempRoot.StartsWith($tempParent + [IO.Path]::DirectorySeparatorChar, [
     throw "Temporary test directory is outside android/temp"
 }
 
+$previousDataRoot = $env:DXX_TEST_GAME_DATA_ROOT
 $fixtureLock = $null
 & (Join-Path $androidRoot 'helpers/retain-recent-artifacts.ps1') -Artifacts $tempRoot -DirectoryPrefix standard_game_data_resolution_
 New-Item -ItemType Directory -Path $tempRoot -ErrorAction Stop | Out-Null
 try {
+    $env:DXX_TEST_GAME_DATA_ROOT = $null
     $fixtureLock = [IO.File]::Open((Join-Path $tempRoot 'producer.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     $wrongDir = Join-Path $tempRoot "wrong"
     $validDir = Join-Path $tempRoot "game_data/CD images/retail disc/data_tracks/descent"
@@ -87,6 +89,14 @@ try {
     }
     $splitCandidates = @(Get-StandardGameDataCandidates -RepoRoot $splitRoot -Game d2) +
     @(Get-StandardGameDataCandidates -RepoRoot $splitRoot -Game d1)
+    $env:DXX_TEST_GAME_DATA_ROOT = Join-Path $splitRoot 'game_data'
+    foreach ($game in @('d1', 'd2')) {
+        $candidates = @(Get-StandardGameDataCandidates -RepoRoot $tempRoot -Game $game)
+        if ((Join-Path $env:DXX_TEST_GAME_DATA_ROOT "retail-ci/$game") -notin $candidates -or $validDir -in $candidates) {
+            throw "External $game lookup mixed the checkout and shared game files"
+        }
+    }
+    $env:DXX_TEST_GAME_DATA_ROOT = $null
     $combined = New-StandardGameDataStage -Destination (Join-Path $tempRoot 'd1-in-d2') -Candidates $splitCandidates -Dependencies $splitDependencies
     if ($combined.Hashes.Count -ne 11) { throw 'Split retail inputs did not produce the complete D1-in-D2 stage' }
     [IO.File]::WriteAllText((Join-Path $splitRoot 'game_data/retail-ci/d2/descent2.ham'), 'wrong edition')
@@ -111,6 +121,7 @@ try {
 
     Write-Host 'PASS: pinned data discovery, mixed-source staging, source isolation, existing-directory protection and failure cleanup'
 } finally {
+    $env:DXX_TEST_GAME_DATA_ROOT = $previousDataRoot
     if ($fixtureLock) { $fixtureLock.Dispose() }
     if (Test-Path -LiteralPath $tempRoot) {
         Remove-Item -LiteralPath $tempRoot -Recurse -Force

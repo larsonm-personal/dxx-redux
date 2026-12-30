@@ -15,7 +15,7 @@ try {
         & $ADB -s $Serial shell run-as $script:PACKAGE rm -rf files/d2x-redux/.mission_assets
         if (-not (Install-ApkOnDevice -Serial $Serial)) { throw 'APK installation failed' }
     }
-    $source = Join-Path $repoRoot 'game_data/extracted/VERTIGO/MISSIONS'
+    $source = Join-Path (Get-TestGameDataRoot -RepoRoot $repoRoot) 'extracted/VERTIGO/MISSIONS'
     $fixture = Join-Path $repoRoot 'temp/vertigo-probe.zip'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $stream = [IO.File]::Create($fixture)

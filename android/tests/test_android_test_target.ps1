@@ -73,8 +73,15 @@ try {
             function Try-ExtractLocalGameDataSources { throw 'External media must not run extractors' }
             $index = Read-GameDataIndex
             Assert-Equal $asset $index[$hash] 'External game data lookup'
+            $primaryRoot = $env:DXX_TEST_GAME_DATA_ROOT
+            $env:DXX_TEST_GAME_DATA_ROOT = Join-Path $fixture 'second media'
+            New-Item -ItemType Directory -Path $env:DXX_TEST_GAME_DATA_ROOT | Out-Null
+            $second = Join-Path $env:DXX_TEST_GAME_DATA_ROOT 'Test mine.hog'
+            Copy-Item -LiteralPath $asset -Destination $second
+            Copy-Item -LiteralPath $externalIndex -Destination $env:DXX_TEST_GAME_DATA_ROOT
+            Assert-Equal $second (Read-GameDataIndex)[$hash] 'Index follows the selected game data root'
+            $env:DXX_TEST_GAME_DATA_ROOT = $primaryRoot
             Remove-Item -LiteralPath $asset
-            $script:GameDataIndex = $null
             $deps = @(@{ file = 'Test mine.hog'; sha256 = $hash })
             Assert-Equal $false (Resolve-GameDataDeps -Deps $deps) 'Do not provision missing external files'
             Assert-Equal "$hash  game_data/missing.hog" (Get-Content -LiteralPath $localIndex) 'Keep the worktree index intact'

@@ -1,3 +1,13 @@
+# The external directory contains game_data itself and is read-only for tests
+function Get-TestGameDataRoot {
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    if ($env:DXX_TEST_GAME_DATA_ROOT) {
+        return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:DXX_TEST_GAME_DATA_ROOT)
+    }
+    return Join-Path $RepoRoot 'game_data'
+}
+
 function Get-StandardGameDataDeps {
     # Keep emulator provisioning and host metadata generation on identical data
     return @(
@@ -21,14 +31,17 @@ function Get-StandardGameDataCandidates {
         [Parameter(Mandatory)][ValidateSet('d1', 'd2')][string]$Game
     )
 
-    # Prefer existing staging; discover extracted media without copying game data
-    $legacy = if ($Game -eq 'd1') {
-        @('game_data/extracted/d1 mac extracted', 'game_data_to_copy_to_emulator/data', 'game_data_to_copy_to_emulator/temp')
-    } else {
-        @('game_data_to_copy_to_emulator/temp', 'game_data_to_copy_to_emulator/data', 'game_data/extracted/descent 2 demo 1-0_extracted')
+    $candidates = @()
+    if (-not $env:DXX_TEST_GAME_DATA_ROOT) {
+        # Keep the existing staging order for a local checkout
+        $legacy = if ($Game -eq 'd1') {
+            @('game_data/extracted/d1 mac extracted', 'game_data_to_copy_to_emulator/data', 'game_data_to_copy_to_emulator/temp')
+        } else {
+            @('game_data_to_copy_to_emulator/temp', 'game_data_to_copy_to_emulator/data', 'game_data/extracted/descent 2 demo 1-0_extracted')
+        }
+        $candidates = @($legacy | ForEach-Object { Join-Path $RepoRoot $_ })
     }
-    $candidates = @($legacy | ForEach-Object { Join-Path $RepoRoot $_ })
-    $gameData = Join-Path $RepoRoot 'game_data'
+    $gameData = Get-TestGameDataRoot -RepoRoot $RepoRoot
     $archiveName = if ($Game -eq 'd1') { 'descent.hog' } else { 'descent2.hog' }
     if (Test-Path -LiteralPath $gameData -PathType Container) {
         $candidates += @(Get-ChildItem -LiteralPath $gameData -Recurse -File -Filter '*.hog' |

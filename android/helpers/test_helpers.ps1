@@ -1092,11 +1092,13 @@ function Wait-GameStarted {
 $script:GameDataIndex = $null
 
 function Read-GameDataIndex {
-    if ($script:GameDataIndex) { return $script:GameDataIndex }
+    $directory = Get-TestGameDataRoot -RepoRoot $script:REPO_ROOT
+    if ($script:GameDataIndex -and $script:GameDataIndex.Root -ceq $directory) {
+        return $script:GameDataIndex.Files
+    }
 
     # Linked worktrees can share a read-only game_data directory, including its index
     $external = $env:DXX_TEST_GAME_DATA_ROOT
-    $directory = if ($external) { $external } else { Join-Path $script:REPO_ROOT 'game_data' }
     $indexFile = Join-Path $directory 'game_data_index.txt'
     if (-not (Test-Path -LiteralPath $indexFile -PathType Leaf)) {
         if ($external -or -not (Update-GameDataIndex)) {
@@ -1127,7 +1129,7 @@ function Read-GameDataIndex {
         Write-Status "game_data_index.txt has $staleCount stale path(s) -- regenerating it now" "Yellow"
         if (-not (Update-GameDataIndex)) { break }
     }
-    $script:GameDataIndex = $index
+    $script:GameDataIndex = @{ Root = $directory; Files = $index }
     return $index
 }
 
@@ -1268,7 +1270,7 @@ function Initialize-SharewareAutomationData {
         foreach ($file in $config.RequiredHashes) { $index[$file.Sha256] = Join-Path $directory $file.File }
     }
     Clear-AutomationDataSet
-    $script:GameDataIndex = $index
+    $script:GameDataIndex = @{ Root = Get-TestGameDataRoot -RepoRoot $script:REPO_ROOT; Files = $index }
 }
 
 function Clear-AutomationDataSet {

@@ -28,7 +28,7 @@ function Get-GogTestInstaller {
             }
         }
     } else {
-        $root = if ($env:DXX_TEST_GAME_DATA_ROOT) { $env:DXX_TEST_GAME_DATA_ROOT } else { Join-Path $script:REPO_ROOT 'game_data' }
+        $root = Get-TestGameDataRoot -RepoRoot $script:REPO_ROOT
         $leaf = Split-Path -Leaf $option.INSTALLER_DEVICE_PATH
         $GogInstallerPath = Join-Path $root "gog installers/$leaf"
     }
