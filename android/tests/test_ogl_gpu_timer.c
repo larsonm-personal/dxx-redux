@@ -35,6 +35,7 @@ void glGetIntegerv(GLenum name, GLint *value)
 {
 	CHECK(name == 0x8FBB);
 	*value = disjoint;
+	disjoint = 0;
 }
 
 void glGetQueryObjectuiv(GLuint query, GLenum name, GLuint *value)
@@ -85,18 +86,21 @@ int main(void)
 	CHECK(pending[0] && pending[1] && pending[2]);
 
 	/* Retire in order, recycle each slot, and survive wraparound. */
-	for (int frame = 0; frame < 9; ++frame) {
+	for (int frame = 0; frame < 12; ++frame) {
 		const int oldest = frame % 3;
 		const int prior_gpu_us = g_gpu_time_us;
 		ready[oldest] = 1;
+		/* A single clock change invalidates all three outstanding samples.
+		 * The first query issued after the change is usable on frame 11 */
+		const int invalid = frame >= 8 && frame < 11;
 		disjoint = frame == 8;
 		android_ogl_gpu_timer_begin_frame();
-		CHECK(g_gpu_time_us == (disjoint ? prior_gpu_us : (oldest + 1) * 1000));
+		CHECK(g_gpu_time_us == (invalid ? prior_gpu_us : (oldest + 1) * 1000));
 		CHECK(active == oldest + 1 && !pending[oldest]);
 		android_ogl_gpu_timer_end_frame();
 		CHECK(pending[oldest] && !active);
 	}
-	CHECK(reads == 9 && begins == 12 && g_gpu_time_us == 2000);
+	CHECK(reads == 12 && begins == 15 && g_gpu_time_us == 3000);
 
 	/* A context can disappear between views. A late flip must not end
 	 * the old query or try to read results from that context. */

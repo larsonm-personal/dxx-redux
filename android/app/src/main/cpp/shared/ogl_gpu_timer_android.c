@@ -19,6 +19,7 @@ enum { GPU_QUERY_COUNT = 3 };
 static GLuint queries[GPU_QUERY_COUNT];
 static int next_query;
 static int pending;
+static int discard_pending;
 static int in_flight;
 int g_gpu_time_us;
 
@@ -28,6 +29,7 @@ void android_ogl_gpu_timer_forget_context(void)
 	memset(queries, 0, sizeof(queries));
 	next_query = 0;
 	pending = 0;
+	discard_pending = 0;
 	in_flight = 0;
 	g_gpu_time_us = 0;
 }
@@ -44,7 +46,13 @@ static void read_oldest_query(void)
 
 	glGetQueryObjectuiv(queries[oldest], GL_QUERY_RESULT, &ns);
 	glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
-	if (!disjoint)
+	/* Reading the disjoint flag clears it. All queries already queued
+	 * may include the clock change, even if their results arrive later */
+	if (disjoint)
+		discard_pending = pending;
+	if (discard_pending)
+		--discard_pending;
+	else
 		g_gpu_time_us = (int) (ns / 1000);
 	--pending;
 }
