@@ -3804,82 +3804,32 @@ private fun LevelMetadataLevelRow.metadataDataWarning(): String? =
     dataWarnings.joinToString("; ", prefix = "data warning: ").takeIf { dataWarnings.isNotEmpty() }
 
 private fun LevelMetadataLevelRow.metadataNotes(): List<String> {
-    val messages =
-        buildList {
-            addAll(notes)
-            if (routeNote.isNotBlank() && routeNote !in notes) {
-                add(routeNote)
-            }
-            if (guidebotPlacementNote.isNotBlank() && guidebotPlacementNote !in this) {
-                add(guidebotPlacementNote)
-            }
-            if (guidebotNote.isNotBlank() && guidebotNote !in this) {
-                add(guidebotNote)
-            }
-        }
-    return messages.distinct()
+    val extra = listOf(routeNote, guidebotPlacementNote, guidebotNote).filter { it.isNotBlank() }
+    return (notes + extra).distinct()
 }
 
-private fun LevelMetadataRouteStep.routeStepTitle(): String =
+private fun LevelMetadataRouteStep.keyLabel(fallback: String): String =
+    if (key.isBlank()) fallback else key.replaceFirstChar { it.uppercase() } + " key"
+
+private fun LevelMetadataRouteStep.routeStepTitle(): String {
     when (requiredWeapon) {
-        "guided_missile" -> {
-            "Shoot using guided missile"
-        }
-
-        "vulcan" -> {
-            label.ifBlank { "Shoot using the Vulcan cannon" }
-        }
-
-        "phoenix" -> {
-            label.ifBlank { "Shoot using the Phoenix cannon" }
-        }
-
-        else -> {
-            when (activationKind) {
-                "pickup_key" -> {
-                    if (key.isBlank()) {
-                        "Collect key"
-                    } else {
-                        "Collect ${key.replaceFirstChar {
-                            it.uppercase()
-                        }} key"
-                    }
-                }
-
-                "shoot_switch" -> {
-                    "Shoot switch"
-                }
-
-                "fly_through_trigger" -> {
-                    "Fly through trigger"
-                }
-
-                "pass_through_trigger" -> {
-                    "Pass through trigger"
-                }
-
-                "open_hidden_door" -> {
-                    "Open hidden door"
-                }
-
-                "destroy_reactor" -> {
-                    "Destroy reactor"
-                }
-
-                "destroy_boss" -> {
-                    "Destroy boss"
-                }
-
-                "enter_exit" -> {
-                    "Enter exit"
-                }
-
-                else -> {
-                    label.ifBlank { routeStepFallbackLabel() }
-                }
-            }
-        }
+        "guided_missile" -> return "Shoot using guided missile"
+        "vulcan" -> return label.ifBlank { "Shoot using the Vulcan cannon" }
+        "phoenix" -> return label.ifBlank { "Shoot using the Phoenix cannon" }
     }
+
+    return when (activationKind) {
+        "pickup_key" -> "Collect " + keyLabel("key")
+        "shoot_switch" -> "Shoot switch"
+        "fly_through_trigger" -> "Fly through trigger"
+        "pass_through_trigger" -> "Pass through trigger"
+        "open_hidden_door" -> "Open hidden door"
+        "destroy_reactor" -> "Destroy reactor"
+        "destroy_boss" -> "Destroy boss"
+        "enter_exit" -> "Enter exit"
+        else -> label.ifBlank { routeStepFallbackLabel() }
+    }
+}
 
 internal fun levelMetadataRouteStepHeadings(steps: List<LevelMetadataRouteStep>): List<String> {
     var objectiveNumber = 0
@@ -3912,7 +3862,7 @@ private fun LevelMetadataRouteStep.routeStepDetails(): String =
 private fun LevelMetadataRouteStep.routeStepFallbackLabel(): String =
     when (kind) {
         "start" -> "Start"
-        "key" -> key.ifBlank { "Key" }.replaceFirstChar { it.uppercase() } + " key"
+        "key" -> keyLabel("Key")
         "trigger" -> "Trigger"
         "reactor" -> "Reactor"
         "boss" -> "Boss"

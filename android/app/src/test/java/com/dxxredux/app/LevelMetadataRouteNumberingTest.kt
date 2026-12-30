@@ -52,6 +52,21 @@ class LevelMetadataRouteNumberingTest {
     }
 
     @Test
+    fun keyHeadingsUseTheColorOnlyWhenPresent() {
+        val steps =
+            listOf(
+                LevelMetadataRouteStep(index = 0, kind = "key", label = ""),
+                LevelMetadataRouteStep(index = 1, kind = "key", label = "", key = "gold"),
+                LevelMetadataRouteStep(index = 2, kind = "key", label = "", activationKind = "pickup_key", key = " "),
+            )
+
+        assertEquals(
+            listOf("1. Key", "2. Gold key", "3. Collect key"),
+            levelMetadataRouteStepHeadings(steps),
+        )
+    }
+
+    @Test
     fun unresolvedObjectiveIsFlaggedWithoutChangingNumbering() {
         val steps =
             listOf(
