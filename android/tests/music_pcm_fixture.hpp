@@ -6,6 +6,7 @@ extern Mix_Music *current_music;
 }
 namespace music_pcm_fixture
 {
+constexpr int sample_rate = 22050;
 struct observation {
 	unsigned frames = 0, crossings = 0;
 	uint64_t absolute = 0;
@@ -30,17 +31,23 @@ static observation measure()
 	SDL_LockAudio();
 	observed = {};
 	SDL_UnlockAudio();
-	SDL_Delay(400);
-	SDL_LockAudio();
-	const observation result = observed;
-	SDL_UnlockAudio();
-	require(result.frames >= 22050 / 5, "music postmix callback made nonvacuous progress");
+	// Measure 400 ms of mixed audio even when the dummy driver is scheduled late
+	constexpr unsigned measurement_frames = sample_rate * 400 / 1000;
+	const Uint32 start = SDL_GetTicks();
+	observation result;
+	do {
+		SDL_Delay(20);
+		SDL_LockAudio();
+		result = observed;
+		SDL_UnlockAudio();
+	} while (result.frames < measurement_frames && SDL_GetTicks() - start < 2000);
+	require(result.frames >= measurement_frames, "timed out waiting for 400 ms of mixed audio");
 	return result;
 }
 static bool tone(const observation &o, int frequency, double gain)
 {
 	if (!o.frames) return false;
-	const double hz = o.crossings * 22050.0 / o.frames;
+	const double hz = o.crossings * static_cast<double>(sample_rate) / o.frames;
 	const double mean = static_cast<double>(o.absolute) / o.frames;
 	const double expected = 12000.0 * 2.0 / 3.141592653589793 * gain;
 	return std::abs(hz - frequency) < 8 && std::abs(mean - expected) < expected * 0.08;
@@ -48,16 +55,16 @@ static bool tone(const observation &o, int frequency, double gain)
 static void write_tone(const char *path, int frequency)
 {
 	bytes wav = { 'R', 'I', 'F', 'F' };
-	append_int(wav, 36 + 22050 * 4);
+	append_int(wav, 36 + sample_rate * 4);
 	append(wav, { 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ' });
 	append_int(wav, 16);
 	append(wav, { 1, 0, 2, 0 });
-	append_int(wav, 22050);
-	append_int(wav, 22050 * 4);
+	append_int(wav, sample_rate);
+	append_int(wav, sample_rate * 4);
 	append(wav, { 4, 0, 16, 0, 'd', 'a', 't', 'a' });
-	append_int(wav, 22050 * 4);
-	for (int i = 0; i < 22050; ++i) {
-		const auto value = static_cast<uint16_t>(static_cast<int16_t>(12000 * std::sin(i * frequency * 2.0 * 3.141592653589793 / 22050)));
+	append_int(wav, sample_rate * 4);
+	for (int i = 0; i < sample_rate; ++i) {
+		const auto value = static_cast<uint16_t>(static_cast<int16_t>(12000 * std::sin(i * frequency * 2.0 * 3.141592653589793 / sample_rate)));
 		for (int channel = 0; channel < 2; ++channel) append(wav, { static_cast<ubyte>(value), static_cast<ubyte>(value >> 8) });
 	}
 	write_fixture(path, wav);
@@ -66,10 +73,10 @@ static void run()
 {
 	static char driver[] = "SDL_AUDIODRIVER=dummy";
 	require(SDL_putenv(driver) == 0 && SDL_InitSubSystem(SDL_INIT_AUDIO) == 0, "initialize native music fixture");
-	require(Mix_OpenAudio(22050, AUDIO_S16SYS, 2, 512) == 0, "open actual native music mixer");
+	require(Mix_OpenAudio(sample_rate, AUDIO_S16SYS, 2, 512) == 0, "open actual native music mixer");
 	int rate, channels;
 	Uint16 format;
-	require(Mix_QuerySpec(&rate, &format, &channels) && rate == 22050 && channels == 2 && format == AUDIO_S16SYS, "known postmix format");
+	require(Mix_QuerySpec(&rate, &format, &channels) && rate == sample_rate && channels == 2 && format == AUDIO_S16SYS, "known postmix format");
 	write_tone("music-a.wav", 440);
 	write_tone("music-b.wav", 660);
 	Mix_SetPostMix(postmix, nullptr);
