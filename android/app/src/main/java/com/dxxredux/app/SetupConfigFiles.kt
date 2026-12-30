@@ -224,7 +224,7 @@ internal fun Context.readMusicPrefsForLaunch(game: String): NativePilotPreferenc
 
 internal fun resolveMusicLaunchPolicy(
     musicSource: String?,
-    missionHasSoundtrack: Boolean,
+    missionHasSoundtrack: () -> Boolean,
 ): MusicLaunchPolicy {
     val musicType =
         when (musicSource) {
@@ -235,7 +235,7 @@ internal fun resolveMusicLaunchPolicy(
 
     return MusicLaunchPolicy(
         musicType = musicType.toString(),
-        useMissionZipSoundtrack = musicSource == "mission" && missionHasSoundtrack,
+        useMissionZipSoundtrack = musicSource == "mission" && missionHasSoundtrack(),
         useCdTrackOrder = musicSource == "cd",
         useCustomAudioFiles = musicSource == "files",
     )

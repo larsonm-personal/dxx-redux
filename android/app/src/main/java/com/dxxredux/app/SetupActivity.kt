@@ -798,11 +798,9 @@ class SetupActivity : ComponentActivity() {
             recordStep("active_set")
             val pilotMusic = readMusicPrefsForLaunch(game)
             val musicPolicy =
-                resolveMusicLaunchPolicy(
-                    pilotMusic.source,
-                    pilotMusic.source == "mission" &&
-                        modManager.hasEnabledMissionZipSoundtrack(game, includeD1MissionZipsForD2),
-                )
+                resolveMusicLaunchPolicy(pilotMusic.source) {
+                    modManager.hasEnabledMissionZipSoundtrack(game, includeD1MissionZipsForD2)
+                }
             recordStep("pilot_music")
             if (musicPolicy.useCdTrackOrder &&
                 !AudioSourceManager(filesDir, activeSetDir).writePlaylist(contentResolver)

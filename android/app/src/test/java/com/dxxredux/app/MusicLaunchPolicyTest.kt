@@ -23,8 +23,16 @@ class MusicLaunchPolicyTest {
     }
 
     @Test
+    fun otherSourcesSkipTheMissionArchiveLookup() {
+        for (source in listOf("cd", "files", "midi", null, "unknown")) {
+            val policy = resolveMusicLaunchPolicy(source) { error("Unexpected mission lookup for $source") }
+            assertFalse(policy.useMissionZipSoundtrack)
+        }
+    }
+
+    @Test
     fun selectedMissionSourceUsesBundledSoundtrack() {
-        val policy = resolveMusicLaunchPolicy("mission", missionHasSoundtrack = true)
+        val policy = resolveMusicLaunchPolicy("mission") { true }
 
         assertEquals("1", policy.musicType)
         assertTrue(policy.useMissionZipSoundtrack)
@@ -34,7 +42,7 @@ class MusicLaunchPolicyTest {
 
     @Test
     fun latestExplicitCdSelectionWinsWhenMissionHasSoundtrack() {
-        val policy = resolveMusicLaunchPolicy("cd", missionHasSoundtrack = true)
+        val policy = resolveMusicLaunchPolicy("cd") { true }
 
         assertEquals("2", policy.musicType)
         assertFalse(policy.useMissionZipSoundtrack)
@@ -44,7 +52,7 @@ class MusicLaunchPolicyTest {
 
     @Test
     fun latestExplicitFileSelectionWinsWhenMissionHasSoundtrack() {
-        val policy = resolveMusicLaunchPolicy("files", missionHasSoundtrack = true)
+        val policy = resolveMusicLaunchPolicy("files") { true }
 
         assertEquals("3", policy.musicType)
         assertFalse(policy.useMissionZipSoundtrack)
@@ -54,7 +62,7 @@ class MusicLaunchPolicyTest {
 
     @Test
     fun baseMidiSelectionDoesNotBecomeMissionSelection() {
-        val policy = resolveMusicLaunchPolicy("midi", missionHasSoundtrack = true)
+        val policy = resolveMusicLaunchPolicy("midi") { true }
 
         assertEquals("1", policy.musicType)
         assertFalse(policy.useMissionZipSoundtrack)
@@ -62,7 +70,7 @@ class MusicLaunchPolicyTest {
 
     @Test
     fun missionSelectionFallsBackToBuiltinWhenModHasNoSoundtrack() {
-        val policy = resolveMusicLaunchPolicy("mission", missionHasSoundtrack = false)
+        val policy = resolveMusicLaunchPolicy("mission") { false }
 
         assertEquals("1", policy.musicType)
         assertFalse(policy.useMissionZipSoundtrack)
@@ -71,7 +79,7 @@ class MusicLaunchPolicyTest {
     @Test
     fun missingOrUnknownSourceUsesPlayableMidiDefault() {
         for (source in listOf(null, "unknown")) {
-            val policy = resolveMusicLaunchPolicy(source, missionHasSoundtrack = false)
+            val policy = resolveMusicLaunchPolicy(source) { false }
 
             assertEquals("1", policy.musicType)
             assertFalse(policy.useCdTrackOrder)
