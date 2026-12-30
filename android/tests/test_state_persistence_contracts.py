@@ -69,6 +69,24 @@ class StatePersistenceContractsTest(unittest.TestCase):
         self.assertLess(notify, body.index("coop_write_autosave_history"))
         self.assertIn("return 0;", body[save:notify])
 
+    def test_progress_is_saved_only_after_an_ordinary_level_advance(self) -> None:
+        for target, transition in (
+            ("d1/main/gameseq.c", "AdvanceLevel"),
+            ("d2/main/gameseq.c", "AdvanceLevel"),
+            ("d2/main/d1_in_d2/d1_in_d2_levels.c", "advance_native_level"),
+        ):
+            with self.subTest(target=target):
+                source = (ROOT / target).read_text(encoding="utf-8")
+                self.assertEqual(source.count("coop_save_level_progress("), 1)
+                require_order(
+                    self,
+                    function_body(source, transition),
+                    "multi_endlevel(",
+                    "completed_level = Current_level_num",
+                    "StartNewLevel(",
+                    "coop_save_level_progress(completed_level)",
+                )
+
     def test_coop_inventory_validates_before_mutation(self) -> None:
         require_order(
             self,
@@ -79,7 +97,7 @@ class StatePersistenceContractsTest(unittest.TestCase):
             "state_android_publish_single_file(temporary, filename)",
         )
         loader = self.coop.index("int coop_load_progress_inventory")
-        body = self.coop[loader : self.coop.index("void coop_write_progress_json", loader)]
+        body = self.coop[loader : self.coop.index("void coop_save_level_progress", loader)]
         apply = body.index("coop_apply_record_to_player")
         self.assertLess(body.index("PHYSFS_fileLength(fp) != expected_length"), apply)
         self.assertLess(body.index("coop_progress_inventory_checksum(records"), apply)

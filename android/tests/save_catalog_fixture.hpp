@@ -107,21 +107,37 @@ static void test_coop_progress()
 	char name[] = "Mine";
 	mission.filename = name;
 	Current_mission = &mission;
-	Current_level_num = 2;
+	Current_level_num = 3;
 	Player_num = Multi_master_playernum = 0;
-	N_players = 1;
+	N_players = 3;
 	Game_mode = GM_MULTI_COOP; // Exercise the host side without a live transport
 	auto &host = Players[0];
 	host.connected = CONNECT_PLAYING;
 	std::strcpy(host.callsign, "Pilot");
 	host.score = 7200;
-	coop_write_progress_json();
+	host.energy = 130 * F1_0;
+	host.shields = 125 * F1_0;
+	Players[1].connected = CONNECT_PLAYING;
+	std::strcpy(Players[1].callsign, "Wing");
+	Players[1].score = 1600;
+	Players[2].connected = CONNECT_DISCONNECTED;
+	coop_save_level_progress(0);
+	coop_save_level_progress(-1);
+	coop_save_level_progress(1);
+	require(!PHYSFS_exists("coop_progress_inventory.bin"), "skip fresh starts, secret returns and non-adjacent levels");
+	coop_save_level_progress(2);
 	require(PHYSFS_exists("coop_progress_inventory.bin"), "save the host's completed level inventory");
-	host.score = 0;
+	host.score = host.energy = host.shields = 0;
+	N_players = 1;
+	Players[1].connected = CONNECT_DISCONNECTED;
 	auto file = PHYSFS_openRead("coop_progress.json");
 	char text[1024]{};
 	require(file && PHYSFS_readBytes(file, text, sizeof(text) - 1) > 0 && PHYSFS_close(file), "read progress timestamp");
 	const auto progress = json::parse(text);
+	require(progress.at("last_completed_level") == 2 && progress.at("num_players") == 2 &&
+	            progress.at("players") == json::array({ "Pilot", "Wing" }),
+	        "the level-three roster carries progress from level two");
+	Current_level_num = 2;
 	json choice = { { "kind", "progress" }, { "mission", name }, { "last_completed_level", 2 }, { "timestamp", progress.at("timestamp") } };
 
 	// An unrelated pending restore must survive rejection of this level's inventory
@@ -155,7 +171,12 @@ static void test_coop_progress()
 	require(!host.score && coop_recovery_count() == 1, "only restore the selected host");
 	std::strcpy(host.callsign, "Pilot");
 	start_coop(choice);
-	require(host.score == 7200 && !coop_auto_restore_pending(), "apply progress on the following level");
+	require(host.score == 7200 && host.last_score == 7200, "preserve the next level's score baseline");
+	require(host.energy == 130 * F1_0 && host.shields == 125 * F1_0 && !coop_auto_restore_pending(),
+	        "apply the live host's inventory at the next level");
+	const auto *wing = coop_find_absent_player("Wing", "");
+	require(wing && wing->score == 1600, "retain the other player's progress for rejoin");
+	coop_clear_absent_players();
 	host.score++;
 	coop_arm_auto_restore();
 	require(host.score == 7201, "progress cannot replace later gameplay");

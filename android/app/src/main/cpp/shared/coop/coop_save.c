@@ -975,7 +975,7 @@ static int coop_format_autosave_record(int slot, int n_connected, char *buf, siz
 static void coop_write_text_file(const char *filename, const char *buf);
 static void coop_append_other_slots(char *buf, int *off, int buf_size,
                                     const char *old_json, int exclude_slot);
-static void coop_write_progress_inventory_file(const char *filename);
+static void coop_write_progress_inventory_file(const char *filename, int completed_level);
 
 /* --- absent player tracking --- */
 
@@ -1609,6 +1609,8 @@ void coop_apply_record_to_player(int pnum, const coop_player_record *rec,
 	p->flags = (p->flags & ~coop_restore_flags_durable()) | (rec->flags & coop_restore_flags_durable());
 	if (same_level)
 		p->flags |= (rec->flags & COOP_RESTORE_FLAGS_KEYS);
+	else
+		p->last_score = rec->score;
 
 	p->net_kills_total = rec->net_kills_total;
 	p->net_killed_total = rec->net_killed_total;
@@ -1962,18 +1964,18 @@ static uint32_t coop_progress_inventory_checksum(const coop_player_record *recor
 	return coop_save_checksum(recovery, recovery_count * sizeof(*recovery), checksum);
 }
 
-static void coop_write_progress_inventory(void)
+static void coop_write_progress_inventory(int completed_level)
 {
 	char scoped_inventory[PATH_MAX];
 
 	if (state_android_build_coop_sidecar_filename(
 	        scoped_inventory, sizeof(scoped_inventory),
 	        "coop_progress_inventory.bin"))
-		coop_write_progress_inventory_file(scoped_inventory);
-	coop_write_progress_inventory_file("coop_progress_inventory.bin");
+		coop_write_progress_inventory_file(scoped_inventory, completed_level);
+	coop_write_progress_inventory_file("coop_progress_inventory.bin", completed_level);
 }
 
-static void coop_write_progress_inventory_file(const char *filename)
+static void coop_write_progress_inventory_file(const char *filename, int completed_level)
 {
 	PHYSFS_file *fp;
 	coop_player_record records[MAX_PLAYERS + COOP_MAX_REMEMBERED_PLAYERS];
@@ -1982,7 +1984,7 @@ static void coop_write_progress_inventory_file(const char *filename)
 	uint32_t checksum;
 	uint32_t recovery_count = (uint32_t) coop_recovery_count();
 	const coop_recovery_item *recovery = coop_recovery_data();
-	int16_t level = (int16_t) Current_level_num;
+	int16_t level = (int16_t) completed_level;
 	uint8_t num = 0;
 	char mission[9];
 	char temporary[PATH_MAX];
@@ -2028,7 +2030,7 @@ static void coop_write_progress_inventory_file(const char *filename)
 		return;
 	}
 	COOP_SAVE_LOG(CON_NORMAL, "coop_save: wrote progress inventory (L%d, %d players)\n",
-	              Current_level_num, num);
+	              completed_level, num);
 }
 
 /* Restore the host's own inventory and remember the other players for rejoin */
@@ -2148,7 +2150,7 @@ reject:
 	return 0;
 }
 
-void coop_write_progress_json(void)
+void coop_save_level_progress(int completed_level)
 {
 	char buf[1024];
 	char scoped_progress[PATH_MAX];
@@ -2156,7 +2158,10 @@ void coop_write_progress_json(void)
 	char client_ids[512];
 	int i, n, p_off, c_off;
 
-	if (!(Game_mode & GM_MULTI_COOP))
+	/* A level-start save or a secret return is not a completed normal level */
+	if (!(Game_mode & GM_MULTI_COOP) || !Current_mission || !Current_mission_filename ||
+	    completed_level <= 0 || Current_level_num != completed_level + 1 ||
+	    Player_num < 0 || Player_num >= N_players || Players[Player_num].connected != CONNECT_PLAYING)
 		return;
 
 	p_off = 0;
@@ -2190,7 +2195,7 @@ void coop_write_progress_json(void)
 	         "  \"client_ids\": [%s]\n"
 	         "}\n",
 	         Current_mission_filename,
-	         Current_level_num,
+	         completed_level,
 	         (unsigned) time(NULL),
 	         Difficulty_level,
 	         Difficulty_level_changed ? 1 : 0,
@@ -2206,9 +2211,9 @@ void coop_write_progress_json(void)
 	coop_write_text_file("coop_progress.json", buf);
 
 	COOP_SAVE_LOG(CON_NORMAL, "coop_save: wrote coop_progress.json (L%d, %d players)\n",
-	              Current_level_num, n);
+	              completed_level, n);
 
-	coop_write_progress_inventory();
+	coop_write_progress_inventory(completed_level);
 }
 
 static int coop_auto_restore_armed = 0;

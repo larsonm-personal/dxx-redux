@@ -46,6 +46,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "byteswap.h"
 #ifdef __ANDROID__
 #include "coop/coop_endgame.h"
+#include "coop/coop_save.h"
 #include "coop/coop_briefing.h"
 #include "coop/coop_travel.h"
 #endif
@@ -367,7 +368,14 @@ static int advance_native_level(int secret)
 		destination = -i - 1;
 	}
 	Next_level_num = destination;
+#ifdef __ANDROID__
+	const int completed_level = Current_level_num;
+#endif
 	StartNewLevel(destination);
+#ifdef __ANDROID__
+	if (Game_wind)
+		coop_save_level_progress(completed_level);
+#endif
 	key_flush();
 	return 0;
 }

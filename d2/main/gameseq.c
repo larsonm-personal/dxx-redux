@@ -1318,11 +1318,6 @@ void DoEndLevelScoreGlitz(int network)
 	int				is_last_level;
 	int				mine_level;
 
-#ifdef __ANDROID__
-	/* Android port: record coop level completion for session resume */
-	coop_write_progress_json();
-#endif
-
 	//	Compute level player is on, deal with secret levels (negative numbers)
 	mine_level = Players[Player_num].level;
 	if (mine_level < 0)
@@ -2005,6 +2000,7 @@ void AdvanceLevel(int secret_flag)
 #endif
 
 #ifdef __ANDROID__
+		const int completed_level = Current_level_num;
 		if (Game_mode & GM_MULTI_COOP)
 			COOPLOG("AdvanceLevel starting next: game=d2 current=%d next=%d players=%d",
 			        Current_level_num, Next_level_num, N_players);
@@ -2024,6 +2020,8 @@ void AdvanceLevel(int secret_flag)
 		xl_clear_level_preflight();
 #endif
 #ifdef __ANDROID__
+		if (Game_wind)
+			coop_save_level_progress(completed_level);
 		if (Game_mode & GM_MULTI_COOP)
 			COOPLOG("AdvanceLevel returned: game=d2 current=%d next=%d game_window=%d",
 			        Current_level_num, Next_level_num, Game_wind != NULL);

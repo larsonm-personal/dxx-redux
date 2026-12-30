@@ -229,10 +229,8 @@ void coop_apply_record_to_player(int pnum, const coop_player_record *rec,
 
 /* --- progress tracking (Phase 4) --- */
 
-/* Write coop_progress.json recording the last completed level.
- * Called at the end of each coop level (DoEndLevelScoreGlitz).
- * Also writes coop_progress_inventory.bin as a binary sidecar. */
-void coop_write_progress_json(void);
+/* Capture the roster and resources after normal level startup */
+void coop_save_level_progress(int completed_level);
 
 /* --- auto-restore (Phase 4) --- */
 
