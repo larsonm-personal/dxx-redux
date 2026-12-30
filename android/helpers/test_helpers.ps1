@@ -3083,6 +3083,39 @@ function Ensure-FirewallRules {
     foreach ($c in $cmds) { Write-Status "  $c" "Yellow" }
 }
 
+function Test-MatchmakingServer {
+    $tcp = [System.Net.Sockets.TcpClient]::new()
+    try {
+        $tcp.Connect('127.0.0.1', 9000)
+        return $true
+    } catch [System.Net.Sockets.SocketException] {
+        return $false
+    } finally { $tcp.Dispose() }
+}
+
+function Wait-MatchmakingServer {
+    param([Parameter(Mandatory)][Diagnostics.Process]$Process)
+
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $Process.HasExited -and $watch.Elapsed.TotalSeconds -lt 15) {
+        if (Test-MatchmakingServer) { return -not $Process.HasExited }
+        if ($Process.WaitForExit(500)) { break }
+    }
+    return $false
+}
+
+function Stop-MatchmakingServer {
+    param([Parameter(Mandatory)][Diagnostics.Process]$Process)
+
+    try {
+        if (-not $Process.HasExited) {
+            $Process.Kill()
+            if (-not $Process.WaitForExit(5000)) { Write-Warning "Server $($Process.Id) did not stop" }
+        }
+    } catch { Write-Warning $_ }
+    finally { $Process.Dispose() }
+}
+
 function Start-MatchmakingServer {
     # Build (if needed) and start the matchmaking server. Returns the Process object
     # or $null on failure. Caller is responsible for stopping it.
@@ -3138,20 +3171,28 @@ function Start-MatchmakingServer {
     # Configure built-in UDP relay so LocalhostProxy can route game traffic
     $psi.EnvironmentVariables["RELAY_LISTEN_ADDR"] = "127.0.0.1:9001"
     $psi.EnvironmentVariables["RELAY_PUBLIC_ADDR"] = "10.0.2.2:9001"
-    $proc = [System.Diagnostics.Process]::Start($psi)
-    $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    while ($sw.Elapsed.TotalSeconds -lt 15) {
-        try {
-            $tcp = [System.Net.Sockets.TcpClient]::new()
-            $tcp.Connect("127.0.0.1", 9000)
-            $tcp.Close()
+    return Start-SuiteMatchmakingProcess -StartInfo $psi
+}
+
+function Start-SuiteMatchmakingProcess {
+    param([Parameter(Mandatory)][Diagnostics.ProcessStartInfo]$StartInfo)
+
+    $proc = [Diagnostics.Process]::Start($StartInfo)
+    $ready = $false
+    try {
+        # A long-running server must keep draining both streams after startup
+        $proc.BeginOutputReadLine()
+        $proc.BeginErrorReadLine()
+        $ready = Wait-MatchmakingServer -Process $proc
+        if ($ready) {
             Write-Status "Matchmaking server ready (PID $($proc.Id))" "Green"
             return $proc
-        } catch { Start-Sleep -Seconds 1 }
+        }
+        Write-Status "FAIL: matchmaking server did not start on port 9000" "Red"
+        return $null
+    } finally {
+        if (-not $ready) { Stop-MatchmakingServer -Process $proc }
     }
-    Write-Status "FAIL: matchmaking server did not start on port 9000" "Red"
-    try { $proc.Kill() } catch {}
-    return $null
 }
 
 function Start-DockerNat {
@@ -3165,20 +3206,28 @@ function Start-DockerNat {
         Write-Status "SKIP: android/docker/nat-testbed/docker-compose.yml not found" "Yellow"
         return $false
     }
-    $null = docker version --format '{{.Server.Version}}' 2>&1
+    try {
+        $null = docker version --format '{{.Server.Version}}' 2>&1
+    } catch [Management.Automation.CommandNotFoundException] {
+        Write-Status "SKIP: Docker not installed" "Yellow"
+        return $false
+    }
     if ($LASTEXITCODE -ne 0) {
         Write-Status "SKIP: Docker not running" "Yellow"
         return $false
     }
     Write-Status "Starting Docker NAT ($NatA / $NatB)..." "Yellow"
-    $env:NAT_A = $NatA
-    $env:NAT_B = $NatB
-    $composeFile = Join-RegressionPath $composeDir "docker-compose.yml"
-    docker compose --project-directory $composeDir -f $composeFile down 2>&1 | Out-Null
-    docker compose --project-directory $composeDir -f $composeFile up -d --build 2>&1 | Out-Null
-    $rc = $LASTEXITCODE
-    Remove-Item Env:\NAT_A -ErrorAction SilentlyContinue
-    Remove-Item Env:\NAT_B -ErrorAction SilentlyContinue
+    $previousA, $previousB = $env:NAT_A, $env:NAT_B
+    try {
+        $env:NAT_A = $NatA
+        $env:NAT_B = $NatB
+        $composeFile = Join-RegressionPath $composeDir "docker-compose.yml"
+        docker compose --project-directory $composeDir -f $composeFile down 2>&1 | Out-Null
+        docker compose --project-directory $composeDir -f $composeFile up -d --build 2>&1 | Out-Null
+        $rc = $LASTEXITCODE
+    } finally {
+        $env:NAT_A, $env:NAT_B = $previousA, $previousB
+    }
     if ($rc -ne 0) {
         Write-Status "FAIL: docker compose up failed" "Red"
         return $false

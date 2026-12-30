@@ -258,6 +258,7 @@ function Request-TestSuiteCancel {
     $script:cancelCleanupStarted = $true
     Write-Host ""
     Write-Host "Ctrl-C received; stopping test runner children" -ForegroundColor Yellow
+    if ($script:autoServerProc) { Stop-MatchmakingServer -Process $script:autoServerProc }
     Stop-ChildProcessTree -ParentProcessId $PID
     if ($script:threeEmulatorTestActive) { Stop-ThreeEmulatorTestState }
     Stop-AndroidTestPowerSession -Session $script:activePowerSession
@@ -313,15 +314,6 @@ function Stop-ThreeEmulatorTestState {
         Adb-Dev-Timeout -Serial $serial -AdbArgs @('shell', 'am', 'force-stop', $script:PACKAGE) -Seconds 5 | Out-Null
         Adb-Dev-Timeout -Serial $serial -AdbArgs @('shell', 'run-as', $script:PACKAGE, 'rm', '-f', 'files/lan_startup_test.json') -Seconds 5 | Out-Null
     }
-}
-
-function Test-MatchmakingServer {
-    try {
-        $tcp = [System.Net.Sockets.TcpClient]::new()
-        $tcp.Connect("127.0.0.1", 9000)
-        $tcp.Close()
-        return $true
-    } catch { return $false }
 }
 
 function Test-GameDataAvailable {
@@ -1712,9 +1704,8 @@ function Recover-DualEmulatorEnvironment {
     Invoke-AutomaticStaleEmulatorCleanup
     Reconnect-AdbDevice
 
-    if ($script:autoServerProc -and -not $script:autoServerProc.HasExited) {
-        try { $script:autoServerProc.Kill() } catch {}
-        try { $script:autoServerProc.WaitForExit(5000) } catch {}
+    if ($script:autoServerProc) {
+        Stop-MatchmakingServer -Process $script:autoServerProc
         $script:autoServerProc = $null
     }
 
@@ -2860,9 +2851,10 @@ if ($script:startedDocker) {
     Stop-DockerNat
 }
 
+# A server that was already running at preflight belongs to its original caller
+if ($script:autoServerProc) { Stop-MatchmakingServer -Process $script:autoServerProc }
+
 # Overnight unattended runs should not leave emulator processes burning CPU/GPU
 Stop-TestSuiteEmulators
-
-# Note: tests that own a server lifecycle clean it up themselves
 
 if ($evidenceFailed -or $failCount -gt 0 -or $timeoutCount -gt 0 -or $notRun.Count -gt 0) { exit 1 } else { exit 0 }

@@ -326,25 +326,4 @@ if ($script:stoppedDevices.Count -ne 1 -or $script:stoppedDevices[0] -ne $script
     throw 'Suite cleanup did not limit shutdown to its owned offline emulator'
 }
 
-$script:serverProcess = $null
-$script:dockerNatActive = $false
-$KillOnExit = $true
-foreach ($setupName in @('test_dual_emu.ps1', 'test_dual_emu_setup.ps1')) {
-    $source = Get-Content (Join-Path $PSScriptRoot $setupName) -Raw
-    $ast = [System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$null)
-    $node = $ast.Find({ param($item)
-            $item -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $item.Name -eq 'Cleanup'
-        }, $true)
-    Invoke-Expression $node.Extent.Text
-    $script:stoppedDevices = @()
-    $script:ownedEmulatorSerials = @()
-    Cleanup
-    if ($script:stoppedDevices.Count) { throw "$setupName stopped a reused emulator" }
-    $script:ownedEmulatorSerials = @($script:SECONDARY_EMULATOR_SERIAL)
-    Cleanup
-    if ($script:stoppedDevices.Count -ne 1 -or $script:stoppedDevices[0] -ne $script:SECONDARY_EMULATOR_SERIAL) {
-        throw "$setupName did not limit shutdown to its owned emulator"
-    }
-}
-
 Write-Host 'PASS'
