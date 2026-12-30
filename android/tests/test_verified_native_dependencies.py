@@ -92,14 +92,17 @@ configure_file("${{sample_SOURCE_DIR}}/sample.h" "copied.h" COPYONLY)
             encoding="utf-8",
         )
         build = self.work / "build"
+        # Use the native command-line spelling, including backslashes on Windows
+        cache = self.work / "shared cache"
         result = subprocess.run(
-            [CMAKE, "-S", str(self.work), "-B", str(build), "-Werror=dev"],
+            [CMAKE, "-S", str(self.work), "-B", str(build), "-Werror=dev", f"-DDXX_DEPENDENCY_CACHE_DIR={cache}"],
             capture_output=True,
             text=True,
             check=False,
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual("fixture", (build / "copied.h").read_text())
+        self.assertEqual(1, len(list(cache.glob("FIXTURE-*.tar.gz"))))
 
     def test_manifest_covers_every_production_download(self):
         values = {

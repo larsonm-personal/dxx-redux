@@ -23,9 +23,11 @@ function(dxx_verified_cached_file prefix suffix output)
     dxx_dependency_value(${prefix}_URL dependency_url)
     dxx_dependency_value(${prefix}_SHA256 dependency_sha256)
     string(TOLOWER "${dependency_sha256}" dependency_sha256)
-    file(MAKE_DIRECTORY "${DXX_DEPENDENCY_CACHE_DIR}")
-    set(cached_file "${DXX_DEPENDENCY_CACHE_DIR}/${prefix}-${dependency_sha256}.${suffix}")
-    set(lock_file "${DXX_DEPENDENCY_CACHE_DIR}/.${prefix}.lock")
+    # FetchContent embeds the archive path in generated CMake source
+    get_filename_component(cache_dir "${DXX_DEPENDENCY_CACHE_DIR}" ABSOLUTE)
+    file(MAKE_DIRECTORY "${cache_dir}")
+    set(cached_file "${cache_dir}/${prefix}-${dependency_sha256}.${suffix}")
+    set(lock_file "${cache_dir}/.${prefix}.lock")
     file(LOCK "${lock_file}" GUARD FUNCTION TIMEOUT 400)
 
     if(EXISTS "${cached_file}")
@@ -41,8 +43,7 @@ function(dxx_verified_cached_file prefix suffix output)
         # This helper fetches files before FetchContent sees them.
         message(
             FATAL_ERROR
-                "FETCHCONTENT_FULLY_DISCONNECTED is ON and ${prefix} is missing from ${DXX_DEPENDENCY_CACHE_DIR}"
-        )
+                "FETCHCONTENT_FULLY_DISCONNECTED is ON and ${prefix} is missing from ${cache_dir}")
     else()
         string(RANDOM LENGTH 16 ALPHABET 0123456789abcdef operation_id)
         set(temporary_file "${cached_file}.${operation_id}.tmp")
