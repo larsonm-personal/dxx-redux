@@ -21,7 +21,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 void mem_init(void);
 
 #if !defined(NDEBUG)
-void mem_display_blocks();
+void mem_display_blocks(void);
 extern void * mem_malloc( unsigned int size, const char * var, const char * file, unsigned line);
 void * mem_calloc( size_t nmemb, size_t size, const char * var, const char * filename, unsigned line);
 extern void * mem_realloc( void * buffer, unsigned int size, const char * var, const char * file, int line );

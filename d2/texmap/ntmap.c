@@ -101,7 +101,7 @@ void init_fix_recip_table(void)
 	Fix_recip_table_computed = 1;
 }
 
-void free_ypointers()
+static void free_ypointers(void)
 {
 	if (y_pointers != NULL)
 	{

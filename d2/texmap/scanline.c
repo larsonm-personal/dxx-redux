@@ -31,7 +31,7 @@ COPYRIGHT 1993-1998 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "strutil.h"
 #include "dxxerror.h"
 
-void c_tmap_scanline_flat()
+void c_tmap_scanline_flat(void)
 {
 	ubyte *dest;
         int x, index = fx_xleft + (bytes_per_row * fx_y );
@@ -45,7 +45,7 @@ void c_tmap_scanline_flat()
 //         memset(dest,tmap_flat_color,fx_xright-fx_xleft+1);
 }
 
-void c_tmap_scanline_shaded()
+void c_tmap_scanline_shaded(void)
 {
 	int fade;
 	ubyte *dest, tmp;
@@ -61,7 +61,7 @@ void c_tmap_scanline_shaded()
 	}
 }
 
-void c_tmap_scanline_lin_nolight()
+void c_tmap_scanline_lin_nolight(void)
 {
 	ubyte *dest;
 	uint c;
@@ -97,7 +97,7 @@ void c_tmap_scanline_lin_nolight()
 
 
 #if 1
-void c_tmap_scanline_lin()
+void c_tmap_scanline_lin(void)
 {
 	ubyte *dest;
 	uint c;
@@ -204,7 +204,7 @@ void c_tmap_scanline_lin()
 }
 
 #else
-void c_tmap_scanline_lin()
+void c_tmap_scanline_lin(void)
 {
 	ubyte *dest;
 	uint c;
@@ -246,7 +246,7 @@ void c_tmap_scanline_lin()
 #endif
 
 // Used for energy centers. See comments for c_tmap_scanline_per().
-void c_fp_tmap_scanline_per_nolight()
+void c_fp_tmap_scanline_per_nolight(void)
 {
 	ubyte	       *dest;
 	uint		c;
@@ -492,7 +492,7 @@ void c_fp_tmap_scanline_per_nolight()
 	}
 }
 
-void c_tmap_scanline_per_nolight()
+void c_tmap_scanline_per_nolight(void)
 {
 	ubyte *dest;
 	uint c;
@@ -539,7 +539,7 @@ void c_tmap_scanline_per_nolight()
 // Unfortunately, it won't compile the whole source, so simply compile everything, change the
 // compiler to ccc, remove scanline.o and compile again.
 // Please send comments/suggestions to falk.hueffner@student.uni-tuebingen.de.
-void c_fp_tmap_scanline_per()
+void c_fp_tmap_scanline_per(void)
 {
 	ubyte          *dest;
 	uint            c;
@@ -806,7 +806,7 @@ void c_fp_tmap_scanline_per()
 
 #if 1
 // note the unrolling loop is broken. It is never called, and uses big endian. -- FH
-void c_tmap_scanline_per()
+void c_tmap_scanline_per(void)
 {
 	ubyte *dest;
 	uint c;
@@ -921,7 +921,7 @@ void c_tmap_scanline_per()
 }
 
 #else
-void c_tmap_scanline_per()
+void c_tmap_scanline_per(void)
 {
 	ubyte *dest;
 	uint c;
@@ -967,7 +967,7 @@ void c_tmap_scanline_per()
 
 #endif
 
-void c_tmap_scanline_quad()
+void c_tmap_scanline_quad(void)
 {
 	ubyte *dest;
 	uint c;
@@ -1044,61 +1044,39 @@ void (*cur_tmap_scanline_shaded)(void);
 //the reason I did it this way rather than having a *tmap_funcs that then points to a c_tmap or fp_tmap struct thats already filled in, is to avoid a second pointer dereference.
 void select_tmap(const char *type)
 {
-	if (!type)
-	{
+	cur_tmap_scanline_per = c_tmap_scanline_per;
+	cur_tmap_scanline_per_nolight = c_tmap_scanline_per_nolight;
+	cur_tmap_scanline_lin = c_tmap_scanline_lin;
+	cur_tmap_scanline_lin_nolight = c_tmap_scanline_lin_nolight;
+	cur_tmap_scanline_flat = c_tmap_scanline_flat;
+	cur_tmap_scanline_shaded = c_tmap_scanline_shaded;
+
 #if !defined(NO_ASM) && !defined(OGL)
-		select_tmap("i386");
-#elif defined(macintosh) && !defined(OGL)
-		select_tmap("ppc");
-#else
-		select_tmap("c");
-#endif
+	if (!type || d_stricmp(type, "i386") == 0)
+	{
+		cur_tmap_scanline_per = asm_tmap_scanline_per;
+		cur_tmap_scanline_per_nolight = asm_tmap_scanline_per;
+		cur_tmap_scanline_lin = asm_tmap_scanline_lin_lighted;
+		cur_tmap_scanline_lin_nolight = asm_tmap_scanline_lin;
+		cur_tmap_scanline_flat = asm_tmap_scanline_flat;
+		cur_tmap_scanline_shaded = asm_tmap_scanline_shaded;
 		return;
 	}
-#if !defined(NO_ASM) && !defined(OGL)
-	if (d_stricmp(type, "i386")==0)
-	{
-		cur_tmap_scanline_per=asm_tmap_scanline_per;
-		cur_tmap_scanline_per_nolight=asm_tmap_scanline_per;
-		cur_tmap_scanline_lin=asm_tmap_scanline_lin_lighted;
-		cur_tmap_scanline_lin_nolight=asm_tmap_scanline_lin;
-		cur_tmap_scanline_flat=asm_tmap_scanline_flat;
-		cur_tmap_scanline_shaded=asm_tmap_scanline_shaded;
-	}
-	else
 #elif defined(macintosh) && !defined(OGL)
-	if (d_stricmp(type,"ppc")==0){
-		cur_tmap_scanline_per=asm_tmap_scanline_per;
-		cur_tmap_scanline_per_nolight=asm_tmap_scanline_per;
-		cur_tmap_scanline_lin=c_tmap_scanline_lin;
-		cur_tmap_scanline_lin_nolight=c_tmap_scanline_lin_nolight;
-		cur_tmap_scanline_flat=c_tmap_scanline_flat;
-		cur_tmap_scanline_shaded=c_tmap_scanline_shaded;
+	if (!type || d_stricmp(type, "ppc") == 0)
+	{
+		cur_tmap_scanline_per = asm_tmap_scanline_per;
+		cur_tmap_scanline_per_nolight = asm_tmap_scanline_per;
+		return;
 	}
-	else
 #endif
-	if (d_stricmp(type,"fp")==0){
-		cur_tmap_scanline_per=c_fp_tmap_scanline_per;
-		cur_tmap_scanline_per_nolight=c_fp_tmap_scanline_per_nolight;
-		cur_tmap_scanline_lin=c_tmap_scanline_lin;
-		cur_tmap_scanline_lin_nolight=c_tmap_scanline_lin_nolight;
-		cur_tmap_scanline_flat=c_tmap_scanline_flat;
-		cur_tmap_scanline_shaded=c_tmap_scanline_shaded;
+	if (!type)
+		return;
+	if (d_stricmp(type, "fp") == 0)
+	{
+		cur_tmap_scanline_per = c_fp_tmap_scanline_per;
+		cur_tmap_scanline_per_nolight = c_fp_tmap_scanline_per_nolight;
 	}
-	else if (d_stricmp(type,"quad")==0){
-		cur_tmap_scanline_per=c_tmap_scanline_quad;
-		cur_tmap_scanline_per_nolight=c_tmap_scanline_per_nolight;
-		cur_tmap_scanline_lin=c_tmap_scanline_lin;
-		cur_tmap_scanline_lin_nolight=c_tmap_scanline_lin_nolight;
-		cur_tmap_scanline_flat=c_tmap_scanline_flat;
-		cur_tmap_scanline_shaded=c_tmap_scanline_shaded;
-	}
-	else {
-		cur_tmap_scanline_per=c_tmap_scanline_per;
-		cur_tmap_scanline_per_nolight=c_tmap_scanline_per_nolight;
-		cur_tmap_scanline_lin=c_tmap_scanline_lin;
-		cur_tmap_scanline_lin_nolight=c_tmap_scanline_lin_nolight;
-		cur_tmap_scanline_flat=c_tmap_scanline_flat;
-		cur_tmap_scanline_shaded=c_tmap_scanline_shaded;
-	}
+	else if (d_stricmp(type, "quad") == 0)
+		cur_tmap_scanline_per = c_tmap_scanline_quad;
 }

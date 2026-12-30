@@ -1059,7 +1059,7 @@ static int take_prefetched_ogg(const char *filename, pcm_decode_result_t *pcm)
 }
 #endif
 
-int mix_play_file(char *filename, int loop, void (*hook_finished_track)())
+int mix_play_file(char *filename, int loop, void (*hook_finished_track)(void))
 {
 	unsigned int bufsize = 0;
 	char *fptr;

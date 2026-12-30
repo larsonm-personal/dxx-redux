@@ -28,7 +28,7 @@ static unsigned char *current_music_hndlbuf = NULL;
  *  Plays a music file from an absolute path or a relative path
  */
 
-int mix_play_file(char *filename, int loop, void (*hook_finished_track)())
+int mix_play_file(char *filename, int loop, void (*hook_finished_track)(void))
 {
 	SDL_RWops *rw = NULL;
 	PHYSFS_file *filehandle = NULL;
@@ -107,7 +107,7 @@ int mix_play_file(char *filename, int loop, void (*hook_finished_track)())
 }
 
 // What to do when stopping song playback
-void mix_free_music()
+void mix_free_music(void)
 {
 	Mix_HaltMusic();
 	if (current_music)
