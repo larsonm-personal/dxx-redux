@@ -32,7 +32,9 @@ function Invoke-DryRun {
     if ($SampleStatePath) { $parameters.SampleStatePath = $SampleStatePath }
     if ($RoutingDevelopmentSet) { $parameters.RoutingDevelopmentSet = $true }
     & $runner @parameters | Out-Null
-    return @(Get-Content -LiteralPath $output -Raw | ConvertFrom-Json)
+    $text = [IO.File]::ReadAllText($output)
+    if (-not $text.TrimStart().StartsWith('[')) { throw "Expected a list of selected levels for $Name" }
+    return ($text | ConvertFrom-Json)
 }
 
 try {

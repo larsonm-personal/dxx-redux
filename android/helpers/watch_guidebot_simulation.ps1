@@ -34,12 +34,7 @@ function Get-GuidebotBrowserIndex {
         $simulationEntries = @()
         if (Test-Path -LiteralPath $simulationPath -PathType Leaf) {
             try {
-                $simulationValue = Get-Content -LiteralPath $simulationPath -Raw | ConvertFrom-CompatibleJsonValue
-                $simulationEntries = if ($simulationValue -is [Array]) {
-                    @($simulationValue | ForEach-Object { $_ })
-                } else {
-                    @($simulationValue)
-                }
+                $simulationEntries = [IO.File]::ReadAllText($simulationPath) | ConvertFrom-CompatibleJsonValue
             } catch {}
         }
         foreach ($mission in $entries) {
@@ -50,7 +45,7 @@ function Get-GuidebotBrowserIndex {
             $simulation = @($simulationEntries | Where-Object { [int]$_.target_index -eq $targetIndex } | Select-Object -First 1)
             foreach ($levelRecord in @(Get-GuidebotPropertyValue $mission levels @())) {
                 $levelNumber = [int](Get-GuidebotPropertyValue $levelRecord level_num 0)
-                if ($Level -and $levelNumber -notin $Level) { continue }
+                if ($null -ne $Level -and $Level.Count -gt 0 -and $levelNumber -notin $Level) { continue }
                 $levelFile = [string](Get-GuidebotPropertyValue $levelRecord level_file '')
                 if (Get-GuidebotExclusionReason $routeExclusions $relative $mission $levelRecord) { continue }
                 $prior = if ($simulation.Count) {

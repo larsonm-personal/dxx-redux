@@ -369,8 +369,7 @@ function New-GuidebotMissionSimulationRecord {
 function ConvertTo-GuidebotNormalizedJsonText {
     param([Parameter(Mandatory)][object]$Value)
 
-    if ($Value -is [array] -and $Value.Count -eq 0) { return ConvertTo-NormalizedJsonText -Text '[]' }
-    return ConvertTo-NormalizedJsonText -Text ($Value | ConvertTo-Json -Depth 30)
+    return ConvertTo-NormalizedJsonText -Text (ConvertTo-Json -InputObject $Value -Depth 30)
 }
 
 function Write-GuidebotSimulationJson {

@@ -259,15 +259,17 @@ Write-GuidebotSimulationJson -Path $stablePath -Value $partialRecord
 Assert-True ([IO.File]::ReadAllText($stablePath) -ceq (ConvertTo-GuidebotNormalizedJsonText $partialRecord)) `
     'Changed simulation output must use the shared normalizer'
 $Mode = 'Headless'
-foreach ($arrayRoot in @($false, $true)) {
-    $metadataPath = Join-Path $missionRoot "$arrayRoot.json"
-    $outputPath = Join-Path $missionRoot "$arrayRoot.simulation.json"
-    $value = if ($arrayRoot) { , @($emptyMission, $emptyMission) } else { $emptyMission }
-    Write-GuidebotSimulationJson -Path $metadataPath -Value $value
+foreach ($size in 0, 1, 2) {
+    $metadataPath = Join-Path $missionRoot "$size.json"
+    $outputPath = Join-Path $missionRoot "$size.simulation.json"
+    $value = if ($size) { , (@($emptyMission) * $size) } else { $emptyMission }
+    [IO.File]::WriteAllText($metadataPath, (ConvertTo-Json -InputObject $value -Depth 20))
     Write-GuidebotSimulationFile -MetadataFile (Get-Item -LiteralPath $metadataPath) `
         -ResultsByIdentity @{} -Destination $outputPath
-    $written = @(ConvertFrom-CompatibleJsonItems -Json (Get-Content -LiteralPath $outputPath -Raw))
-    Assert-True ($written.Count -eq $(if ($arrayRoot) { 2 } else { 1 })) 'finalization lost empty mission entries'
+    $output = [IO.File]::ReadAllText($outputPath) | ConvertFrom-CompatibleJsonValue
+    Assert-True (($output -is [array]) -eq ($size -gt 1)) 'finalization changed the single-mission record format'
+    $written = @($output)
+    Assert-True ($written.Count -eq [Math]::Max($size, 1)) 'finalization lost empty mission entries'
     foreach ($entry in $written) {
         Assert-True ($entry.status -eq 'failed' -and $entry.levels.Count -eq 0) 'finalization misreported empty metadata'
     }

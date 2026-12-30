@@ -670,12 +670,8 @@ function Write-GuidebotSimulationFile {
         Test-GuidebotMissionSimulationRecord -Record $record -ThrowOnError | Out-Null
         $record
     }
-    $outputValue = if ([IO.File]::ReadAllText($MetadataFile.FullName).TrimStart().StartsWith('[')) {
-        @($simulationEntries)
-    } else {
-        $simulationEntries[0]
-    }
-    Write-GuidebotSimulationJson -Path $Destination -Value $outputValue
+    # One simulation is stored as a record, even for a one-mission archive
+    Write-GuidebotSimulationJson -Path $Destination -Value $simulationEntries
 }
 
 $files = @(Get-GuidebotMissionFiles)
