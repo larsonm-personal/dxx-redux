@@ -77,7 +77,7 @@ bool configure_time_limit(const char *text)
 	       route_confirmation_set_time_limit_seconds(static_cast<unsigned int>(seconds));
 }
 
-int init_headless_runtime(int argc, char *argv[], char *error,
+int init_headless_runtime(int argc, char *argv[], const char *user_dir, char *error,
                           size_t error_size)
 {
 	mem_init();
@@ -85,7 +85,7 @@ int init_headless_runtime(int argc, char *argv[], char *error,
 	set_warn_func(headless_warning);
 	fprintf(stderr, "ROUTE-CONFIRM phase=filesystem-init\n");
 	init_headless_filesystem(argc, argv);
-	if (const char *user_dir = find_arg_value(argc, argv, "-route-confirm-user-dir")) {
+	if (user_dir) {
 		const std::string previous_write_dir = PHYSFS_getWriteDir() ? PHYSFS_getWriteDir() : "";
 		if (!PHYSFS_setWriteDir(user_dir)) {
 			snprintf(error, error_size, "could not select isolated user directory");
@@ -168,9 +168,10 @@ int main(int argc, char *argv[])
 	setvbuf(stderr, nullptr, _IONBF, 0);
 	fprintf(stderr, "ROUTE-CONFIRM phase=entry\n");
 	char error[256] = "";
-	const char *output = find_arg_value(argc, argv, "-route-confirm-json-out");
-	const char *load_proof = find_arg_value(argc, argv, "-route-confirm-load-proof");
-	const char *readiness_proof = find_arg_value(argc, argv, "-xl-readiness-proof");
+	HeadlessArgs args{ argc, argv };
+	const char *output = args.value("-route-confirm-json-out");
+	const char *load_proof = args.value("-route-confirm-load-proof");
+	const char *readiness_proof = args.value("-xl-readiness-proof");
 	nlohmann::ordered_json readiness;
 	const auto readiness_phase = [&](const char *phase) {
 		if (!readiness_proof) return;
@@ -179,55 +180,41 @@ int main(int argc, char *argv[])
 		std::ofstream stream(readiness_proof);
 		stream << readiness.dump(2) << '\n';
 	};
-	readiness_phase("initializing");
-	const char *mission = find_arg_value(argc, argv, "-mission");
-	const char *extra_dir = find_arg_value(argc, argv, "-extra-dir");
-	const char *level_text = find_arg_value(argc, argv, "-level");
-	const char *checkpoint = find_arg_value(argc, argv, "-route-confirm-checkpoint");
-	const char *segment_goal = find_arg_value(argc, argv, "-route-confirm-segment");
-	const char *key_goal = find_arg_value(argc, argv, "-route-confirm-key");
-	const char *checkpoint_out = find_arg_value(argc, argv, "-route-confirm-checkpoint-out");
-	const char *exit_goal = find_arg_value(argc, argv, "-route-confirm-exit-trigger");
-	const char *destination = find_arg_value(argc, argv, "-route-confirm-destination");
-	const char *difficulty = find_arg_value(argc, argv, "-route-confirm-flight-difficulty");
-	const char *respawns = find_arg_value(argc, argv, "-route-confirm-flight-respawns");
-	const char *prefix_actions = find_arg_value(argc, argv, "-route-confirm-save-after-prerequisites");
-	bool player_flight = false, zero_thrust = false, observe_advice = false, observe_progression = false;
-	bool boost = false, boost_control = false, observe_combat = false;
-	bool save_prerequisite = false;
-	bool native_transition = false;
-	for (int index = 1; index < argc; ++index) {
-		if (!strcmp(argv[index], "-route-confirm-native-transition")) native_transition = true;
-		if (!strcmp(argv[index], "-route-confirm-player-flight")) player_flight = true;
-		if (!strcmp(argv[index], "-route-confirm-observe-advice")) observe_advice = true;
-		if (!strcmp(argv[index], "-route-confirm-observe-progression")) observe_progression = true;
-		if (!strcmp(argv[index], "-route-confirm-observe-combat")) observe_combat = true;
-		if (!strcmp(argv[index], "-route-confirm-zero-thrust")) zero_thrust = true;
-		if (!strcmp(argv[index], "-route-confirm-boost")) boost = true;
-		if (!strcmp(argv[index], "-route-confirm-boost-control")) boost_control = true;
-		if (!strcmp(argv[index], "-route-confirm-save-first-prerequisite")) save_prerequisite = true;
+	const char *mission = args.value("-mission", true);
+	const char *extra_dir = args.value("-extra-dir", true);
+	const char *level_text = args.value("-level");
+	const char *checkpoint = args.value("-route-confirm-checkpoint");
+	const char *segment_goal = args.value("-route-confirm-segment");
+	const char *key_goal = args.value("-route-confirm-key");
+	const char *checkpoint_out = args.value("-route-confirm-checkpoint-out");
+	const char *exit_goal = args.value("-route-confirm-exit-trigger");
+	const char *destination = args.value("-route-confirm-destination");
+	const char *difficulty = args.value("-route-confirm-flight-difficulty");
+	const char *respawns = args.value("-route-confirm-flight-respawns");
+	const char *prefix_actions = args.value("-route-confirm-save-after-prerequisites");
+	const char *time_limit_text = args.value("-route-confirm-timeout-seconds");
+	const char *speed = args.value("-route-confirm-speed-percent");
+	const char *user_dir = args.value("-route-confirm-user-dir");
+#ifdef DXX_GUIDEBOT_LIVE_ESCORT
+	const char *return_target = args.value("-escort-return-target");
+#endif
+	if (args.missing_value) {
+		fprintf(stderr, "ROUTE-CONFIRM FAIL value required for %s\n", args.missing_value);
+		return 1;
 	}
-	for (int index = 1; index < argc; ++index)
-		if ((!strcmp(argv[index], "-route-confirm-load-proof") && (!load_proof || !*load_proof)) ||
-		    (!strcmp(argv[index], "-xl-readiness-proof") && (!readiness_proof || !*readiness_proof)) ||
-		    (!strcmp(argv[index], "-route-confirm-checkpoint") && (!checkpoint || !*checkpoint)) ||
-		    (!strcmp(argv[index], "-route-confirm-checkpoint-out") && (!checkpoint_out || !*checkpoint_out)) ||
-		    (!strcmp(argv[index], "-route-confirm-segment") && (!segment_goal || !*segment_goal)) ||
-		    (!strcmp(argv[index], "-route-confirm-key") && (!key_goal || !*key_goal)) ||
-		    (!strcmp(argv[index], "-route-confirm-exit-trigger") && (!exit_goal || !*exit_goal)) ||
-		    (!strcmp(argv[index], "-route-confirm-destination") && (!destination || !*destination)) ||
-		    (!strcmp(argv[index], "-route-confirm-flight-difficulty") && (!difficulty || !*difficulty)) ||
-		    (!strcmp(argv[index], "-route-confirm-save-after-prerequisites") && (!prefix_actions || !*prefix_actions)) ||
-		    (!strcmp(argv[index], "-route-confirm-flight-respawns") && (!respawns || !*respawns))) {
-			fprintf(stderr, "ROUTE-CONFIRM FAIL value required for %s\n", argv[index]);
-			return 1;
-		}
-	const char *time_limit_text =
-	    find_arg_value(argc, argv, "-route-confirm-timeout-seconds");
+	const bool native_transition = args.has("-route-confirm-native-transition");
+	const bool player_flight = args.has("-route-confirm-player-flight");
+	const bool observe_advice = args.has("-route-confirm-observe-advice");
+	const bool observe_progression = args.has("-route-confirm-observe-progression");
+	const bool observe_combat = args.has("-route-confirm-observe-combat");
+	const bool zero_thrust = args.has("-route-confirm-zero-thrust");
+	const bool boost = args.has("-route-confirm-boost");
+	const bool boost_control = args.has("-route-confirm-boost-control");
+	const bool save_prerequisite = args.has("-route-confirm-save-first-prerequisite");
 	int level = 0;
 	if (!output || !parse_headless_int(level_text, level) || !level || level < -127 || level > 127 ||
 	    (readiness_proof && (checkpoint || checkpoint_out || segment_goal || key_goal || exit_goal || load_proof || player_flight)) ||
-	    (player_flight && (segment_goal || key_goal || exit_goal || find_arg_value(argc, argv, "-route-confirm-speed-percent"))) ||
+	    (player_flight && (segment_goal || key_goal || exit_goal || speed)) ||
 	    ((save_prerequisite || prefix_actions) && (!player_flight || !destination || !checkpoint_out)) ||
 	    (save_prerequisite && prefix_actions) ||
 	    ((observe_advice || observe_progression) && (!player_flight || !destination)) ||
@@ -239,7 +226,7 @@ int main(int argc, char *argv[])
 	    !route_confirmation_configure_key_goal(key_goal) ||
 	    !route_confirmation_configure_segment_goal(segment_goal) ||
 	    !route_confirmation_configure_exit_goal(exit_goal) ||
-	    !route_confirmation_configure_speed(find_arg_value(argc, argv, "-route-confirm-speed-percent")) ||
+	    !route_confirmation_configure_speed(speed) ||
 	    (time_limit_text && !configure_time_limit(time_limit_text))) {
 		fprintf(stderr,
 		        "usage: %s -route-confirm-json-out <path> -level <number> "
@@ -258,8 +245,9 @@ int main(int argc, char *argv[])
 		        argc > 0 ? argv[0] : "dxx-redux-d2-headless-route");
 		return 1;
 	}
+	readiness_phase("initializing");
 	fprintf(stderr, "ROUTE-CONFIRM phase=runtime-init\n");
-	if (!init_headless_runtime(argc, argv, error, sizeof(error))) {
+	if (!init_headless_runtime(argc, argv, user_dir, error, sizeof(error))) {
 		fprintf(stderr, "ROUTE-CONFIRM FAIL init %s\n",
 		        error[0] ? error : "runtime initialization failed");
 		return 1;
@@ -362,7 +350,7 @@ int main(int argc, char *argv[])
 	}
 #ifdef DXX_GUIDEBOT_LIVE_ESCORT
 	level_metadata_set_progress_callback(nullptr, nullptr);
-	return test_guidebot_live_navigation(output, find_arg_value(argc, argv, "-escort-return-target"));
+	return test_guidebot_live_navigation(output, return_target);
 #endif
 	fprintf(stderr, "ROUTE-CONFIRM phase=route-start\n");
 	if (player_flight)

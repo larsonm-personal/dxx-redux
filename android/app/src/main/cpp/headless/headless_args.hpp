@@ -1,23 +1,46 @@
 #pragma once
 
+#include <cctype>
 #include <cerrno>
 #include <climits>
 #include <cstdlib>
 #include <cstring>
 
-static inline int find_arg_index(int argc, char *argv[], const char *name)
-{
-	for (int index = 1; index < argc; ++index)
-		if (!std::strcmp(argv[index], name))
-			return index;
-	return -1;
-}
+// Tools share argv with the game. Inspect only the options each tool owns
+struct HeadlessArgs {
+	int argc;
+	char *const *argv;
+	const char *missing_value = nullptr;
 
-static inline const char *find_arg_value(int argc, char *argv[], const char *name)
-{
-	const int index = find_arg_index(argc, argv, name);
-	return index >= 0 && index + 1 < argc ? argv[index + 1] : nullptr;
-}
+	int index(const char *name) const
+	{
+		for (int i = 1; i < argc; ++i)
+			if (!std::strcmp(argv[i], name))
+				return i;
+		return -1;
+	}
+
+	bool has(const char *name) const
+	{
+		return index(name) >= 0;
+	}
+
+	const char *value(const char *name, bool allow_empty = false)
+	{
+		const int i = index(name);
+		if (i < 0)
+			return nullptr;
+		const char *next = i + 1 < argc ? argv[i + 1] : nullptr;
+		// A secret level such as -2 is a value, unlike a following option
+		const bool option = next && next[0] == '-' &&
+		                    (next[1] == '-' || std::isalpha(static_cast<unsigned char>(next[1])));
+		if (next && (allow_empty || *next) && !option)
+			return next;
+		if (!missing_value)
+			missing_value = name;
+		return nullptr;
+	}
+};
 
 // Do not accept partial values or silently clamp long overflow on Windows
 static inline bool parse_headless_int(const char *text, int &value)

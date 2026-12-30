@@ -53,17 +53,6 @@ extern "C" {
 #define HEADLESS_GAME_NAME "d1"
 #endif
 
-static bool read_optional_arg(int argc, char *argv[], const char *name, const char *&value)
-{
-	const int index = find_arg_index(argc, argv, name);
-	if (index >= 0 && index + 1 == argc) {
-		fprintf(stderr, "HEADLESS-RUN FAIL args missing value for %s\n", name);
-		return false;
-	}
-	value = index >= 0 ? argv[index + 1] : nullptr;
-	return true;
-}
-
 static int init_headless_runtime(int argc, char *argv[], int console_output_mode, char *error, size_t error_size)
 {
 	if (!input_demo_configure_startup_fp_environment(error, error_size))
@@ -130,8 +119,12 @@ static int init_headless_runtime(int argc, char *argv[], int console_output_mode
 int main(int argc, char *argv[])
 {
 	char error[256] = "";
-	const char *demo_path = find_arg_value(argc, argv, "-inputdemo-replay");
-	const char *actual_result_path, *state_log_path, *rng_trace_path, *console_output_value;
+	HeadlessArgs args{ argc, argv };
+	const char *demo_path = args.value("-inputdemo-replay");
+	const char *actual_result_path = args.value("-inputdemo-actual-result");
+	const char *state_log_path = args.value("-inputdemo-state-log");
+	const char *rng_trace_path = args.value("-inputdemo-rng-trace");
+	const char *console_output_value = args.value("-headless-console-output");
 	int console_output_mode = 2;
 	char mission_name[64] = "";
 	char start_mode[32] = "";
@@ -140,15 +133,14 @@ int main(int argc, char *argv[])
 	int difficulty = 0;
 	unsigned int frame_count = 0;
 
+	if (args.missing_value) {
+		fprintf(stderr, "HEADLESS-RUN FAIL args missing value for %s\n", args.missing_value);
+		return 1;
+	}
 	if (!demo_path) {
 		fprintf(stderr, "usage: %s -inputdemo-replay <demo.dximdemo> [-inputdemo-actual-result <actual_result.json>] [-inputdemo-state-log <actual_state.jsonl>] [-inputdemo-rng-trace <actual_rngtrace.jsonl>] [-headless-console-output <1|2>]\n", argc > 0 ? argv[0] : "dxx-redux-" HEADLESS_GAME_NAME "-headless");
 		return 1;
 	}
-	if (!read_optional_arg(argc, argv, "-inputdemo-actual-result", actual_result_path) ||
-	    !read_optional_arg(argc, argv, "-inputdemo-state-log", state_log_path) ||
-	    !read_optional_arg(argc, argv, "-inputdemo-rng-trace", rng_trace_path) ||
-	    !read_optional_arg(argc, argv, "-headless-console-output", console_output_value))
-		return 1;
 	if (console_output_value &&
 	    (!parse_headless_int(console_output_value, console_output_mode) ||
 	     (console_output_mode != 1 && console_output_mode != 2))) {

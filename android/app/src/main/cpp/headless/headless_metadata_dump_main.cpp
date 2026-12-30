@@ -1186,28 +1186,32 @@ static bool write_report(const char *name, const char *path, BuildReport build_r
 int main(int argc, char *argv[])
 {
 	char error[256] = "";
-	const char *json_out = find_arg_value(argc, argv, "-secretarea-json-out");
-	const char *coop_starts_json_out = find_arg_value(argc, argv, "-coop-starts-json-out");
-	const char *mission = find_arg_value(argc, argv, "-mission");
-	const char *extra_dir = find_arg_value(argc, argv, "-extra-dir");
-	const char *level_text = find_arg_value(argc, argv, "-level");
-	const char *timing_json_out = find_arg_value(argc, argv, "-analysis-timing-json-out");
-	mission_intent_mode_flags = find_arg_value(argc, argv, "-mission-mode-flags");
+	HeadlessArgs args{ argc, argv };
+	const char *json_out = args.value("-secretarea-json-out");
+	const char *coop_starts_json_out = args.value("-coop-starts-json-out");
+	const char *mission = args.value("-mission", true);
+	const char *extra_dir = args.value("-extra-dir", true);
+	const char *level_text = args.value("-level");
+	const char *timing_json_out = args.value("-analysis-timing-json-out");
+	mission_intent_mode_flags = args.value("-mission-mode-flags", true);
 	int selected_level = 0;
 	benchmark_timing timing;
 	int total_secrets = 0;
-	if (!json_out && !coop_starts_json_out) {
+	if (args.missing_value) {
+		fprintf(stderr, "SECRET-AREA-DUMP FAIL value required for %s\n", args.missing_value);
+		return 1;
+	}
+	if ((json_out != nullptr) == (coop_starts_json_out != nullptr)) {
 		fprintf(stderr, "usage: %s (-secretarea-json-out <path> | -coop-starts-json-out <path>) [-hogdir <game-data-dir>] [-extra-dir <mission-dir>] [-mission <mission-name>] [-mission-mode-flags <comma-separated-flags>] [-level <signed-number>] [-analysis-timing-json-out <path>]\n",
 		        argc > 0 ? argv[0] : "dxx-redux-headless-metadata");
 		return 1;
 	}
-	if (find_arg_index(argc, argv, "-level") >= 0 &&
-	    (!parse_headless_int(level_text, selected_level) || selected_level == 0)) {
-		fprintf(stderr, "SECRET-AREA-DUMP FAIL invalid -level value %s\n", level_text ? level_text : "<missing>");
+	if (level_text && (!parse_headless_int(level_text, selected_level) || !selected_level)) {
+		fprintf(stderr, "SECRET-AREA-DUMP FAIL invalid -level value %s\n", level_text);
 		return 1;
 	}
-	if (timing_json_out && !selected_level) {
-		fprintf(stderr, "SECRET-AREA-DUMP FAIL -analysis-timing-json-out requires -level\n");
+	if (timing_json_out && (!json_out || !selected_level || !std::strcmp(timing_json_out, json_out))) {
+		fprintf(stderr, "SECRET-AREA-DUMP FAIL timing needs -level and a separate secret-area output\n");
 		return 1;
 	}
 	if (!init_headless_metadata_runtime(argc, argv, error, sizeof(error))) {
