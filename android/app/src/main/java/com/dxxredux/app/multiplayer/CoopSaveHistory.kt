@@ -225,10 +225,11 @@ internal fun readCoopRestoreSelection(
     if (!file.isFile) return null
     return try {
         val text = file.readText().trim()
-        when (val slot = text.toIntOrNull()) {
-            null -> CoopRestoreSelection.fromJson(JSONObject(text))
-            in 0..9 -> CoopRestoreSelection.Slot(slot)
-            -1 -> CoopRestoreSelection.Fresh
+        // The engine reads the LAN helper's numeric markers as JSON, which excludes +1 and 01
+        when {
+            text.startsWith('{') -> CoopRestoreSelection.fromJson(JSONObject(text))
+            text == "-1" -> CoopRestoreSelection.Fresh
+            text == "-0" || (text.length == 1 && text[0] in '0'..'9') -> CoopRestoreSelection.Slot(text.toInt())
             else -> null
         }
     } catch (_: Exception) {

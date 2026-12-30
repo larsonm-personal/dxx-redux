@@ -367,9 +367,16 @@ class MultiplayerResumePrefsTest {
         val revision = CoopSaveCompatibility.hostRevision(dir, "d1", "")
         root.resolve("coop_progress_inventory.bin").writeText("gear")
         assertNull(warning())
+        assertNull(CoopSaveCompatibility.hostWarning(dir, "d1", null))
+        assertEquals(CoopSaveCompatibility.WARNING, CoopSaveCompatibility.hostWarning(dir, "d1", "other"))
         assertFalse(revision == CoopSaveCompatibility.hostRevision(dir, "d1", ""))
         progress.writeText(data.replace("4000000000", "4000000001"))
         assertEquals(CoopSaveCompatibility.WARNING, warning())
+
+        progress.writeText(data.replace("\"mission\":\"\"", "\"mission\":\"Mine\""))
+        assertEquals(CoopSaveCompatibility.WARNING, warning())
+        writeCoopRestoreChoice(dir, "d1", choice.copy(mission = "mine"))
+        assertNull(CoopSaveCompatibility.hostWarning(dir, "d1", "MINE"))
     }
 
     @Test
@@ -382,11 +389,16 @@ class MultiplayerResumePrefsTest {
         assertNull(selection())
         file.writeText("-1")
         assertEquals(CoopRestoreSelection.Fresh, selection())
-        file.writeText("9")
+        file.writeText("9\n")
         assertEquals(CoopRestoreSelection.Slot(9), selection())
+        file.writeText("-0")
+        assertEquals(CoopRestoreSelection.Slot(0), selection())
         for (bad in listOf(
             "10",
             "-2",
+            "+1",
+            "05",
+            "-01",
             "{",
             """{"kind":"slot"}""",
             """{"kind":"progress","mission":"","last_completed_level":0,"timestamp":1}""",

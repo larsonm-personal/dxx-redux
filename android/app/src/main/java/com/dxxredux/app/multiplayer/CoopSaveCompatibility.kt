@@ -22,7 +22,7 @@ internal object CoopSaveCompatibility {
         return selectionWarning(
             filesDir,
             game,
-            mission,
+            mission.orEmpty(),
             save.restoreSelection(),
             catalog,
         )
@@ -36,7 +36,7 @@ internal object CoopSaveCompatibility {
         val selection =
             readCoopRestoreSelection(filesDir, game)
                 ?: return if (coopRestoreChoiceFile(filesDir, game).exists()) WARNING else null
-        return selectionWarning(filesDir, game, mission, selection)
+        return selectionWarning(filesDir, game, mission.orEmpty(), selection)
     }
 
     // Leave the mission directory and slot naming rules in the engine
@@ -52,7 +52,7 @@ internal object CoopSaveCompatibility {
     private fun selectedPath(
         filesDir: File,
         game: String,
-        mission: String?,
+        mission: String,
         selection: CoopRestoreSelection,
     ): File? {
         val root = coopGameDirectory(filesDir, game).canonicalFile
@@ -60,10 +60,10 @@ internal object CoopSaveCompatibility {
             return coopSidecar(root, mission, "coop_progress.json")
         }
         if (selection is CoopRestoreSelection.LevelStart) {
-            return coopLevelStarts(root, mission.orEmpty()).firstOrNull { it.id == selection.id }?.file
+            return coopLevelStarts(root, mission).firstOrNull { it.id == selection.id }?.file
         }
         val slot = selection.slot ?: return null
-        val path = slotFile(root, mission.orEmpty(), slot)?.canonicalFile ?: return null
+        val path = slotFile(root, mission, slot)?.canonicalFile ?: return null
         return path.takeIf { it.path.startsWith(root.path + File.separator) }
     }
 
@@ -75,7 +75,7 @@ internal object CoopSaveCompatibility {
     fun hostRevision(
         filesDir: File,
         game: String,
-        mission: String?,
+        mission: String,
     ): String =
         runCatching {
             val selection = readCoopRestoreSelection(filesDir, game)
@@ -88,7 +88,7 @@ internal object CoopSaveCompatibility {
     private fun selectionWarning(
         filesDir: File,
         game: String,
-        mission: String?,
+        mission: String,
         selection: CoopRestoreSelection,
         catalog: MissionCatalog? = null,
     ): String? {
@@ -100,7 +100,12 @@ internal object CoopSaveCompatibility {
             if (selection is CoopRestoreSelection.Progress) {
                 val progress = CoopRestoreSelection.readProgress(JSONObject(path.readText()))
                 val inventory = path.progressInventory()
-                val matches = selection == progress && selection.mission.equals(mission, ignoreCase = true)
+                val matches =
+                    progress != null &&
+                        progress.timestamp == selection.timestamp &&
+                        progress.completedLevel == selection.completedLevel &&
+                        progress.mission.equals(mission, ignoreCase = true) &&
+                        selection.mission.equals(mission, ignoreCase = true)
                 return@runCatching if (matches && inventory.isFile && inventory.length() > 0) null else WARNING
             }
             if (!nativeAvailable) return@runCatching WARNING
@@ -113,7 +118,7 @@ internal object CoopSaveCompatibility {
                             val fileSets = FileSetManager(filesDir)
                             MissionCatalog.scan(filesDir, fileSets.getSetDir(fileSets.getActive()), game)
                         }
-                    snapshot.find(mission.orEmpty())?.contentGame ?: return@runCatching WARNING
+                    snapshot.find(mission)?.contentGame ?: return@runCatching WARNING
                 }
             val status = nativeCompatibilityStatus(path.path, game == "d1", contentGame == "d1")
             when {
