@@ -66,6 +66,24 @@ static std::string write_save(const std::string &root, uint8_t game, const char 
 	return path;
 }
 
+static void test_last_save_set()
+{
+	char path[128], text[128];
+	GameArg.SysUsePlayersDir = 1;
+	std::strcpy(Players[Player_num].callsign, "Pilot");
+	require(!state_android_capture_last_save_set(path, sizeof(path), text, 5),
+	        "a truncated save set pointer cannot be published");
+	require(state_android_capture_last_save_set(path, sizeof(path), text, sizeof(text)) &&
+	            std::string(path) == "Players/save_sets/last_single.txt" && std::string(text) == "Pilot\ndefault\n",
+	        "a checkpoint with no mission filename uses the default save set");
+	GameArg.SysUsePlayersDir = 0;
+	Game_mode = GM_MULTI_COOP;
+	require(state_android_capture_last_save_set(path, sizeof(path), text, sizeof(text)) &&
+	            std::string(path) == "save_sets/last_coop.txt" && std::string(text) == "Pilot\ndefault\n",
+	        "checkpoint uses the active scope and save root");
+	Game_mode = 0;
+}
+
 static void test_choices()
 {
 	constexpr auto d1 = ANDROID_SAVE_META_GAME_D1;
@@ -206,6 +224,7 @@ static void test_repair(bool coop)
 
 static void test_save_catalog()
 {
+	catalog_fixture::test_last_save_set();
 	catalog_fixture::test_choices();
 	catalog_fixture::test_headers();
 	catalog_fixture::test_game_data();
