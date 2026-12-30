@@ -18,6 +18,7 @@
 #include "inferno.h"
 #include "object.h"
 #include "ogl_init.h"
+#include "ogl_pixel_pack.h"
 #include "palette.h"
 #include "piggy.h"
 #include "rle.h"
@@ -846,27 +847,19 @@ static void merged_wall_creation_state(unsigned int serial, const char *stage)
 static void merged_wall_creation_pixels(struct merged_wall_cached_texmerge_entry *entry, const char *stage, int remember)
 {
 	unsigned char pixels[64 * 64 * 4];
-	GLint old_read, pack_buffer, alignment, row_length, skip_rows, skip_pixels;
+	GLint old_read;
 	GLuint fbo;
 	unsigned int hash = MERGED_WALL_FNV1A_OFFSET;
 	int zero = 0, min_alpha = 255, max_alpha = 0;
 	if (!entry || !entry->probe_serial || !entry->texture || entry->texture->w != 64 || entry->texture->h != 64)
 		return;
 	glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &old_read);
-	glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack_buffer);
-	glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
-	glGetIntegerv(GL_PACK_ROW_LENGTH, &row_length);
-	glGetIntegerv(GL_PACK_SKIP_ROWS, &skip_rows);
-	glGetIntegerv(GL_PACK_SKIP_PIXELS, &skip_pixels);
+	const struct ogl_pixel_pack pack = ogl_get_pixel_pack();
 	glGenFramebuffers(1, &fbo);
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
 	glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, entry->texture->handle, 0);
 	glReadBuffer(GL_COLOR_ATTACHMENT0);
-	glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-	glPixelStorei(GL_PACK_ALIGNMENT, 1);
-	glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-	glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-	glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+	ogl_pack_client_pixels();
 	GLenum status = glCheckFramebufferStatus(GL_READ_FRAMEBUFFER);
 	merged_wall_creation_errors(entry->probe_serial, "before_readback");
 	if (status == GL_FRAMEBUFFER_COMPLETE) {
@@ -893,11 +886,7 @@ static void merged_wall_creation_pixels(struct merged_wall_cached_texmerge_entry
 	} else debug_log_force(DLOG_TEXTURE, "[mwall_create] serial=%u stage=%s incomplete_fbo=0x%x", entry->probe_serial, stage, status);
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, old_read);
 	glDeleteFramebuffers(1, &fbo);
-	glBindBuffer(GL_PIXEL_PACK_BUFFER, pack_buffer);
-	glPixelStorei(GL_PACK_ALIGNMENT, alignment);
-	glPixelStorei(GL_PACK_ROW_LENGTH, row_length);
-	glPixelStorei(GL_PACK_SKIP_ROWS, skip_rows);
-	glPixelStorei(GL_PACK_SKIP_PIXELS, skip_pixels);
+	ogl_set_pixel_pack(pack);
 }
 
 int android_merged_wall_cached_texmerge_render_to_texture(
@@ -3277,6 +3266,8 @@ static void merged_wall_probe_capture_render_sample(const struct merged_wall_tra
 	polygon_valid = merged_wall_projected_polygon_valid(track->nv, track->projected_count);
 	while (glGetError() != GL_NO_ERROR) {}
 
+	const struct ogl_pixel_pack pack = ogl_get_pixel_pack();
+	ogl_pack_client_pixels();
 	for (row = 0; row < MERGED_WALL_RENDER_SAMPLE_ROWS; row++) {
 		for (col = 0; col < MERGED_WALL_RENDER_SAMPLE_COLS; col++) {
 			unsigned char rgba[4] = { 0, 0, 0, 0 };
@@ -3323,6 +3314,7 @@ static void merged_wall_probe_capture_render_sample(const struct merged_wall_tra
 		                row_buf);
 	}
 
+	ogl_set_pixel_pack(pack);
 	gl_err = glGetError();
 	if (gl_err != GL_NO_ERROR) {
 		debug_log_force(DLOG_TEXTURE,
@@ -3591,14 +3583,37 @@ static int merged_wall_bitmap_sample_index(grs_bitmap *bitmap, int sample)
 	return src->bm_data[y * row_stride + x];
 }
 
+/* Read a texture without disturbing the draw framebuffer or the caller's pixel layout */
+static GLenum merged_wall_read_texture(GLuint texture, int width, int height, unsigned char *rgba, GLenum *status)
+{
+	GLint previous;
+	GLuint fbo = 0;
+	while (glGetError() != GL_NO_ERROR) {}
+	glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous);
+	glGenFramebuffers(1, &fbo);
+	*status = 0;
+	if (!fbo)
+		return glGetError();
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+	glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+	*status = glCheckFramebufferStatus(GL_READ_FRAMEBUFFER);
+	if (*status == GL_FRAMEBUFFER_COMPLETE) {
+		const struct ogl_pixel_pack pack = ogl_get_pixel_pack();
+		ogl_pack_client_pixels();
+		glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+		ogl_set_pixel_pack(pack);
+	}
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, previous);
+	glDeleteFramebuffers(1, &fbo);
+	return glGetError();
+}
+
 static void merged_wall_log_texture_gpu_readback(const char *tag, grs_bitmap *bm,
                                                  int force)
 {
 	grs_bitmap *src;
 	ogl_texture *texture;
 	const char *name;
-	GLuint fbo = 0;
-	GLint prev_fbo = 0;
 	GLenum status;
 	GLenum gl_err = GL_NO_ERROR;
 	unsigned char *rgba;
@@ -3636,19 +3651,7 @@ static void merged_wall_log_texture_gpu_readback(const char *tag, grs_bitmap *bm
 	if (!rgba)
 		return;
 
-	while (glGetError() != GL_NO_ERROR) {}
-	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
-	glGenFramebuffers(1, &fbo);
-	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-	                       GL_TEXTURE_2D, texture->handle, 0);
-	status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-	if (status == GL_FRAMEBUFFER_COMPLETE)
-		glReadPixels(0, 0, read_w, read_h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-	gl_err = glGetError();
-	glBindFramebuffer(GL_FRAMEBUFFER, prev_fbo);
-	if (fbo)
-		glDeleteFramebuffers(1, &fbo);
+	gl_err = merged_wall_read_texture(texture->handle, read_w, read_h, rgba, &status);
 	if (status != GL_FRAMEBUFFER_COMPLETE || gl_err != GL_NO_ERROR) {
 		free(rgba);
 		while (glGetError() != GL_NO_ERROR) {}
@@ -4173,8 +4176,6 @@ static void merged_wall_log_cover_gpu_readback(const char *kind,
 	ogl_texture *texture;
 	const char *logical_bot_name;
 	const char *logical_ovl_name;
-	GLuint fbo = 0;
-	GLint prev_fbo = 0;
 	GLenum status = GL_FRAMEBUFFER_COMPLETE;
 	GLenum gl_err = GL_NO_ERROR;
 	unsigned char *rgba = NULL;
@@ -4219,45 +4220,20 @@ static void merged_wall_log_cover_gpu_readback(const char *kind,
 	if (src)
 		merged_wall_compute_source_stats(src, &src_hash, &src_idx254, &src_idx255);
 
-	while (glGetError() != GL_NO_ERROR) {}
-	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
-	glGenFramebuffers(1, &fbo);
-	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-	                       GL_TEXTURE_2D, texture->handle, 0);
-	status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-	if (status != GL_FRAMEBUFFER_COMPLETE) {
-		glBindFramebuffer(GL_FRAMEBUFFER, prev_fbo);
-		if (fbo)
-			glDeleteFramebuffers(1, &fbo);
-		gl_err = glGetError();
-		while (glGetError() != GL_NO_ERROR) {}
-		merged_wall_log_cover_gpu_skip("fbo_incomplete", kind, shader_kind,
-		                               cover_ctx, cover_bitmap, status, gl_err);
-		return;
-	}
-
 	pixel_count = read_w * read_h;
 	rgba = (unsigned char *) malloc((size_t) pixel_count * 4u);
 	if (!rgba) {
-		glBindFramebuffer(GL_FRAMEBUFFER, prev_fbo);
-		if (fbo)
-			glDeleteFramebuffers(1, &fbo);
 		merged_wall_log_cover_gpu_skip("oom", kind, shader_kind,
 		                               cover_ctx, cover_bitmap, status, 0);
 		return;
 	}
 
-	glReadPixels(0, 0, read_w, read_h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-	gl_err = glGetError();
-	glBindFramebuffer(GL_FRAMEBUFFER, prev_fbo);
-	if (fbo)
-		glDeleteFramebuffers(1, &fbo);
-	if (gl_err != GL_NO_ERROR) {
+	gl_err = merged_wall_read_texture(texture->handle, read_w, read_h, rgba, &status);
+	if (status != GL_FRAMEBUFFER_COMPLETE || gl_err != GL_NO_ERROR) {
 		free(rgba);
 		while (glGetError() != GL_NO_ERROR) {}
-		merged_wall_log_cover_gpu_skip("readpixels_failed", kind, shader_kind,
-		                               cover_ctx, cover_bitmap, status, gl_err);
+		merged_wall_log_cover_gpu_skip(status != GL_FRAMEBUFFER_COMPLETE ? "fbo_incomplete" : "readpixels_failed",
+		                               kind, shader_kind, cover_ctx, cover_bitmap, status, gl_err);
 		return;
 	}
 
@@ -7203,6 +7179,8 @@ void android_merged_wall_sample_snapshot_framebuffer(
 		unsigned char rgba[4] = { 0 };
 		int sr = 0, sg = 0, sb = 0, sa = 0, n = 0;
 
+		const struct ogl_pixel_pack pack = ogl_get_pixel_pack();
+		ogl_pack_client_pixels();
 		glReadPixels(screen_w / 2, screen_h / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
 		if (sample_r)
 			*sample_r = rgba[0];
@@ -7225,6 +7203,7 @@ void android_merged_wall_sample_snapshot_framebuffer(
 				n++;
 			}
 		}
+		ogl_set_pixel_pack(pack);
 		if (avg_r)
 			*avg_r = sr / n;
 		if (avg_g)
