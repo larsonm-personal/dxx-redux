@@ -21,6 +21,7 @@
 # Source shared environment setup (JAVA_HOME, cmake, cargo) and host helpers
 . (Join-Path $PSScriptRoot "test_env.ps1")
 . (Join-Path $PSScriptRoot "test_host_platform.ps1")
+. (Join-Path $PSScriptRoot "test_process_output.ps1")
 . (Join-Path $PSScriptRoot "standard_game_data.ps1")
 . (Join-Path $PSScriptRoot "jsonc.ps1")
 . (Join-Path $PSScriptRoot "normalized_json_text.ps1")
@@ -1817,31 +1818,6 @@ function Get-TestScriptArgumentText {
     # Both Start-Process and ProcessStartInfo.Arguments take a single command line.
     $tokens = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath) + $Arguments
     return ($tokens | ForEach-Object { ConvertTo-WindowsProcessArgument -Argument $_ }) -join ' '
-}
-
-function Get-TestStatusFromExitCode {
-    param(
-        # A missing process result must not be coerced to a successful exit.
-        [Nullable[int]]$ExitCode,
-        [bool]$TimedOut = $false,
-        [bool]$SkipDeclared = $false
-    )
-
-    if ($TimedOut) { return "TIMEOUT" }
-    if ($ExitCode -eq 0) { return "PASS" }
-    if ($ExitCode -eq 2 -and $SkipDeclared) { return "SKIP" }
-    return "FAIL"
-}
-
-function Get-TestProcessOutcome {
-    param([Nullable[int]]$ExitCode, [bool]$TimedOut, [string]$Stdout, [string]$Stderr)
-
-    $marker = [regex]::Match("$Stdout`n$Stderr", '(?m)^RESULT:\s*SKIP(?:\s*\((?<reason>[^\r\n]*)\))?')
-    $status = Get-TestStatusFromExitCode -ExitCode $ExitCode -TimedOut $TimedOut -SkipDeclared $marker.Success
-    return @{
-        Status = $status
-        Reason = if ($status -eq 'SKIP') { $marker.Groups['reason'].Value } else { '' }
-    }
 }
 
 function Get-PowerShellTestSupportOwner {

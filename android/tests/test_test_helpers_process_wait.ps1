@@ -63,6 +63,14 @@ if (-not (Test-AutomationResultRunId -Result $legacyResult -ExpectedRunId "")) {
     throw 'Legacy uncorrelated result was rejected'
 }
 
+# An exit code of 2 alone is a failure. Only a complete skip line changes that outcome
+foreach ($invalid in @('RESULT: SKIPPED', "RESULT:`nSKIP", 'RESULT: SKIP (unterminated', 'RESULT: SKIP (reason) extra')) {
+    $outcome = Get-TestProcessOutcome -ExitCode 2 -Stdout $invalid
+    if ($outcome.Status -ne 'FAIL' -or $outcome.Reason) { throw "Accepted malformed skip marker [$invalid]" }
+}
+$skip = Get-TestProcessOutcome -ExitCode 2 -Stderr "note`r`nRESULT: SKIP (missing archive (DOS))`r`n"
+if ($skip.Status -ne 'SKIP' -or $skip.Reason -cne 'missing archive (DOS)') { throw 'Lost a complete skip marker' }
+
 if ((Get-TestStatusFromExitCode -ExitCode $null) -ne 'FAIL') {
     throw 'An unavailable exit code must fail the test'
 }

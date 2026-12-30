@@ -162,7 +162,6 @@ $routeSampleSeed = if ($SampleSeed -gt 0) { $SampleSeed } else { [int]([DateTime
 
 . "$helpersDir\run_all_tests_profile_menu.ps1"
 . "$helpersDir\test_helpers.ps1"
-. "$helpersDir\test_process_output.ps1"
 . "$helpersDir\test_suite_progress.ps1"
 . "$helpersDir\runtime_targeted_sampling.ps1"
 . "$helpersDir\test_suite_coverage.ps1"
