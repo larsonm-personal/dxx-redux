@@ -11,6 +11,9 @@ extern int ogl_aniso_level, ogl_msaa_samples, g_texfilt_level;
 #include "android_gamepad_config.h"
 #include "android_menu_navigation.h"
 #include "playsave_android_shared.h"
+#include "digi.h"
+#include "jukebox.h"
+#include "songs_android_shared.h"
 #include "state_android_shared.h"
 #include "text.h"
 #endif
@@ -277,6 +280,25 @@ static void test_config_policy(const char *output)
 		require(PlayerCfg.KeySettings[1][slot] == expected_axes[axis], "new pilot touch axis default");
 	}
 	require(PHYSFS_setWriteDir("."), "restore fixture write directory");
+
+	// A playlist may still contain a file the player cannot open
+	{
+		const auto saved = GameCfg;
+		write("playlist.m3u", "first.ogg\nunavailable\n");
+		GameCfg.MusicType = MUSIC_TYPE_CUSTOM;
+		std::strcpy(GameCfg.CMLevelMusicPath, "playlist.m3u");
+		jukebox_load();
+		require(jukebox_is_loaded() && jukebox_numtracks() == 2, "load custom playlist");
+		require(!songs_next_track(), "reject an unplayable jukebox entry");
+		int type, track, total;
+		char name[32];
+		require(songs_get_track_info(&type, &track, &total, name, sizeof(name)) == 0 &&
+		            type == MUSIC_TYPE_CUSTOM && track == 0 && total == 2 && !std::strcmp(name, "first.ogg"),
+		        "a rejected track leaves the jukebox selection alone");
+		jukebox_unload();
+		GameCfg = saved;
+		require(PHYSFS_delete("playlist.m3u"), "remove custom playlist");
+	}
 
 	// A sentinel in a saved config must never become a selectable pilot
 	write("descent.cfg", "LastPlayer=CoOpSaVe\n");

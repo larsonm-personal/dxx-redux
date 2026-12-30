@@ -161,11 +161,17 @@ int songs_play_specific_track(int track)
 			return redbook_play_track_with_resume(track);
 
 #ifdef USE_SDLMIXER
-		case MUSIC_TYPE_CUSTOM:
+		case MUSIC_TYPE_CUSTOM: {
 			if (!jukebox_is_loaded() || track < 0 || track >= GameCfg.CMLevelMusicTrack[1])
 				return 0;
+			// jukebox_play reads the selection directly from GameCfg
+			const int previous = GameCfg.CMLevelMusicTrack[0];
 			GameCfg.CMLevelMusicTrack[0] = track;
-			return jukebox_play();
+			if (jukebox_play())
+				return 1;
+			GameCfg.CMLevelMusicTrack[0] = previous;
+			return 0;
+		}
 #endif
 		default:
 			return 0;
