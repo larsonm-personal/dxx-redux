@@ -832,10 +832,9 @@ int state_android_preflight_coop_restore(rewind_file *file, const char *filename
 	version = header[1];
 	if (version & 0xffff0000) version = SWAPINT(version);
 #ifdef DXX_BUILD_DESCENT_II
-	/* Mission selection has not happened yet; both current D2 formats are valid */
-	supported = android_save_version_supported(version, 0, 0) || android_save_version_supported(version, 0, 1);
+	supported = android_save_engine_version_supported(version, 0);
 #else
-	supported = android_save_version_supported(version, 1, 1);
+	supported = android_save_engine_version_supported(version, 1);
 #endif
 	if (!supported) {
 		char title[] = "Incompatible save";

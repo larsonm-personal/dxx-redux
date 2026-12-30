@@ -256,12 +256,14 @@ fail:
 	return 0;
 }
 
-static const char *read_file_metadata(FILE *file, android_save_meta_disk *out)
+const char *android_save_meta_read_file_error(FILE *file, android_save_meta_disk *out)
 {
 	android_save_meta_footer footer;
 	const char *error;
 	long file_len;
 
+	if (!file || !out)
+		return "open_failed";
 	if (fseek(file, 0, SEEK_END) != 0 || (file_len = ftell(file)) < 0)
 		return "seek_failed";
 	if (file_len < (long) sizeof(footer))
@@ -291,7 +293,7 @@ const char *android_save_meta_read_path_error(const char *path, android_save_met
 	file = fopen(path, "rb");
 	if (!file)
 		return "open_failed";
-	error = read_file_metadata(file, out);
+	error = android_save_meta_read_file_error(file, out);
 	fclose(file);
 	return error;
 }
@@ -299,33 +301,4 @@ const char *android_save_meta_read_path_error(const char *path, android_save_met
 int android_save_meta_read_path(const char *path, android_save_meta_disk *out)
 {
 	return android_save_meta_read_path_error(path, out) == NULL;
-}
-
-int android_save_meta_select_newest(const char *const *paths, int path_count,
-                                    android_save_meta_candidate *out)
-{
-	android_save_meta_candidate best;
-	int found = 0;
-	int i;
-
-	if (!paths || path_count < 0 || !out)
-		return 0;
-
-	memset(&best, 0, sizeof(best));
-	for (i = 0; i < path_count; i++) {
-		android_save_meta_disk meta;
-
-		if (!android_save_meta_read_path(paths[i], &meta))
-			continue;
-		if (!found || android_save_meta_is_newer(paths[i], &meta, best.path, &best.meta)) {
-			memset(&best, 0, sizeof(best));
-			strncpy(best.path, paths[i], sizeof(best.path) - 1);
-			best.meta = meta;
-			found = 1;
-		}
-	}
-	if (!found)
-		return 0;
-	*out = best;
-	return 1;
 }

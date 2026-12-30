@@ -162,7 +162,8 @@ class StatePersistenceContractsTest(unittest.TestCase):
             self,
             function_body(source, "read_candidate"),
             "file.coop != coop",
-            "android_save_meta_read_path(",
+            "read_save(file, meta)",
+            "status.metadata_error || status.header_error",
             "load_error(file, meta, coop)",
             "return {};",
             "return candidate;",
@@ -178,9 +179,10 @@ class StatePersistenceContractsTest(unittest.TestCase):
         require_order(
             self,
             function_body(source, "save_explorer_slot_json"),
-            "android_save_meta_read_path_error(",
+            "read_save(file, meta, &preview)",
+            "status.header_error",
             "load_error(file, meta, false)",
-            "const bool loadable = !error || legacy_loadable",
+            "const bool loadable = meta_valid ? !error : legacy_loadable",
             'out["loadable"] = loadable',
             'out["orphan_reason"]',
         )

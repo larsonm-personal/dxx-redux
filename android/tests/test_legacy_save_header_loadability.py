@@ -2,27 +2,33 @@
 """Guard legacy Save Explorer loadability against unvalidated headers."""
 
 from pathlib import Path
+import unittest
 
-from native_source import function_body
+from native_source import function_body, require_order
 
 
 SOURCE = Path(__file__).parents[1] / "app/src/main/cpp/shared/save_catalog.cpp"
 
 
-def main() -> None:
-    text = function_body(SOURCE.read_text(encoding="utf-8"), "save_explorer_slot_json")
-    required = (
-        "have_preview = !meta_valid && read_save_header_preview(",
-        "!is_sentinel_callsign(file.pilot)",
-        "const bool loadable = !error || legacy_loadable",
-        'legacy_loadable = !meta_valid && have_preview && file.scope == "single" && !file.coop',
-        'have_preview ? meta_error : "legacy_save_header_invalid"',
-    )
-    missing = [fragment for fragment in required if fragment not in text]
-    if missing:
-        raise SystemExit(f"Legacy save header loadability guards missing: {missing}")
-    print("Legacy save header loadability guards passed")
+class SaveHeaderTests(unittest.TestCase):
+    def test_preview_checks_engine_version_and_scope(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        require_order(
+            self,
+            function_body(source, "read_save"),
+            "android_save_read_version(",
+            "android_save_engine_version_supported(",
+            "read_save_header_preview(",
+        )
+        slot = function_body(source, "save_explorer_slot_json")
+        for guard in (
+            "read_save(file, meta, &preview)",
+            "!is_sentinel_callsign(file.pilot)",
+            "const bool loadable = meta_valid ? !error : legacy_loadable",
+            'legacy_loadable = !meta_valid && !error && file.scope == "single" && !file.coop',
+        ):
+            self.assertIn(guard, slot)
 
 
 if __name__ == "__main__":
-    main()
+    unittest.main()

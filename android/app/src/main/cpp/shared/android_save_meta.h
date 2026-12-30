@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <physfs.h>
 
 #include "matcen_mode.h"
@@ -119,11 +120,6 @@ typedef struct android_save_meta_disk {
 } android_save_meta_disk;
 #pragma pack(pop)
 
-typedef struct android_save_meta_candidate {
-	char path[ANDROID_SAVE_META_PATH_LEN];
-	android_save_meta_disk meta;
-} android_save_meta_candidate;
-
 void android_save_meta_format_description(char *out, size_t out_size,
                                           const char *description,
                                           int save_kind, int level_num);
@@ -131,6 +127,7 @@ int android_save_meta_build(android_save_meta_disk *out,
                             const android_save_meta_write_params *params);
 int android_save_meta_is_valid(const android_save_meta_disk *meta);
 /* Returns NULL on success or a static diagnostic for the Save Explorer */
+const char *android_save_meta_read_file_error(FILE *file, android_save_meta_disk *out);
 const char *android_save_meta_read_path_error(const char *path, android_save_meta_disk *out);
 int android_save_meta_kind_priority(uint8_t save_kind);
 int android_save_meta_is_newer(const char *path, const android_save_meta_disk *meta,
@@ -140,8 +137,6 @@ int android_save_meta_write_physfs(PHYSFS_file *fp,
                                    const android_save_meta_write_params *params);
 int android_save_meta_read_physfs(PHYSFS_file *fp, PHYSFS_sint64 file_len,
                                   android_save_meta_disk *out);
-int android_save_meta_select_newest(const char *const *paths, int path_count,
-                                    android_save_meta_candidate *out);
 void android_save_meta_clear_cached_thumbnail(void);
 void android_save_meta_set_cached_thumbnail_rgb6(const uint8_t *rgb6,
                                                  uint16_t width,

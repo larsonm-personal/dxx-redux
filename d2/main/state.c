@@ -1531,7 +1531,7 @@ static void state_log_checkpoint_ai_restore_state(void)
 
 int sc_last_item= 0;
 
-char dgss_id[4] = "DGSS";
+static const char dgss_id[4] = { 'D', 'G', 'S', 'S' };
 
 uint state_game_id;
 
@@ -4519,9 +4519,7 @@ int state_get_save_file_callsign(char *filename, char *callsign, int callsign_si
 		swap = 1;
 		version = SWAPINT(version);
 	}
-	/* The saved mission is not selected yet; either current D2-engine layout is readable */
-	if (!android_save_version_supported(version, 0, 0) &&
-	    !android_save_version_supported(version, 0, 1)) {
+	if (!android_save_engine_version_supported(version, 0)) {
 		PHYSFS_close(fp);
 		return 0;
 	}

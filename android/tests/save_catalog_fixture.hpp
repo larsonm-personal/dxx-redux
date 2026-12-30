@@ -2,6 +2,7 @@
 #include "save_catalog.hpp"
 
 extern "C" {
+#include "android_save_format.h"
 #include "android_save_meta.h"
 #include "android_save_set.h"
 }
@@ -11,9 +12,34 @@ namespace catalog_fixture
 
 using nlohmann::json;
 
+enum class Header { Normal,
+	                Swapped,
+	                Truncated };
+
+static void write_header(PHYSFS_File *file, uint32_t version, const char *mission, Header layout = Header::Normal)
+{
+	// Both engines store an RGB thumbnail and a between-levels flag before the mission
+	std::string bytes("DGSS");
+	const auto append = [&](uint32_t value) {
+		if (layout == Header::Swapped)
+			value = __builtin_bswap32(value);
+		bytes.append(reinterpret_cast<const char *>(&value), sizeof(value));
+	};
+	append(version);
+	bytes.append("Save");
+	constexpr size_t mission_offset = 8 + 20 + 100 * 50 * 3 + 4;
+	bytes.resize(mission_offset, '\0');
+	bytes.append(mission);
+	bytes.resize(mission_offset + 9, '\0');
+	if (layout != Header::Truncated)
+		append(3);
+	require(file && PHYSFS_writeBytes(file, bytes.data(), bytes.size()) == static_cast<PHYSFS_sint64>(bytes.size()),
+	        "write test save header");
+}
+
 static std::string write_save(const std::string &root, uint8_t game, const char *mission,
                               int slot, uint8_t kind, uint64_t timestamp, int level = 1,
-                              bool coop = false, const char *pilot = "Pilot")
+                              bool coop = false, const char *pilot = "Pilot", uint32_t version = 0)
 {
 	char relative[ANDROID_SAVE_META_PATH_LEN];
 	require(android_save_set_build_slot_path(relative, sizeof(relative), 1, coop ? "coop" : "single",
@@ -33,7 +59,10 @@ static std::string write_save(const std::string &root, uint8_t game, const char 
 	params.level_seconds = 12;
 	params.total_seconds = 30;
 	auto file = PHYSFS_openWrite(path.c_str());
-	require(file && android_save_meta_write_physfs(file, &params) && PHYSFS_close(file), "write test save metadata");
+	if (!version)
+		version = game == ANDROID_SAVE_META_GAME_D1 ? ANDROID_D1_SAVE_VERSION : ANDROID_D2_SAVE_VERSION;
+	write_header(file, version, mission);
+	require(android_save_meta_write_physfs(file, &params) && PHYSFS_close(file), "write test save metadata");
 	return path;
 }
 
@@ -74,40 +103,42 @@ static void test_choices()
 	        "metadata without a thumbnail remains loadable");
 }
 
-static void test_legacy_header()
+static void test_headers()
 {
-	// D1 v8 header with a 100 x 50 RGB preview, between-levels flag and 9-byte mission
-	const char *root = "legacy";
-	require(PHYSFS_mkdir("legacy/d1x-redux"), "create legacy save directory");
-	const auto write_header = [](const char *path, bool include_level) {
-		std::string bytes("DGSS");
-		bytes.append("\x08\0\0\0", 4);
-		bytes.append("Legacy");
-		bytes.resize(8 + 20 + 100 * 50 * 3 + 4, '\0');
-		bytes.append("descent\0\0", 9);
-		if (include_level)
-			bytes.append("\x03\0\0\0", 4);
+	const char *root = "headers";
+	const auto old = write_save(root, ANDROID_SAVE_META_GAME_D1, "Old", 0, ANDROID_SAVE_META_KIND_MANUAL, 900,
+	                            1, false, "Pilot", ANDROID_D1_SAVE_VERSION - 1);
+	require(save_catalog::resume_options(root).is_null(), "an obsolete save cannot resume even with current metadata");
+	const auto slot = save_catalog::list_slots(root).at("slots").at(0);
+	require(slot.at("path") == old && slot.at("metadata_backed") && !slot.at("loadable").get<bool>() &&
+	            slot.at("orphan_reason") == "incompatible_save_version",
+	        "explain an obsolete save with metadata");
+
+	require(PHYSFS_mkdir("preview/d1x-redux") && PHYSFS_mkdir("preview/d2x-redux"), "create save directories");
+	const auto check = [](const char *path, uint32_t version, const char *mission, bool expected,
+	                      Header layout = Header::Normal) {
+		const char *root = "preview";
 		auto file = PHYSFS_openWrite(path);
-		require(file && PHYSFS_writeBytes(file, bytes.data(), bytes.size()) == static_cast<PHYSFS_sint64>(bytes.size()) &&
-		            PHYSFS_close(file),
-		        "write legacy save header");
-	};
-	write_header("legacy/d1x-redux/pilot.sg0", true);
-	write_header("legacy/d1x-redux/pilot.sg1", false);
-	write_header("legacy/d1x-redux/pilot.mg2", true);
-	const auto slots = save_catalog::list_slots(root).at("slots");
-	require(slots.size() == 3 && save_catalog::resume_options(root).is_null(), "legacy saves are explorer-only");
-	for (const auto &slot : slots) {
-		if (slot.at("slot") == 0)
-			require(slot.at("loadable") && slot.at("level_num") == 3 && slot.at("description") == "Legacy" &&
-			            slot.at("mission_name") == "descent" && !slot.at("metadata_backed").get<bool>(),
-			        "read a complete legacy header");
-		else if (slot.at("slot") == 1)
-			require(!slot.at("loadable").get<bool>() && slot.at("orphan_reason") == "legacy_save_header_invalid",
-			        "incomplete legacy header is unavailable");
+		write_header(file, version, mission, layout);
+		require(PHYSFS_close(file), "close test save");
+		const auto slots = save_catalog::list_slots(root).at("slots");
+		require(slots.size() == 1 && save_catalog::resume_options(root).is_null(), "saves without metadata are explorer-only");
+		const auto &slot = slots.at(0);
+		require(slot.at("loadable") == expected && !slot.at("metadata_backed").get<bool>(), path);
+		if (expected)
+			require(slot.at("level_num") == 3 && slot.at("description") == "Save" && slot.at("mission_name") == mission,
+			        "read a complete save header");
 		else
-			require(!slot.at("loadable").get<bool>(), "legacy multiplayer save is unavailable");
-	}
+			require(!slot.at("orphan_reason").get<std::string>().empty(), "unavailable slots have a reason");
+		require(PHYSFS_delete(path), "remove test save");
+	};
+	check("preview/d1x-redux/pilot.sg0", ANDROID_D1_SAVE_VERSION, "", true);
+	check("preview/d1x-redux/pilot.sg1", ANDROID_D1_SAVE_VERSION, "descent", false, Header::Truncated);
+	check("preview/d1x-redux/pilot.mg2", ANDROID_D1_SAVE_VERSION, "descent", false);
+	check("preview/d1x-redux/pilot.sg3", 8, "descent", false);
+	check("preview/d2x-redux/pilot.sg0", ANDROID_D2_SAVE_VERSION, "d2", true, Header::Swapped);
+	check("preview/d2x-redux/pilot.sg1", ANDROID_D1_IN_D2_SAVE_VERSION, "descent", true);
+	check("preview/d2x-redux/pilot.sg2", ANDROID_D1_SAVE_VERSION, "descent", false);
 }
 
 static void test_repair(bool coop)
@@ -149,7 +180,7 @@ static void test_repair(bool coop)
 static void test_save_catalog()
 {
 	catalog_fixture::test_choices();
-	catalog_fixture::test_legacy_header();
+	catalog_fixture::test_headers();
 	catalog_fixture::test_repair(false);
 	catalog_fixture::test_repair(true);
 }
