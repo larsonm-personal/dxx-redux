@@ -796,17 +796,20 @@ class SetupActivity : ComponentActivity() {
         try {
             fileSetManager.writeActiveSetPath()
             recordStep("active_set")
-            val audioSourceManager = AudioSourceManager(filesDir, activeSetDir)
-            val pilotMusic = NativePilotPreferences.readMusicPrefsForAll(game, filesDir.absolutePath)
+            val pilotMusic = readMusicPrefsForLaunch(game)
+            val musicPolicy =
+                resolveMusicLaunchPolicy(
+                    pilotMusic.source,
+                    pilotMusic.source == "mission" &&
+                        modManager.hasEnabledMissionZipSoundtrack(game, includeD1MissionZipsForD2),
+                )
             recordStep("pilot_music")
-            val requestedMusicMode =
-                pilotMusic.source.takeIf { pilotMusic.hasPilotFile && it in setOf("cd", "files", "midi") }
-                    ?: getSharedPreferences("dxx_prefs", MODE_PRIVATE).getString("music_mode", "midi")
-            val cdPlaylistReady = audioSourceManager.writePlaylist(contentResolver)
-            recordStep("cd_playlist")
-            if (requestedMusicMode == "cd" && !cdPlaylistReady) {
+            if (musicPolicy.useCdTrackOrder &&
+                !AudioSourceManager(filesDir, activeSetDir).writePlaylist(contentResolver)
+            ) {
                 return complete("CD Audio is selected, but no enabled readable CD source is available")
             }
+            recordStep("cd_playlist")
             val contentPaths = contentManager.buildLaunchPaths(game, includeD1MissionZipsForD2)
             recordStep("content_projection")
             modManager.writeEnabledModPaths(game, includeD1MissionZipsForD2, contentPaths)
@@ -827,7 +830,7 @@ class SetupActivity : ComponentActivity() {
             writeInitialGameConfig()
             migrateLegacyHalfRenderResolution()
             recordStep("game_config")
-            if (!writeMusicConfigForLaunch(game, includeD1MissionZipsForD2)) {
+            if (!writeMusicConfigForLaunch(game, pilotMusic, musicPolicy)) {
                 return complete("Audio Files is selected, but no enabled readable custom track is available")
             }
             recordStep("music_config")
@@ -4574,6 +4577,7 @@ private fun SetupScreen(
         if (destination == LauncherDestination.MUSIC) {
             BackHandler { closeDestination() }
             MusicPickerPage(
+                game = selectedEngine,
                 sectionTarget = sectionTarget,
                 filesDir = filesDir,
                 controllerFocusActive = shouldSeedLauncherFocus,
@@ -5986,6 +5990,7 @@ private fun SetupScreen(
                         // Remembered selections and pending actions belong to one file set
                         key(setDir.absolutePath) {
                             MusicInfoSection(
+                                game = selectedEngine,
                                 filesDir = filesDir,
                                 setDir = setDir,
                                 refreshTrigger = refreshTrigger,

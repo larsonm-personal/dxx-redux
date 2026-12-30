@@ -7,6 +7,22 @@ import org.junit.Test
 
 class MusicLaunchPolicyTest {
     @Test
+    fun pilotMissionMusicDoesNotRequireThePreviouslySelectedDisc() {
+        val pilot = NativePilotPreferences.MusicPrefs(true, "mission", true, 0, 8)
+        assertEquals("mission", pilot.sourceForLaunch("cd"))
+        assertEquals("cd", pilot.copy(source = "cd").sourceForLaunch("files"))
+    }
+
+    @Test
+    fun launcherSelectionOnlyAppliesWithoutAPilot() {
+        val absent = NativePilotPreferences.MusicPrefs(false, "midi", false, 0, 8)
+        assertEquals("files", absent.sourceForLaunch("files"))
+        assertEquals("mission", absent.sourceForLaunch("mission"))
+        assertEquals("midi", absent.sourceForLaunch(null))
+        assertEquals("midi", absent.sourceForLaunch("unknown"))
+    }
+
+    @Test
     fun selectedMissionSourceUsesBundledSoundtrack() {
         val policy = resolveMusicLaunchPolicy("mission", missionHasSoundtrack = true)
 

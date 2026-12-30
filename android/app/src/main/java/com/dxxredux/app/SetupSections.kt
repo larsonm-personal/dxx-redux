@@ -2257,6 +2257,7 @@ private fun contentKindLabel(kind: String): String =
 
 @Composable
 internal fun MusicInfoSection(
+    game: String,
     filesDir: File,
     setDir: File,
     refreshTrigger: Int,
@@ -2270,21 +2271,22 @@ internal fun MusicInfoSection(
     }
     var audioMutationActive by remember { mutableStateOf(false) }
     var pendingAudioSourceRemoval by remember { mutableStateOf<AudioSourceManager.AudioSource?>(null) }
+    var musicMode by remember(game, setDir, refreshTrigger) { mutableStateOf<String?>(null) }
     var hasCustomAudio by remember(setDir, refreshTrigger) { mutableStateOf(false) }
 
-    LaunchedEffect(filesDir, setDir, refreshTrigger) {
+    LaunchedEffect(filesDir, setDir, game, refreshTrigger) {
         val manager = withContext(Dispatchers.IO) { AudioSourceManager(filesDir, setDir) }
         audioSrcManager = manager
         audioSources = manager.getSources()
-        hasCustomAudio =
-            withContext(Dispatchers.IO) {
-                CustomAudioSetManager(filesDir, setDir).hasUsableTrack { uri ->
-                    runCatching {
-                        context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")?.use { true }
-                            ?: false
-                    }.getOrDefault(false)
+        musicMode = withContext(Dispatchers.IO) { context.readMusicPrefsForLaunch(game).source }
+        if (musicMode == "files") {
+            hasCustomAudio =
+                withContext(Dispatchers.IO) {
+                    CustomAudioSetManager(filesDir, setDir).hasUsableTrack { uri ->
+                        canAccessSafUri(context, Uri.parse(uri), useFileDescriptor = true)
+                    }
                 }
-            }
+        }
     }
 
     fun updateAudio(change: AudioSourceManager.() -> Unit) {
@@ -2307,28 +2309,18 @@ internal fun MusicInfoSection(
     val hasCdAudio = audioSources.any { it.enabled }
     var expanded by remember { mutableStateOf(false) }
 
-    val prefs = context.getSharedPreferences("dxx_prefs", android.content.Context.MODE_PRIVATE)
-    val musicMode = prefs.getString("music_mode", "midi") ?: "midi"
-    val modeLabel =
+    val (modeLabel, musicReady) =
         when (musicMode) {
-            "midi" -> "MIDI"
-            "cd" -> "CD Audio"
-            "files" -> "Audio Files"
-            else -> "MIDI"
+            "mission" -> "Mission / MIDI" to hasMidiSource
+            "cd" -> "CD Audio" to hasCdAudio
+            "files" -> "Audio Files" to hasCustomAudio
+            null -> "" to false
+            else -> "MIDI" to hasMidiSource
         }
-
-    val musicReady =
-        when (musicMode) {
-            "midi" -> hasMidiSource
-            "cd" -> hasCdAudio
-            "files" -> hasCustomAudio
-            else -> hasCdAudio
-        }
-
     val musicLabel =
         when {
+            musicMode == null -> ""
             musicReady -> "\u2713 Ready"
-            musicMode == "cd" && hasMidiSource -> "\u2717 Missing, will use MIDI"
             else -> "\u2717 Missing"
         }
 
