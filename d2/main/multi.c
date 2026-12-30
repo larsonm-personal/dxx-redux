@@ -1232,19 +1232,13 @@ void multi_compute_kill(int killer, int killed)
 
 	// Both object numbers are localized already!
 
-	// A kill packet can explicitly report no surviving owner
-	if (killer == -1)
-		return;
-
-	if ((killed < 0) || (killed > Highest_object_index) || (killer < 0) || (killer > Highest_object_index))
+	if ((killed < 0) || (killed > Highest_object_index) || (killer < -1) || (killer > Highest_object_index))
 	{
 		Int3(); // See Rob, illegal value passed to compute_kill;
 		return;
 	}
 
 	killed_type = Objects[killed].type;
-	killer_type = Objects[killer].type;
-	killer_id = Objects[killer].id;
 
 	if ((killed_type != OBJ_PLAYER) && (killed_type != OBJ_GHOST))
 	{
@@ -1276,6 +1270,18 @@ void multi_compute_kill(int killer, int killed)
 	)
 		Players[killed_pnum].connected=CONNECT_DIED_IN_MINE;
 
+	// A projectile can outlive its owner. Record the death without assigning a kill
+	if (killer == -1)
+	{
+		Players[killed_pnum].net_killed_total++;
+		if (killed_pnum == Player_num)
+			multi_add_lifetime_killed();
+		add_observatory_stat(killed_pnum, OBSEV_DEATH);
+		return;
+	}
+
+	killer_type = Objects[killer].type;
+	killer_id = Objects[killer].id;
 	if (killer_type == OBJ_CNTRLCEN)
 	{
 		Players[killed_pnum].net_killed_total++;

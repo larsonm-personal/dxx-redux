@@ -5217,9 +5217,19 @@ static void test_projectile_collision_relationships()
 		hit_player(0, local.signature, 0);
 		hit_player(0, local.signature + 1, -1);
 		hit_player(-1, local.signature, -1);
+		const int old_count = N_players;
+		N_players = 1;
+		const int kills = Players[0].net_kills_total;
 		const int deaths = Players[0].net_killed_total;
+		Kill_streak[0] = 2;
 		multi_compute_kill(Players[0].killer_objnum, 0);
-		require(Players[0].net_killed_total == deaths, "an unknown owner has no multiplayer attribution");
+		require(Players[0].net_killed_total == deaths + 1, "an ownerless hit still counts as a death");
+		require(Players[0].net_kills_total == kills && !Kill_streak[0] && Last_death[0] &&
+		            Last_death[0]->obs_event == OBSEV_DEATH,
+		        "an unknown owner gets no kill or suicide attribution");
+		reset_observatory_stats();
+		Players[0].net_killed_total = deaths;
+		N_players = old_count;
 	}
 #ifdef DXX_BUILD_DESCENT_II
 	Current_mission = nullptr;
