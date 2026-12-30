@@ -46,6 +46,7 @@ extern "C" {
 #include "display_mode.h"
 #include "cntrlcen.h"
 #include "console.h"
+#include "console_line_shared.h"
 #include "digi.h"
 #include "d1_shareware_table.h"
 #include "sounds.h"
@@ -840,6 +841,26 @@ static void init_test_corridor(int cells = 2)
 	init_objects();
 	reset_objects(1);
 	Num_walls = 0;
+}
+
+static void test_console_lines()
+{
+	std::vector<console_buffer> lines(CON_LINES_MAX);
+	char message[] = { CC_COLOR, 29, 'A', CC_LSPACING, '2', CC_UNDERLINE, 'B', 4, '\n', 0 };
+	const auto length = console_strip_formatting(message);
+	console_append_line(lines.data(), CON_HUD, message, length);
+	require(length == 3 && !std::strcmp(message, "AB\n") && !std::strcmp(lines.back().line, "AB"),
+	        "console logs keep the final newline and history omits it");
+
+	char empty[] = "";
+	char color_only[] = { CC_COLOR, 0 };
+	for (char *text : { color_only, empty }) {
+		const auto size = console_strip_formatting(text);
+		console_append_line(lines.data(), CON_NORMAL, text, size);
+		require(!size && !*text && !lines.back().line[0], "empty console messages add a blank line");
+	}
+	const auto &previous = lines[CON_LINES_MAX - 3];
+	require(previous.priority == CON_HUD && !std::strcmp(previous.line, "AB"), "console history keeps text and priority together");
 }
 
 static void test_custom_display_modes()
@@ -13857,6 +13878,7 @@ int main(int argc, char **argv)
 #endif
 	test_multiplayer_endlevel_tracks();
 	test_death_camera_sim_isolation();
+	test_console_lines();
 	test_custom_display_modes();
 	test_multiplayer_bump_cadence();
 	test_wall_crossing();
