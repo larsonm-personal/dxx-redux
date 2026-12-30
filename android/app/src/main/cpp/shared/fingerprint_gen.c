@@ -7,6 +7,7 @@
  */
 
 #include "fingerprint_gen.h"
+#include "cd_pcm.h"
 #include "pcm_decoders.h"
 
 #include <limits.h>
@@ -194,10 +195,10 @@ int fingerprint_from_cd_sectors(const uint8_t *sector_data, int sector_count,
                                 fingerprint_result_t *out)
 {
 	if (!sector_data || sector_count <= 0 || !out ||
-	    (size_t) sector_count > SIZE_MAX / 588)
+	    (size_t) sector_count > SIZE_MAX / CD_FRAMES_PER_SECTOR)
 		return -1;
 	return fingerprint_from_pcm((const int16_t *) sector_data,
-	                            (size_t) sector_count * 588, 44100, 2, out);
+	                            (size_t) sector_count * CD_FRAMES_PER_SECTOR, CD_SAMPLE_RATE, 2, out);
 }
 
 void fingerprint_free(fingerprint_result_t *fp)

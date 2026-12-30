@@ -485,7 +485,7 @@ class ModManager(
                 File(modsDir, filename).delete()
             }
             MissionZipMusicNames.deleteCacheFile(supportDir, filename)
-            MissionZipExtractionStore(supportDir).removeOwner(filename)
+            extractionStore().removeOwner(filename)
             mods.removeAll { it.filename == filename }
             save()
         }
@@ -711,7 +711,7 @@ class ModManager(
         }
         val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         val dest = File(modsDir, safeName)
-        val extractionStore = MissionZipExtractionStore(supportDir)
+        val extractionStore = extractionStore()
         extractionStore.removeOwner(safeName)
         val copiedSource = source.absoluteFile != dest.absoluteFile
         val staged =
@@ -790,7 +790,7 @@ class ModManager(
                     onProgress(LauncherCopyProgress("Inspecting level pack: $safeName", 0L, 0L))
                     val scan = MissionZip.inspect(temporary) ?: return null
                     AtomicFilePublication.publishFile(temporary, dest)
-                    val extractionStore = MissionZipExtractionStore(supportDir)
+                    val extractionStore = extractionStore()
                     extractionStore.removeOwner(safeName)
                     val identity = MissionContentIdentity.compute(dest)
                     if (scan.importMode == "extracted_bundle") {
@@ -1068,7 +1068,7 @@ class ModManager(
         mod: ModInfo,
         modFile: File,
     ): List<String> {
-        val extractionStore = MissionZipExtractionStore(supportDir)
+        val extractionStore = extractionStore()
         val startedAt = System.nanoTime()
         val cached = extractionStore.reusableRecord(mod.filename, modFile)
         val record =
@@ -1155,7 +1155,7 @@ class ModManager(
 
     private fun modHasMissionSoundtrack(mod: ModInfo): Boolean {
         val modFile = File(modsDir, mod.filename)
-        val record = MissionZipExtractionStore(supportDir).reusableRecord(mod.filename, modFile)
+        val record = extractionStore().reusableRecord(mod.filename, modFile)
         return if (record != null) missionZipHasSoundtrack(record) else missionZipHasSoundtrack(modFile)
     }
 
@@ -1261,17 +1261,7 @@ class ModManager(
             )
         }
         if (!modFile.isFile) {
-            return ModDetails(
-                archivePath = modFile.absolutePath,
-                fileCount = 0,
-                archiveSizeBytes = 0,
-                manifestSchema = null,
-                notes = emptyList(),
-                categories = emptyList(),
-                patches = emptyList(),
-                baseRequirements = emptyList(),
-                problems = listOf("Mod archive is missing from storage"),
-            )
+            return archiveProblem(modFile, "Mod archive is missing from storage")
         }
         if (mod.kind == MOD_KIND_MISSION_ZIP) return getMissionZipDetails(modFile)
         val assetEntries = AssetManifest(setDir).load().associateBy { it.filename.lowercase(Locale.US) }
@@ -1332,49 +1322,44 @@ class ModManager(
                 )
             }
         } catch (e: Exception) {
-            ModDetails(
-                archivePath = modFile.absolutePath,
-                fileCount = 0,
-                archiveSizeBytes = modFile.length(),
-                manifestSchema = null,
-                notes = emptyList(),
-                categories = emptyList(),
-                patches = emptyList(),
-                baseRequirements = emptyList(),
-                problems = listOf("Could not read DXA archive: ${e.message ?: e.javaClass.simpleName}"),
-            )
+            archiveProblem(modFile, "Could not read DXA archive: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
+    private fun archiveProblem(
+        file: File,
+        message: String,
+    ): ModDetails =
+        ModDetails(
+            archivePath = file.absolutePath,
+            fileCount = 0,
+            archiveSizeBytes = if (file.isFile) file.length() else 0L,
+            manifestSchema = null,
+            notes = emptyList(),
+            categories = emptyList(),
+            patches = emptyList(),
+            baseRequirements = emptyList(),
+            problems = listOf(message),
+        )
+
     private fun getMissionZipDetails(modFile: File): ModDetails =
         try {
-            val extractionStore = MissionZipExtractionStore(supportDir)
-            var extractionRecord = extractionStore.reusableRecord(modFile.name, modFile)
+            val store = extractionStore()
+            var extractionRecord = store.reusableRecord(modFile.name, modFile)
             var scan = extractionRecord?.let { MissionZip.inspectExtracted(it) } ?: MissionZip.inspect(modFile)
-            val sourceScan = scan
-            if (extractionRecord == null && sourceScan?.importMode == "extracted_bundle") {
-                extractionRecord = extractionStore.ensureExtracted(modFile.name, modFile, sourceScan)
+            if (extractionRecord == null && scan?.importMode == "extracted_bundle") {
+                extractionRecord = store.ensureExtracted(modFile.name, modFile, scan)
                 scan = MissionZip.inspectExtracted(extractionRecord) ?: scan
             }
             if (scan == null) {
-                ModDetails(
-                    archivePath = modFile.absolutePath,
-                    fileCount = 0,
-                    archiveSizeBytes = modFile.length(),
-                    manifestSchema = null,
-                    notes = emptyList(),
-                    categories = emptyList(),
-                    patches = emptyList(),
-                    baseRequirements = emptyList(),
-                    problems = listOf("Could not find a mission descriptor inside this ZIP"),
-                )
+                archiveProblem(modFile, "Could not find a mission descriptor inside this ZIP")
             } else {
                 ModDetails(
                     archivePath = modFile.absolutePath,
                     fileCount = scan.constituents.size,
                     archiveSizeBytes = modFile.length(),
                     manifestSchema = null,
-                    notes = missionZipFeatureNotes(modFile, scan, extractionRecord),
+                    notes = missionZipFeatureNotes(modFile, scan, store, extractionRecord),
                     categories = missionZipCategories(scan.constituents),
                     patches = emptyList(),
                     baseRequirements = emptyList(),
@@ -1388,34 +1373,29 @@ class ModManager(
                 )
             }
         } catch (e: Exception) {
-            ModDetails(
-                archivePath = modFile.absolutePath,
-                fileCount = 0,
-                archiveSizeBytes = modFile.length(),
-                manifestSchema = null,
-                notes = emptyList(),
-                categories = emptyList(),
-                patches = emptyList(),
-                baseRequirements = emptyList(),
-                problems = listOf("Could not read mission ZIP: ${e.message ?: e.javaClass.simpleName}"),
-            )
+            archiveProblem(modFile, "Could not read mission ZIP: ${e.message ?: e.javaClass.simpleName}")
         }
 
     private fun missionZipFeatureNotes(
         modFile: File,
         scan: MissionZip.ScanResult,
-        extractionRecord: MissionZipExtractionRecord? = null,
+        store: MissionZipExtractionStore,
+        extractionRecord: MissionZipExtractionRecord?,
     ): List<String> =
         buildList {
             if (scan.constituents.any { launcherExtensionOf(it.name) == "sng" }) {
                 add("Includes a mission song list")
             }
-            scan.constituents
-                .filter { GameFileFormats.extensionOf(it.name) == "hog" }
-                .forEach { constituent ->
+            // Show mission data before bundled mods regardless of ZIP entry order.
+            for (extension in listOf("hog", "dxa")) {
+                for (constituent in scan.constituents) {
+                    if (GameFileFormats.extensionOf(constituent.name) != extension) continue
                     val summary =
-                        missionZipConstituentSummary(modFile, constituent, extractionRecord)
-                            ?: return@forEach
+                        if (extractionRecord != null) {
+                            store.extractedSummaryForRecordEntry(extractionRecord, constituent.path)
+                        } else {
+                            GameFileMetadata.summarizeZipConstituent(modFile, constituent.path, constituent.name)
+                        } ?: continue
                     if (summary.categories.isNotEmpty()) {
                         add(
                             "${constituent.name} contents: " +
@@ -1427,34 +1407,7 @@ class ModManager(
                     summary.notes.forEach { add("${constituent.name}: $it") }
                     summary.problems.forEach { add("${constituent.name}: $it") }
                 }
-            scan.constituents
-                .filter { GameFileFormats.extensionOf(it.name) == "dxa" }
-                .forEach { constituent ->
-                    val summary =
-                        missionZipConstituentSummary(modFile, constituent, extractionRecord)
-                            ?: return@forEach
-                    if (summary.categories.isNotEmpty()) {
-                        add(
-                            "${constituent.name} contents: " +
-                                summary.categories
-                                    .take(8)
-                                    .joinToString(", ") { "${it.count} ${it.label.lowercase(Locale.US)}" },
-                        )
-                    }
-                    summary.notes.forEach { add("${constituent.name}: $it") }
-                    summary.problems.forEach { add("${constituent.name}: $it") }
-                }
-        }
-
-    private fun missionZipConstituentSummary(
-        modFile: File,
-        constituent: MissionZip.Constituent,
-        extractionRecord: MissionZipExtractionRecord?,
-    ): GameFileMetadata.Summary? =
-        if (extractionRecord != null) {
-            MissionZipExtractionStore(supportDir).extractedSummaryForRecordEntry(extractionRecord, constituent.path)
-        } else {
-            GameFileMetadata.summarizeZipConstituent(modFile, constituent.path, constituent.name)
+            }
         }
 
     private fun MissionZipExtractionRecord.toMissionZipExtractionInfo(): MissionZipExtractionInfo =
@@ -1476,7 +1429,7 @@ class ModManager(
         if (mod.kind == MOD_KIND_MISSION_ZIP && GameFileFormats.extensionOf(mod.filename) != "zip") return emptyList()
         if (mod.kind == MOD_KIND_MISSION_ZIP &&
             mod.importMode == "extracted_bundle" &&
-            MissionZipExtractionStore(supportDir).reusableRecord(mod.filename, modFile) != null
+            extractionStore().reusableRecord(mod.filename, modFile) != null
         ) {
             return emptyList()
         }

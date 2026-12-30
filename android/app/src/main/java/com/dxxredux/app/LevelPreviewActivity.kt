@@ -1,48 +1,22 @@
 package com.dxxredux.app
 
-import android.app.Activity
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
-import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
-import android.view.KeyEvent
 import android.view.PixelCopy
-import android.view.Surface
-import android.view.SurfaceHolder
 import android.view.SurfaceView
-import android.view.ViewGroup
-import android.view.WindowManager
 import android.widget.FrameLayout
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONObject
 import java.io.File
 
-@Suppress("DEPRECATION")
-abstract class LevelPreviewActivity :
-    Activity(),
-    SurfaceHolder.Callback {
-    protected abstract val previewGame: String
-
+abstract class LevelPreviewActivity : PreviewActivity(LevelPreviewRequestStore, ACTION_INTROSPECT, ACTION_COMMAND) {
     private external fun startLevelPreview(
         requestPath: String,
         dataDir: String,
-    )
-
-    private external fun nativeSetSurface(surface: Surface?)
-
-    private external fun nativeSetSurfaceSize(
-        width: Int,
-        height: Int,
     )
 
     private external fun nativeKeyEvent(
@@ -80,41 +54,13 @@ abstract class LevelPreviewActivity :
 
     private external fun nativeCycleObjectiveOverlay()
 
-    private external fun nativeRequestIntrospect()
-
-    private external fun nativeSetIntrospectPath(path: String)
-
     private lateinit var runtimeRequest: LevelPreviewRuntimeRequest
     private lateinit var inputMixer: InputMixer
     private lateinit var touchOverlay: TouchOverlayView
     private lateinit var previewSurfaceView: SurfaceView
-    private lateinit var loadingProgressOverlay: LoadingProgressOverlayView
-    private var nativeStarted = false
-    private var nativeFinished = false
-    private var debugReceiverRegistered = false
-
-    private val debugReceiver =
-        object : BroadcastReceiver() {
-            override fun onReceive(
-                context: Context,
-                intent: Intent,
-            ) {
-                when (intent.action) {
-                    ACTION_INTROSPECT -> {
-                        nativeRequestIntrospect()
-                        requestPresentationProbe()
-                    }
-
-                    ACTION_COMMAND -> {
-                        handleDebugCommand(intent)
-                    }
-                }
-            }
-        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val requestPath = intent.getStringExtra(EXTRA_REQUEST_PATH).orEmpty()
         runtimeRequest =
             try {
                 LevelPreviewRequestStore.validateForLaunch(cacheDir, requestPath, previewGame)
@@ -123,33 +69,15 @@ abstract class LevelPreviewActivity :
                 return
             }
 
-        val library = if (previewGame == GameFileFormats.GAME_D1) "dxx-redux-d1" else "dxx-redux-d2"
-        try {
-            System.loadLibrary(library)
-            CrashLog.installNativeHandler(this)
-        } catch (e: Throwable) {
-            finishWithResult(e.message ?: "Could not load preview engine")
+        if (!preparePreview(
+                runtimeRequest.requestFile,
+                INTROSPECTION_FILE,
+                PRESENTATION_PROBE_FILE,
+                COMPOSITE_PROBE_FILE,
+            )
+        ) {
             return
         }
-        if (BuildConfig.DEBUG) {
-            File(filesDir, INTROSPECTION_FILE).delete()
-            File(filesDir, "$INTROSPECTION_FILE.tmp").delete()
-            File(filesDir, PRESENTATION_PROBE_FILE).delete()
-            File(filesDir, "$PRESENTATION_PROBE_FILE.tmp").delete()
-            File(filesDir, COMPOSITE_PROBE_FILE).delete()
-            File(filesDir, "$COMPOSITE_PROBE_FILE.tmp").delete()
-            nativeSetIntrospectPath(File(filesDir, INTROSPECTION_FILE).absolutePath)
-        }
-
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val orientation = getSharedPreferences("dxx_prefs", MODE_PRIVATE).getString("game_orientation", "landscape")
-        requestedOrientation =
-            if (orientation == "portrait") {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            }
-        WindowCompat.setDecorFitsSystemWindows(window, false)
 
         previewSurfaceView =
             SurfaceView(this).apply {
@@ -197,7 +125,6 @@ abstract class LevelPreviewActivity :
                 TouchOverlayView.ADMIN_AUTOMAP_OBJECTIVES -> nativeCycleObjectiveOverlay()
             }
         }
-        loadingProgressOverlay = LoadingProgressOverlayView(this)
 
         setContentView(
             FrameLayout(this).apply {
@@ -210,117 +137,22 @@ abstract class LevelPreviewActivity :
         hideSystemBars()
     }
 
-    override fun surfaceCreated(holder: SurfaceHolder) {
-        nativeSetSurfaceSize(holder.surfaceFrame.width(), holder.surfaceFrame.height())
-        nativeSetSurface(holder.surface)
-        if (nativeStarted) return
-        nativeStarted = true
-        Thread {
-            try {
-                startLevelPreview(runtimeRequest.requestFile.absolutePath, runtimeRequest.dataDir.absolutePath)
-            } catch (e: Throwable) {
-                Log.e(TAG, "Native level preview failed", e)
-                onNativePreviewFinished(e.message ?: "Native level preview failed")
-            }
-        }.start()
-    }
+    override fun startPreview() =
+        startLevelPreview(runtimeRequest.requestFile.absolutePath, runtimeRequest.dataDir.absolutePath)
 
-    override fun surfaceChanged(
-        holder: SurfaceHolder,
-        format: Int,
-        width: Int,
-        height: Int,
-    ) {
-        nativeSetSurfaceSize(width, height)
-        nativeSetSurface(holder.surface)
-    }
-
-    override fun surfaceDestroyed(holder: SurfaceHolder) {
-        if (nativeStarted && !nativeFinished) closePreview()
-        nativeSetSurfaceSize(0, 0)
-        nativeSetSurface(null)
-    }
-
-    @Deprecated("Android framework callback")
-    override fun onBackPressed() {
-        closePreview()
-    }
+    override fun requestNativeClose() = nativeRequestClose()
 
     override fun onStop() {
         if (::inputMixer.isInitialized) inputMixer.releaseAll()
-        unregisterDebugReceiver()
         super.onStop()
     }
 
-    override fun onStart() {
-        super.onStart()
-        registerDebugReceiver()
+    override fun requestIntrospection() {
+        super.requestIntrospection()
+        requestPresentationProbe()
     }
 
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars()
-    }
-
-    @Suppress("unused")
-    fun onNativePreviewFinished(error: String?) {
-        if (nativeFinished) return
-        nativeFinished = true
-        finishWithResult(error.orEmpty())
-    }
-
-    @Suppress("unused")
-    fun showLoadingProgress(
-        phase: String,
-        item: String,
-        percent: Int,
-    ) {
-        runOnUiThread {
-            loadingProgressOverlay.showProgress(phase, item, percent)
-        }
-    }
-
-    @Suppress("unused")
-    fun hideLoadingProgress() {
-        runOnUiThread {
-            loadingProgressOverlay.hideProgress()
-        }
-    }
-
-    @Suppress("unused")
-    fun debugLogFromNative(
-        category: Int,
-        message: String,
-    ) = DebugLog.log(category, message)
-
-    @Suppress("unused")
-    fun debugLogForcedFromNative(
-        category: Int,
-        message: String,
-    ) = DebugLog.logForced(this, category, message)
-
-    @Suppress("unused")
-    fun debugLogBatchFromNative(
-        category: Int,
-        payload: String,
-    ) = DebugLog.logBatch(category, payload)
-
-    @Suppress("unused")
-    fun debugLogBatchForcedFromNative(
-        category: Int,
-        payload: String,
-    ) = DebugLog.logBatchForcedAsync(this, category, payload)
-
-    private fun closePreview() {
-        if (!nativeStarted) {
-            finishWithResult("")
-            return
-        }
-        runCatching { nativeRequestClose() }
-    }
-
-    private fun handleDebugCommand(intent: Intent) {
-        if (!nativeStarted || nativeFinished) return
+    override fun handleDebugCommand(intent: Intent) {
         when (intent.getStringExtra(EXTRA_COMMAND).orEmpty()) {
             COMMAND_AXIS -> {
                 val axis = intent.getIntExtra(EXTRA_AXIS, -1)
@@ -332,8 +164,7 @@ abstract class LevelPreviewActivity :
             }
 
             COMMAND_INTROSPECT -> {
-                nativeRequestIntrospect()
-                requestPresentationProbe()
+                requestIntrospection()
             }
 
             COMMAND_CENTER -> {
@@ -344,17 +175,6 @@ abstract class LevelPreviewActivity :
                 closePreview()
             }
         }
-    }
-
-    private fun registerDebugReceiver() {
-        if (!BuildConfig.DEBUG || debugReceiverRegistered) return
-        val filter =
-            IntentFilter().apply {
-                addAction(ACTION_INTROSPECT)
-                addAction(ACTION_COMMAND)
-            }
-        debugReceiverRegistered =
-            DynamicReceiverPolicy.registerDebugExternal(this, debugReceiver, filter)
     }
 
     private fun requestPresentationProbe() {
@@ -463,39 +283,7 @@ abstract class LevelPreviewActivity :
         }
     }
 
-    private fun unregisterDebugReceiver() {
-        if (!debugReceiverRegistered) return
-        runCatching { unregisterReceiver(debugReceiver) }
-        debugReceiverRegistered = false
-    }
-
-    private fun finishWithResult(error: String) {
-        if (::runtimeRequest.isInitialized) {
-            LevelPreviewRequestStore.delete(cacheDir, runtimeRequest.requestFile.absolutePath)
-        }
-        val result = Intent()
-        if (error.isNotBlank()) result.putExtra(EXTRA_ERROR, error)
-        setResult(if (error.isBlank()) RESULT_OK else RESULT_CANCELED, result)
-        finish()
-        overridePendingTransition(0, 0)
-    }
-
-    private fun hideSystemBars() {
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
-    }
-
-    private fun matchParentLayoutParams() =
-        FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-        )
-
     companion object {
-        const val EXTRA_REQUEST_PATH = "level_preview_request_path"
-        const val EXTRA_ERROR = "level_preview_error"
         const val ACTION_INTROSPECT = "com.dxxredux.LEVEL_PREVIEW_INTROSPECT"
         const val ACTION_COMMAND = "com.dxxredux.LEVEL_PREVIEW_COMMAND"
         const val INTROSPECTION_FILE = "level_preview_introspect.json"
@@ -510,22 +298,6 @@ abstract class LevelPreviewActivity :
         private const val COMMAND_CENTER = "center"
         private const val COMMAND_CLOSE = "close"
         private const val AUTOMATION_AXIS_COUNT = 8
-        private const val TAG = "DXX-LevelPreview"
-
-        internal fun createIntent(
-            context: Context,
-            request: LevelPreviewLaunchRequest,
-        ): Intent {
-            val activity =
-                if (request.game == GameFileFormats.GAME_D1) {
-                    LevelPreviewD1Activity::class.java
-                } else {
-                    LevelPreviewD2Activity::class.java
-                }
-            return Intent(context, activity)
-                .putExtra(EXTRA_REQUEST_PATH, request.requestFile.absolutePath)
-                .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
-        }
     }
 }
 

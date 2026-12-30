@@ -333,7 +333,7 @@ private fun workerOwnerFile(
         },
     )
 
-internal data class LevelMetadataRouteOpenLink(
+internal data class LevelMetadataRouteLink(
     val seg: Int = -1,
     val side: Int = -1,
     val wall: Int = -1,
@@ -363,7 +363,8 @@ internal data class LevelMetadataRouteStep(
     val trigger: Int = -1,
     val triggerType: String = "",
     val triggerTypeId: Int = -1,
-    val opens: List<LevelMetadataRouteOpenLink> = emptyList(),
+    val opens: List<LevelMetadataRouteLink> = emptyList(),
+    val closes: List<LevelMetadataRouteLink> = emptyList(),
 )
 
 internal data class LevelMetadataReplacement(
@@ -484,7 +485,8 @@ internal data class LevelMetadataLevelRow(
     val replacementGroups: List<LevelMetadataReplacementGroup> = emptyList(),
 )
 
-internal data class LevelMetadataResult(
+@ConsistentCopyVisibility
+internal data class LevelMetadataResult private constructor(
     val status: String,
     val source: String,
     val game: String,
@@ -497,10 +499,13 @@ internal data class LevelMetadataResult(
     val diagnostics: List<String> = emptyList(),
     val failureKind: String = "",
     val missionIntent: MissionIntentSummary? = null,
-    val nativeJson: String = "",
+    private val rawJson: String,
     val provenance: JSONObject? = null,
     val movies: MissionMovieScan? = null,
 ) {
+    fun automationJson(overrides: MissionProjectionOverrides = MissionProjectionOverrides()): JSONObject =
+        JSONObject(MissionMetadataProjection.project(rawJson, overrides))
+
     companion object {
         fun fromJson(text: String): LevelMetadataResult {
             val obj = JSONObject(text)
@@ -620,7 +625,7 @@ internal data class LevelMetadataResult(
                 diagnostics = obj.optStringList("diagnostics"),
                 failureKind = obj.optString("failure_kind"),
                 missionIntent = obj.optMissionIntent("mission_intent"),
-                nativeJson = text,
+                rawJson = text,
                 provenance = obj.optJSONObject("provenance"),
                 movies = obj.optJSONObject("movies")?.let(MissionMovieScan::fromJson),
             )
@@ -634,18 +639,15 @@ internal data class LevelMetadataResult(
             status: String = "failed",
             failureKind: String = "analysis_failed",
         ): LevelMetadataResult =
-            LevelMetadataResult(
-                status = status,
-                source = source,
-                game = game,
-                missionName = "",
-                missionFilename = "",
-                coopStarts = "",
-                musicTracks = emptyList(),
-                levels = emptyList(),
-                problems = listOf(problem),
-                diagnostics = diagnostics,
-                failureKind = failureKind,
+            fromJson(
+                JSONObject()
+                    .put("status", status)
+                    .put("source", source)
+                    .put("game", game)
+                    .put("problems", JSONArray(listOf(problem)))
+                    .put("diagnostics", JSONArray(diagnostics))
+                    .put("failure_kind", failureKind)
+                    .toString(),
             )
     }
 }
@@ -1040,7 +1042,7 @@ internal object LevelMetadataTargets {
     ): LevelMetadataTarget? {
         val mission =
             runCatching {
-                MissionZip.parseMissionDescriptor(constituent.path, extracted.file.readBytes())
+                MissionDescriptorPolicy.parse(constituent.path, extracted.file.readBytes())
             }.getOrNull() ?: return null
         val hog = store.findExtractedSameStemEntry(archivePath, constituent.path, "hog") ?: return null
         val sourceLayout =
@@ -1075,7 +1077,7 @@ internal object LevelMetadataTargets {
         val descriptor = store.findExtractedSameStemEntry(archivePath, constituent.path, descriptorExt) ?: return null
         val mission =
             runCatching {
-                MissionZip.parseMissionDescriptor(
+                MissionDescriptorPolicy.parse(
                     descriptor.relativePath,
                     descriptor.file.readBytes(),
                 )
@@ -1168,7 +1170,7 @@ internal object LevelMetadataTargets {
     ): LevelMetadataTarget? {
         val mission =
             runCatching {
-                MissionZip.parseMissionDescriptor(descriptor.name, descriptor.readBytes())
+                MissionDescriptorPolicy.parse(descriptor)
             }.getOrNull() ?: return null
         val hogName = "${descriptor.name.substringBeforeLast('.')}.hog"
         val adjacentHog = File(descriptor.parentFile, hogName)
@@ -1207,7 +1209,7 @@ internal object LevelMetadataTargets {
             val mission =
                 runCatching {
                     source.openInputStream(descriptorEntry).use {
-                        MissionZip.parseMissionDescriptor(constituent.path, it.readBytes())
+                        MissionDescriptorPolicy.parse(constituent.path, it.readBytes())
                     }
                 }.getOrNull() ?: return null
             val hogEntry = findSameStemArchiveEntry(source, constituent.path, "hog") ?: return null
@@ -1245,7 +1247,7 @@ internal object LevelMetadataTargets {
             val mission =
                 runCatching {
                     source.openInputStream(descriptorEntry).use {
-                        MissionZip.parseMissionDescriptor(descriptorEntry.path, it.readBytes())
+                        MissionDescriptorPolicy.parse(descriptorEntry.path, it.readBytes())
                     }
                 }.getOrNull() ?: return null
             return LevelMetadataTarget(
@@ -1287,12 +1289,12 @@ internal object LevelMetadataTargets {
     private fun descriptorForHog(
         hogFile: File,
         game: String,
-    ): GameFileFormats.MissionDescriptor? {
+    ): ParsedMissionDescriptor? {
         val descriptorExt = if (game == GameFileFormats.GAME_D1) "msn" else "mn2"
         val descriptor = File(hogFile.parentFile, "${hogFile.name.substringBeforeLast('.')}.$descriptorExt")
         if (!descriptor.isFile) return null
         return runCatching {
-            MissionZip.parseMissionDescriptor(descriptor.name, descriptor.readBytes())
+            MissionDescriptorPolicy.parse(descriptor)
         }.getOrNull()
     }
 
@@ -1780,60 +1782,7 @@ internal object LevelMetadataAnalyzer {
             .put("defer_guidebot_accessibility", target.sourceType == "active_level")
             .put("total_timeout_ms", totalTimeoutMs)
 
-    internal fun buildPreviewRequestJson(
-        target: LevelMetadataTarget,
-        row: LevelMetadataLevelRow,
-        requestId: String,
-        workDir: File,
-        previewWriteDir: File,
-    ): JSONObject =
-        buildPreparedRequestJson(target, requestId, workDir, "dxx-level-preview-request-v1")
-            .put("level_file", row.levelFile)
-            .put("level_num", row.levelNum)
-            .put("secret_level", row.secret)
-            .put("preview_write_dir", previewWriteDir.absolutePath)
-
-    internal fun buildRobotPreviewRequestJson(
-        target: LevelMetadataTarget,
-        row: LevelMetadataLevelRow,
-        requestId: String,
-        workDir: File,
-        previewWriteDir: File,
-        robotNumber: Int,
-        robotLabel: String,
-        robotNumbers: List<Int>,
-    ): JSONObject =
-        buildPreparedRequestJson(target, requestId, workDir, "dxx-robot-preview-request-v1")
-            .put("level_file", row.levelFile)
-            .put("level_num", row.levelNum)
-            .put("secret_level", row.secret)
-            .put("robot_number", robotNumber)
-            .put("robot_label", robotLabel)
-            .put("robot_numbers", JSONArray(robotNumbers))
-            .put("preview_write_dir", previewWriteDir.absolutePath)
-
-    internal fun buildBaseRobotPreviewRequestJson(
-        game: String,
-        dataDir: File,
-        requestId: String,
-        previewWriteDir: File,
-        robotNumber: Int,
-        robotLabel: String,
-    ): JSONObject =
-        JSONObject()
-            .put("schema", "dxx-robot-preview-request-v1")
-            .put("request_id", requestId)
-            .put("game", game)
-            .put("source_name", if (game == GameFileFormats.GAME_D1) "Descent" else "Descent 2")
-            .put("source_type", "base_game")
-            .put("data_dir", dataDir.canonicalPath)
-            .put("base_game", true)
-            .put("level_num", 0)
-            .put("robot_number", robotNumber)
-            .put("robot_label", robotLabel)
-            .put("preview_write_dir", previewWriteDir.absolutePath)
-
-    private fun buildPreparedRequestJson(
+    internal fun buildPreparedRequestJson(
         target: LevelMetadataTarget,
         requestId: String,
         workDir: File,
@@ -2610,12 +2559,23 @@ private fun JSONObject.optStringList(name: String): List<String> {
     }
 }
 
+private fun JSONObject.optRouteLinks(name: String): List<LevelMetadataRouteLink> {
+    val links = optJSONArray(name) ?: return emptyList()
+    return (0 until links.length()).mapNotNull { index ->
+        val link = links.optJSONObject(index) ?: return@mapNotNull null
+        LevelMetadataRouteLink(
+            seg = link.optInt("seg", -1),
+            side = link.optInt("side", -1),
+            wall = link.optInt("wall", -1),
+        )
+    }
+}
+
 private fun JSONObject.optRouteSteps(name: String): List<LevelMetadataRouteStep> {
     val array = optJSONArray(name) ?: return emptyList()
     return buildList {
         for (index in 0 until array.length()) {
             val step = array.optJSONObject(index) ?: continue
-            val opens = step.optJSONArray("opens") ?: JSONArray()
             val labelPosition = step.optJSONObject("label_pos")
             add(
                 LevelMetadataRouteStep(
@@ -2643,19 +2603,8 @@ private fun JSONObject.optRouteSteps(name: String): List<LevelMetadataRouteStep>
                     trigger = step.optInt("trigger", -1),
                     triggerType = step.optString("trigger_type"),
                     triggerTypeId = step.optInt("trigger_type_id", -1),
-                    opens =
-                        buildList {
-                            for (openIndex in 0 until opens.length()) {
-                                val open = opens.optJSONObject(openIndex) ?: continue
-                                add(
-                                    LevelMetadataRouteOpenLink(
-                                        seg = open.optInt("seg", -1),
-                                        side = open.optInt("side", -1),
-                                        wall = open.optInt("wall", -1),
-                                    ),
-                                )
-                            }
-                        },
+                    opens = step.optRouteLinks("opens"),
+                    closes = step.optRouteLinks("closes"),
                 ),
             )
         }

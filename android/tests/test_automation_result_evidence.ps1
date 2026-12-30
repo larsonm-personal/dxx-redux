@@ -1,17 +1,27 @@
 #!/usr/bin/env pwsh
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../helpers/test_host_platform.ps1')
 $helperPath = Join-Path $PSScriptRoot '../helpers/test_helpers.ps1'
 $helperSource = Get-Content -LiteralPath $helperPath -Raw
-# Load the real predicate without initializing an Android SDK or device
+# Load the helpers without initializing an Android SDK or device
 $parseErrors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($helperPath, [ref]$null, [ref]$parseErrors)
 if ($parseErrors.Count) { throw "Cannot parse automation helpers: $parseErrors" }
-$definition = $ast.Find({
-        param($node)
-        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-AutomationResultComplete'
-    }, $true)
-if (-not $definition) { throw 'Missing automation completion predicate' }
-. ([scriptblock]::Create($definition.Extent.Text))
+foreach ($functionName in @('Test-AutomationResultComplete', 'Test-AutomationParked', 'Adb-Timeout',
+        'Adb-Dev-Timeout', 'Get-AppProcessId', 'Save-PublicGraphicsLifecycleFailure')) {
+    $definition = $ast.Find({ param($node)
+            $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName
+        }, $true)
+    if (-not $definition) { throw "Missing automation helper: $functionName" }
+    . ([scriptblock]::Create($definition.Extent.Text))
+}
+
+$park = '[DORMANCY] dormancy_v=3 event=parked elapsed_ms=123'
+$marker = 'SCRIPT: SCRIPT_BACKGROUND: menu duration_s=5 wait_for_park=true'
+if (-not (Test-AutomationParked -Log "$marker`n$park" -Marker 'menu')) { throw 'Fresh park event was missed' }
+foreach ($stale in @('', $park, "$park`n$marker", "$marker`n$park`n$marker", "SCRIPT_BACKGROUND: menu-2 `n$park")) {
+    if (Test-AutomationParked -Log $stale -Marker 'menu') { throw 'Stale or unrelated park event was accepted' }
+}
 
 $completeResult = '{"result":"PASS","steps_completed":3,"total_steps":3}' | ConvertFrom-Json
 if (-not (Test-AutomationResultComplete -Result $completeResult)) { throw 'Complete PASS was rejected' }
@@ -37,13 +47,6 @@ if ([regex]::Matches($helperSource, 'Test-AutomationResultComplete -Result \$(te
 Write-Host 'Automation completion evidence controls passed'
 
 # Exercise bounded graphics failure retention with the real helper and an in-memory ADB boundary
-foreach ($functionName in @('Adb-Timeout', 'Get-AppProcessId', 'Save-PublicGraphicsLifecycleFailure')) {
-    $definition = $ast.Find({ param($node)
-            $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName
-        }, $true)
-    if (-not $definition) { throw "Missing diagnostic function: $functionName" }
-    . ([scriptblock]::Create($definition.Extent.Text))
-}
 function Get-AndroidInfrastructureTimeout { param([int]$DefaultSeconds) return $DefaultSeconds }
 function Get-TestPackageAdbArguments { param([string[]]$Arguments) return $Arguments }
 function Write-Status { param([string]$Message, [string]$Color) }
@@ -68,6 +71,10 @@ try {
     [IO.File]::WriteAllText($fakeAdb, @'
 import sys, time
 mode = sys.argv[1]
+if mode == 'arguments':
+    import json
+    print(json.dumps(sys.argv[2:]))
+    sys.exit()
 if mode == 'timeout':
     time.sleep(10)
 if mode == 'offline':
@@ -81,6 +88,15 @@ print('123')
     # Python accepts -s before a script path; the production wrapper still supplies both arguments
     $env:ANDROID_SERIAL = $fakeAdb
     if ((Adb-Timeout -AdbArgs @('present') -Seconds 3) -cne '123') { throw 'Legacy ADB call changed its output' }
+    $arguments = @('arguments', 'plain', 'two words', 'he said "hello"', 'C:\path with spaces\', '', 'last')
+    $expected = $arguments[1..6] -join '|'
+    $regular = Adb-Timeout -AdbArgs $arguments -Seconds 3 | ConvertFrom-Json
+    if (($regular -join '|') -cne $expected) { throw "Default ADB changed arguments: $regular" }
+    $env:ANDROID_SERIAL = 'unused'
+    $specific = Adb-Dev-Timeout -Serial $fakeAdb -AdbArgs $arguments -Seconds 3 | ConvertFrom-Json
+    if (($specific -join '|') -cne $expected) { throw "Device-specific ADB changed arguments: $specific" }
+    if ($env:ANDROID_SERIAL -cne 'unused') { throw 'Explicit serial changed the default target' }
+    $env:ANDROID_SERIAL = $fakeAdb
     foreach ($mode in @('present', 'missing', 'offline', 'timeout')) {
         $query = $null
         $actual = Adb-Timeout -AdbArgs @($mode) -Seconds 1 -DiagnosticResult ([ref]$query)

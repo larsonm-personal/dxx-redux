@@ -1,15 +1,7 @@
 #include "input_demo_cheats.h"
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#if defined(_WIN32)
-#include <direct.h>
-#else
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 
 #include <sstream>
 #include <string>
@@ -22,79 +14,10 @@
 #include "input_demo_recorder.h"
 #include "input_demo_replay.h"
 #include "input_demo_state_trace.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-#include "maths.h"
-#ifdef __cplusplus
-}
-#endif
-
-static int report_failure(const char *message)
-{
-	fprintf(stderr, "%s\n", message);
-	return 1;
-}
-
-static int report_failure_string(const std::string &message)
-{
-	return report_failure(message.c_str());
-}
-
-static bool read_text_file(const char *path, std::string *text)
-{
-	FILE *f = fopen(path, "rb");
-	char buffer[256];
-	size_t bytes;
-
-	if (!f)
-		return false;
-	text->clear();
-	while ((bytes = fread(buffer, 1, sizeof(buffer), f)) != 0)
-		text->append(buffer, bytes);
-	fclose(f);
-	return true;
-}
-
-static bool write_text_file(const char *path, const std::string &text)
-{
-	FILE *f = fopen(path, "wb");
-
-	if (!f)
-		return false;
-	const bool wrote = fwrite(text.data(), 1, text.size(), f) == text.size();
-	const bool closed = fclose(f) == 0;
-	return wrote && closed;
-}
-
-static const char *input_demo_test_game_name(void)
-{
-#if defined(INPUT_DEMO_TEST_D2)
-	return "d2";
-#else
-	return "d1";
-#endif
-}
-
-static int input_demo_test_game_id(void)
-{
-#if defined(INPUT_DEMO_TEST_D2)
-	return INPUT_DEMO_GAME_D2;
-#else
-	return INPUT_DEMO_GAME_D1;
-#endif
-}
-
-static const char *input_demo_test_rng_mode(void)
-{
-	return d_rand_get_replay_mode() == D_RAND_REPLAY_MODE_LCG_STATE ? "lcg_state" : "libc_reseed";
-}
+#include "input_demo_test_state.hpp"
 
 static void fill_test_checkpoint_data(unsigned char *data, size_t data_size)
 {
-	size_t i;
-
 	memset(data, 0, data_size);
 	if (data_size >= 8) {
 		data[0] = 'D';
@@ -103,91 +26,8 @@ static void fill_test_checkpoint_data(unsigned char *data, size_t data_size)
 		data[3] = 'S';
 		data[4] = 24;
 	}
-	for (i = 8; i != data_size; ++i)
+	for (size_t i = 8; i < data_size; ++i)
 		data[i] = (i % 32) == 0 ? (unsigned char) i : 0;
-}
-
-static void fill_test_player_cfg(input_demo_player_cfg *player_cfg)
-{
-#if defined(INPUT_DEMO_TEST_D2)
-	static const uint8_t primary_order[] = { 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 255 };
-	static const uint8_t secondary_order[] = { 9, 8, 4, 3, 1, 5, 0, 255, 7, 6, 2 };
-#else
-	static const uint8_t primary_order[] = { 4, 3, 2, 1, 0, 255, 16 };
-	static const uint8_t secondary_order[] = { 4, 3, 1, 0, 255, 2 };
-#endif
-	size_t i;
-
-	input_demo_player_cfg_clear(player_cfg);
-	player_cfg->auto_leveling = 1;
-	player_cfg->persistent_debris = 1;
-#if defined(INPUT_DEMO_TEST_D2)
-	player_cfg->has_headlight_active_default = 1;
-	player_cfg->headlight_active_default = 0;
-#endif
-	player_cfg->no_fire_autoselect = 1;
-	player_cfg->cycle_autoselect_only = 1;
-	player_cfg->select_after_fire = 0;
-	player_cfg->classic_autoselect_weapon = 1;
-	player_cfg->original_homing = 1;
-	player_cfg->primary_order_count = (uint8_t) (sizeof(primary_order) / sizeof(primary_order[0]));
-	player_cfg->secondary_order_count = (uint8_t) (sizeof(secondary_order) / sizeof(secondary_order[0]));
-	for (i = 0; i != sizeof(primary_order) / sizeof(primary_order[0]); ++i)
-		player_cfg->primary_order[i] = primary_order[i];
-	for (i = 0; i != sizeof(secondary_order) / sizeof(secondary_order[0]); ++i)
-		player_cfg->secondary_order[i] = secondary_order[i];
-}
-
-static void fill_test_checkpoint_escort_state(input_demo_checkpoint_escort_state *escort_state)
-{
-	input_demo_checkpoint_escort_state_clear(escort_state);
-	escort_state->valid = 1;
-	escort_state->buddy_allowed_to_talk = 0;
-	escort_state->buddy_last_seen_player = 1077412;
-	escort_state->buddy_last_player_path_created = 899154;
-	escort_state->escort_kill_object = 42;
-	escort_state->escort_last_path_created = 1077412;
-	escort_state->escort_goal_object = 11;
-	escort_state->escort_special_goal = -1;
-	escort_state->escort_goal_index = 31;
-	escort_state->buddy_messages_suppressed = 1;
-	escort_state->buddy_sorry_time = 262144;
-	escort_state->looking_for_marker = -1;
-	escort_state->last_buddy_key = 7;
-	escort_state->last_buddy_message_time = 65536;
-	escort_state->last_come_back_message_time = 899154;
-	escort_state->buddy_last_missile_time = 524288;
-	escort_state->escort_owner_player = -1;
-}
-
-static void fill_test_frame_state(input_demo_result *result, int frame_index)
-{
-	input_demo_result_clear(result);
-	result->has_game_time64 = 1;
-	result->game_time64 = 3276 + (int64_t) frame_index * 3276;
-	result->player0.present = 1;
-	result->player0.energy = 67 - frame_index;
-	result->player0.shields = 42 + frame_index;
-	result->player0.score = 12500 + frame_index;
-	result->player0.lives = 3;
-	result->player0.laser_level = 1 + frame_index;
-	result->player0.primary_weapon = 0;
-	result->player0.secondary_weapon = frame_index;
-	result->player0.primary_ammo[1] = (uint16_t) (200 + frame_index);
-	result->player0.secondary_ammo[0] = (uint16_t) (4 + frame_index);
-	result->position.present = 1;
-	result->position.segment = 142 + frame_index;
-	result->position.x = 12345678 + frame_index;
-	result->position.y = -8765432 - frame_index;
-	result->position.z = 3456789 + frame_index;
-	result->position.has_forward = 1;
-	result->position.fx = 65536;
-	result->level_summary.present = 1;
-	result->level_summary.robots_alive = 23 - frame_index;
-	result->level_summary.robots_killed = 8 + frame_index;
-	result->level_summary.hostages_remaining = 2;
-	result->level_summary.powerups_remaining = 15 - frame_index;
-	result->level_summary.control_center_destroyed = frame_index == 2 ? 1 : 0;
 }
 
 static int expect_test_player_cfg(const input_demo_player_cfg *player_cfg)
@@ -215,50 +55,6 @@ static int expect_test_player_cfg(const input_demo_player_cfg *player_cfg)
 	return 0;
 }
 
-static int expect_test_checkpoint_escort_state(const input_demo_checkpoint_escort_state *escort_state)
-{
-	if (!escort_state || !escort_state->valid)
-		return report_failure("replay checkpoint escort state missing");
-	if (escort_state->buddy_allowed_to_talk != 0 ||
-	    escort_state->buddy_last_seen_player != 1077412 ||
-	    escort_state->buddy_last_player_path_created != 899154 ||
-	    escort_state->escort_kill_object != 42 ||
-	    escort_state->escort_last_path_created != 1077412 ||
-	    escort_state->escort_goal_object != 11 ||
-	    escort_state->escort_special_goal != -1 ||
-	    escort_state->escort_goal_index != 31 ||
-	    escort_state->buddy_messages_suppressed != 1 ||
-	    escort_state->buddy_sorry_time != 262144 ||
-	    escort_state->looking_for_marker != -1 ||
-	    escort_state->last_buddy_key != 7 ||
-	    escort_state->last_buddy_message_time != 65536 ||
-	    escort_state->last_come_back_message_time != 899154 ||
-	    escort_state->buddy_last_missile_time != 524288 ||
-	    escort_state->escort_owner_player != -1)
-		return report_failure("replay checkpoint escort state mismatch");
-	return 0;
-}
-
-static void fill_test_checkpoint_thief_state(input_demo_checkpoint_thief_state *thief_state)
-{
-	input_demo_checkpoint_thief_state_clear(thief_state);
-	thief_state->valid = 1;
-	thief_state->stolen_item_index = 5;
-	thief_state->re_init_thief_time = 1703936;
-	thief_state->last_thief_hit_time = 1507328;
-}
-
-static int expect_test_checkpoint_thief_state(const input_demo_checkpoint_thief_state *thief_state)
-{
-	if (!thief_state || !thief_state->valid)
-		return report_failure("replay checkpoint thief state missing");
-	if (thief_state->stolen_item_index != 5 ||
-	    thief_state->re_init_thief_time != 1703936 ||
-	    thief_state->last_thief_hit_time != 1507328)
-		return report_failure("replay checkpoint thief state mismatch");
-	return 0;
-}
-
 static void fill_test_checkpoint_collision_delay(int *has_last_play_time,
                                                  int64_t *last_play_time)
 {
@@ -276,27 +72,6 @@ static int expect_test_checkpoint_collision_delay(int has_last_play_time,
 	if (last_play_time != 196608)
 		return report_failure("replay checkpoint collision delay state mismatch");
 	return 0;
-}
-
-static int make_test_dir(const char *path)
-{
-#if defined(_WIN32)
-	if (_mkdir(path) == 0 || errno == EEXIST)
-		return 1;
-#else
-	if (mkdir(path, 0777) == 0 || errno == EEXIST)
-		return 1;
-#endif
-	return 0;
-}
-
-static void remove_test_dir(const char *path)
-{
-#if defined(_WIN32)
-	_rmdir(path);
-#else
-	rmdir(path);
-#endif
 }
 
 static int write_test_fixture(const char *path)
@@ -318,27 +93,27 @@ static int write_test_fixture(const char *path)
 	settings.record_per_frame_state = 1;
 	fill_test_player_cfg(&settings.player_cfg);
 	if (!input_demo_recorder_start(&settings, error, sizeof(error)))
-		return report_failure_string(std::string("recorder start failed: ") + error);
+		return report_failure(std::string("recorder start failed: ") + error);
 	input_demo_control_state_clear(&state);
 	input_demo_control_pulse_clear(&pulse);
 	state.forward_thrust_time = 44;
 	fill_test_frame_state(&frame_state, 0);
 	if (!input_demo_recorder_capture_frame(3276, &state, &pulse, 100, 0, 0, &frame_state, NULL, error, sizeof(error)))
-		return report_failure_string(std::string("capture frame 0 failed: ") + error);
+		return report_failure(std::string("capture frame 0 failed: ") + error);
 	if (!input_demo_recorder_stage_direct_command_death_abort(error, sizeof(error)))
-		return report_failure_string(std::string("stage death abort command failed: ") + error);
+		return report_failure(std::string("stage death abort command failed: ") + error);
 	input_demo_control_pulse_clear(&pulse);
 	pulse.fire_primary_count = 1;
 	fill_test_frame_state(&frame_state, 1);
 	if (!input_demo_recorder_capture_frame(3276, &state, &pulse, 100, 0, 0, &frame_state, NULL, error, sizeof(error)))
-		return report_failure_string(std::string("capture frame 1 failed: ") + error);
+		return report_failure(std::string("capture frame 1 failed: ") + error);
 	input_demo_control_state_clear(&state);
 	input_demo_control_pulse_clear(&pulse);
 	fill_test_frame_state(&frame_state, 2);
 	if (!input_demo_recorder_capture_frame(4000, &state, &pulse, 102, 1, 3, &frame_state, NULL, error, sizeof(error)))
-		return report_failure_string(std::string("capture frame 2 failed: ") + error);
+		return report_failure(std::string("capture frame 2 failed: ") + error);
 	if (!input_demo_recorder_flush(path, error, sizeof(error)))
-		return report_failure_string(std::string("recorder flush failed: ") + error);
+		return report_failure(std::string("recorder flush failed: ") + error);
 	return 0;
 }
 
@@ -374,13 +149,13 @@ static int write_checkpoint_test_fixture(const char *path)
 	fill_test_checkpoint_escort_state(&settings.checkpoint_escort_state);
 	fill_test_checkpoint_thief_state(&settings.checkpoint_thief_state);
 	if (!input_demo_recorder_start(&settings, error, sizeof(error)))
-		return report_failure_string(std::string("checkpoint recorder start failed: ") + error);
+		return report_failure(std::string("checkpoint recorder start failed: ") + error);
 	input_demo_control_state_clear(&state);
 	input_demo_control_pulse_clear(&pulse);
 	state.forward_thrust_time = 44;
 	fill_test_frame_state(&frame_state, 0);
 	if (!input_demo_recorder_capture_frame(3276, &state, &pulse, 100, 0, 0, &frame_state, NULL, error, sizeof(error)))
-		return report_failure_string(std::string("checkpoint capture frame failed: ") + error);
+		return report_failure(std::string("checkpoint capture frame failed: ") + error);
 	input_demo_result_clear(&result);
 	snprintf(result.game, sizeof(result.game), "%s", input_demo_test_game_name());
 	snprintf(result.mission, sizeof(result.mission), "%s", input_demo_test_game_name());
@@ -390,7 +165,7 @@ static int write_checkpoint_test_fixture(const char *path)
 	result.has_game_time64 = 1;
 	result.game_time64 = 124130;
 	if (!input_demo_recorder_flush_with_result(path, &result, error, sizeof(error)))
-		return report_failure_string(std::string("checkpoint recorder flush failed: ") + error);
+		return report_failure(std::string("checkpoint recorder flush failed: ") + error);
 	return 0;
 }
 
@@ -412,7 +187,7 @@ static int expect_replay_loader(void)
 	if (write_test_fixture(demo_path.c_str()))
 		return 1;
 	if (!input_demo_replay_load(demo_path.c_str(), error, sizeof(error)))
-		return report_failure_string(std::string("replay load failed: ") + error);
+		return report_failure(std::string("replay load failed: ") + error);
 	if (!input_demo_replay_is_loaded())
 		return report_failure("replay should be loaded");
 	if (input_demo_replay_game() != input_demo_test_game_id())
@@ -457,45 +232,45 @@ static int expect_replay_loader(void)
 		return report_failure("replay actual result path mismatch");
 
 	if (!input_demo_replay_get_current_frame(&frame, error, sizeof(error)))
-		return report_failure_string(std::string("replay current frame 0 failed: ") + error);
+		return report_failure(std::string("replay current frame 0 failed: ") + error);
 	if (frame.frame != 0 || frame.frame_time != 3276 || frame.state.forward_thrust_time != 44 ||
 	    frame.pulse.fire_primary_count != 0 || frame.rng_state != 100 || frame.has_rng_call_count ||
 	    !frame.has_state || frame.state_result.player0.score != 12500 || frame.state_result.position.segment != 142)
 		return report_failure("replay frame 0 mismatch");
 	if (!input_demo_replay_get_current_frame_direct_command_count(&direct_command_count, error, sizeof(error)))
-		return report_failure_string(std::string("replay frame 0 direct command count failed: ") + error);
+		return report_failure(std::string("replay frame 0 direct command count failed: ") + error);
 	if (direct_command_count != 0)
 		return report_failure("replay frame 0 direct command count mismatch");
 	if (!input_demo_replay_advance_frame(error, sizeof(error)))
-		return report_failure_string(std::string("replay advance 0 failed: ") + error);
+		return report_failure(std::string("replay advance 0 failed: ") + error);
 
 	if (!input_demo_replay_get_current_frame(&frame, error, sizeof(error)))
-		return report_failure_string(std::string("replay current frame 1 failed: ") + error);
+		return report_failure(std::string("replay current frame 1 failed: ") + error);
 	if (frame.frame != 1 || frame.frame_time != 3276 || frame.state.forward_thrust_time != 44 ||
 	    frame.pulse.fire_primary_count != 1 || frame.rng_state != 100 || frame.has_rng_call_count ||
 	    !frame.has_state || frame.state_result.player0.score != 12501 || frame.state_result.position.segment != 143)
 		return report_failure("replay frame 1 mismatch");
 	if (!input_demo_replay_get_current_frame_direct_command_count(&direct_command_count, error, sizeof(error)))
-		return report_failure_string(std::string("replay frame 1 direct command count failed: ") + error);
+		return report_failure(std::string("replay frame 1 direct command count failed: ") + error);
 	if (direct_command_count != 1)
 		return report_failure("replay frame 1 direct command count mismatch");
 	input_demo_replay_direct_command_event_clear(&direct_command_event);
 	if (!input_demo_replay_get_current_frame_direct_command_event(0, &direct_command_event, error, sizeof(error)))
-		return report_failure_string(std::string("replay frame 1 direct command event failed: ") + error);
+		return report_failure(std::string("replay frame 1 direct command event failed: ") + error);
 	if (direct_command_event.kind != INPUT_DEMO_REPLAY_DIRECT_COMMAND_DEATH_ABORT)
 		return report_failure("replay frame 1 death abort direct command mismatch");
 	if (!input_demo_replay_advance_frame(error, sizeof(error)))
-		return report_failure_string(std::string("replay advance 1 failed: ") + error);
+		return report_failure(std::string("replay advance 1 failed: ") + error);
 
 	if (!input_demo_replay_get_current_frame(&frame, error, sizeof(error)))
-		return report_failure_string(std::string("replay current frame 2 failed: ") + error);
+		return report_failure(std::string("replay current frame 2 failed: ") + error);
 	if (frame.frame != 2 || frame.frame_time != 4000 || frame.state.forward_thrust_time != 0 ||
 	    frame.pulse.fire_primary_count != 0 || frame.rng_state != 102 || !frame.has_rng_call_count ||
 	    frame.rng_call_count != 3 || !frame.has_state || frame.state_result.player0.score != 12502 ||
 	    frame.state_result.level_summary.control_center_destroyed != 1)
 		return report_failure("replay frame 2 mismatch");
 	if (!input_demo_replay_advance_frame(error, sizeof(error)))
-		return report_failure_string(std::string("replay advance 2 failed: ") + error);
+		return report_failure(std::string("replay advance 2 failed: ") + error);
 
 	if (!input_demo_replay_is_finished())
 		return report_failure("replay should be finished after advancing all frames");
@@ -508,7 +283,7 @@ static int expect_replay_loader(void)
 	actual_result.difficulty = 2;
 	actual_result.frame_count = 3;
 	if (!input_demo_replay_compare_result(&actual_result, error, sizeof(error)))
-		return report_failure_string(std::string("replay embedded result compare failed: ") + error);
+		return report_failure(std::string("replay embedded result compare failed: ") + error);
 	input_demo_replay_unload();
 	remove(demo_path.c_str());
 	remove(trace_path.c_str());
@@ -555,7 +330,7 @@ static int expect_actual_result_write_verdict(void)
 	if (!input_demo_replay_write_actual_result(&actual, error, sizeof(error)) || !input_demo_replay_actual_result_written() ||
 	    !input_demo_result_read_json_file(result_path.c_str(), &loaded, error, sizeof(error)) ||
 	    !input_demo_result_compare(&actual, &loaded, error, sizeof(error)))
-		return report_failure_string(std::string("successful terminal result write: ") + error);
+		return report_failure(std::string("successful terminal result write: ") + error);
 	if (input_demo_rng_trace_is_active() || input_demo_state_trace_is_active() ||
 	    !read_text_file(rng_path.c_str(), &trace) || trace.find("\"events\":1") == std::string::npos ||
 	    !read_text_file(state_path.c_str(), &trace) || trace.find("\"type\":\"meta\"") == std::string::npos)
@@ -566,7 +341,7 @@ static int expect_actual_result_write_verdict(void)
 		return report_failure("failed load retained a previous terminal write verdict");
 	if (!input_demo_replay_load(path.c_str(), error, sizeof(error)) ||
 	    !input_demo_replay_write_actual_result(&actual, error, sizeof(error)) ||
-	    !input_demo_replay_actual_result_written()) return report_failure_string(error);
+	    !input_demo_replay_actual_result_written()) return report_failure(error);
 	// A failed subsequent write must not leave the earlier success in place
 	input_demo_replay_set_actual_result_path(dir);
 	if (input_demo_replay_write_actual_result(&actual, error, sizeof(error)) || input_demo_replay_actual_result_written())
@@ -609,10 +384,10 @@ static int expect_checkpoint_replay_loader(void)
 		if (!read_text_file(demo_path.c_str(), &demo_text))
 			return report_failure("could not read checkpoint replay fixture");
 		if (demo_text.find("\"compression\":\"zlib\"") == std::string::npos)
-			return report_failure_string(std::string("checkpoint replay fixture was not compressed: ") + demo_text);
+			return report_failure(std::string("checkpoint replay fixture was not compressed: ") + demo_text);
 	}
 	if (!input_demo_replay_load(demo_path.c_str(), error, sizeof(error)))
-		return report_failure_string(std::string("checkpoint replay load failed: ") + error);
+		return report_failure(std::string("checkpoint replay load failed: ") + error);
 	if (!input_demo_replay_is_loaded())
 		return report_failure("checkpoint replay should be loaded");
 	if (!input_demo_replay_start_mode() || std::string(input_demo_replay_start_mode()) != "save_checkpoint")
@@ -647,12 +422,12 @@ static int expect_checkpoint_replay_loader(void)
 		input_demo_checkpoint_escort_state_clear(&escort_state);
 		if (!input_demo_replay_get_checkpoint_escort_state(&escort_state))
 			return report_failure("checkpoint replay escort state missing");
-		if (expect_test_checkpoint_escort_state(&escort_state))
+		if (expect_test_checkpoint_escort_state("replay", &escort_state))
 			return 1;
 		input_demo_checkpoint_thief_state_clear(&thief_state);
 		if (!input_demo_replay_get_checkpoint_thief_state(&thief_state))
 			return report_failure("checkpoint replay thief state missing");
-		if (expect_test_checkpoint_thief_state(&thief_state))
+		if (expect_test_checkpoint_thief_state("replay", &thief_state))
 			return 1;
 		have_collision_delay_last_play_time =
 		    input_demo_replay_get_checkpoint_collision_delay_last_play_time(&collision_delay_last_play_time);
@@ -663,7 +438,7 @@ static int expect_checkpoint_replay_loader(void)
 	if (!input_demo_replay_actual_result_path() || std::string(input_demo_replay_actual_result_path()) != actual_result_path)
 		return report_failure("checkpoint replay actual result path mismatch");
 	if (!input_demo_replay_get_current_frame(&frame, error, sizeof(error)))
-		return report_failure_string(std::string("checkpoint replay current frame failed: ") + error);
+		return report_failure(std::string("checkpoint replay current frame failed: ") + error);
 	if (frame.frame != 0 || frame.frame_time != 3276 || frame.state.forward_thrust_time != 44 || frame.rng_state != 100 ||
 	    !frame.has_state || frame.state_result.player0.score != 12500)
 		return report_failure("checkpoint replay frame mismatch");
@@ -676,7 +451,7 @@ static int expect_checkpoint_replay_loader(void)
 	actual_result.has_game_time64 = 1;
 	actual_result.game_time64 = 124130;
 	if (!input_demo_replay_compare_result(&actual_result, error, sizeof(error)))
-		return report_failure_string(std::string("checkpoint replay result compare failed: ") + error);
+		return report_failure(std::string("checkpoint replay result compare failed: ") + error);
 	input_demo_replay_unload();
 	remove(demo_path.c_str());
 	remove(trace_path.c_str());
@@ -714,7 +489,7 @@ static int expect_checkpoint_replay_limits(void)
 	if (input_demo_replay_load(demo_path.c_str(), error, sizeof(error)))
 		return report_failure("oversized checkpoint unexpectedly loaded");
 	if (strstr(error, "supported limit") == NULL)
-		return report_failure_string(std::string("oversized checkpoint returned the wrong error: ") + error);
+		return report_failure(std::string("oversized checkpoint returned the wrong error: ") + error);
 	if (input_demo_replay_is_loaded())
 		return report_failure("oversized checkpoint left replay state loaded");
 
@@ -726,7 +501,7 @@ static int expect_checkpoint_replay_limits(void)
 	if (input_demo_replay_load(demo_path.c_str(), error, sizeof(error)))
 		return report_failure("excessive-ratio checkpoint unexpectedly loaded");
 	if (strstr(error, "compression ratio") == NULL)
-		return report_failure_string(std::string("excessive-ratio checkpoint returned the wrong error: ") + error);
+		return report_failure(std::string("excessive-ratio checkpoint returned the wrong error: ") + error);
 	if (input_demo_replay_is_loaded())
 		return report_failure("excessive-ratio checkpoint left replay state loaded");
 
@@ -753,7 +528,7 @@ typedef struct direct_command_policy_test_context {
 static int direct_command_policy_fixture_error(const char *operation, const char *error)
 {
 	input_demo_recorder_cancel();
-	return report_failure_string(std::string(operation) + ": " + (error ? error : ""));
+	return report_failure(std::string(operation) + ": " + (error ? error : ""));
 }
 
 static int write_direct_command_policy_fixture(const char *path,
@@ -922,13 +697,13 @@ static int expect_direct_command_policy_calls(
 	size_t i;
 
 	if (context->calls.size() != expected.size())
-		return report_failure_string(std::string(label) + " callback count mismatch: expected " +
-		                             std::to_string(expected.size()) + ", got " + std::to_string(context->calls.size()));
+		return report_failure(std::string(label) + " callback count mismatch: expected " +
+		                      std::to_string(expected.size()) + ", got " + std::to_string(context->calls.size()));
 	for (i = 0; i != expected.size(); ++i)
 		if (context->calls[i] != expected[i])
-			return report_failure_string(std::string(label) + " callback mismatch at " +
-			                             std::to_string(i) + ": expected '" + expected[i] + "', got '" +
-			                             context->calls[i] + "'");
+			return report_failure(std::string(label) + " callback mismatch at " +
+			                      std::to_string(i) + ": expected '" + expected[i] + "', got '" +
+			                      context->calls[i] + "'");
 	return 0;
 }
 
@@ -997,22 +772,22 @@ static int expect_direct_command_policy(void)
 
 	if (!input_demo_direct_command_apply_current_frame(&policy,
 	                                                   INPUT_DEMO_DIRECT_COMMAND_PHASE_GAMEPLAY, error, sizeof(error)))
-		return report_failure_string(std::string("absent replay policy failed: ") + error);
+		return report_failure(std::string("absent replay policy failed: ") + error);
 	if (!input_demo_replay_load(zero_path.c_str(), error, sizeof(error)))
-		return report_failure_string(std::string("zero-command replay load failed: ") + error);
+		return report_failure(std::string("zero-command replay load failed: ") + error);
 	if (!input_demo_direct_command_apply_current_frame(&policy,
 	                                                   INPUT_DEMO_DIRECT_COMMAND_PHASE_GAMEPLAY, error, sizeof(error)))
-		return report_failure_string(std::string("zero-command policy failed: ") + error);
+		return report_failure(std::string("zero-command policy failed: ") + error);
 	if (!context.calls.empty() || context.mutation_count)
 		return report_failure("zero-command policy invoked a callback");
 	input_demo_replay_unload();
 
 	direct_command_policy_context_clear(&context);
 	if (!input_demo_replay_load(one_path.c_str(), error, sizeof(error)))
-		return report_failure_string(std::string("one-command replay load failed: ") + error);
+		return report_failure(std::string("one-command replay load failed: ") + error);
 	if (!input_demo_direct_command_apply_current_frame(&policy,
 	                                                   INPUT_DEMO_DIRECT_COMMAND_PHASE_GAMEPLAY, error, sizeof(error)))
-		return report_failure_string(std::string("one-command policy failed: ") + error);
+		return report_failure(std::string("one-command policy failed: ") + error);
 	expected.clear();
 	expected.push_back("validate difficulty=3");
 	expected.push_back("apply difficulty=3");
@@ -1023,10 +798,10 @@ static int expect_direct_command_policy(void)
 
 	direct_command_policy_context_clear(&context);
 	if (!input_demo_replay_load(multiple_path.c_str(), error, sizeof(error)))
-		return report_failure_string(std::string("dead-phase replay load failed: ") + error);
+		return report_failure(std::string("dead-phase replay load failed: ") + error);
 	if (!input_demo_direct_command_apply_current_frame(&policy,
 	                                                   INPUT_DEMO_DIRECT_COMMAND_PHASE_DEAD, error, sizeof(error)))
-		return report_failure_string(std::string("dead-phase policy failed: ") + error);
+		return report_failure(std::string("dead-phase policy failed: ") + error);
 	expected.clear();
 	expected.push_back("validate death");
 	expected.push_back("apply death");
@@ -1037,10 +812,10 @@ static int expect_direct_command_policy(void)
 
 	direct_command_policy_context_clear(&context);
 	if (!input_demo_replay_load(multiple_path.c_str(), error, sizeof(error)))
-		return report_failure_string(std::string("gameplay-phase replay load failed: ") + error);
+		return report_failure(std::string("gameplay-phase replay load failed: ") + error);
 	if (!input_demo_direct_command_apply_current_frame(&policy,
 	                                                   INPUT_DEMO_DIRECT_COMMAND_PHASE_GAMEPLAY, error, sizeof(error)))
-		return report_failure_string(std::string("gameplay-phase policy failed: ") + error);
+		return report_failure(std::string("gameplay-phase policy failed: ") + error);
 	expected.clear();
 	expected.push_back("validate difficulty=3");
 	append_direct_command_policy_game_calls(&expected, 1);
@@ -1054,7 +829,7 @@ static int expect_direct_command_policy(void)
 	direct_command_policy_context_clear(&context);
 	context.reject_game_kind = INPUT_DEMO_REPLAY_DIRECT_COMMAND_GUIDEBOT_WARP_TO_ME;
 	if (!input_demo_replay_load(multiple_path.c_str(), error, sizeof(error)))
-		return report_failure_string(std::string("adapter rejection replay load failed: ") + error);
+		return report_failure(std::string("adapter rejection replay load failed: ") + error);
 	if (input_demo_direct_command_apply_current_frame(&policy,
 	                                                  INPUT_DEMO_DIRECT_COMMAND_PHASE_GAMEPLAY, error, sizeof(error)))
 		return report_failure("adapter rejection unexpectedly succeeded");
@@ -1067,7 +842,7 @@ static int expect_direct_command_policy(void)
 
 	direct_command_policy_context_clear(&context);
 	if (!input_demo_replay_load(malformed_path.c_str(), error, sizeof(error)))
-		return report_failure_string(std::string("malformed replay load failed: ") + error);
+		return report_failure(std::string("malformed replay load failed: ") + error);
 	if (input_demo_direct_command_apply_current_frame(&policy,
 	                                                  INPUT_DEMO_DIRECT_COMMAND_PHASE_GAMEPLAY, error, sizeof(error)))
 		return report_failure("malformed late command unexpectedly succeeded");
@@ -1079,7 +854,7 @@ static int expect_direct_command_policy(void)
 
 	direct_command_policy_context_clear(&context);
 	if (!input_demo_replay_load(unknown_path.c_str(), error, sizeof(error)))
-		return report_failure_string(std::string("unknown replay load failed: ") + error);
+		return report_failure(std::string("unknown replay load failed: ") + error);
 	if (input_demo_direct_command_apply_current_frame(&policy,
 	                                                  INPUT_DEMO_DIRECT_COMMAND_PHASE_GAMEPLAY, error, sizeof(error)))
 		return report_failure("unknown late command unexpectedly succeeded");
@@ -1090,7 +865,7 @@ static int expect_direct_command_policy(void)
 	input_demo_replay_unload();
 	policy.unload_replay_on_failure = 1;
 	if (!input_demo_replay_load(unknown_path.c_str(), error, sizeof(error)))
-		return report_failure_string(std::string("unloading replay load failed: ") + error);
+		return report_failure(std::string("unloading replay load failed: ") + error);
 	if (input_demo_direct_command_apply_current_frame(&policy,
 	                                                  INPUT_DEMO_DIRECT_COMMAND_PHASE_GAMEPLAY, error, sizeof(error)))
 		return report_failure("unloading unknown command unexpectedly succeeded");
@@ -1101,14 +876,14 @@ static int expect_direct_command_policy(void)
 	direct_command_policy_context_clear(&context);
 	policy.apply_game_specific = NULL;
 	if (!input_demo_replay_load(unsupported_path.c_str(), error, sizeof(error)))
-		return report_failure_string(std::string("unsupported replay load failed: ") + error);
+		return report_failure(std::string("unsupported replay load failed: ") + error);
 	if (input_demo_direct_command_apply_current_frame(&policy,
 	                                                  INPUT_DEMO_DIRECT_COMMAND_PHASE_GAMEPLAY, error, sizeof(error)))
 		return report_failure("unsupported D1 command unexpectedly succeeded");
 	if (!context.calls.empty() || context.mutation_count)
 		return report_failure("unsupported D1 command invoked a callback");
 	if (std::string(error).find("unsupported") == std::string::npos)
-		return report_failure_string(std::string("unsupported D1 command error mismatch: ") + error);
+		return report_failure(std::string("unsupported D1 command error mismatch: ") + error);
 	input_demo_replay_unload();
 
 	for (i = 0; i != sizeof(paths) / sizeof(paths[0]); ++i) {
@@ -1263,7 +1038,7 @@ static int expect_ordered_all_weapons_policy(void)
 		for (int validate_only : { 1, 0 }) {
 			if (!input_demo_direct_command_apply_event(&policy, INPUT_DEMO_DIRECT_COMMAND_PHASE_GAMEPLAY,
 			                                           &event, validate_only, error, sizeof(error)))
-				return report_failure_string(error);
+				return report_failure(error);
 			expected.push_back(direct_command_policy_game_call(&event, validate_only));
 		}
 	}

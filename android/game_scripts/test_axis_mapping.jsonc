@@ -14,8 +14,8 @@
         "_info": {
             "games": ["d1", "d2"],
             "vars": {
-                "d1": { "MISSION": "First Strike", "GAME_NUM": "1" },
-                "d2": { "MISSION": "Counterstrike", "GAME_NUM": "2" },
+                "d1": { "GAME": "d1", "MISSION": "First Strike", "GAME_NUM": "1" },
+                "d2": { "GAME": "d2", "MISSION": "Counterstrike", "GAME_NUM": "2" },
             },
             "_deps": [
                 {
@@ -57,7 +57,12 @@
         "args": { "key": "skip_intro_movie", "value": false },
         "post_delay_ms": 250,
     },
-    { "action": "setup_command", "command": "write_default_config", "post_delay_ms": 1000 },
+    {
+        "action": "setup_command",
+        "command": "write_default_config",
+        "args": { "game": "${GAME}" },
+        "post_delay_ms": 1000,
+    },
     { "action": "enter_game", "game": "d1", "when": "d1" },
     { "action": "enter_game", "game": "d2", "when": "d2" },
 

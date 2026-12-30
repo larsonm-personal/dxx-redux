@@ -33,6 +33,17 @@ const struct kconfig_android_layout *kconfig_android_get_layout(
 	return &layouts[game];
 }
 
+static void apply_settings(const int *indices, const int *values, int count,
+                           unsigned char *out, size_t out_size)
+{
+	size_t i;
+	if (!indices || !values || count < 0)
+		return;
+	for (i = 0; i < (size_t) count; i++)
+		if (indices[i] >= 0 && (size_t) indices[i] < out_size)
+			out[indices[i]] = (unsigned char) (values[i] & 0xff);
+}
+
 void kconfig_android_fill_joy_settings(
     const struct kconfig_android_layout *layout, const int *indices,
     const int *values, int count, unsigned char *out, size_t out_size)
@@ -45,27 +56,17 @@ void kconfig_android_fill_joy_settings(
 	for (i = 0; i < layout->invert_count; i++)
 		if (layout->invert_indices[i] < out_size)
 			out[layout->invert_indices[i]] = 0;
-	if (!indices || !values || count < 0)
-		return;
-	for (i = 0; i < (size_t) count; i++)
-		if (indices[i] >= 0 && (size_t) indices[i] < out_size)
-			out[indices[i]] = (unsigned char) (values[i] & 0xff);
+	apply_settings(indices, values, count, out, out_size);
 }
 
 void kconfig_android_fill_kb_settings(const unsigned char *defaults,
                                       const int *indices, const int *values, int count, unsigned char *out,
                                       size_t out_size)
 {
-	size_t i;
-
 	if (!defaults || !out)
 		return;
 	memcpy(out, defaults, out_size);
-	if (!indices || !values || count < 0)
-		return;
-	for (i = 0; i < (size_t) count; i++)
-		if (indices[i] >= 0 && (size_t) indices[i] < out_size)
-			out[indices[i]] = (unsigned char) (values[i] & 0xff);
+	apply_settings(indices, values, count, out, out_size);
 }
 
 static void apply_bindings(const struct kconfig_android_binding *bindings,

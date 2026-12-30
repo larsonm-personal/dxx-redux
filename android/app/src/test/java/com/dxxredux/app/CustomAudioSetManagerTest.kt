@@ -4,14 +4,37 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class CustomAudioSetManagerTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
+    @Test
+    fun reorderingTiedRanksKeepsTheOtherAlbumsAndTheirState() {
+        val dir = temporaryFolder.root
+        val manager = CustomAudioSetManager(dir)
+
+        fun add(id: String) = manager.addSet(CustomAudioSetManager.AudioSet(id, id, listOf("$id.ogg")))
+
+        add("a")
+        add("b")
+        add("c")
+        CustomAudioSetManager(dir).setEnabled("a", false)
+        manager.swapOrder("a", "b")
+        manager.swapOrder("a", "missing")
+
+        val sets = CustomAudioSetManager(dir).getSets()
+        assertEquals(listOf("b", "a", "c"), sets.map { it.id })
+        assertEquals(listOf(0, 1, 2), sets.map { it.order })
+        assertEquals(listOf(true, false, true), sets.map { it.enabled })
+    }
+
     @Test
     fun movieTracksStayImportedButAreExcludedFromPlayback() {
-        val filesDir = File("build/test-custom-audio-movies").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.root
         val manager = CustomAudioSetManager(filesDir)
         val filenames = listOf("(mov) INTRO.mp3", "(MOV) END.mp3", "level (mov).mp3")
         manager.setDir("album").mkdirs()
@@ -49,8 +72,7 @@ class CustomAudioSetManagerTest {
 
     @Test
     fun fileSetScopedCustomMusicStateAndPayloadsAreIsolated() {
-        val filesDir = File("build/test-custom-audio-file-set-isolation").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.root
         val setA = File(filesDir, "sets/a").apply { mkdirs() }
         val setB = File(filesDir, "sets/b").apply { mkdirs() }
         val managerA = CustomAudioSetManager(filesDir, setA)
@@ -61,7 +83,10 @@ class CustomAudioSetManagerTest {
 
         assertEquals(listOf("album"), CustomAudioSetManager(filesDir, setA).getSets().map { it.id })
         assertTrue(managerB.getSets().isEmpty())
-        assertTrue(File(setA, ".content/custom_audio/custom_music/album/track.ogg").isFile)
+        val preview = managerA.getDetailedTrackList().single()
+        assertEquals(File(setA, ".content/custom_audio/custom_music/album/track.ogg"), preview.file)
+        assertTrue(preview.file.isFile)
+        assertNull(preview.referencedUri)
         assertTrue(File(setA, ".content/custom_audio/custom_audio_sets.json").isFile)
         assertEquals(false, File(setB, ".content/custom_audio/custom_audio_sets.json").exists())
     }
@@ -109,9 +134,7 @@ class CustomAudioSetManagerTest {
 
     @Test
     fun failedPlaylistGenerationPreservesLastPublishedPlaylist() {
-        val filesDir = File("build/test-custom-audio-preserve").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.root
         val playlist = File(filesDir, CustomAudioSetManager.PLAYLIST_FILE)
         val names = File(filesDir, CustomAudioSetManager.NAMES_FILE)
         playlist.writeText("last-good\n")
@@ -128,8 +151,7 @@ class CustomAudioSetManagerTest {
 
     @Test
     fun embeddedNamesPersistAndPopulatePlaylistSidecar() {
-        val filesDir = File("build/test-custom-audio-embedded").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.root
         val trackDir = File(filesDir, "${CustomAudioSetManager.MUSIC_DIR}/set-a")
         trackDir.mkdirs()
         File(trackDir, "fallback.ogg").writeText("fixture")
@@ -159,9 +181,7 @@ class CustomAudioSetManagerTest {
 
     @Test
     fun referencedTrackIsStagedParsedPersistedAndUsesMatchFirst() {
-        val filesDir = File("build/test-custom-audio-referenced").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.root
         val manager = CustomAudioSetManager(filesDir)
         manager.addSet(
             CustomAudioSetManager.AudioSet(
@@ -176,6 +196,8 @@ class CustomAudioSetManagerTest {
                     ),
             ),
         )
+        val references = manager.getDetailedTrackList().map { it.referencedUri }
+        assertEquals(listOf("content://test/fallback", "content://test/matched"), references)
         val stagedUris = mutableListOf<String>()
 
         manager.writeM3UWith(
@@ -197,5 +219,62 @@ class CustomAudioSetManagerTest {
         val playlist = File(filesDir, CustomAudioSetManager.PLAYLIST_FILE).readLines()
         assertTrue(playlist.any { it.endsWith("linked_fallback.flac") })
         assertTrue(playlist.any { it.endsWith("linked_matched.ogg") })
+    }
+
+    @Test
+    fun unreadableTagsDoNotDiscardAnOtherwisePlayableTrack() {
+        val manager = CustomAudioSetManager(temporaryFolder.root)
+        manager.addSet(
+            CustomAudioSetManager.AudioSet(
+                id = "linked",
+                label = "Linked",
+                files = listOf("untagged.ogg"),
+                referencedUris = mapOf("untagged.ogg" to "content://test/untagged"),
+            ),
+        )
+        val playlist =
+            manager.writeM3UWith(
+                referenceStager = { _, file, _ -> file.writeText("playable") },
+                embeddedNameReader = { _, _ -> error("Cannot parse metadata") },
+            )
+        val path = File(checkNotNull(playlist)).readLines().drop(1).single()
+        assertEquals("playable", File(path).readText())
+    }
+
+    @Test
+    fun onlyPublishedPathsGetNamesAndUnusableMatchesFallBackToEmbeddedTitles() {
+        val filesDir = temporaryFolder.root
+        val manager = CustomAudioSetManager(filesDir)
+        val dir = manager.setDir("mixed").apply { mkdirs() }
+        val playable = File(dir, "ok.ogg").apply { writeText("fixture") }
+        manager.addSet(
+            CustomAudioSetManager.AudioSet(
+                id = "mixed",
+                label = "Mixed",
+                files = listOf("absent.ogg", "offline.ogg", "ok.ogg"),
+                trackNames =
+                    mapOf(
+                        "absent.ogg" to "Missing",
+                        "offline.ogg" to "No access",
+                        "ok.ogg" to "[unknown] - [untitled]",
+                    ),
+                referencedUris = mapOf("offline.ogg" to "content://test/offline"),
+                embeddedTrackNames = mapOf("ok.ogg" to "Embedded"),
+            ),
+        )
+
+        val playlist =
+            manager.writeM3UWith(
+                referenceStager = { _, _, _ -> error("Unavailable") },
+                embeddedNameReader = { _, _ -> null },
+            )
+        assertEquals(listOf(playable.absolutePath), File(checkNotNull(playlist)).readLines().drop(1))
+        val records = JSONObject(File(filesDir, CustomAudioSetManager.NAMES_FILE).readText()).getJSONArray("records")
+        assertEquals(1, records.length())
+        assertEquals(playable.invariantSeparatorsPath, records.getJSONObject(0).getJSONArray("paths").getString(0))
+        assertEquals("Embedded", records.getJSONObject(0).getString("name"))
+        val detail = manager.getDetailedTrackList().single { it.filename == "ok.ogg" }
+        assertNull(detail.matchedName)
+        assertEquals("Embedded", detail.embeddedName)
     }
 }

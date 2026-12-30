@@ -7,13 +7,119 @@ import java.io.File
 
 class ControllerTriggerBindingsTest {
     @Test
+    fun joystickLayoutCoversEveryNativeControlExactlyOnce() {
+        for ((game, count) in mapOf("d1" to 48, "d2" to 56)) {
+            val buttonSlots = joystickButtons(game).values.flatMap { listOf(it.primary, it.secondary) }
+            val axisSlots = AXIS_KC_INDEX.values.flatMap { listOf(it, it + 1) }
+            assertEquals(game, (0 until count).toList(), (buttonSlots + axisSlots).sorted())
+        }
+    }
+
+    @Test
     fun proportionalTriggersDoNotAlsoEmitDigitalActions() {
         for (game in listOf("d1", "d2")) {
             val bindings = mapOf("RT" to "Accelerate", "GAS" to "Reverse", "R2" to "Fire Primary")
-            val buttons = buildMixerButtonMap(bindings, game)
-            assertEquals(setOf("27"), buttons.keys().asSequence().toSet())
-            assertEquals(1, buildJoyPairs(bindings, emptySet(), game).combiners.size)
+            val mapping = ControllerMapping(bindings)
+            assertEquals(setOf(27), mapping.mixerButtons(game).keys)
+            assertEquals(1, mapping.combiners.size)
         }
+    }
+
+    @Test
+    fun activeAxesIgnoreOldDirectionButtonsInBothTables() {
+        val bindings =
+            mapOf(
+                "LS_X" to "Turn L/R",
+                "LS_X_neg" to "Fire Primary",
+                "RT" to "Accelerate",
+                "RT_pos" to "Drop Bomb",
+                "LS_Y_pos" to "Fire Secondary",
+                "DUp" to "Rear View",
+            )
+        for (game in listOf("d1", "d2")) {
+            val mapping = ControllerMapping(bindings)
+            val settings = mapping.joystickSettings(game)
+            val buttons = mapping.mixerButtons(game)
+            val left = AXIS_BUTTON_SDL.getValue("LS_X").first
+            val trigger = AXIS_BUTTON_SDL.getValue("RT").second
+            val down = AXIS_BUTTON_SDL.getValue("LS_Y").second
+            val up = DPAD_CONTROLS.getValue("DUp")
+            assertEquals(false, left in settings.values || trigger in settings.values)
+            assertEquals(mapOf(down to listOf(1), up to listOf(25)), buttons)
+        }
+    }
+
+    @Test
+    fun repeatedAxisButtonsUseOneNativeSlotAndKeepEveryMixerSource() {
+        val bindings = mapOf("LS_Y_pos" to "Fire Primary", "RS_X_neg" to "Fire Primary")
+        for (game in listOf("d1", "d2")) {
+            val mapping = ControllerMapping(bindings)
+            val native = mapping.joystickSettings(game)
+            val secondarySlot = if (game == "d1") 29 else 31
+            assertEquals(AXIS_BUTTON_SDL.getValue("LS_Y").second, native.getValue(secondarySlot))
+            assertEquals(2, mapping.mixerButtons(game).size)
+            assertEquals(native, ControllerMapping(bindings.toList().reversed().toMap()).joystickSettings(game))
+        }
+    }
+
+    @Test
+    fun everyDpadChoiceHasAGameplayDestination() {
+        val number = DPAD_CONTROLS.getValue("DUp")
+        for (game in listOf("d1", "d2")) {
+            for (choice in DPAD_FUNCTIONS) {
+                if (game == "d1" && choice in TouchBindings.D2_ONLY_BUTTON_LABELS) continue
+                val mapping = ControllerMapping(mapOf("DUp" to choice))
+                val direction = mapping.directions[number]
+                if (direction == null) {
+                    assertEquals(
+                        choice,
+                        listOf(joystickButtons(game).getValue(choice).primary),
+                        mapping.mixerButtons(game)[number],
+                    )
+                } else {
+                    val slot = if (choice.startsWith("Pitch")) 13 else 15
+                    assertEquals(choice, direction.axis, mapping.joystickSettings(game).getValue(slot))
+                    val expected = if (choice == "Pitch Forward" || choice == "Turn Left") -1f else 1f
+                    assertEquals(choice, expected, direction.value, 0f)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun opposingKeysShareTheInvertedStickAndReleaseTheirOwnContribution() {
+        val mapping =
+            ControllerMapping(
+                mapOf("RS_X" to "Turn L/R", "DLeft" to "Turn Left", "DRight" to "Turn Right"),
+                setOf("RS_X"),
+            )
+        val left = mapping.directions.getValue(DPAD_CONTROLS.getValue("DLeft"))
+        val right = mapping.directions.getValue(DPAD_CONTROLS.getValue("DRight"))
+        val changes = mutableListOf<Pair<Int, Float>>()
+        val mixer = InputMixer({ _, _ -> }, { axis, value, _ -> changes += axis to value })
+        val axis = AXIS_CONTROLS.getValue("RS_X") + CONTROLLER_NORMALIZED_AXIS_OFFSET
+        mixer.setAxes("ctrl", mapOf(axis to 0.25f))
+        left.dispatch(mixer, "ctrl:left", true)
+        right.dispatch(mixer, "ctrl:right", true)
+        left.dispatch(mixer, "ctrl:left", false)
+        right.dispatch(mixer, "ctrl:right", false)
+        mixer.clearSources("ctrl")
+        assertEquals(listOf(0.25f, 1f, 0.25f, -0.75f, 0.25f, 0f).map { axis to it }, changes)
+    }
+
+    @Test
+    fun halfAxisAndDpadResolutionIsIndependentOfSavedObjectOrder() {
+        val bindings = mapOf("RT" to "Accelerate", "LT" to "Reverse", "GAS" to "Slide Left", "DUp" to "Pitch Forward")
+        val first = ControllerMapping(bindings)
+        val second = ControllerMapping(bindings.toList().reversed().toMap())
+        assertEquals(first.combiners, second.combiners)
+        assertEquals(first.directions, second.directions)
+        assertEquals(first.axes, second.axes)
+        val sample = FloatArray(CONTROLLER_SAMPLE_AXIS_COUNT)
+        sample[AXIS_CONTROLS.getValue("LT")] = 1f
+        val output = controllerAxes(sample, ControllerConfigState(bindings), first.combiners)
+        val throttle = first.axes.getValue("Throttle")
+        assertEquals(1f, output.getValue(throttle.index + CONTROLLER_NORMALIZED_AXIS_OFFSET), 0.0001f)
     }
 
     @Test
@@ -21,15 +127,11 @@ class ControllerTriggerBindingsTest {
         val json = JSONObject(File("src/main/assets/configs/controller/default.json").readText())
         val config = HumanReadableConfig.humanJsonToControllerConfig(json).value!!
         for (game in listOf("d1", "d2")) {
-            val settings = buildJoySettingsArray(buildJoyPairs(config.bindings, config.inverts, game), game)
-            val buttonJson = buildMixerButtonMap(config.bindings, game)
-            val buttonMap =
-                buttonJson.keys().asSequence().associate { key ->
-                    val actions = buttonJson.getJSONArray(key)
-                    key.toInt() to (0 until actions.length()).map { actions.getInt(it) }
-                }
+            val mapping = ControllerMapping(config.bindings, config.inverts)
+            val settings = mapping.joystickSettings(game)
+            val buttonMap = mapping.mixerButtons(game)
             for ((action, controls) in listOf(0 to listOf("RT", "GAS", "R2"), 1 to listOf("LT", "BRAKE", "L2"))) {
-                assertEquals(TouchBindings.MIXER_BTN_BASE + action, settings[action].toInt() and 0xFF)
+                assertEquals(TouchBindings.MIXER_BTN_BASE + action, settings.getValue(action))
                 for (control in controls) assertEquals(listOf(action), buttonMap[BUTTON_CONTROLS.getValue(control)])
                 val events = mutableListOf<Pair<Int, Int>>()
                 val mixer = InputMixer({ button, pressed -> events += button to pressed }, { _, _, _ -> })

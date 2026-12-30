@@ -291,7 +291,7 @@ internal fun prepareDiscContent(
         files
             .filter { GameFileFormats.isMissionDescriptor(it.name) }
             .flatMap { descriptor ->
-                GameFileFormats.parseMissionDescriptor(descriptor.name, descriptor.readText()).assetReferences.values
+                MissionDescriptorPolicy.parse(descriptor).assetReferences.values
             }.map { portableGameFilenameIdentity(GameFileFormats.leafName(it)) }
             .toSet()
     val missionDirectories =
@@ -597,13 +597,7 @@ internal fun registerDiscAudioSourceFromPath(
         }
         if (trackNames.isEmpty() && tracks.any { it.isAudio }) {
             val contentPaths = orderedBinFiles.map { it.absolutePath }
-            val matchedTrackNames =
-                if (contentPaths.size == 1) {
-                    FingerprintBridge.fingerprintAndMatchDisc(context, contentPaths.first(), tracks)
-                } else {
-                    FingerprintBridge.fingerprintAndMatchDisc(context, contentPaths, tracks)
-                }
-            trackNames.putAll(matchedTrackNames)
+            trackNames.putAll(FingerprintBridge.fingerprintAndMatchDisc(context, contentPaths, tracks))
         }
     } catch (e: Exception) {
         Log.w("DXX-DiscImport", "Track name identification failed for $cuePath", e)

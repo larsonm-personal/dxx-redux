@@ -42,66 +42,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Device tests using real sockets and app storage, without additional test dependencies */
 class RecoveryInstrumentation : Instrumentation() {
-    private var engineProbeHost: String? = null
-    private var engineProbeGame = "d2"
-    private var missionLoadingOnly = false
-    private var coopSessionOnly = false
-    private var lobbyLatencyOnly = false
-    private var verifyPublishedDocuments = false
-    private var packageDocumentsOnly = false
-    private var lanQrOnly = false
-    private var sliderNavigationOnly = false
-    private var graphicsCapabilitiesOnly = false
-    private var demoImportOnly = false
-    private var demoImportInterruption: Bundle? = null
-    private var enemyWithinImportOnly = false
-    private var xlAddonImportOnly = false
-    private var xlAddonDistributionName: String? = null
-    private var xlTimeEquipment = false
-    private var xlDinter = false
-    private var xlBoilingPoint = false
-    private var xlSphere = false
-    private var pumoUiImportOnly = false
-    private var controllerOverlayOnly = false
-    private var previewMediaAudioPath: String? = null
-    private var installationWorkOnly = false
-    private var xlCompatibilityOnly = false
-    private var xlDragonPackageArchive: String? = null
-    private var xlEffectFixture: String? = null
-    private var xlEffectVersion = 23
+    private lateinit var options: Bundle
 
     override fun onCreate(arguments: Bundle?) {
-        if (arguments?.getString("suite") == "engine_query") {
-            engineProbeHost = arguments.getString("host")
-            engineProbeGame = arguments.getString("game") ?: "d2"
-        }
-        xlCompatibilityOnly = arguments?.getString("suite") == "xl_compatibility"
-        xlDragonPackageArchive = arguments?.getString("dragon_package_archive")
-        xlEffectFixture = arguments?.getString("effect_fixture")
-        xlEffectVersion = arguments?.getString("effect_version")?.toInt() ?: 23
-        installationWorkOnly = arguments?.getString("suite") == "installation_work"
-        lobbyLatencyOnly = arguments?.getString("suite") == "lobby_latency"
-        verifyPublishedDocuments = arguments?.getString("published") == "true"
-        packageDocumentsOnly = arguments?.getString("suite") == "package_documents"
-        lanQrOnly = arguments?.getString("suite") == "lan_qr"
-        sliderNavigationOnly = arguments?.getString("suite") == "slider_navigation"
-        graphicsCapabilitiesOnly = arguments?.getString("suite") == "graphics_capabilities"
-        demoImportOnly = arguments?.getString("suite") == "demo_import"
-        if (arguments?.getString("suite") == "demo_import_interruption") demoImportInterruption = arguments
-        enemyWithinImportOnly = arguments?.getString("suite") == "enemy_within_import"
-        xlAddonImportOnly = arguments?.getString("suite") == "xl_addon_import"
-        xlAddonDistributionName = arguments?.getString("xl_addon_distribution")
-        xlTimeEquipment = arguments?.getString("xl_time_equipment") == "true"
-        xlDinter = arguments?.getString("xl_dinter") == "true"
-        xlBoilingPoint = arguments?.getString("xl_boiling_point") == "true"
-        xlSphere = arguments?.getString("xl_sphere") == "true"
-        pumoUiImportOnly = arguments?.getString("suite") == "pumo_ui_import"
-        controllerOverlayOnly = arguments?.getString("suite") == "controller_overlay"
-        if (arguments?.getString("suite") == "preview_media_controls") {
-            previewMediaAudioPath = arguments.getString("audio_path") ?: "preview-media-test.mp3"
-        }
-        missionLoadingOnly = arguments?.getString("suite") == "mission_loading"
-        coopSessionOnly = arguments?.getString("suite") == "coop_session"
+        options = arguments ?: Bundle.EMPTY
         super.onCreate(arguments)
         start()
     }
@@ -109,184 +53,172 @@ class RecoveryInstrumentation : Instrumentation() {
     override fun onStart() {
         val result = Bundle()
         try {
-            previewMediaAudioPath?.let { audioPath ->
-                PreviewMediaControlsChecks(this).run(audioPath)
-                result.putString("stream", "PASS: platform-routed MIDI, CD and MP3 preview controls\n")
-                finish(Activity.RESULT_OK, result)
-                return
-            }
-            if (pumoUiImportOnly) {
-                PumoUiImportChecks(this).run()
-                result.putString(
-                    "stream",
-                    "PASS: Original Pumo and raw addons imported through launcher picker callbacks\n",
-                )
-                finish(Activity.RESULT_OK, result)
-                return
-            }
-            if (xlAddonImportOnly) {
-                if (!xlTimeEquipment) XlAddonImportChecks(this).run()
-                check(!xlTimeEquipment || xlAddonDistributionName != null)
-                xlAddonDistributionName?.let { name ->
-                    require(name.matches(Regex("[A-Za-z0-9_.-]+\\.7z")))
-                    val source = File(targetContext.filesDir, "saf_provider_source/$name")
-                    check(source.isFile) { "Original addon distribution source is missing" }
-                    XlAddonPickerChecks(
-                        this,
-                    ).run(
-                        source,
-                        originalDistribution = true,
-                        retainForGameplay = xlTimeEquipment,
-                        originalMission =
-                            if (xlBoilingPoint) {
-                                "boilpnt"
-                            } else if (xlSphere) {
-                                "sphere"
-                            } else if (xlDinter) {
-                                "dinter"
-                            } else {
-                                "wshock20"
-                            },
-                    )
-                }
-                result.putString(
-                    "stream",
-                    if (xlTimeEquipment) {
-                        "PASS: Original XL resources and mission imported for gameplay\n"
-                    } else {
-                        "PASS: XL addon selective import, raw publication, tracker and loading preference\n"
-                    },
-                )
-                finish(Activity.RESULT_OK, result)
-                return
-            }
-            if (xlCompatibilityOnly) {
-                val checks = XlCompatibilityViewChecks(this)
-                when {
-                    xlEffectFixture != null -> checks.runEffectFixture(checkNotNull(xlEffectFixture), xlEffectVersion)
-                    xlDragonPackageArchive != null -> checks.runDragonPackage(checkNotNull(xlDragonPackageArchive))
-                    else -> checks.run()
-                }
-                result.putString("stream", "PASS: XL compatibility dialog text and colors\n")
-                finish(Activity.RESULT_OK, result)
-                return
-            }
-            if (installationWorkOnly) {
-                OnlineInstallationWorkChecks.run { line ->
-                    sendStatus(0, Bundle().apply { putString("stream", line + "\n") })
-                }
-                result.putString("stream", "PASS: installation work fixture and cancellation\n")
-                finish(Activity.RESULT_OK, result)
-                return
-            }
-            if (packageDocumentsOnly) {
-                PackageDocumentChecks(this).run(verifyPublishedDocuments)
-                result.putString(
-                    "stream",
-                    "PASS: package documents metadata, recommended, original bytes, back and retry\n",
-                )
-                finish(Activity.RESULT_OK, result)
-                return
-            }
-            if (enemyWithinImportOnly) {
-                EnemyWithinImportChecks(this).run()
-                result.putString("stream", "PASS: Enemy Within full wrapper probe, URI import and Rebirth assets\n")
-                finish(Activity.RESULT_OK, result)
-                return
-            }
-            demoImportInterruption?.let { arguments ->
-                DemoImportChecks(this).pauseMissionReplacement(
-                    arguments.getString("nonce").orEmpty(),
-                    arguments.getString("previous_sha256").orEmpty(),
-                    arguments.getString("replacement_sha256").orEmpty(),
-                )
-                error("Interrupted import instrumentation must not return successfully")
-            }
-            if (demoImportOnly) {
-                DemoImportChecks(this).run()
-                result.putString(
-                    "stream",
-                    "PASS: demo corpus import, bytes, publication, readiness and failed-import preservation\n",
-                )
-                finish(Activity.RESULT_OK, result)
-                return
-            }
-            if (controllerOverlayOnly) {
-                ControllerOverlayChecks(this).run()
-                result.putString(
-                    "stream",
-                    "PASS: controller overlay layout, extra actions and persistent touch/controller menus\n",
-                )
-                finish(Activity.RESULT_OK, result)
-                return
-            }
-            if (sliderNavigationOnly || graphicsCapabilitiesOnly) {
-                SliderNavigationChecks(this).run(graphicsCapabilitiesOnly)
-                result.putString(
-                    "stream",
-                    if (graphicsCapabilitiesOnly) {
-                        "PASS: graphics capability controls and details\n"
-                    } else {
-                        "PASS: controller slider navigation and adjustment\n"
-                    },
-                )
-                finish(Activity.RESULT_OK, result)
-                return
-            }
-            if (lanQrOnly) {
-                LanQrChecks(this).run()
-                result.putString("stream", "PASS: QR reveal, rendered decoding, reset and link routing\n")
-                finish(Activity.RESULT_OK, result)
-                return
-            }
-            engineProbeHost?.let { host ->
-                EngineQueryChecks(this).run(host, engineProbeGame)
-                result.putString(
-                    "stream",
-                    "PASS: engine query, loss, malformed replies, sender checks, lobby preference, engine fallback, mismatch and cancellation\n",
-                )
-                finish(Activity.RESULT_OK, result)
-                return
-            }
-            if (lobbyLatencyOnly) {
-                LobbyLatencyChecks(this).run()
-                result.putString(
-                    "stream",
-                    "PASS: responsive discovery during save checks, concurrent launch preparation, commit/abort/retry and manual IP recovery\n",
-                )
-                finish(Activity.RESULT_OK, result)
-                return
-            }
-            if (coopSessionOnly) {
-                CoopSessionChecks(this).run()
-                result.putString("stream", "PASS: migrated lobby adoption and former-host rejoin\n")
-                finish(Activity.RESULT_OK, result)
-                return
-            }
-            if (missionLoadingOnly) {
-                MissionLoadingChecks(this).run()
-                result.putString("stream", "PASS: mission dialog loading, cancellation, retry and catalog reuse\n")
-                finish(Activity.RESULT_OK, result)
-                return
-            }
-            missionTransferCancellation()
-            missionTransferPhaseCancellation(MissionCompatibilityStatus.VERIFYING)
-            missionTransferPhaseCancellation(MissionCompatibilityStatus.FINALIZING)
-            obsoleteWebSocketCallbacks()
-            proxyFailureAndRetry()
-            obsoleteMissionGrants()
-            hostLaunchRollback()
-            probeHandoffWaitsForReader()
-            launcherActivityFailureAndRetry()
-            result.putString(
-                "stream",
-                "PASS: transfer cancellation/resume, obsolete WebSocket callbacks, proxy failure/retry, host launch rollback, probe handoff, launcher retry\n",
-            )
+            result.putString("stream", "PASS: ${runSuite(options)}\n")
             finish(Activity.RESULT_OK, result)
         } catch (failure: Throwable) {
             result.putString("stream", "FAIL: ${failure.stackTraceToString()}\n")
             finish(Activity.RESULT_CANCELED, result)
         }
+    }
+
+    private fun runSuite(args: Bundle): String =
+        when (val suite = args.getString("suite")) {
+            null -> {
+                runRecoveryChecks()
+            }
+
+            "preview_media_controls" -> {
+                PreviewMediaControlsChecks(this).run(args.getString("audio_path") ?: "preview-media-test.mp3")
+                "platform-routed MIDI, CD and MP3 preview controls"
+            }
+
+            "custom_audio_import" -> {
+                checkCustomAudioImport(targetContext)
+                "custom audio copy, archive, append and cancellation"
+            }
+
+            "pumo_ui_import" -> {
+                PumoUiImportChecks(this).run()
+                "Original Pumo and raw addons imported through launcher picker callbacks"
+            }
+
+            "xl_addon_import" -> {
+                runAddonImport(args)
+            }
+
+            "xl_compatibility" -> {
+                val checks = XlCompatibilityViewChecks(this)
+                val fixture = args.getString("effect_fixture")
+                val archive = args.getString("dragon_package_archive")
+                when {
+                    fixture != null -> checks.runEffectFixture(fixture, args.getString("effect_version")?.toInt() ?: 23)
+                    archive != null -> checks.runDragonPackage(archive)
+                    else -> checks.run()
+                }
+                "XL compatibility dialog text and colors"
+            }
+
+            "installation_work" -> {
+                OnlineInstallationWorkChecks.run { line ->
+                    sendStatus(0, Bundle().apply { putString("stream", line + "\n") })
+                }
+                "installation work fixture and cancellation"
+            }
+
+            "package_documents" -> {
+                PackageDocumentChecks(this).run(args.getString("published") == "true")
+                "package documents metadata, recommended, original bytes, back and retry"
+            }
+
+            "enemy_within_import" -> {
+                EnemyWithinImportChecks(this).run()
+                "Enemy Within full wrapper probe, URI import and Rebirth assets"
+            }
+
+            "demo_import_interruption" -> {
+                DemoImportChecks(this).pauseMissionReplacement(
+                    args.getString("nonce").orEmpty(),
+                    args.getString("previous_sha256").orEmpty(),
+                    args.getString("replacement_sha256").orEmpty(),
+                )
+                error("Interrupted import instrumentation must not return successfully")
+            }
+
+            "demo_import" -> {
+                DemoImportChecks(this).run()
+                "demo corpus import, bytes, publication, readiness and failed-import preservation"
+            }
+
+            "controller_overlay" -> {
+                ControllerOverlayChecks(this).run()
+                "controller overlay layout, extra actions and persistent touch/controller menus"
+            }
+
+            "slider_navigation" -> {
+                SliderNavigationChecks(this).run(false)
+                "controller slider navigation and adjustment"
+            }
+
+            "graphics_capabilities" -> {
+                SliderNavigationChecks(this).run(true)
+                "graphics capability controls and details"
+            }
+
+            "lan_qr" -> {
+                LanQrChecks(this).run()
+                "QR reveal, rendered decoding, reset and link routing"
+            }
+
+            "engine_query" -> {
+                val host = requireNotNull(args.getString("host")) { "engine_query requires a host" }
+                EngineQueryChecks(this).run(host, args.getString("game") ?: "d2")
+                "engine query, loss, malformed replies, sender checks, " +
+                    "lobby preference, engine fallback, mismatch and cancellation"
+            }
+
+            "lobby_latency" -> {
+                LobbyLatencyChecks(this).run()
+                "responsive discovery during save checks, concurrent launch preparation, " +
+                    "commit/abort/retry and manual IP recovery"
+            }
+
+            "coop_session" -> {
+                CoopSessionChecks(this).run()
+                "migrated lobby adoption and former-host rejoin"
+            }
+
+            "mission_loading" -> {
+                MissionLoadingChecks(this).run()
+                "mission dialog loading, cancellation, retry and catalog reuse"
+            }
+
+            else -> {
+                error("Unknown instrumentation suite: $suite")
+            }
+        }
+
+    private fun runAddonImport(args: Bundle): String {
+        val forGameplay = args.getString("xl_time_equipment") == "true"
+        val distribution = args.getString("xl_addon_distribution")
+        if (!forGameplay) XlAddonImportChecks(this).run()
+        check(!forGameplay || distribution != null)
+        if (distribution != null) {
+            require(distribution.matches(Regex("[A-Za-z0-9_.-]+\\.7z")))
+            val source = File(targetContext.filesDir, "saf_provider_source/$distribution")
+            check(source.isFile) { "Original addon distribution source is missing" }
+            val mission =
+                when {
+                    args.getString("xl_boiling_point") == "true" -> "boilpnt"
+                    args.getString("xl_sphere") == "true" -> "sphere"
+                    args.getString("xl_dinter") == "true" -> "dinter"
+                    else -> "wshock20"
+                }
+            XlAddonPickerChecks(this).run(
+                source,
+                originalDistribution = true,
+                retainForGameplay = forGameplay,
+                originalMission = mission,
+            )
+        }
+        return if (forGameplay) {
+            "Original XL resources and mission imported for gameplay"
+        } else {
+            "XL addon selective import, raw publication, tracker and loading preference"
+        }
+    }
+
+    private fun runRecoveryChecks(): String {
+        missionTransferCancellation()
+        missionTransferPhaseCancellation(MissionCompatibilityStatus.VERIFYING)
+        missionTransferPhaseCancellation(MissionCompatibilityStatus.FINALIZING)
+        obsoleteWebSocketCallbacks()
+        proxyFailureAndRetry()
+        obsoleteMissionGrants()
+        hostLaunchRollback()
+        probeHandoffWaitsForReader()
+        launcherActivityFailureAndRetry()
+        return "transfer cancellation/resume, obsolete WebSocket callbacks, proxy failure/retry, " +
+            "host launch rollback, probe handoff, launcher retry"
     }
 
     @Suppress("UNCHECKED_CAST")

@@ -170,7 +170,8 @@ int inno_output_names_unique(const inno_archive_t *arc,
  * progress    : optional callback (may be NULL).
  * user_data   : passed to callback.
  *
- * Returns 0 on success or a negative extraction status on error or cancellation
+ * Returns 0 on success or a negative extraction status on error or cancellation.
+ * An existing output is replaced only after the final callback accepts the file
  */
 int inno_extract_file(inno_archive_t *arc, int file_index,
                       const char *output_path,

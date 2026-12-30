@@ -9,7 +9,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -19,11 +21,12 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class ModManagerMissionZipTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun missionSevenZipCanBeReenabledAfterReload() {
         for (name in listOf("Toggle.7z", "Extensionless")) {
-            val filesDir = File("build/test-mod-manager-toggle-$name").absoluteFile
-            filesDir.deleteRecursively()
+            val filesDir = temporaryFolder.newFolder()
             val manager = ModManager(filesDir)
             val imported = requireNotNull(manager.importMissionZipFile(createMission7z(), name))
             val before = manager.buildMissionLaunchCatalog("d2")
@@ -46,17 +49,12 @@ class ModManagerMissionZipTest {
 
     @Test
     fun localEnemyWithinAndMaximumKeepRealReplacementBankOwned() {
-        val repository =
-            generateSequence(
-                File(".").canonicalFile,
-            ) { it.parentFile }.first { File(it, "game_data").isDirectory }
-        val enemyArchive = File(repository, "game_data/mission_files/ewithin-versions.zip")
-        val maximumArchive = File(repository, "game_data/mission_files/descent_maximum_fixed.zip")
+        val enemyArchive = gameDataFixtures.resolve("mission_files/ewithin-versions.zip")
+        val maximumArchive = gameDataFixtures.resolve("mission_files/descent_maximum_fixed.zip")
         assumeTrue("Local campaign fixtures are available", enemyArchive.isFile && maximumArchive.isFile)
         // Exercise the launcher's stream probe before the file-based importer
         assertTrue(enemyArchive.inputStream().use { MissionZip.isImportCandidate(it) })
-        val filesDir = File("build/test-mission-launch-catalog-real-packs").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.newFolder()
         val manager = ModManager(filesDir)
         val enemy = requireNotNull(manager.importMissionZipFile(enemyArchive, enemyArchive.name))
         val maximum = requireNotNull(manager.importMissionZipFile(maximumArchive, maximumArchive.name))
@@ -88,8 +86,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun missionCatalogKeepsNestedOverridesWithSelectedPackAndBaseEmpty() {
-        val filesDir = File("build/test-mission-launch-catalog").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.newFolder()
         val manager = ModManager(filesDir)
         val enemy =
             requireNotNull(manager.importMissionZipFile(createEnemyWithinStyleMissionZip(), "ewithin-rebirth.zip"))
@@ -122,8 +119,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun missionCatalogPreservesDuplicateShortNamesAndRejectsAmbiguousLegacyLookup() {
-        val filesDir = File("build/test-mission-launch-catalog-duplicates").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.newFolder()
         val manager = ModManager(filesDir)
         requireNotNull(manager.importMissionZipFile(createMissionZip(), "first.zip"))
         requireNotNull(manager.importMissionZipFile(createMissionZip(), "second.zip"))
@@ -144,8 +140,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun smallPackLaunchCacheSurvivesReloadAndTracksOwnership() {
-        val filesDir = File("build/test-mod-manager-lazy-launch-cache").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.newFolder()
         val manager = ModManager(filesDir)
         val imported = requireNotNull(manager.importMissionZipFile(createMissionZip(), "Lazy.zip"))
         val store = manager.extractionStore()
@@ -202,8 +197,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun fileSetScopedManagersKeepArchivesStateAndLaunchPathsIsolated() {
-        val filesDir = File("build/test-mod-manager-file-set-isolation").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.newFolder()
         val setA = File(filesDir, "sets/a").apply { mkdirs() }
         val setB = File(filesDir, "sets/b").apply { mkdirs() }
         val managerA = ModManager(filesDir, setDir = setA)
@@ -237,9 +231,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun importsMissionZipAndPersistsMetadata() {
-        val filesDir = File("build/test-mod-manager-mission-zip").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
         val source = createMissionZip()
 
         val imported = ModManager(filesDir).importMissionZipFile(source, "Uneasy4.zip")
@@ -268,9 +260,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun levelAndModOrderingCanBeChangedWithinSeparateChooserGroups() {
-        val filesDir = File("build/test-mod-manager-group-order").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
         val manager = ModManager(filesDir)
         val firstLevel = requireNotNull(manager.importMissionZipFile(createMissionZip(), "First.zip"))
         val secondLevel = requireNotNull(manager.importMissionZipFile(createMissionZip(), "Second.zip"))
@@ -284,9 +274,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun missionZipActivePathMountsAtMissions() {
-        val filesDir = File("build/test-mod-manager-mission-zip-active-path").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         val imported = ModManager(filesDir).importMissionZipFile(createMissionZip(), "Uneasy4.zip")
         assertNotNull(imported)
@@ -309,9 +297,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun missionSevenZipImportsAndStagesAtMissions() {
-        val filesDir = File("build/test-mod-manager-mission-7z-active-path").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         val imported = ModManager(filesDir).importMissionZipFile(createMission7z(), "SevenPack.7z")
         assertNotNull(imported)
@@ -357,9 +343,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun malformedExtendedD2xxlHogDoesNotPublishAnImport() {
-        val filesDir = File("build/test-mod-manager-extended-d2xxl-hog").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         assertEquals(null, ModManager(filesDir).importMissionZipFile(createExtendedD2xxlMission7z(), "Extended.7z"))
         assertTrue(ModManager(filesDir).listMods().isEmpty())
@@ -367,9 +351,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun missionSevenZipDetailsRepairStaleExtractionRecord() {
-        val filesDir = File("build/test-mod-manager-mission-7z-details-repair").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
         val manager = ModManager(filesDir)
         val imported = requireNotNull(manager.importMissionZipFile(createMission7z(), "SevenPack.7z"))
         val modFile = File(filesDir, "mods/SevenPack.7z")
@@ -389,12 +371,9 @@ class ModManagerMissionZipTest {
     @Test
     fun missionRarUsesStructuredNativeBackendOrFailsClosed() {
         val configuredFixture = System.getProperty("dxx.reetusRarFixture")?.takeIf { it.isNotBlank() }
-        val repositoryRoot = File(requireNotNull(System.getProperty("dxx.repositoryRoot"))).absoluteFile
-        val source = resolveReetusFixture(repositoryRoot, configuredFixture)
+        val source = resolveReetusFixture(gameDataFixtures, configuredFixture)
         assumeTrue("reetus.rar fixture is available", source.isFile)
-        val filesDir = File("build/test-mod-manager-mission-rar-active-path").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         val imported =
             try {
@@ -425,7 +404,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun configuredRarFixtureMustExist() {
-        val root = File("build/test-missing-rar-fixture").absoluteFile.apply { mkdirs() }
+        val root = temporaryFolder.root
         val missing = File(root, "missing.rar")
 
         assertThrows(IllegalArgumentException::class.java) {
@@ -435,9 +414,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun d1MsnMissionZipStagesForD1AndD2Engine() {
-        val filesDir = File("build/test-mod-manager-mission-zip-d1-msn").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         val manager = ModManager(filesDir)
         val imported = manager.importMissionZipFile(createTrine2StyleMissionZip(), "trine2.zip")
@@ -476,9 +453,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun d1MsnMissionZipCanBeHiddenFromD2EngineWhenD1InD2IsNotReady() {
-        val filesDir = File("build/test-mod-manager-mission-zip-d1-hidden-from-d2").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         val manager = ModManager(filesDir)
         val imported = manager.importMissionZipFile(createTrine2StyleMissionZip(), "trine2.zip")
@@ -500,9 +475,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun missionZipWithOggSongListRequestsMissionSoundtrack() {
-        val filesDir = File("build/test-mod-manager-mission-zip-soundtrack").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         val imported = ModManager(filesDir).importMissionZipFile(createMissionZipWithDxaMusic(), "Uneasy4.zip")
         assertNotNull(imported)
@@ -513,9 +486,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun missionZipWithMixedMidiAndOggRequestsMissionSoundtrack() {
-        val filesDir = File("build/test-mod-manager-mission-zip-mixed-soundtrack").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         val imported = ModManager(filesDir).importMissionZipFile(createMissionZipWithMixedSoundtrack(), "Mixed.zip")
         assertNotNull(imported)
@@ -525,9 +496,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun missionZipWithTopLevelHmpSongListStagesDescentSongAlias() {
-        val filesDir = File("build/test-mod-manager-mission-zip-obsidian-music").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         val manager = ModManager(filesDir)
         val imported = manager.importMissionZipFile(createObsidianStyleMissionZip(), "Obsidian.zip")
@@ -556,9 +525,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun d2xxlMissionModSongListStagesDescentSongAliasWithoutRepackingArchive() {
-        val filesDir = File("build/test-mod-manager-mission-zip-d2xxl-mod-music").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
         val archive = createD2xxlModFolderMission7z()
         val originalSize = archive.length()
 
@@ -589,9 +556,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun rebirthMissionZipKeepsExistingMissionsDirectory() {
-        val filesDir = File("build/test-mod-manager-mission-zip-rebirth-layout").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         val manager = ModManager(filesDir)
         val imported = manager.importMissionZipFile(createEnemyWithinStyleMissionZip(), "ewithin-rebirth.zip")
@@ -616,9 +581,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun parentMissionZipImportsRebirthChild() {
-        val filesDir = File("build/test-mod-manager-mission-zip-parent-rebirth").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         val imported = ModManager(filesDir).importMissionZipFile(createEnemyWithinParentZip(), "ewithin-versions.zip")
 
@@ -632,9 +595,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun parentMissionZipUsesSharedDosOverD2xPrecedence() {
-        val filesDir = File("build/test-mod-manager-mission-zip-parent-dos").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         val imported =
             ModManager(filesDir).importMissionZipFile(
@@ -650,9 +611,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun parentMissionZipRejectsUnsupportedXlOnlyChild() {
-        val filesDir = File("build/test-mod-manager-mission-zip-parent-xl").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         val imported =
             ModManager(filesDir).importMissionZipFile(
@@ -666,11 +625,10 @@ class ModManagerMissionZipTest {
 
     @Test
     fun invalidNestedMissionDoesNotReplacePriorArchive() {
-        val filesDir = File("build/test-mod-manager-invalid-nested-publication").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.newFolder()
         val modsDir = File(filesDir, "mods").also { it.mkdirs() }
         val prior = File(modsDir, "ewithin-rebirth.zip").apply { writeText("prior archive") }
-        val parent = File.createTempFile("missionzip-manager-invalid-child", ".zip")
+        val parent = temporaryFolder.newMissionArchive()
         ZipOutputStream(parent.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("ewithin-rebirth.zip"))
             zip.write(
@@ -692,9 +650,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun parentMissionZipRejectsAmbiguousHighestPreference() {
-        val filesDir = File("build/test-mod-manager-mission-zip-parent-ambiguous").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         val imported =
             ModManager(filesDir).importMissionZipFile(
@@ -709,9 +665,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun parentMissionZipExtractsLargeRebirthChildDurably() {
-        val filesDir = File("build/test-mod-manager-mission-zip-parent-large-rebirth").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         val manager = ModManager(filesDir)
         val imported =
@@ -738,9 +692,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun largeMissionZipImportsDurableExtractionAndDeletesWithOwner() {
-        val filesDir = File("build/test-mod-manager-mission-zip-large-extract").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         val manager = ModManager(filesDir)
         val imported = manager.importMissionZipFile(createLargePreambleMissionZip(), "LargeMission.zip")
@@ -803,8 +755,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun fileSetMissionMetadataUsesItsDurableExtraction() {
-        val filesDir = File("build/test-mod-manager-file-set-extracted-metadata").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.newFolder()
         val setDir = File(filesDir, "sets/default").apply { mkdirs() }
         val manager = ModManager(filesDir, setDir = setDir)
         val imported = requireNotNull(manager.importMissionZipFile(createLargePreambleMissionZip(), "Large.zip"))
@@ -827,9 +778,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun changedArchiveDoesNotLaunchStaleExtraction() {
-        val filesDir = File("build/test-mod-manager-mission-zip-extracted-record").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
 
         val manager = ModManager(filesDir)
         val imported = manager.importMissionZipFile(createLargePreambleMissionZip(), "LargeMission.zip")
@@ -858,9 +807,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun durableExtractionReportsDeterminateProgress() {
-        val filesDir = File("build/test-mod-manager-mission-zip-extract-progress").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
         val source = createLargePreambleMissionZip()
         val scan = MissionZip.inspect(source)
         assertNotNull(scan)
@@ -877,9 +824,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun movingMissionZipImportDoesNotKeepScratchCopy() {
-        val filesDir = File("build/test-mod-manager-mission-zip-moving-source").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
         val scratchDir = File(filesDir, "mission_zip_batch_cache").apply { mkdirs() }
         val source = File(scratchDir, "LargeMission.zip")
         val temp = createLargePreambleMissionZip()
@@ -898,9 +843,7 @@ class ModManagerMissionZipTest {
 
     @Test
     fun missionZipWithLargeNestedHogImportsDurableExtraction() {
-        val filesDir = File("build/test-mod-manager-mission-zip-large-inner-hog").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
         val source = createLargeNestedHogMissionZip()
         assertTrue(source.length() <= MissionZip.DURABLE_EXTRACT_THRESHOLD_BYTES)
 
@@ -937,8 +880,7 @@ class ModManagerMissionZipTest {
     }
 
     private fun createMissionZip(): File {
-        val zipFile = File.createTempFile("missionzip-manager", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("Uneasy4.dxa"))
             zip.write(byteArrayOf(1, 2, 3, 4))
@@ -963,8 +905,7 @@ class ModManagerMissionZipTest {
     }
 
     private fun createExtendedD2xxlMission7z(): File {
-        val archive = File.createTempFile("missionzip-extended-d2xxl", ".7z")
-        archive.deleteOnExit()
+        val archive = temporaryFolder.newMissionArchive(".7z")
         SevenZOutputFile(archive).use { sevenZ ->
             sevenZ.writeEntry("Extended.hog", "D2Xextended".toByteArray(Charsets.US_ASCII))
             sevenZ.writeEntry(
@@ -976,8 +917,7 @@ class ModManagerMissionZipTest {
     }
 
     private fun createMission7z(): File {
-        val archive = File.createTempFile("missionzip-manager", ".7z")
-        archive.deleteOnExit()
+        val archive = temporaryFolder.newMissionArchive(".7z")
         SevenZOutputFile(archive).use { sevenZ ->
             sevenZ.writeEntry("cache/lightmaps/seven.lmap5", ByteArray(1024))
             sevenZ.writeEntry("docs/readme.txt", "Original download documentation".toByteArray())
@@ -989,8 +929,7 @@ class ModManagerMissionZipTest {
     }
 
     private fun createD2xxlModFolderMission7z(): File {
-        val archive = File.createTempFile("missionzip-d2xxl-mod-folder", ".7z")
-        archive.deleteOnExit()
+        val archive = temporaryFolder.newMissionArchive(".7z")
         SevenZOutputFile(archive).use { sevenZ ->
             sevenZ.writeEntry("missions/single/pluton2.hog", createHogBytes("level01.rl2" to ByteArray(1)))
             sevenZ.writeEntry(
@@ -1018,8 +957,7 @@ class ModManagerMissionZipTest {
     }
 
     private fun createLargeNestedHogMissionZip(): File {
-        val zipFile = File.createTempFile("missionzip-manager-large-inner-hog", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.setLevel(Deflater.BEST_SPEED)
             zip.putNextEntry(ZipEntry("Uneasy4.hog"))
@@ -1049,8 +987,7 @@ class ModManagerMissionZipTest {
     }
 
     private fun createLargePreambleMissionZip(): File {
-        val zipFile = File.createTempFile("missionzip-manager-large", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         RandomAccessFile(zipFile, "rw").use { it.setLength(MissionZip.DURABLE_EXTRACT_THRESHOLD_BYTES + 1L) }
         FileOutputStream(zipFile, true).use { output ->
             output.write(
@@ -1069,8 +1006,7 @@ class ModManagerMissionZipTest {
     }
 
     private fun createTrine2StyleMissionZip(): File {
-        val zipFile = File.createTempFile("missionzip-manager-trine2", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("trine2.hog"))
             zip.write(
@@ -1099,8 +1035,7 @@ class ModManagerMissionZipTest {
     }
 
     private fun createEnemyWithinParentZip(largeRebirthChild: Boolean = false): File {
-        val zipFile = File.createTempFile("missionzip-manager-ewithin-parent", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         val rebirthBytes =
             if (largeRebirthChild) {
                 createLargePreambleZipBytes { writeEnemyWithinStyleEntries(it) }
@@ -1126,8 +1061,7 @@ class ModManagerMissionZipTest {
     }
 
     private fun createMissionVariantParentZip(vararg childNames: String): File {
-        val zipFile = File.createTempFile("missionzip-manager-variant-parent", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         val childBytes = createZipBytes { writeEnemyWithinStyleEntries(it) }
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             for (childName in childNames) {
@@ -1140,8 +1074,7 @@ class ModManagerMissionZipTest {
     }
 
     private fun createEnemyWithinStyleMissionZip(): File {
-        val zipFile = File.createTempFile("missionzip-manager-ewithin", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip -> writeEnemyWithinStyleEntries(zip) }
         return zipFile
     }
@@ -1186,8 +1119,7 @@ class ModManagerMissionZipTest {
     }
 
     private fun createObsidianStyleMissionZip(): File {
-        val zipFile = File.createTempFile("missionzip-manager-obsidian", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("obsidian.hog"))
             zip.write(
@@ -1218,8 +1150,7 @@ class ModManagerMissionZipTest {
     }
 
     private fun createMissionZipWithDxaMusic(): File {
-        val zipFile = File.createTempFile("missionzip-manager-music", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("Uneasy4.dxa"))
             zip.write(
@@ -1256,8 +1187,7 @@ class ModManagerMissionZipTest {
     }
 
     private fun createMissionZipWithMixedSoundtrack(): File {
-        val zipFile = File.createTempFile("missionzip-manager-mixed-music", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("mixed.dxa"))
             zip.write(
@@ -1429,10 +1359,10 @@ class ModManagerMissionZipTest {
         )
 
     private fun resolveReetusFixture(
-        repositoryRoot: File,
+        gameData: File,
         configuredPath: String?,
     ): File {
-        val source = configuredPath?.let(::File) ?: File(repositoryRoot, "game_data/mission_files/reetus.rar")
+        val source = configuredPath?.let(::File) ?: gameData.resolve("mission_files/reetus.rar")
         require(configuredPath == null || source.isFile) { "Configured reetus.rar fixture is missing: $source" }
         return source.absoluteFile
     }

@@ -3,12 +3,8 @@ package com.dxxredux.app.multiplayer
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.RectF
-import android.os.Handler
-import android.os.Looper
-import android.view.View
-import com.dxxredux.app.DormancyDiagnostics
+import com.dxxredux.app.PollingOverlay
 
 internal fun wrapNetworkEventText(
     text: String,
@@ -41,86 +37,28 @@ internal fun wrapNetworkEventText(
  * Positioned on the RIGHT side to avoid overlapping MultiplayerStatsOverlay (left).
  * Toggled via admin tray (ADMIN_NET_EVENTS).
  */
-class NetworkEventsOverlay(
+internal class NetworkEventsOverlay(
     context: Context,
-) : View(context) {
+) : PollingOverlay(context, POLL_INTERVAL_MS) {
     // Data provider set by MainActivity (reads MatchmakingStateHolder snapshot)
     var stateProvider: (() -> MatchmakingState?)? = null
 
-    private val handler = Handler(Looper.getMainLooper())
-    private var polling = false
-    private var resumePollingAfterSuspend = false
     private var cachedState: MatchmakingState? = null
 
-    private val pollRunnable =
-        object : Runnable {
-            override fun run() {
-                if (!polling) return
-                DormancyDiagnostics.recordIndependentOverlayPoll()
-                cachedState =
-                    try {
-                        stateProvider?.invoke()
-                    } catch (_: Exception) {
-                        null
-                    }
-                invalidate()
-                handler.postDelayed(this, POLL_INTERVAL_MS)
+    override fun poll() {
+        cachedState =
+            try {
+                stateProvider?.invoke()
+            } catch (_: Exception) {
+                null
             }
-        }
-
-    fun show() {
-        visibility = VISIBLE
-        if (!polling) {
-            polling = true
-            handler.post(pollRunnable)
-        }
-    }
-
-    fun hide() {
-        visibility = GONE
-        polling = false
-        handler.removeCallbacks(pollRunnable)
-    }
-
-    fun suspendPolling() {
-        resumePollingAfterSuspend = polling
-        polling = false
-        handler.removeCallbacks(pollRunnable)
-    }
-
-    fun resumePolling() {
-        if (resumePollingAfterSuspend && visibility == VISIBLE) {
-            polling = true
-            handler.post(pollRunnable)
-        }
-        resumePollingAfterSuspend = false
-    }
-
-    fun toggle() {
-        if (visibility == VISIBLE) hide() else show()
     }
 
     // Paints
-    private val bgPaint =
-        Paint().apply {
-            color = 0x66000000
-            style = Paint.Style.FILL
-        }
-    private val titlePaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            typeface = android.graphics.Typeface.MONOSPACE
-        }
-    private val labelPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFAAAAAAu.toInt()
-            typeface = android.graphics.Typeface.MONOSPACE
-        }
-    private val valuePaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            typeface = android.graphics.Typeface.MONOSPACE
-        }
+    private val bgPaint = fillPaint(0x66000000)
+    private val titlePaint = monospacePaint()
+    private val labelPaint = monospacePaint(0xFFAAAAAAu.toInt())
+    private val valuePaint = monospacePaint()
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)

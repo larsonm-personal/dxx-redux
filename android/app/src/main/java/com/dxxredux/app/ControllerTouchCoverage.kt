@@ -25,6 +25,12 @@ internal val CONTROLLER_KEY_CODES =
         "DRight" to KeyEvent.KEYCODE_DPAD_RIGHT,
     )
 
+private fun keyButtons(controls: Map<String, Int>): Map<Int, Int> =
+    CONTROLLER_KEY_CODES.mapNotNull { (control, keyCode) -> controls[control]?.let { keyCode to it } }.toMap()
+
+internal val DPAD_KEY_BUTTONS = keyButtons(DPAD_CONTROLS)
+internal val GAMEPAD_KEY_BUTTONS = keyButtons(BUTTON_CONTROLS)
+
 internal fun connectedControllerDevices(): List<InputDevice> =
     InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }.filter {
         !it.isVirtual &&
@@ -76,55 +82,44 @@ internal data class ControllerTouchCoverage(
 )
 
 internal fun controllerTouchCoverage(
-    bindings: Map<String, String>,
-    inverts: Set<String>,
+    mapping: ControllerMapping,
     available: ControllerInputAvailability,
     gameVariant: String,
 ): ControllerTouchCoverage {
     if (!available.connected) return ControllerTouchCoverage()
     val actions = mutableSetOf<Int>()
     val directions = mutableSetOf<Pair<String, Boolean>>()
-    // Use the dispatch builder, with D2's canonical touch IDs, including its half-axis priority rules
-    val mixer = buildMixerButtonMap(bindings, "d2")
+
+    // Touch uses D2's canonical action IDs in both engines
+    val mixer = mapping.mixerButtons("d2")
     for (button in available.buttons) {
-        val entries = mixer.optJSONArray(button.toString()) ?: continue
-        for (index in 0 until entries.length()) actions.add(entries.getInt(index))
+        actions.addAll(mixer[button].orEmpty())
+        mapping.meta[button]?.let(actions::add)
     }
-    for ((control, label) in bindings) {
-        val meta = TouchBindings.metaActionIdForLabel(label)
-        if (meta < 0) continue
-        val axis = AXIS_BUTTON_SDL[control.removeSuffix("_neg").removeSuffix("_pos")]
-        val button =
-            BUTTON_CONTROLS[control] ?: DPAD_CONTROLS[control] ?: when {
-                control.endsWith("_neg") -> axis?.first
-                control.endsWith("_pos") -> axis?.second
-                else -> null
-            }
-        if (button in available.buttons) actions.add(meta)
-    }
-    // Resolve the same final axis assignments and combiners written to the engine
-    val pairs = buildJoyPairs(bindings, inverts, gameVariant)
-    val values = pairs.indices.zip(pairs.values).toMap()
-    for ((function, index) in AXIS_KC_INDEX) {
-        val source = values[index] ?: continue
-        val combiner = pairs.combiners.firstOrNull { it.first == source }
+    for ((function, source) in mapping.axes) {
+        val combiner = mapping.combiners.firstOrNull { it.axis == source.index }
         val signs =
             if (combiner == null) {
-                available.axes[source].orEmpty()
+                available.axes[source.index].orEmpty()
             } else {
                 buildSet {
-                    if (true in available.axes[combiner.second].orEmpty()) add(true)
-                    if (true in available.axes[combiner.third].orEmpty()) add(false)
+                    if (true in available.axes[combiner.positive].orEmpty()) add(true)
+                    if (true in available.axes[combiner.negative].orEmpty()) add(false)
                 }
             }
-        for (positive in signs) directions.add(function to (positive xor (values[index + 1] == 1)))
+        for (positive in signs) directions.add(function to (positive xor source.inverted))
+        for ((key, direction) in mapping.directions) {
+            if (key in available.buttons && direction.axis == source.index) {
+                directions.add(function to ((direction.value > 0f) xor source.inverted))
+            }
+        }
     }
     for ((label, direction) in HALF_AXIS_MAP) {
         val action = TouchBindings.nameToBinding(label)
         if (action in actions) directions.add(direction)
         if (direction in directions && action != null) actions.add(action)
     }
-    if (gameVariant == "d1") actions.removeAll(TouchBindings.D2_ONLY_BUTTONS + TouchBindings.D2_ONLY_META_ACTIONS)
+    if (gameVariant == "d1") actions.removeAll(TouchBindings.D2_ONLY_BINDINGS)
     return ControllerTouchCoverage(true, actions, directions)
 }
 
@@ -154,15 +149,10 @@ internal fun controllerFilteredTouchLayout(
 ): TouchLayout {
     if (!layout.hideControllerBoundControls || !coverage.connected) return layout
 
-    fun covered(binding: Int): Boolean =
-        binding !in preservedTouchMenuBindings &&
-            (
-                binding in coverage.actions ||
-                    (
-                        gameVariant == "d1" &&
-                            binding in TouchBindings.D2_ONLY_BUTTONS + TouchBindings.D2_ONLY_META_ACTIONS
-                    )
-            )
+    fun covered(binding: Int): Boolean {
+        if (binding in preservedTouchMenuBindings) return false
+        return binding in coverage.actions || (gameVariant == "d1" && binding in TouchBindings.D2_ONLY_BINDINGS)
+    }
 
     fun axisCovered(axis: Int): Boolean {
         val function = touchAxisFunctions[axis] ?: return false

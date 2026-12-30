@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import com.dxxredux.app.multiplayer.HostGameDefaults
+import com.dxxredux.app.multiplayer.HostGameSettings
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import java.io.File
 
@@ -34,6 +36,7 @@ object ConfigImportExport {
         val key: String,
         val type: ExportedPreferenceType,
         val defaultValue: Any? = null,
+        val storageKey: String = key,
     )
 
     // SharedPreferences included in config export with their declared runtime type.
@@ -70,6 +73,38 @@ object ConfigImportExport {
             ExportedPreference(PREF_HEADLIGHT_OFF_BY_DEFAULT, ExportedPreferenceType.BOOLEAN),
         )
 
+    internal val HOST_PREFERENCES =
+        with(HostGameSettings()) {
+            listOf(
+                ExportedPreference("game", ExportedPreferenceType.STRING, game),
+                ExportedPreference("mode", ExportedPreferenceType.STRING, mode),
+                ExportedPreference("difficulty", ExportedPreferenceType.INTEGER, difficulty),
+                ExportedPreference("level_num", ExportedPreferenceType.INTEGER, levelNum),
+                ExportedPreference("max_players", ExportedPreferenceType.INTEGER, maxPlayers),
+                ExportedPreference("coop_qol", ExportedPreferenceType.BOOLEAN, coopQol),
+                ExportedPreference("duplicate_energy_shields", ExportedPreferenceType.BOOLEAN, duplicateEnergyShields),
+                ExportedPreference("full_death_spew", ExportedPreferenceType.BOOLEAN, fullDeathSpew),
+                ExportedPreference("coop_briefings", ExportedPreferenceType.BOOLEAN, coopBriefings),
+                ExportedPreference("allow_secret_warps", ExportedPreferenceType.BOOLEAN, allowSecretWarps),
+                ExportedPreference("player_spew_no_expire", ExportedPreferenceType.BOOLEAN, playerSpewNoExpire),
+                ExportedPreference(
+                    "clients_can_request_rewind",
+                    ExportedPreferenceType.BOOLEAN,
+                    clientsCanRequestRewind,
+                ),
+                ExportedPreference(
+                    "mission_d1",
+                    ExportedPreferenceType.STRING,
+                    HostGameDefaults.defaultMissionForGame("d1"),
+                ),
+                ExportedPreference(
+                    "mission_d2",
+                    ExportedPreferenceType.STRING,
+                    HostGameDefaults.defaultMissionForGame("d2"),
+                ),
+            ).map { it.copy(storageKey = "host_${it.key}") }
+        }
+
     internal data class DecodedPreferences(
         val values: Map<ExportedPreference, Any> = emptyMap(),
         val error: String? = null,
@@ -88,18 +123,24 @@ object ConfigImportExport {
             "host_defaults",
         )
 
-    internal fun exportPreferenceValues(allPrefs: Map<String, *>): JSONObject {
+    internal fun exportPreferenceValues(
+        allPrefs: Map<String, *>,
+        fields: List<ExportedPreference> = EXPORTED_PREFERENCES,
+    ): JSONObject {
         val json = JSONObject()
-        for (pref in EXPORTED_PREFERENCES) {
-            val value = if (allPrefs.containsKey(pref.key)) allPrefs[pref.key] else pref.defaultValue
+        for (pref in fields) {
+            val value = allPrefs[pref.storageKey] ?: pref.defaultValue
             if (pref.type.accepts(value)) json.put(pref.key, value)
         }
         return json
     }
 
-    internal fun decodePreferenceValues(json: JSONObject): DecodedPreferences {
+    internal fun decodePreferenceValues(
+        json: JSONObject,
+        fields: List<ExportedPreference> = EXPORTED_PREFERENCES,
+    ): DecodedPreferences {
         val decoded = linkedMapOf<ExportedPreference, Any>()
-        for (pref in EXPORTED_PREFERENCES) {
+        for (pref in fields) {
             if (!json.has(pref.key)) continue
             val value = json.get(pref.key)
             if (!pref.type.accepts(value)) {
@@ -189,13 +230,13 @@ object ConfigImportExport {
                 "active_controller_config_slot",
                 "config",
             ) {
-                controllerConfigStateFromHumanJson(it).let { result ->
+                HumanReadableConfig.humanJsonToControllerConfig(it).let { result ->
                     result.value != null && result.warnings.isEmpty()
                 }
             }?.let { return it }
         } else if (json.has("controller_config")) {
             val config = json.opt("controller_config") as? JSONObject ?: return "controller_config must be an object"
-            val parsed = controllerConfigStateFromHumanJson(config)
+            val parsed = HumanReadableConfig.humanJsonToControllerConfig(config)
             if (parsed.value == null || parsed.warnings.isNotEmpty()) return "controller_config is invalid"
         }
         for (game in listOf("d1", "d2")) {
@@ -251,23 +292,7 @@ object ConfigImportExport {
         }
         if (json.has("host_defaults")) {
             val defaults = json.opt("host_defaults") as? JSONObject ?: return "host_defaults must be an object"
-            for (key in listOf("game", "mode", "mission_d1", "mission_d2")) {
-                if (defaults.has(key) && defaults.opt(key) !is String) return "host_defaults.$key must be a string"
-            }
-            for (key in listOf("difficulty", "level_num", "max_players")) {
-                if (defaults.has(key) && exactInt(defaults, key) == null) return "host_defaults.$key must be an integer"
-            }
-            for (key in listOf(
-                "coop_qol",
-                "duplicate_energy_shields",
-                "full_death_spew",
-                "coop_briefings",
-                "allow_secret_warps",
-                "player_spew_no_expire",
-                "clients_can_request_rewind",
-            )) {
-                if (defaults.has(key) && defaults.opt(key) !is Boolean) return "host_defaults.$key must be Boolean"
-            }
+            decodePreferenceValues(defaults, HOST_PREFERENCES).error?.let { return "host_defaults: $it" }
         }
         return null
     }
@@ -299,7 +324,7 @@ object ConfigImportExport {
     /** Export current controller config as human-readable JSON via share sheet. */
     fun exportControllerConfig(context: Context): Boolean {
         val config = ControllerConfigSlotRepository.load(context).activeSlot.value
-        val json = controllerConfigStateToHumanJson(config)
+        val json = HumanReadableConfig.controllerConfigToHumanJson(config)
         return shareJson(context, json, "controller_config.json", "Share Controller Config")
     }
 
@@ -335,18 +360,14 @@ object ConfigImportExport {
         // App settings: SharedPreferences + descent.cfg graphics keys
         val prefs = context.getSharedPreferences("dxx_prefs", Context.MODE_PRIVATE)
         val appSettings = exportPreferenceValues(prefs.all)
-        val cfgObj = JSONObject()
-        for (key in EXPORTED_CFG_KEYS) {
-            val v = readConfigValue(context.filesDir, key)
-            if (v != null) cfgObj.put(key, v)
-        }
+        val cfgObj = JSONObject(readConfigValues(context.filesDir, EXPORTED_CFG_KEYS))
         if (cfgObj.length() > 0) appSettings.put("descent_cfg", cfgObj)
         if (appSettings.length() > 0) combined.put("app_settings", appSettings)
 
         val enginePrefs = exportEnginePrefs(context.filesDir)
         if (enginePrefs.length() > 0) combined.put("engine_prefs", enginePrefs)
 
-        combined.put("host_defaults", exportHostDefaults(context))
+        combined.put("host_defaults", exportPreferenceValues(prefs.all, HOST_PREFERENCES))
 
         return shareJson(context, combined, "dxx_revival_config.json", "Share Config")
     }
@@ -410,7 +431,7 @@ object ConfigImportExport {
             val msg = result.warnings.joinToString("; ")
             return "Touch layout import failed: $msg"
         }
-        TouchLayoutSlotRepository.saveActiveLayout(context, result.value)
+        TouchLayoutSlotRepository.saveActive(context, result.value)
         val warnings =
             if (result.warnings.isNotEmpty()) {
                 "\nWarnings: ${result.warnings.joinToString("; ")}"
@@ -429,7 +450,7 @@ object ConfigImportExport {
             val msg = result.warnings.joinToString("; ")
             return "Controller config import failed: $msg"
         }
-        ControllerConfigSlotRepository.saveActiveConfig(context, controllerConfigStateFromHumanData(result.value))
+        ControllerConfigSlotRepository.saveActive(context, result.value)
         val warnings =
             if (result.warnings.isNotEmpty()) {
                 "\nWarnings: ${result.warnings.joinToString("; ")}"
@@ -444,6 +465,7 @@ object ConfigImportExport {
         json: JSONObject,
     ): String {
         validateCombinedConfig(json)?.let { return "Combined config import failed: $it" }
+        val orders = mutableMapOf<String, Pair<IntArray, IntArray>>()
         for (game in listOf("d1", "d2")) {
             val key = "autoselect_$game"
             if (!json.has(key)) continue
@@ -466,8 +488,9 @@ object ConfigImportExport {
             if (primaryValues.toSet() != primary || secondaryValues.toSet() != secondary) {
                 return "Combined config import failed: $key is not a weapon-order permutation"
             }
+            orders[game] = primaryValues.toIntArray() to secondaryValues.toIntArray()
         }
-        return runCombinedImportTransaction(context) {
+        return runCombinedImportTransaction(context, json) {
             val results = mutableListOf<String>()
             if (json.has("touch_layout_slots")) {
                 val imported =
@@ -475,12 +498,9 @@ object ConfigImportExport {
                         json.getJSONArray("touch_layout_slots"),
                         json.optInt("active_touch_layout_slot", 0),
                     )
-                if (imported != null) {
-                    val saved = TouchLayoutSlotRepository.replaceSlots(context, imported)
-                    results.add("Touch layout slots: imported ${saved.slots.size} slot(s)")
-                } else {
-                    results.add("Touch layout slots import failed")
-                }
+                checkNotNull(imported) { "Invalid touch layout slots" }
+                val saved = TouchLayoutSlotRepository.replaceSlots(context, imported)
+                results.add("Touch layout slots: imported ${saved.slots.size} slot(s)")
             } else if (json.has("touch_layout")) {
                 results.add(importTouchLayout(context, json.getJSONObject("touch_layout")))
             }
@@ -490,46 +510,23 @@ object ConfigImportExport {
                         json.getJSONArray("controller_config_slots"),
                         json.optInt("active_controller_config_slot", 0),
                     )
-                if (imported != null) {
-                    val saved = ControllerConfigSlotRepository.replaceSlots(context, imported)
-                    results.add("Controller config slots: imported ${saved.slots.size} slot(s)")
-                } else {
-                    results.add("Controller config slots import failed")
-                }
+                checkNotNull(imported) { "Invalid controller config slots" }
+                val saved = ControllerConfigSlotRepository.replaceSlots(context, imported)
+                results.add("Controller config slots: imported ${saved.slots.size} slot(s)")
             } else if (json.has("controller_config")) {
                 results.add(importControllerConfig(context, json.getJSONObject("controller_config")))
             }
-            // Autoselect ordering
-            val filesDir = context.filesDir.absolutePath
-            for (game in listOf("d1", "d2")) {
-                val key = "autoselect_$game"
-                if (json.has(key)) {
-                    try {
-                        val arr = json.getJSONArray(key)
-                        val primEntries = NativeAutoselectPatcher.getPrimaryWeaponEntries(game)
-                        val secEntries = NativeAutoselectPatcher.getSecondaryWeaponEntries(game)
-                        val primLen = primEntries.size / 2
-                        val secLen = secEntries.size / 2
-                        if (arr.length() == primLen + secLen) {
-                            val prim = IntArray(primLen) { arr.getInt(it) }
-                            val sec = IntArray(secLen) { arr.getInt(primLen + it) }
-                            val count = NativeAutoselectPatcher.writeAutoselect(game, filesDir, prim, sec)
-                            if (count >= 0) {
-                                results.add("Autoselect ($game): patched $count file(s)")
-                            } else {
-                                results.add("Autoselect ($game) import failed: invalid weapon order")
-                            }
-                        } else {
-                            results.add("Autoselect ($game) import failed: invalid entry count")
-                        }
-                    } catch (e: Exception) {
-                        results.add("Autoselect ($game) import failed: ${e.message}")
-                    }
-                }
-            }
-            // App settings: SharedPreferences + descent.cfg
-            if (json.has("app_settings")) {
-                results.add(importAppSettings(context, json.getJSONObject("app_settings")))
+            for ((game, order) in orders) {
+                val (primary, secondary) = order
+                val count =
+                    NativeAutoselectPatcher.writeAutoselect(
+                        game,
+                        context.filesDir.absolutePath,
+                        primary,
+                        secondary,
+                    )
+                check(count >= 0) { "Could not apply autoselect settings for $game" }
+                results.add("Autoselect ($game): patched $count file(s)")
             }
             if (json.has("engine_prefs")) {
                 results.add(importEnginePrefs(context, json.getJSONObject("engine_prefs")))
@@ -537,107 +534,166 @@ object ConfigImportExport {
             if (json.has("host_defaults")) {
                 results.add(importHostDefaults(context, json.getJSONObject("host_defaults")))
             }
-            if (results.isEmpty()) return@runCombinedImportTransaction "Combined config had no recognizable sections."
-            val summary = results.joinToString("\n")
-            check(!summary.contains("failed", ignoreCase = true)) { summary }
-            summary
+            if (json.has("app_settings")) {
+                results.add(importAppSettings(context, json.getJSONObject("app_settings")))
+            }
+            results.joinToString("\n")
         }
     }
 
     private fun runCombinedImportTransaction(
         context: Context,
+        json: JSONObject,
         import: () -> String,
     ): String =
         AtomicFilePublication.transaction {
-            val files = combinedImportFiles(context.filesDir)
-            val originals = files.filter(File::isFile).associateWith(File::readBytes)
-            val prefs = context.getSharedPreferences("dxx_prefs", Context.MODE_PRIVATE)
-            val originalPrefs = prefs.all.toMap()
+            val backup =
+                try {
+                    ImportBackup(context, json)
+                } catch (error: Exception) {
+                    return@transaction "Combined config import failed: could not back up settings. ${error.message}"
+                }
+
             try {
                 import()
             } catch (failure: Throwable) {
-                files.filter { it !in originals && it.exists() }.forEach(File::delete)
-                AtomicFilePublication.writeBytesBatch(originals.entries.map { it.key to it.value })
-                val editor = prefs.edit().clear()
-                for ((key, value) in originalPrefs) {
-                    when (value) {
-                        is Boolean -> editor.putBoolean(key, value)
-                        is Int -> editor.putInt(key, value)
-                        is Long -> editor.putLong(key, value)
-                        is Float -> editor.putFloat(key, value)
-                        is String -> editor.putString(key, value)
-                        is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
-                    }
+                backup.restore(failure)
+                if (failure !is Exception || failure is CancellationException) throw failure
+                val reason = failure.message ?: failure.javaClass.simpleName
+                if (failure.suppressed.isNotEmpty()) {
+                    Log.e(TAG, "Config import rollback was incomplete", failure)
+                    "Combined config import failed: $reason. Some changes could not be restored."
+                } else {
+                    "Combined config import failed: $reason"
                 }
-                check(editor.commit()) { "Could not restore preferences after failed combined import" }
-                "Combined config import failed: ${failure.message ?: failure.javaClass.simpleName}"
             }
         }
 
-    private fun combinedImportFiles(filesDir: File): Set<File> {
-        val fixedNames =
-            setOf(
-                "touch_layout.json",
-                "touch_layout_slots.json",
-                "controller_config.json",
-                "controller_config_slots.json",
-                "descent.cfg",
-            )
-        val existing =
-            filesDir
-                .walkTopDown()
-                .filter { file ->
-                    file.isFile && (file.name in fixedNames || file.extension.lowercase() in setOf("plr", "plx"))
-                }.toSet()
-        val directories = listOf("", "d1x-redux", "d2x-redux", "d1x-redux/Players", "d2x-redux/Players")
-        return existing + directories.flatMap { dir -> fixedNames.map { File(filesDir, "$dir/$it") } }
+    private class ImportBackup(
+        context: Context,
+        json: JSONObject,
+    ) {
+        private val prefs = context.getSharedPreferences("dxx_prefs", Context.MODE_PRIVATE)
+        private val preferenceValues =
+            buildMap {
+                val all = prefs.all
+                for ((section, fields) in listOf(
+                    "app_settings" to EXPORTED_PREFERENCES,
+                    "host_defaults" to HOST_PREFERENCES,
+                )) {
+                    val settings = json.optJSONObject(section) ?: continue
+                    for (field in fields) {
+                        if (settings.has(field.key)) put(field.storageKey, all[field.storageKey])
+                    }
+                }
+            }
+
+        private val root = context.filesDir
+        private val hasControllers = json.has("controller_config_slots") || json.has("controller_config")
+        private val files =
+            buildList {
+                if (json.has("touch_layout_slots") || json.has("touch_layout")) {
+                    add(TouchLayoutSlotRepository.slotsFile(root))
+                    add(TouchLayoutSlotRepository.activeFile(root))
+                }
+                if (hasControllers) {
+                    add(ControllerConfigSlotRepository.slotsFile(root))
+                    add(ControllerConfigSlotRepository.activeFile(root))
+                }
+                val settings = json.optJSONObject("app_settings")
+                if (settings != null && (settings.has("descent_cfg") || settings.has("render_resolution"))) {
+                    addAll(descentConfigFiles(root))
+                }
+            }
+        private val originals = files.filter(File::isFile).associateWith(File::readBytes)
+        private val missing = files.filterNot(File::exists)
+        private val pilots =
+            if (hasControllers || json.has("autoselect_d1") || json.has("autoselect_d2") || json.has("engine_prefs")) {
+                PilotPreferenceSnapshot(root)
+            } else {
+                null
+            }
+
+        fun restore(failure: Throwable) {
+            // Restore independent groups even if another group cannot be restored
+            fun attempt(block: () -> Unit) {
+                try {
+                    block()
+                } catch (rollback: Throwable) {
+                    failure.addSuppressed(rollback)
+                }
+            }
+            attempt { pilots?.restore() }
+            attempt { AtomicFilePublication.writeBytesBatch(originals.entries.map { it.key to it.value }) }
+            for (file in missing) {
+                if (file.isFile) attempt { check(file.delete()) { "Could not remove $file" } }
+            }
+            if (preferenceValues.isNotEmpty()) attempt(::restorePreferences)
+        }
+
+        private fun restorePreferences() {
+            val editor = prefs.edit()
+            for ((key, value) in preferenceValues) {
+                when (value) {
+                    is Boolean -> editor.putBoolean(key, value)
+                    is Int -> editor.putInt(key, value)
+                    is Long -> editor.putLong(key, value)
+                    is Float -> editor.putFloat(key, value)
+                    is String -> editor.putString(key, value)
+                    is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+                    null -> editor.remove(key)
+                }
+            }
+            check(editor.commit()) { "Could not restore preferences after failed combined import" }
+        }
     }
 
-    // ── App settings ───────────────────────────────────────────────────────
+    private fun applyPreferences(
+        context: Context,
+        decoded: DecodedPreferences,
+    ): Int {
+        check(decoded.error == null) { decoded.error.orEmpty() }
+        val editor = context.getSharedPreferences("dxx_prefs", Context.MODE_PRIVATE).edit()
+        for ((pref, value) in decoded.values) {
+            when (pref.type) {
+                ExportedPreferenceType.BOOLEAN -> editor.putBoolean(pref.storageKey, value as Boolean)
+                ExportedPreferenceType.INTEGER -> editor.putInt(pref.storageKey, value as Int)
+                ExportedPreferenceType.STRING -> editor.putString(pref.storageKey, value as String)
+            }
+        }
+        check(editor.commit()) { "Could not persist imported settings" }
+        return decoded.values.size
+    }
 
     private fun importAppSettings(
         context: Context,
         json: JSONObject,
     ): String {
-        val decoded = decodePreferenceValues(json)
-        if (decoded.error != null) return "App settings import failed: ${decoded.error}"
+        var count = applyPreferences(context, decodePreferenceValues(json))
 
-        var count = 0
-        val editor = context.getSharedPreferences("dxx_prefs", Context.MODE_PRIVATE).edit()
-        for ((pref, value) in decoded.values) {
-            when (pref.type) {
-                ExportedPreferenceType.BOOLEAN -> editor.putBoolean(pref.key, value as Boolean)
-                ExportedPreferenceType.INTEGER -> editor.putInt(pref.key, value as Int)
-                ExportedPreferenceType.STRING -> editor.putString(pref.key, value as String)
-            }
-            count++
-        }
-        check(editor.commit()) { "Could not persist app settings" }
-
-        // descent.cfg graphics settings
-        if (json.has("descent_cfg")) {
-            val cfgObj = json.getJSONObject("descent_cfg")
-            val pairs = mutableListOf<Pair<String, String>>()
-            val d2Pairs = mutableListOf<Pair<String, String>>()
+        val pairs = mutableListOf<Pair<String, String>>()
+        json.optJSONObject("descent_cfg")?.let { cfg ->
             for (key in EXPORTED_CFG_KEYS) {
-                if (cfgObj.has(key)) {
-                    val pair = key to cfgObj.getString(key)
-                    if (key == "MovieTexFilt") d2Pairs.add(pair) else pairs.add(pair)
+                if (!cfg.has(key)) continue
+                val pair = key to cfg.getString(key)
+                if (key == "MovieTexFilt") {
+                    updateConfigFilesForGame(context.filesDir, "d2", listOf(pair))
+                } else {
+                    pairs.add(pair)
                 }
-            }
-            if (pairs.isNotEmpty()) {
-                updateAllConfigFiles(context.filesDir, pairs)
-                count += pairs.size
-            }
-            if (d2Pairs.isNotEmpty()) {
-                updateConfigFilesForGame(context.filesDir, "d2", d2Pairs)
-                count += d2Pairs.size
-            }
-            // Resolution is stored in SharedPreferences, applied to cfg via helper
-            if (json.has("render_resolution")) {
-                updateDescentCfgResolution(context.filesDir, json.getString("render_resolution"))
+                count++
             }
         }
+        // Resolution is a preference even when there is no descent_cfg section
+        if (json.has("render_resolution")) {
+            val (width, height) =
+                checkNotNull(
+                    parseSupportedAndroidRenderResolution(json.getString("render_resolution")),
+                )
+            pairs.add("ResolutionX" to width.toString())
+            pairs.add("ResolutionY" to height.toString())
+        }
+        if (pairs.isNotEmpty()) updateAllConfigFiles(context.filesDir, pairs)
         return "App settings: imported $count setting(s)"
     }
 
@@ -674,143 +730,35 @@ object ConfigImportExport {
         val results = mutableListOf<String>()
         for (game in listOf("d1", "d2")) {
             val obj = json.optJSONObject(game) ?: continue
-            if (!obj.has("cockpit_mode") || !obj.has("auto_leveling")) continue
-            try {
-                val engineCount =
-                    NativePilotPreferences.writeEnginePrefs(
-                        game,
-                        context.filesDir.absolutePath,
-                        obj.getInt("cockpit_mode"),
-                        obj.getBoolean("auto_leveling"),
-                        obj.optBoolean("show_robot_hostage_counts", false),
-                        obj.optBoolean("show_boss_health_bar", true),
-                        obj.optBoolean("map_cheats_accessible", true),
-                        obj.optBoolean("headlight_active_default", false),
-                    )
-                if (engineCount < 0) {
-                    results.add("Engine prefs ($game) import failed: invalid cockpit mode")
-                    continue
-                }
-                val homingCount =
-                    if (obj.has("original_homing")) {
-                        NativePilotPreferences.writeOriginalHomingPrefs(
-                            game,
-                            context.filesDir.absolutePath,
-                            obj.getBoolean("original_homing"),
-                        )
-                    } else {
-                        0
-                    }
-                val count = maxOf(engineCount, homingCount)
-                results.add(
-                    if (count > 0) {
-                        "Engine prefs ($game): patched $count file(s)"
-                    } else {
-                        "Engine prefs ($game): no pilot files found"
-                    },
+            val count =
+                NativePilotPreferences.writeEnginePrefs(
+                    game,
+                    context.filesDir.absolutePath,
+                    obj.getInt("cockpit_mode"),
+                    obj.getBoolean("auto_leveling"),
+                    obj.optBoolean("show_robot_hostage_counts", false),
+                    obj.optBoolean("show_boss_health_bar", true),
+                    obj.optBoolean("map_cheats_accessible", true),
+                    obj.optBoolean("headlight_active_default", false),
+                    originalHoming = if (obj.has("original_homing")) obj.getBoolean("original_homing") else null,
                 )
-            } catch (e: Exception) {
-                results.add("Engine prefs ($game) import failed: ${e.message}")
-            }
+            check(count >= 0) { "Could not save engine settings for $game" }
+            results.add(
+                if (count > 0) {
+                    "Engine prefs ($game): patched $count file(s)"
+                } else {
+                    "Engine prefs ($game): no pilot files found"
+                },
+            )
         }
         return if (results.isNotEmpty()) results.joinToString("\n") else "Engine prefs: no recognized settings"
-    }
-
-    private fun exportHostDefaults(context: Context): JSONObject {
-        val prefs = context.getSharedPreferences("dxx_prefs", Context.MODE_PRIVATE)
-        return JSONObject().apply {
-            put("game", prefs.getString("host_game", "d2") ?: "d2")
-            put("mode", prefs.getString("host_mode", "coop") ?: "coop")
-            put("difficulty", prefs.getInt("host_difficulty", 1))
-            put("level_num", prefs.getInt("host_level_num", 1))
-            put("max_players", prefs.getInt("host_max_players", 4))
-            put("coop_qol", prefs.getBoolean("host_coop_qol", true))
-            put(
-                "duplicate_energy_shields",
-                prefs.getBoolean("host_duplicate_energy_shields", false),
-            )
-            put("full_death_spew", prefs.getBoolean("host_full_death_spew", true))
-            put("coop_briefings", prefs.getBoolean("host_coop_briefings", true))
-            put("allow_secret_warps", prefs.getBoolean("host_allow_secret_warps", true))
-            put("player_spew_no_expire", prefs.getBoolean("host_player_spew_no_expire", true))
-            put("clients_can_request_rewind", prefs.getBoolean("host_clients_can_request_rewind", false))
-            put(
-                "mission_d1",
-                prefs.getString("host_mission_d1", HostGameDefaults.defaultMissionForGame("d1")) ?: "",
-            )
-            put(
-                "mission_d2",
-                prefs.getString("host_mission_d2", HostGameDefaults.defaultMissionForGame("d2")) ?: "d2",
-            )
-        }
     }
 
     private fun importHostDefaults(
         context: Context,
         json: JSONObject,
     ): String {
-        val editor = context.getSharedPreferences("dxx_prefs", Context.MODE_PRIVATE).edit()
-        var count = 0
-        if (json.has("game")) {
-            editor.putString("host_game", json.getString("game"))
-            count++
-        }
-        if (json.has("mode")) {
-            editor.putString("host_mode", json.getString("mode"))
-            count++
-        }
-        if (json.has("difficulty")) {
-            editor.putInt("host_difficulty", json.getInt("difficulty"))
-            count++
-        }
-        if (json.has("level_num")) {
-            editor.putInt("host_level_num", json.getInt("level_num"))
-            count++
-        }
-        if (json.has("max_players")) {
-            editor.putInt("host_max_players", json.getInt("max_players"))
-            count++
-        }
-        if (json.has("coop_qol")) {
-            editor.putBoolean("host_coop_qol", json.getBoolean("coop_qol"))
-            count++
-        }
-        if (json.has("duplicate_energy_shields")) {
-            editor.putBoolean(
-                "host_duplicate_energy_shields",
-                json.getBoolean("duplicate_energy_shields"),
-            )
-            count++
-        }
-        if (json.has("full_death_spew")) {
-            editor.putBoolean("host_full_death_spew", json.getBoolean("full_death_spew"))
-            count++
-        }
-        if (json.has("coop_briefings")) {
-            editor.putBoolean("host_coop_briefings", json.getBoolean("coop_briefings"))
-            count++
-        }
-        if (json.has("allow_secret_warps")) {
-            editor.putBoolean("host_allow_secret_warps", json.getBoolean("allow_secret_warps"))
-            count++
-        }
-        if (json.has("player_spew_no_expire")) {
-            editor.putBoolean("host_player_spew_no_expire", json.getBoolean("player_spew_no_expire"))
-            count++
-        }
-        if (json.has("clients_can_request_rewind")) {
-            editor.putBoolean("host_clients_can_request_rewind", json.getBoolean("clients_can_request_rewind"))
-            count++
-        }
-        if (json.has("mission_d1")) {
-            editor.putString("host_mission_d1", json.getString("mission_d1"))
-            count++
-        }
-        if (json.has("mission_d2")) {
-            editor.putString("host_mission_d2", json.getString("mission_d2"))
-            count++
-        }
-        editor.apply()
+        val count = applyPreferences(context, decodePreferenceValues(json, HOST_PREFERENCES))
         return "Host defaults: imported $count setting(s)"
     }
 

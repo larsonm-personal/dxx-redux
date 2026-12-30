@@ -390,11 +390,10 @@
     "generation": 4,
     "fixed_hz": 60,
     "seed": 1,
-    "status": "failed",
-    "level_counts": {
-      "failed": 1
-    },
-    "levels": [
+    "status": "excluded",
+    "level_counts": {},
+    "levels": [],
+    "excluded_levels": [
       {
         "level_num": 0,
         "level_file": "van.rl2",
@@ -410,7 +409,8 @@
           "state": 3172130721,
           "calls": 352
         },
-        "problem": "live Guide-Bot route has no actionable goal"
+        "problem": "live Guide-Bot route has no actionable goal",
+        "exclusion_reason": "no_normal_exit"
       }
     ]
   }

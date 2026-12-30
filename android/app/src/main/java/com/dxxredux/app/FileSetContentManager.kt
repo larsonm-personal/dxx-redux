@@ -214,21 +214,18 @@ internal class FileSetContentManager(
         writeState(state)
     }
 
-    fun move(
-        id: String,
-        newIndex: Int,
+    /** A group can hide entries between two neighbors. Keep those entries in place */
+    fun swapOrder(
+        firstId: String,
+        secondId: String,
     ) = synchronized(CONTENT_LOCK) {
         val stored = readStoredEntries(mutableListOf())
-        require(id in stored) { "Unknown content entry $id" }
-        val state = repairState(stored.keys)
-        val ids =
-            state.entries
-                .sortedBy { it.value.order }
-                .map { it.key }
-                .toMutableList()
-        ids.remove(id)
-        ids.add(newIndex.coerceIn(0, ids.size), id)
-        writeState(ids.mapIndexed { index, entryId -> entryId to state.getValue(entryId).copy(order = index) }.toMap())
+        val state = repairState(stored.keys).toMutableMap()
+        val first = state[firstId] ?: return@synchronized
+        val second = state[secondId] ?: return@synchronized
+        state[firstId] = first.copy(order = second.order)
+        state[secondId] = second.copy(order = first.order)
+        writeState(state)
     }
 
     fun deleteEntry(id: String): Boolean =

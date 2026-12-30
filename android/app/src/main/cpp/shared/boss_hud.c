@@ -102,7 +102,7 @@ void boss_hud_reset(void)
 	Boss_hud_row_y = -1;
 }
 
-int boss_hud_is_visible(void)
+static int boss_hud_is_visible(void)
 {
 	return PlayerCfg.ShowBossHealthBar && boss_hud_get_active() != NULL;
 }
@@ -140,16 +140,13 @@ int boss_hud_prepare_row(int y, int queued_message_capacity,
 		gr_get_string_drawn_size(BOSS_HUD_LABEL, &Boss_hud_label_width, &label_height);
 		Boss_hud_bar_width = max(1, (int) (100 * FNTScaleX) - 2);
 		Boss_hud_bar_height = max(1, (int) (4 * FNTScaleY));
-		Boss_hud_row_x = (grd_curcanv->cv_bitmap.bm_w -
-		                  Boss_hud_label_width - Boss_hud_bar_width) /
-		                 2;
+		*rect = hud_layout_centered_row(grd_curcanv->cv_bitmap.bm_w, y,
+		                                Boss_hud_label_width + Boss_hud_bar_width,
+		                                max(label_height, Boss_hud_bar_height), pad_x, pad_y);
+		Boss_hud_row_x = rect->x + pad_x;
 		Boss_hud_row_y = y;
 		Boss_hud_bar_x = Boss_hud_row_x + Boss_hud_label_width;
 		Boss_hud_bar_y = y + max(0, (label_height - Boss_hud_bar_height) / 2);
-		rect->x = Boss_hud_row_x - pad_x;
-		rect->y = y - pad_y;
-		rect->w = Boss_hud_label_width + Boss_hud_bar_width + 2 * pad_x;
-		rect->h = max(label_height, Boss_hud_bar_height) + 2 * pad_y;
 	}
 
 	Boss_hud_debug.drawn = 1;
@@ -167,11 +164,6 @@ int boss_hud_prepare_row(int y, int queued_message_capacity,
 	Boss_hud_debug.row_w = rect->w;
 	Boss_hud_debug.row_h = rect->h;
 	return 1;
-}
-
-int boss_hud_row_is_prepared(void)
-{
-	return Boss_hud_row_y >= 0;
 }
 
 void boss_hud_render(int hud_color)

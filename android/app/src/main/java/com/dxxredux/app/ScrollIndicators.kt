@@ -1,11 +1,10 @@
 package com.dxxredux.app
 
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -21,7 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun BoxScope.SharedScrollArrows(scrollState: ScrollState) {
+internal fun BoxScope.SharedScrollArrows(scrollState: ScrollableState) {
     if (scrollState.canScrollBackward) {
         ScrollArrowSurface(Modifier.align(Alignment.TopCenter).padding(top = 4.dp)) {
             Icon(Icons.Default.KeyboardArrowUp, "Scroll up", Modifier.size(24.dp))
@@ -35,7 +34,7 @@ internal fun BoxScope.SharedScrollArrows(scrollState: ScrollState) {
 }
 
 @Composable
-internal fun BoxScope.SharedHorizontalScrollArrows(scrollState: ScrollState) {
+internal fun BoxScope.SharedHorizontalScrollArrows(scrollState: ScrollableState) {
     SharedHorizontalScrollArrows(
         canScrollBackward = scrollState.canScrollBackward,
         canScrollForward = scrollState.canScrollForward,
@@ -62,34 +61,6 @@ internal fun BoxScope.SharedHorizontalScrollArrows(
 }
 
 @Composable
-internal fun BoxScope.SharedLazyListScrollArrows(listState: LazyListState) {
-    if (listState.canScrollBackward) {
-        ScrollArrowSurface(Modifier.align(Alignment.TopCenter).padding(top = 4.dp)) {
-            Icon(Icons.Default.KeyboardArrowUp, "Scroll up", Modifier.size(24.dp))
-        }
-    }
-    if (listState.canScrollForward) {
-        ScrollArrowSurface(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)) {
-            Icon(Icons.Default.KeyboardArrowDown, "Scroll down", Modifier.size(24.dp))
-        }
-    }
-}
-
-@Composable
-internal fun BoxScope.SharedLazyRowScrollArrows(listState: LazyListState) {
-    if (listState.canScrollBackward) {
-        ScrollArrowSurface(Modifier.align(Alignment.CenterStart).padding(start = 4.dp)) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Scroll left", Modifier.size(24.dp))
-        }
-    }
-    if (listState.canScrollForward) {
-        ScrollArrowSurface(Modifier.align(Alignment.CenterEnd).padding(end = 4.dp)) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Scroll right", Modifier.size(24.dp))
-        }
-    }
-}
-
-@Composable
 private fun ScrollArrowSurface(
     modifier: Modifier,
     onClick: (() -> Unit)? = null,
@@ -104,12 +75,8 @@ private fun ScrollArrowSurface(
             },
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         shadowElevation = 2.dp,
-    ) {
-        androidx.compose.runtime.CompositionLocalProvider(
-            androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant,
-        ) {
-            content()
-        }
-    }
+        content = content,
+    )
 }

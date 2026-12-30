@@ -8,7 +8,6 @@
   "status": "partial",
   "level_counts": {
     "ok": 3,
-    "failed": 1,
     "unsupported": 1
   },
   "levels": [
@@ -182,7 +181,9 @@
         "simulated_seconds": 12.899994,
         "difficulty": 2
       }
-    },
+    }
+  ],
+  "excluded_levels": [
     {
       "level_num": 5,
       "level_file": "encoun5.rl2",
@@ -198,7 +199,8 @@
         "state": 2058258651,
         "calls": 46
       },
-      "problem": "live Guide-Bot route has no actionable goal"
+      "problem": "live Guide-Bot route has no actionable goal",
+      "exclusion_reason": "no_normal_exit"
     }
   ]
 }

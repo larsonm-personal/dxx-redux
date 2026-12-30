@@ -3057,16 +3057,6 @@ static int secret_area_object_is_companion(void *user, int objnum)
 }
 #endif
 
-static const char *secret_area_powerup_name(void *user, int id)
-{
-	(void) user;
-#ifdef DXX_BUILD_DESCENT_II
-	return secret_area_fallback_powerup_name(1, id);
-#else
-	return secret_area_fallback_powerup_name(0, id);
-#endif
-}
-
 static int secret_area_side_has_exit_trigger(void *user, int seg, int side)
 {
 	int wall_num;
@@ -6529,7 +6519,8 @@ static void prepare_grille_flare(void)
 		    !(WALL_IS_DOORWAY(&Segments[r], s) & WID_RENDPAST_FLAG) ||
 		    Walls[door].type != WALL_DOOR || Walls[door].keys != KEY_NONE || (Walls[door].flags & WALL_DOOR_LOCKED) ||
 		    Walls[door].segnum != Segments[r].children[s]) continue;
-		int room = Segments[r].children[Side_opposite[s]];
+		const int opposite = Side_opposite[s];
+		int room = Segments[r].children[opposite];
 		if (room < 0 || room >= Num_segments) continue;
 		linked_panel *shot = &Grate_shot.shot;
 		shot->source = w;

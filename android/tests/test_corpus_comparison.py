@@ -26,6 +26,17 @@ class ComparisonTests(unittest.TestCase):
     def classification(self, before, after):
         return c.compare(self.entry, before, after)[0]["classification"]
 
+    def test_legacy_excluded_outcomes_cannot_score_as_changes(self):
+        negative = "0|-1|secret.rl2"
+        entry = {**self.entry, "excluded_levels": {negative: "secret_exit_only"}}
+        before, after = self.outcome(), self.outcome()
+        before["levels"][negative] = {"status": "failed"}
+        after["levels"][negative] = {"status": "ok"}
+        rows = c.compare(entry, before, after)
+        self.assertEqual(
+            [(r["identity"], r["classification"]) for r in rows], [("one.json|" + self.identity, "unchanged")]
+        )
+
     def test_gate_requires_exact_trusted_context_and_asset_pin(self):
         env = {
             "GITHUB_REPOSITORY": c.REPOSITORY,
@@ -248,6 +259,16 @@ class ComparisonTests(unittest.TestCase):
                 self.assertEqual(1, sum(not e["available"] for e in result["entries"]))
                 self.assertEqual([["one.json", "two.json"]], result["duplicate_archives"])
                 self.assertEqual(3, len(result["duplicate_route_inputs"][0]))
+                reviewed = {"one.json": {(0, "one.mn2", 1, "one.rl2"): "no_normal_exit"}}
+                with patch.object(c, "checkout_exclusions", side_effect=[{}, reviewed]):
+                    with self.assertRaisesRegex(ValueError, "Routing exclusion editions differ"):
+                        c.manifest(base, candidate, self.settings)
+                with patch.object(c, "checkout_exclusions", return_value=reviewed):
+                    partitioned = c.manifest(base, candidate, self.settings)
+                one = next(e for e in partitioned["entries"] if e["baseline"] == "one.json")
+                self.assertEqual(one["levels"], [])
+                self.assertEqual(one["excluded_levels"], {self.identity: "no_normal_exit"})
+                self.assertEqual(len(partitioned["duplicate_route_inputs"][0]), 2)
                 (candidate / "game_data/mission_files/one.zip").write_bytes(b"changed")
                 with self.assertRaises(ValueError):
                     c.manifest(base, candidate, self.settings)
@@ -346,4 +367,3 @@ class ComparisonTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

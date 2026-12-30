@@ -542,7 +542,8 @@ int main(int argc, char *argv[])
 	select_tmap(GameArg.DbgTexMap);
 
 	con_printf(CON_VERBOSE, "Going into graphics mode...\n");
-	gr_set_mode(Game_screen_mode);
+	if (gr_set_mode(Game_screen_mode))
+		Error("%s (%ux%u)", TXT_CANNOT_SET_SCREEN, SM_W(Game_screen_mode), SM_H(Game_screen_mode));
 
 	// Load the palette stuff. Returns non-zero if error.
 	con_printf(CON_DEBUG, "Initializing palette system...\n" );

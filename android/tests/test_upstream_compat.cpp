@@ -20,6 +20,8 @@ static constexpr int classic_object_capacity = 1000;
 #include "input_demo_world_trace.h"
 #include "input_demo_state_trace.h"
 #include "input_demo_recorder.h"
+#include "input_demo_debug_logging.h"
+#include "input_demo_rng_trace.h"
 #include "render_gameplay_view.h"
 #include <nlohmann/json.hpp>
 #include "flyout_metadata.hpp"
@@ -41,6 +43,7 @@ extern "C" {
 #include "boss_health_shared.h"
 #include "config.h"
 #include "collide.h"
+#include "display_mode.h"
 #include "cntrlcen.h"
 #include "console.h"
 #include "digi.h"
@@ -89,8 +92,15 @@ void cockpit_decode_alpha(grs_bitmap *bm);
 #include "interp.h"
 #endif
 #include "menu.h"
+#include "hudmsg.h"
 #include "multi.h"
 #include "net_udp.h"
+#include "net/net_udp_android.h"
+void multi_compute_kill(int killer, int killed);
+void multi_do_obs_message(const ubyte *message);
+void net_udp_reset_connection_statuses(void);
+extern ubyte last_pdata_received[MAX_PLAYERS];
+extern fix64 last_pdata_received_at[MAX_PLAYERS];
 void net_udp_read_object_packet(ubyte *data, int length);
 void multi_do_remobj(const ubyte *data, int authenticated_sender);
 int valid_size(ubyte *data, int data_len, struct _sockaddr sender_addr);
@@ -116,6 +126,7 @@ int net_udp_mdata_source_is_authorized(ubyte pnum, struct _sockaddr sender_addr,
 #include "render.h"
 #include "screens.h"
 #include "secretarea.h"
+#include "secret_area_item_names.h"
 #include "state.h"
 #ifdef DXX_BUILD_DESCENT_II
 #include "guidebot_routing.h"
@@ -537,6 +548,13 @@ static void test_pcx_bounds()
 	require(pcx_read_bitmap(name, &bitmap, BM_LINEAR, nullptr) == PCX_ERROR_WRONG_VERSION && !bitmap.bm_data,
 	        "PCX rejects reversed coordinates before allocation");
 
+	bitmap = {};
+	ubyte palette[768] = {};
+	const bytes short_palette = pcx_fixture(2, 1, 2, { 1, 2, 12 });
+	write_fixture(name, short_palette);
+	require(pcx_read_bitmap(name, &bitmap, BM_LINEAR, palette) == PCX_ERROR_READING && !bitmap.bm_data,
+	        "PCX releases its bitmap if the palette ends early");
+
 	ubyte existing_pixel = 42;
 	gr_init_bitmap(&bitmap, BM_LINEAR, 0, 0, 1, 1, 1, &existing_pixel);
 	write_fixture(name, pcx_fixture(2, 1, 2, { 1, 2 }));
@@ -554,6 +572,9 @@ static void test_pcx_bounds()
 	write_fixture("btexture.xxx", bald_guy_fixture(pcx_fixture(2, 1, 2, { 0xc3, 7 })));
 	require(bald_guy_load("btexture.xxx", &bitmap, BM_LINEAR, nullptr) == PCX_ERROR_READING && !bitmap.bm_data,
 	        "obfuscated PCX path rejects an overlong run without publishing pixels");
+	write_fixture("btexture.xxx", bald_guy_fixture(short_palette));
+	require(bald_guy_load("btexture.xxx", &bitmap, BM_LINEAR, palette) == PCX_ERROR_READING && !bitmap.bm_data,
+	        "obfuscated PCX path releases its bitmap if the palette ends early");
 #endif
 }
 
@@ -819,6 +840,24 @@ static void init_test_corridor(int cells = 2)
 	init_objects();
 	reset_objects(1);
 	Num_walls = 0;
+}
+
+static void test_custom_display_modes()
+{
+	u_int32_t mode = SM(640, 480), aspect = SM(4, 3);
+	for (const char *invalid : { "", "0x0", "319x200", "640x199", "-640x480", "32768x480", "640x32768",
+	                             "65536x480", "640x480junk" }) {
+		require(!parse_custom_display_mode(invalid, "16x9", &mode, &aspect), "reject invalid screen dimensions");
+		require(mode == SM(640, 480) && aspect == SM(4, 3), "invalid dimensions preserve the current display");
+	}
+	for (const char *fallback : { "", "x", "0x0", "0x9", "16x0", "65537x1" }) {
+		require(parse_custom_display_mode("1920x1080", fallback, &mode, &aspect) &&
+		            mode == SM(1920, 1080) && aspect == SM(16, 9),
+		        "invalid custom aspect uses the requested resolution's proportions");
+	}
+	require(parse_custom_display_mode("640x480", "32x18", &mode, &aspect) &&
+	            mode == SM(640, 480) && aspect == SM(16, 9),
+	        "a valid custom aspect overrides the panel ratio and reduces to lowest terms");
 }
 
 static void test_headless_connectivity_warning()
@@ -1249,6 +1288,71 @@ static void test_object_endian_angles()
 			require(!std::memcmp(&actual, expected.data(), sizeof(actual)), "object endian conversion also emits the independently specified byte layout");
 		}
 	}
+}
+
+static void test_robot_watch_slot_reuse()
+{
+	init_test_corridor();
+	input_demo_recorder_settings settings;
+	input_demo_recorder_settings_clear(&settings);
+#ifdef DXX_BUILD_DESCENT_II
+	settings.game = INPUT_DEMO_GAME_D2;
+#else
+	settings.game = INPUT_DEMO_GAME_D1;
+#endif
+	settings.mission = "robot-watch";
+	settings.level = 1;
+	settings.difficulty = 2;
+	settings.rng_mode = "lcg_state";
+	settings.ordered_input = 0;
+	settings.record_per_frame_state = 1;
+	char error[256] = {};
+	input_demo_control_state controls = {};
+	input_demo_control_pulse pulse = {};
+	require(input_demo_recorder_start(&settings, error, sizeof(error)), error);
+	require(input_demo_recorder_capture_frame(F1_0 / 25, &controls, &pulse, 100, 0, 0,
+	                                          nullptr, nullptr, error, sizeof(error)),
+	        error);
+
+	const int was_enabled = input_demo_debug_is_enabled();
+	input_demo_debug_set_enabled(1);
+	vms_vector point = {};
+	auto spawn = [&]() {
+		return obj_create(OBJ_ROBOT, 0, 0, &point, &vmd_identity_matrix, F1_0, CT_NONE, MT_PHYSICS, RT_NONE);
+	};
+	const int slot = spawn();
+	require(slot > 0, "create watched robot");
+	const int signature = Objects[slot].signature;
+	input_demo_debug_log_object_watch_after_slot(slot);
+	obj_delete(slot);
+	point.x = F1_0;
+	require(spawn() == slot && Objects[slot].signature != signature, "reuse robot slot in the same frame");
+	input_demo_debug_log_object_watch_after_slot(slot);
+	Objects[slot].pos.x += F1_0;
+	input_demo_debug_log_object_watch_after_slot(slot);
+	input_demo_debug_log_object_watch_after_slot(slot);
+	input_demo_debug_set_enabled(was_enabled);
+
+	const char *path = "robot-watch.dximdemo";
+	require(input_demo_recorder_flush(path, error, sizeof(error)), error);
+	input_demo_recorder_cancel();
+	input_demo_file recorded;
+	std::string failure;
+	require(input_demo_file_read(path, &recorded, &failure), failure.c_str());
+	std::remove(path);
+	std::remove("robot-watch.dximdemo" INPUT_DEMO_RNG_TRACE_SUFFIX);
+	require(recorded.frames.size() == 1, "record one robot watch frame");
+	// D2 records allocation events in the same frame
+	int deltas = 0;
+	for (const auto &line : recorded.frames.front().events) {
+		const auto event = nlohmann::json::parse(line);
+		if (event["kind"] != "robot_watch_delta") continue;
+		++deltas;
+		require(event["robot_sig"] == Objects[slot].signature &&
+		            event["old_x"] == F1_0 && event["x"] == 2 * F1_0,
+		        "report only the actual movement of the replacement robot");
+	}
+	require(deltas == 1, "slot reuse and unchanged observations emit no additional motion");
 }
 
 static void test_object_state_trace()
@@ -2111,6 +2215,24 @@ static void test_endlevel_flythrough()
 			}
 	FrameTime = saved_frame_time;
 }
+
+#if defined(DXX_BUILD_DESCENT_II) && defined(NETWORK) && !defined(DXX_MATCEN_CAPTURE_ONLY_MAIN)
+static void test_afterburner_sound_message()
+{
+	const int saved_mode = Game_mode, saved_player = Player_num;
+	Game_mode = GM_NORMAL; // Build the message without sending it
+	Player_num = 2;
+	ubyte saved[7];
+	std::memcpy(saved, multibuf, sizeof(saved));
+	std::memset(multibuf, 0x5a, sizeof(saved));
+	multi_send_sound_function(3, SOUND_AFTERBURNER_IGNITE);
+	const ubyte expected[] = { MULTI_SOUND_FUNCTION, 2, 3, SOUND_AFTERBURNER_IGNITE, 0x5a, 0x5a, 0x5a };
+	require(!std::memcmp(multibuf, expected, sizeof(expected)), "afterburner sound uses exactly four bytes");
+	std::memcpy(multibuf, saved, sizeof(saved));
+	Player_num = saved_player;
+	Game_mode = saved_mode;
+}
+#endif
 
 // Exercise the real cinematic movement independently of gameplay objects/time
 static void test_multiplayer_endlevel_tracks()
@@ -5066,6 +5188,38 @@ static void test_projectile_collision_relationships()
 		a.ctype.laser_info.creation_time = GameTime64 - 5 * F1_0;
 		require(!laser_are_related(first, 0) && laser_are_related(0, first) == (version == 1), "native D1 preserves the directional parent check for old mines");
 		require(!laser_are_related(-1, first), "invalid object indices are unrelated");
+
+		// The weapon still deals damage if its parent is gone or the slot has been reused
+		GameArg.SndNoSound = 1;
+		Player_num = 0;
+		Player_is_dead = Endlevel_sequence = 0;
+		Players[0].flags = 0;
+		Players[0].objnum = 0;
+		object &local = Objects[0];
+		local.type = OBJ_PLAYER;
+		local.id = 0;
+		local.mtype.phys_info.mass = b.mtype.phys_info.mass = F1_0;
+		Weapon_info[b.id].damage_radius = 0;
+		b.ctype.laser_info.parent_type = OBJ_PLAYER;
+		b.ctype.laser_info.multiplier = F1_0;
+		const auto hit_player = [&](int parent, int signature, int expected_killer) {
+			local.flags = b.flags = 0;
+			Players[0].shields = local.shields = F1_0;
+			Players[0].killer_objnum = 123;
+			b.shields = 2 * F1_0;
+			b.ctype.laser_info.parent_num = parent;
+			b.ctype.laser_info.parent_signature = signature;
+			collide_player_and_weapon(&local, &b, &crossing);
+			require(Players[0].shields == -F1_0 && (local.flags & OF_SHOULD_BE_DEAD),
+			        "direct damage applies independently of the weapon owner");
+			require(Players[0].killer_objnum == expected_killer, "only a matching owner gets credit");
+		};
+		hit_player(0, local.signature, 0);
+		hit_player(0, local.signature + 1, -1);
+		hit_player(-1, local.signature, -1);
+		const int deaths = Players[0].net_killed_total;
+		multi_compute_kill(Players[0].killer_objnum, 0);
+		require(Players[0].net_killed_total == deaths, "an unknown owner has no multiplayer attribution");
 	}
 #ifdef DXX_BUILD_DESCENT_II
 	Current_mission = nullptr;
@@ -5382,11 +5536,30 @@ static void test_wall_crossing()
 	Current_mission = nullptr;
 #endif
 	texmerge_close();
-	rle_cache_flush();
+	rle_cache_close();
 	GameBitmaps[1] = old_base;
 	GameBitmaps[2] = old_overlay;
 	Textures[1] = old_texture1;
 	Textures[2] = old_texture2;
+}
+
+static void test_secret_area_powerup_names()
+{
+	auto named = [](int id, const char *expected) {
+		const char *name = secret_area_powerup_name(nullptr, id);
+		return name && !std::strcmp(name, expected);
+	};
+	require(named(POW_FULL_MAP, "Full map") && named(POW_HEADLIGHT, "Headlight"),
+	        "secret area labels follow each game's map and headlight slots");
+#ifdef DXX_BUILD_DESCENT_II
+	require(named(POW_FLAG_RED, "Red flag") && !secret_area_powerup_name(nullptr, POW_HOARD_ORB),
+	        "D2 flags have labels without importing the D1 radar slots");
+#else
+	require(named(POW_RADAR_ROBOTS, "Robot radar") && named(POW_RADAR_POWERUPS, "Powerup radar"),
+	        "D1 retains both radar labels");
+#endif
+	require(!secret_area_powerup_name(nullptr, -1) && !secret_area_powerup_name(nullptr, MAX_POWERUP_TYPES),
+	        "unknown powerups have no fallback label");
 }
 
 static void test_lives()
@@ -5480,6 +5653,11 @@ static void test_d1_monitors()
 	const std::string fixture_dir = original_write_dir + "/d1-monitor-fixtures";
 	require(PHYSFS_mkdir("d1-monitor-fixtures") && PHYSFS_mount(fixture_dir.c_str(), nullptr, 0) && PHYSFS_setWriteDir(fixture_dir.c_str()), "isolate monitor PIG from exit-model fixtures");
 	make_d1_monitor_fixture();
+	grs_bitmap extra = {};
+	require(!read_extra_bitmap_d1_pig("missing", &extra) && !extra.bm_data, "a missing exit texture leaves its slot empty");
+	require(read_extra_bitmap_d1_pig("M4", &extra) && extra.bm_data && extra.bm_w == 2 && extra.bm_h == 2,
+	        "the last D1 bitmap remains available to the exit texture fallback");
+	gr_free_bitmap_data(&extra);
 	hashtable_init(&AllBitmapsNames, MAX_BITMAP_FILES);
 	Num_bitmap_files = 0;
 	unsigned char stock_pixels[10][4];
@@ -5557,9 +5735,12 @@ static void test_d1_monitors()
 			require(piggy_bitmap_get_offset(7) == 207 && GameBitmaps[7].bm_data == light_raw, "light cleanup preserves a newer replacement");
 	}
 	free_bitmap_replacements();
+	rle_cache_close();
 	free_d1_tmap_nums();
 	hashtable_free(&AllBitmapsNames);
 	for (int i = 0; i < 10; ++i) GameBitmaps[i].bm_data = nullptr;
+	write_fixture("palette.256", bytes(64));
+	require(!read_extra_bitmap_d1_pig("m0", &extra) && !extra.bm_data, "the exit fallback needs a complete D1 palette");
 	require(PHYSFS_delete("descent.pig") != 0 && PHYSFS_delete("palette.256") != 0, "remove D1 monitor fixtures");
 	require(PHYSFS_delete("groupa.256") != 0, "remove retained light palette fixture");
 	require(PHYSFS_setWriteDir(original_write_dir.c_str()) && PHYSFS_unmount(fixture_dir.c_str()), "restore fixture search path");
@@ -6342,6 +6523,9 @@ static void test_guidebot_publication(const char *pig_path, const char *palette_
 	}
 	free_polygon_models();
 	piggy_reset_asset_registry();
+	const int object_bitmaps = N_ObjBitmaps;
+	bm_free_extra_objbitmaps();
+	require(N_ObjBitmaps == object_bitmaps, "retiring a larger registry leaves no extra exit bitmaps in the new registry");
 	require(digi_xlat_sound(last_sound) == -1, "generation retirement clears extended sound translation");
 	d1_asset_generation *stock = d1_in_d2_read_assets(pig_path, palette_path, &error);
 	require(stock && d1_in_d2_publish_assets(stock, &error) && digi_xlat_sound(last_sound) == -1,
@@ -8106,8 +8290,12 @@ static void test_robot_reload()
 		require(N_polygon_models == 167 && Polygon_models[166].rad == 2 * F1_0, "HAM/V-HAM restored before initial verification");
 		require(N_ObjBitmaps == 422, "exit bitmap cleanup preserves mission bitmap count");
 	}
-	require(PHYSFS_delete("steel1.bbm") != 0, "remove fixture to exercise failed exit load");
+	exit_modelnum = -1; // Older HAM files can omit the exit model
+	require(PHYSFS_delete("rbot063.bbm") != 0, "omit the last exit texture after five successful loads");
 	require(load_exit_models() == 0 && Robot_replacements_loaded, "failed exit still marks discarded assets dirty");
+	require(N_polygon_models == 166, "a missing exit model index preserves the base model registry");
+	require(N_ObjBitmaps == 422 && !GameBitmaps[Num_bitmap_files].bm_data,
+	        "a partial exit load releases its extra bitmaps and preserves the mission count");
 	load_level_robots_file("plain.rl2");
 	require(Objects[2].size == 2 * F1_0 && Polygon_models[166].model_data, "recover after failed exit load");
 	require(Gamesave_num_org_robots == 1 && Gamesave_num_players == 4, "refresh preserves counts");
@@ -8116,11 +8304,13 @@ static void test_robot_reload()
 	require(Objects[2].lifeleft == 123 && Objects[2].shields == 45 * F1_0, "refresh preserves robot runtime state");
 	Current_mission = nullptr;
 	free_polygon_models();
+	require(N_polygon_models == 0, "releasing polygon models empties the registry before the next asset load");
 	bm_free_extra_objbitmaps();
 }
 #else
 static void test_hx1()
 {
+	const auto original_model_data = Polygon_models[0].model_data;
 	const bytes definitions = d1_custom_definition_fixture();
 	bytes data = hxm_header();
 	append_int(data, 0); // robots
@@ -8237,8 +8427,7 @@ static void test_hx1()
 	AllDigiSndNames = previous_sounds;
 	require(PHYSFS_delete("custom.pg1") && PHYSFS_delete("custom.dtx") && PHYSFS_delete("custom.hx1"),
 	        "remove native custom fixtures");
-	N_polygon_models = 1;
-	free_polygon_models();
+	require(Polygon_models[0].model_data == original_model_data, "native custom cleanup restores the original model");
 }
 #endif
 
@@ -12646,12 +12835,72 @@ static void test_mission_movie_scan(const char *vertigo_directory)
 #include "fusion_save_runtime_fixture.hpp"
 #include "guided_save_runtime_fixture.hpp"
 #include "d1_save_translation_runtime_fixture.hpp"
-#include "../app/src/main/cpp/headless/headless_audio.h"
+#include "../app/src/main/cpp/headless/headless_runtime.hpp"
+
+static void init_matcen_fixture(const char *directory, const char *archive, char *mission, const char *extra = nullptr)
+{
+	const std::string hog = std::string(directory) + archive;
+	require(PHYSFS_mount(directory, nullptr, 1) && PHYSFS_mount(hog.c_str(), nullptr, 1), "mount station resources");
+	if (extra)
+		require(PHYSFS_mount(extra, nullptr, 0), "mount authored extra mission stage");
+	char error[256] = "";
+	require(input_demo_configure_startup_fp_environment(error, sizeof(error)), error);
+#ifndef NDEBUG
+	GameArg.DbgShowMemInfo = 1;
+#endif
+	Game_mode = GM_NORMAL;
+	GameArg.SndNoSound = GameArg.SndNoMusic = 1;
+	GameArg.SysInputDemoNoRender = 1;
+	GameCfg.AspectX = 4;
+	GameCfg.AspectY = 3;
+	Game_screen_mode = SM(640, 480);
+	load_headless_text();
+	require(init_headless_audio(), "initialize station fixture without video");
+	char palette[] = "palette.256";
+	gr_use_palette_table(palette);
+	init_headless_game_data();
+	texmerge_init(10);
+#ifdef DXX_BUILD_DESCENT_II
+	d1_in_d2_init_startup_bitmaps();
+#endif
+	require(init_headless_screen(error, sizeof(error)), error);
+	grd_curscreen->sc_aspect = F1_0; // Keep the reference fixture's square pixels
+	init_headless_game();
+	new_player_config();
+	require(load_mission_by_name(mission), "load station mission");
+	Player_num = 0;
+	N_players = 1;
+	std::strcpy(Players[0].callsign, "stations");
+}
+
 #include "public_matcen_stations_fixture.hpp"
 #include "authored_matcen_fixture.hpp"
 #ifdef DXX_BUILD_DESCENT_II
 #include "fcd_audio_cache_fixture.hpp"
 #endif
+
+extern "C" int game_handler(window *, d_event *, void *);
+
+static void test_game_window_close()
+{
+	// Exercise the production non-local return without starting a level or renderer
+	grs_canvas canvas{};
+	unsigned char pixel = 0;
+	gr_init_canvas(&canvas, &pixel, BM_LINEAR, 1, 1);
+	auto *menu = window_create(&canvas, 0, 0, 1, 1, [](window *, d_event *, void *) { return 0; }, nullptr);
+	require(menu != nullptr, "create a menu to restore");
+	for (int i = 0; i < 3; ++i) {
+		require(hide_menus(), "hide the previous menu before entering a game");
+		auto *game_window = window_create(&canvas, 0, 0, 1, 1, [](window *wind, d_event *event, void *data) { return event->type == EVENT_WINDOW_CLOSED ? game_handler(wind, event, data) : 0; }, nullptr);
+		require(game_window != nullptr, "create a game window");
+		if (!setjmp(LeaveEvents)) {
+			window_close(game_window);
+			require(false, "game close must return to the event loop");
+		}
+		require(window_get_front() == menu, "restore the menu on each game close");
+	}
+	require(window_close(menu) && !window_get_first(), "release the last window");
+}
 
 static void verify_headless_audio_closed()
 {
@@ -12668,6 +12917,112 @@ static void verify_headless_audio_closed()
 	}
 #endif
 	std::puts("Headless audio is closed at process teardown");
+}
+
+static void test_player_status_updates()
+{
+	require(!First_status, "start with an empty observatory status list");
+	game_status streak = { GST_KILL_STREAK, "two", nullptr };
+	game_status run = { GST_RUN, "run", nullptr };
+	add_player_status(1, streak);
+	add_player_status(1, run);
+	add_player_status(2, run);
+	std::strcpy(streak.text, "three");
+	add_player_status(1, streak);
+	const auto *first = First_status->statuses;
+	require(first && std::strcmp(first->text, "three") == 0 && first->next && first->next->type == GST_RUN,
+	        "refreshing a kill streak keeps the player's run visible");
+	remove_player_status(1, GST_KILL_STREAK);
+	require(First_status->pnum == 1 && First_status->statuses->type == GST_RUN,
+	        "removing one status leaves the other in place");
+	remove_player_status(1, GST_RUN);
+	require(First_status && First_status->pnum == 2, "removing the final status preserves other players");
+	remove_player_status(2, GST_RUN);
+	require(!First_status, "removing every status releases the player list");
+}
+
+static void test_udp_team_and_observer_slots()
+{
+	netgame_info game = {};
+	player players[MAX_PLAYERS] = {};
+	int added = 0;
+	const auto select_slot = [&](int existing) {
+		return android_net_udp_select_welcome_player_slot(existing, MAX_PLAYERS, MAX_PLAYERS,
+		                                                  MAX_PLAYERS, 0, F1_0, players, &game, &added);
+	};
+	for (int i = 0; i < MAX_PLAYERS; ++i)
+		players[i].connected = game.players[i].connected = CONNECT_PLAYING;
+	game.team_vector = 1;
+	const int full = select_slot(-1);
+	require(full == ANDROID_NET_UDP_WELCOME_SLOT_FULL && !added &&
+	            !android_net_udp_assign_team(&game, full, 2) && game.team_vector == 1,
+	        "a full lobby cannot assign a team to a rejected player");
+	require(select_slot(MAX_PLAYERS) == ANDROID_NET_UDP_WELCOME_SLOT_FULL &&
+	            !android_net_udp_assign_team(&game, MAX_PLAYERS, 1),
+	        "an unknown player cannot occupy a team slot");
+	const int last = MAX_PLAYERS - 1;
+	players[last].connected = game.players[last].connected = CONNECT_DISCONNECTED;
+	const int slot = select_slot(-1);
+	require(added && slot == last && android_net_udp_assign_team(&game, slot, 2) &&
+	            game.team_vector == (1 | (1 << last)),
+	        "team two uses the actual replacement slot");
+	require(!android_net_udp_assign_team(&game, slot, 0) && game.team_vector == (1 | (1 << last)),
+	        "a welcome without a team choice preserves the roster");
+	require(android_net_udp_assign_team(&game, slot, 1) && game.team_vector == 1,
+	        "switching to team one clears only the requested bit");
+
+	UDP_sequence_packet observer = {};
+	int observer_slot = -1, sending = 0, next_object = 7;
+	const auto join = [&]() {
+		return android_net_udp_prepare_observer_join(&observer, &observer_slot, &sending, &next_object,
+		                                             F1_0, &game);
+	};
+	game.max_numobservers = MAX_OBSERVERS;
+	game.numobservers = MAX_OBSERVERS - 1;
+	for (auto &entry : game.observers) entry.connected = 1;
+	require(!join() && observer_slot == -1 && !sending && next_object == 7 &&
+	            game.numobservers == MAX_OBSERVERS - 1,
+	        "an inconsistent observer count cannot allocate past the last slot");
+	game.observers[MAX_OBSERVERS - 1].connected = 0;
+	require(join() && observer_slot == MAX_OBSERVERS - 1 && sending && next_object == -1 &&
+	            game.numobservers == MAX_OBSERVERS && observer.player.connected == OBSERVER_PLAYER_ID,
+	        "the last free observer slot starts a transfer");
+	require(!join() && game.numobservers == MAX_OBSERVERS, "the observer limit applies during transfer");
+}
+
+static void test_udp_welcome_sync()
+{
+	for (int player = 0; player < MAX_PLAYERS; ++player) {
+		last_pdata_received[player] = 23;
+		last_pdata_received_at[player] = F1_0;
+	}
+	net_udp_reset_connection_statuses();
+	for (int player = 0; player < MAX_PLAYERS; ++player)
+		require(!last_pdata_received[player] && !last_pdata_received_at[player],
+		        "fresh connections forget the previous packet and timestamp for every player");
+
+	UDP_sequence_packet joining = {};
+	joining.token = 42;
+	uint tokens[MAX_PLAYERS] = {};
+	int sending = 0, next_object = 7;
+	fix64 last_packet = 123;
+	const auto begin = [&](UDP_sequence_packet *player, int slot) {
+		android_net_udp_begin_welcome_sync(player, slot, tokens, &sending, &next_object, 456, &last_packet);
+	};
+	begin(nullptr, 1);
+	begin(&joining, -1);
+	begin(&joining, MAX_PLAYERS);
+	require(!sending && next_object == 7 && last_packet == 123 && !tokens[1] && !joining.player.connected,
+	        "an incomplete welcome leaves sync state unchanged");
+	begin(&joining, 1);
+	require(sending && next_object == -1 && last_packet == 456 && tokens[1] == joining.token && joining.player.connected == 1,
+	        "a valid welcome starts object transfer for the assigned slot");
+	require(!android_net_udp_objnum_is_past(2, 1, 1, 0, 0, 3) &&
+	            android_net_udp_objnum_is_past(2, 1, 1, 1, 0, 3) &&
+	            !android_net_udp_objnum_is_past(3, 1, -1, 1, 0, 3) &&
+	            !android_net_udp_objnum_is_past(2, 1, 0, 1, 0, 3) &&
+	            android_net_udp_objnum_is_past(5, 1, -1, 1, 1, 3),
+	        "object transfer progress follows ownership phase, then object index");
 }
 
 static void test_udp_security_validation()
@@ -12741,6 +13096,23 @@ static void test_udp_security_validation()
 	observer_message[1] = OBSERVER_PLAYER_ID;
 	require(multi_validate_bigdata_from_player(observer_message, sizeof(observer_message), OBSERVER_PLAYER_ID),
 	        "accept authenticated observer chat");
+	const int saved_chat_mode = Game_mode;
+	Game_mode = GM_NETWORK | GM_MULTI_COOP;
+	auto &show_chat = PlayerCfg.ObsChat[get_observer_game_mode()];
+	const auto saved_chat = show_chat;
+	std::memcpy(observer_message + 2, "hello", 6);
+	for (const int enabled : { 0, 1 }) {
+		show_chat = enabled;
+		HUD_clear_messages();
+		HUD_init_message_literal(HM_MULTI, "previous message");
+		multi_do_obs_message(observer_message);
+		// The HUD suppresses a repeat only if the original is still the most recent message
+		require(HUD_init_message_literal(HM_MULTI, "previous message") == enabled,
+		        "observer messages follow the chat setting for the active mode");
+	}
+	HUD_clear_messages();
+	show_chat = saved_chat;
+	Game_mode = saved_chat_mode;
 
 	std::memset(observer_update, 0, sizeof(observer_update));
 	observer_update[0] = MULTI_OBS_UPDATE;
@@ -13006,42 +13378,19 @@ static void test_long_mission_highest_level_key()
 
 int main(int argc, char **argv)
 {
-#ifdef DXX_MATCEN_CAPTURE_ONLY_MAIN
-	// Historical reference adapters compile unchanged gameplay, excluding unrelated
-	// unit-test entry points whose APIs may not exist at that historical revision.
-	mem_init();
-	error_init([](const char *message) { std::fprintf(stderr, "%s\n", message); });
-	require(PHYSFS_init(argv[0]) != 0, "initialize PhysFS");
-	require(PHYSFS_setWriteDir(".") && PHYSFS_mount(".", nullptr, 1), "mount isolated fixture directory");
-	if ((argc == 4 || argc == 5) && !std::strcmp(argv[1], "--public-matcen-stations")) {
-		require(argc == 4 || !std::strcmp(argv[4], "--without-activation"), "recognized matcen fixture control");
-		test_public_matcen_stations(argv[2], argv[3], argc == 4);
-		return 0;
-	}
-	if ((argc == 7 || argc == 8) && !std::strcmp(argv[1], "--authored-matcen-stations")) {
-		require(argc == 7 || !std::strcmp(argv[7], "--no-dispatch"), "recognized authored matcen control");
-		test_authored_matcen(argv[2], argv[3], argv[4], std::atoi(argv[5]), argv[6], argc == 7);
-		return 0;
-	}
-	if ((argc == 8 || argc == 9) && !std::strcmp(argv[1], "--authored-matcen-lifecycle")) {
-		require(argc == 8 || !std::strcmp(argv[8], "--no-dispatch"), "recognized authored lifecycle control");
-		require(std::strlen(argv[7]) == 1 && argv[7][0] >= '0' && argv[7][0] <= '4', "authored lifecycle requires difficulty zero through four");
-		test_authored_matcen(argv[2], argv[3], argv[4], std::atoi(argv[5]), argv[6], argc == 8, argv[7][0] - '0');
-		return 0;
-	}
-	require(false, "capture-only binary requires an explicit matcen fixture");
-	return 1;
-#else
-
+#ifndef DXX_MATCEN_CAPTURE_ONLY_MAIN
 	if (argc == 2 && std::strcmp(argv[1], "--capture-build-revision") == 0) {
 		std::printf("%s\n", DXX_INPUT_DEMO_GIT_VERSION);
 		return 0;
 	}
-
-	(void) argc;
+#endif
 	mem_init();
 	error_init([](const char *message) { std::fprintf(stderr, "%s\n", message); });
 	require(PHYSFS_init(argv[0]) != 0, "initialize PhysFS");
+#ifdef DXX_MATCEN_CAPTURE_ONLY_MAIN
+	// Historical reference adapters use only the station fixtures
+	require(PHYSFS_setWriteDir(".") && PHYSFS_mount(".", nullptr, 1), "mount isolated fixture directory");
+#else
 	const bool isolate_generated_fixtures = argc == 1 || (argc == 2 && std::strcmp(argv[1], "--graphics") == 0);
 	if (isolate_generated_fixtures) {
 		char original_directory[32768];
@@ -13074,6 +13423,27 @@ int main(int argc, char **argv)
 	} else
 		require(PHYSFS_setWriteDir(".") != 0 && PHYSFS_mount(".", nullptr, 1) != 0,
 		        "mount caller-selected fixture directory");
+#endif
+	if ((argc == 4 || argc == 5) && !std::strcmp(argv[1], "--public-matcen-stations")) {
+		require(argc == 4 || !std::strcmp(argv[4], "--without-activation"), "recognized matcen fixture control");
+		test_public_matcen_stations(argv[2], argv[3], argc == 4);
+		return 0;
+	}
+	if ((argc == 7 || argc == 8) && !std::strcmp(argv[1], "--authored-matcen-stations")) {
+		require(argc == 7 || !std::strcmp(argv[7], "--no-dispatch"), "recognized authored matcen control");
+		test_authored_matcen(argv[2], argv[3], argv[4], std::atoi(argv[5]), argv[6], argc == 7);
+		return 0;
+	}
+	if ((argc == 8 || argc == 9) && !std::strcmp(argv[1], "--authored-matcen-lifecycle")) {
+		require(argc == 8 || !std::strcmp(argv[8], "--no-dispatch"), "recognized authored lifecycle control");
+		require(std::strlen(argv[7]) == 1 && argv[7][0] >= '0' && argv[7][0] <= '4', "authored lifecycle requires difficulty zero through four");
+		test_authored_matcen(argv[2], argv[3], argv[4], std::atoi(argv[5]), argv[6], argc == 8, argv[7][0] - '0');
+		return 0;
+	}
+#ifdef DXX_MATCEN_CAPTURE_ONLY_MAIN
+	require(false, "capture-only binary requires an explicit matcen fixture");
+	return 1;
+#else
 	if (argc == 1) {
 		test_songlist_mount_priority();
 		test_long_mission_highest_level_key();
@@ -13089,6 +13459,9 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	if (argc == 2 && std::strcmp(argv[1], "--udp-security-validation") == 0) {
+		test_player_status_updates();
+		test_udp_team_and_observer_slots();
+		test_udp_welcome_sync();
 		test_udp_security_validation();
 		return 0;
 	}
@@ -13133,6 +13506,10 @@ int main(int argc, char **argv)
 	if (argc == 2 && std::strcmp(argv[1], "--public-d1-comparison-profile") == 0) {
 		write_public_d1_comparison_profile();
 		PHYSFS_deinit();
+		return 0;
+	}
+	if (argc == 2 && std::strcmp(argv[1], "--game-window-close") == 0) {
+		test_game_window_close();
 		return 0;
 	}
 	if (argc == 3 && std::strcmp(argv[1], "--headless-audio-lifecycle") == 0) {
@@ -13190,22 +13567,6 @@ int main(int argc, char **argv)
 	if (argc == 4 && std::strcmp(argv[1], "--public-save-continuation") == 0) {
 		capture_public_level_replay(argv[2], argv[3]);
 		exercise_public_save_continuation(argv[3]);
-		return 0;
-	}
-	if ((argc == 7 || argc == 8) && std::strcmp(argv[1], "--authored-matcen-stations") == 0) {
-		require(argc == 7 || std::strcmp(argv[7], "--no-dispatch") == 0, "recognized authored matcen control");
-		test_authored_matcen(argv[2], argv[3], argv[4], std::atoi(argv[5]), argv[6], argc == 7);
-		return 0;
-	}
-	if ((argc == 8 || argc == 9) && std::strcmp(argv[1], "--authored-matcen-lifecycle") == 0) {
-		require(argc == 8 || std::strcmp(argv[8], "--no-dispatch") == 0, "recognized authored lifecycle control");
-		require(std::strlen(argv[7]) == 1 && argv[7][0] >= '0' && argv[7][0] <= '4', "authored lifecycle requires difficulty zero through four");
-		test_authored_matcen(argv[2], argv[3], argv[4], std::atoi(argv[5]), argv[6], argc == 8, argv[7][0] - '0');
-		return 0;
-	}
-	if ((argc == 4 || argc == 5) && std::strcmp(argv[1], "--public-matcen-stations") == 0) {
-		require(argc == 4 || std::strcmp(argv[4], "--without-activation") == 0, "recognized matcen fixture control");
-		test_public_matcen_stations(argv[2], argv[3], argc == 4);
 		return 0;
 	}
 	if ((argc == 3 || argc == 4) && std::strcmp(argv[1], "--gameplay-view-lifecycle") == 0) {
@@ -13446,6 +13807,7 @@ int main(int argc, char **argv)
 	std::fprintf(stderr, "Testing life limits\n");
 	test_object_endian_angles();
 	test_object_state_trace();
+	test_robot_watch_slot_reuse();
 	test_world_state_trace();
 	test_cadence_saved_record();
 	test_fusion_cadence_state();
@@ -13464,11 +13826,16 @@ int main(int argc, char **argv)
 #ifdef DXX_BUILD_DESCENT_II
 	test_d1_ai_storage_scope();
 #endif
+	test_secret_area_powerup_names();
 	test_lives();
 	std::fprintf(stderr, "Testing wall crossing, door pixels and rotated RLE overlays\n");
 	test_endlevel_flythrough();
+#if defined(DXX_BUILD_DESCENT_II) && defined(NETWORK)
+	test_afterburner_sound_message();
+#endif
 	test_multiplayer_endlevel_tracks();
 	test_death_camera_sim_isolation();
+	test_custom_display_modes();
 	test_multiplayer_bump_cadence();
 	test_wall_crossing();
 	test_door_open_completion();
@@ -13558,6 +13925,7 @@ int main(int argc, char **argv)
 	for (int i = 1; i + 1 < argc; ++i)
 		if (std::strcmp(argv[i], "--d1-assets") == 0)
 			test_d1_registered_bitmaps(argv[++i], d2_directory, presentation_graphics);
+	piggy_close();
 #else
 	std::fprintf(stderr, "Testing HX1 model loading\n");
 	test_hx1();

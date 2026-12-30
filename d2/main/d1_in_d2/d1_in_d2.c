@@ -172,7 +172,6 @@ int d1_in_d2_load_mission_assets(void)
 		xmodel_free_all();
 #endif
 		free_polygon_models();
-		bm_free_extra_objbitmaps();
 		gr_use_palette_table(DEFAULT_LEVEL_PALETTE);
 		piggy_reset_asset_registry();
 		piggy_init_pigfile(pigfile);

@@ -3,7 +3,6 @@ package com.dxxredux.app.multiplayer
 import android.content.Context
 import com.dxxredux.app.lobby.LanLobbyAnnounce
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import org.json.JSONArray
@@ -74,8 +73,8 @@ internal fun MultiplayerResumeRecord.matchesLanResumeHost(announce: LanLobbyAnno
         announce.mission.equals(mission, ignoreCase = true)
 }
 
-internal fun MultiplayerResumeRecord.toHostDefaults(): HostGameDefaults.Defaults =
-    HostGameDefaults.Defaults(
+internal fun MultiplayerResumeRecord.toHostSettings(): HostGameSettings =
+    HostGameSettings(
         game = game,
         mission = mission,
         mode = mode,
@@ -90,25 +89,6 @@ internal fun MultiplayerResumeRecord.toHostDefaults(): HostGameDefaults.Defaults
         playerSpewNoExpire = playerSpewNoExpire,
         clientsCanRequestRewind = clientsCanRequestRewind,
         restrictNonCoopFovToBase = restrictNonCoopFovToBase,
-    )
-
-internal fun MultiplayerResumeRecord.toGameInfoJson(): JsonObject =
-    JsonObject(
-        mapOf(
-            "game" to JsonPrimitive(game),
-            "mission" to JsonPrimitive(mission),
-            "mode" to JsonPrimitive(mode),
-            "difficulty" to JsonPrimitive(difficulty),
-            "level_num" to JsonPrimitive(levelNum),
-            "coop_qol" to JsonPrimitive(coopQol),
-            "duplicate_energy_shields" to JsonPrimitive(duplicateEnergyShields),
-            "full_death_spew" to JsonPrimitive(fullDeathSpew),
-            "coop_briefings" to JsonPrimitive(coopBriefings),
-            "allow_secret_warps" to JsonPrimitive(allowSecretWarps),
-            "player_spew_no_expire" to JsonPrimitive(playerSpewNoExpire),
-            "clients_can_request_rewind" to JsonPrimitive(clientsCanRequestRewind),
-            "restrict_noncoop_fov_to_base" to JsonPrimitive(restrictNonCoopFovToBase),
-        ),
     )
 
 internal fun MultiplayerResumeRecord.matchesOnlineLobby(lobby: LobbyInfo): Boolean {
@@ -250,18 +230,11 @@ internal object MultiplayerResumePrefs {
         info: GameLaunchInfo,
         localCallsign: String,
         state: MatchmakingState,
+        restoreSelection: CoopRestoreSelection?,
     ) {
         val lobby = state.currentLobby
         val hostPlayer = lobby?.players?.firstOrNull { it.playerId == lobby.hostPlayerId }
         val localClientId = ClientIdentity.getInstallationId(context)
-        val restoreSelection =
-            if (info.isHost &&
-                info.mode == "coop"
-            ) {
-                readCoopRestoreSelection(context.filesDir, info.game)
-            } else {
-                null
-            }
         save(
             context,
             MultiplayerResumeRecord(
@@ -370,9 +343,14 @@ internal fun resolveCoopHostResumeRecord(
     record: MultiplayerResumeRecord,
 ): MultiplayerResumeRecord {
     if (record.role != "host" || record.mode != "coop") return record
-    val saves = readCoopAutosaveHistory(context.filesDir, record.game, record.mission, context)
-    val retained = readCoopLevelStartCheckpoints(context.filesDir, record.game, record.mission, context)
-    return resolveCoopHostResumeRecord(record, saves + retained)
+    val saves =
+        readRestorableCoopSaves(
+            context.filesDir,
+            record.game,
+            record.mission,
+            ClientIdentity.getInstallationId(context),
+        )
+    return resolveCoopHostResumeRecord(record, saves)
 }
 
 private fun JSONObject.putNullable(

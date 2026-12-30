@@ -5,18 +5,20 @@ import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class LevelMetadataTargetsTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun stagesMissionEntriesFromSevenZipArchive() {
-        val root = File("build/test-level-metadata-targets/seven-zip-stage").absoluteFile
-        root.deleteRecursively()
-        root.mkdirs()
+        val root = temporaryFolder.newFolder()
         val archive = File(root, "mission.7z")
         val descriptor = "name = Seven Stage\nnum_levels = 1\nseven01.rl2\n".toByteArray()
         SevenZOutputFile(archive).use { sevenZ ->
@@ -50,9 +52,7 @@ class LevelMetadataTargetsTest {
 
     @Test
     fun directBaseHogExposesItsLevelsForBackgroundScheduling() {
-        val setDir = File("build/test-level-metadata-targets/base").absoluteFile
-        setDir.deleteRecursively()
-        setDir.mkdirs()
+        val setDir = temporaryFolder.newFolder()
         val hog = File(setDir, "descent2.hog").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val metadata =
             GameFileMetadata.Summary(
@@ -79,9 +79,7 @@ class LevelMetadataTargetsTest {
 
     @Test
     fun directVertigoHogUsesAdjacentDescriptorForSecretLevels() {
-        val setDir = File("build/test-level-metadata-targets/vertigo").absoluteFile
-        setDir.deleteRecursively()
-        setDir.mkdirs()
+        val setDir = temporaryFolder.newFolder()
         val hog = File(setDir, "d2x.hog")
         hog.writeBytes(byteArrayOf(1, 2, 3))
         File(setDir, "d2x.mn2").writeText(
@@ -147,8 +145,7 @@ class LevelMetadataTargetsTest {
 
     @Test
     fun managedVertigoDescriptorUsesHogFromFileSetRoot() {
-        val setDir = File("build/test-level-metadata-targets/managed-vertigo").absoluteFile
-        setDir.deleteRecursively()
+        val setDir = temporaryFolder.newFolder()
         val descriptorDir = File(setDir, ".content/entries/vertigo/payload/missions").apply { mkdirs() }
         val hog = File(setDir, "D2X.HOG").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val descriptor =
@@ -176,9 +173,7 @@ class LevelMetadataTargetsTest {
 
     @Test
     fun directDescriptorUsesAdjacentHogForMetadata() {
-        val setDir = File("build/test-level-metadata-targets/direct-descriptor").absoluteFile
-        setDir.deleteRecursively()
-        setDir.mkdirs()
+        val setDir = temporaryFolder.newFolder()
         File(setDir, "max_f.hog").writeBytes(byteArrayOf(1, 2, 3, 4))
         val descriptor =
             File(setDir, "max_f.mn2").also {
@@ -210,10 +205,8 @@ class LevelMetadataTargetsTest {
 
     @Test
     fun missionZipTargetsExposeEachMissionSet() {
-        val setDir = File("build/test-level-metadata-targets/multi-zip-set").absoluteFile
-        val zipFile = File("build/test-level-metadata-targets/descent_maximum_fixed.zip").absoluteFile
-        setDir.deleteRecursively()
-        zipFile.parentFile?.mkdirs()
+        val setDir = temporaryFolder.newFolder()
+        val zipFile = File(temporaryFolder.root, "descent_maximum_fixed.zip")
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("max_f.hog"))
             zip.write(hogBytes("psx01.rl2", "psxs1a.rl2"))
@@ -272,10 +265,8 @@ class LevelMetadataTargetsTest {
 
     @Test
     fun missionZipTargetsMaskEquivalentLowerPrecedenceVariants() {
-        val setDir = File("build/test-level-metadata-targets/variant-zip-set").absoluteFile
-        val zipFile = File("build/test-level-metadata-targets/variant-zip-set/ulterior.zip").absoluteFile
-        setDir.deleteRecursively()
-        zipFile.parentFile?.mkdirs()
+        val setDir = temporaryFolder.newFolder()
+        val zipFile = File(setDir, "ulterior.zip")
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             for (variant in listOf("D2X", "DOS", "REBIRTH")) {
                 zip.putNextEntry(ZipEntry("$variant/ULTERIOR.hog"))
@@ -302,10 +293,8 @@ class LevelMetadataTargetsTest {
 
     @Test
     fun missionZipTargetsIncludeLooseLevelsReferencedByDescriptor() {
-        val setDir = File("build/test-level-metadata-targets/loose-level-zip-set").absoluteFile
-        val zipFile = File("build/test-level-metadata-targets/loose_level.zip").absoluteFile
-        setDir.deleteRecursively()
-        zipFile.parentFile?.mkdirs()
+        val setDir = temporaryFolder.newFolder()
+        val zipFile = File(temporaryFolder.root, "loose_level.zip")
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("Extra/MAD.MSN"))
             zip.write(
@@ -338,10 +327,8 @@ class LevelMetadataTargetsTest {
 
     @Test
     fun zipDescriptorConstituentUsesSameStemHogForMetadata() {
-        val setDir = File("build/test-level-metadata-targets/zip-descriptor-set").absoluteFile
-        val zipFile = File("build/test-level-metadata-targets/descriptor_pair.zip").absoluteFile
-        setDir.deleteRecursively()
-        zipFile.parentFile?.mkdirs()
+        val setDir = temporaryFolder.newFolder()
+        val zipFile = File(temporaryFolder.root, "descriptor_pair.zip")
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("max_f.hog"))
             zip.write(hogBytes("psx01.rl2", "psxs1a.rl2"))

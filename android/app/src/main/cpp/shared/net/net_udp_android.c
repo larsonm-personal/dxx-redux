@@ -808,6 +808,11 @@ int android_net_udp_select_welcome_player_slot(int existing_player_num,
 	if (network_player_added)
 		*network_player_added = 0;
 
+	if (!players || !netgame || existing_player_num < -1 || existing_player_num >= MAX_PLAYERS ||
+	    n_players < 0 || n_players > MAX_PLAYERS || max_numplayers < 1 || max_numplayers > MAX_PLAYERS ||
+	    numplayers < 0 || numplayers > MAX_PLAYERS)
+		return ANDROID_NET_UDP_WELCOME_SLOT_FULL;
+
 	if (existing_player_num != -1) {
 		if (players[existing_player_num].connected == CONNECT_PLAYING)
 			return ANDROID_NET_UDP_WELCOME_SLOT_ALREADY_CONNECTED;
@@ -827,7 +832,7 @@ int android_net_udp_select_welcome_player_slot(int existing_player_num,
 		if (netgame->players[i].connected)
 			activeplayers++;
 
-	if (activeplayers == max_numplayers)
+	if (activeplayers >= max_numplayers)
 		return ANDROID_NET_UDP_WELCOME_SLOT_FULL;
 
 	for (i = 0; i < n_players; i++) {
@@ -846,22 +851,35 @@ int android_net_udp_select_welcome_player_slot(int existing_player_num,
 	return oldest_player;
 }
 
-void android_net_udp_prepare_observer_join(UDP_sequence_packet *sync_player,
-                                           int *udp_sync_obsnum,
-                                           int *network_send_objects,
-                                           int *network_send_objnum,
-                                           fix64 now,
-                                           struct netgame_info *netgame)
+int android_net_udp_assign_team(struct netgame_info *netgame, int player_num, int team)
+{
+	if (!netgame || player_num < 0 || player_num >= MAX_PLAYERS) return 0;
+	if (team == 1)
+		netgame->team_vector &= ~(1u << player_num);
+	else if (team == 2)
+		netgame->team_vector |= 1u << player_num;
+	else
+		return 0;
+	return 1;
+}
+
+int android_net_udp_prepare_observer_join(UDP_sequence_packet *sync_player,
+                                          int *udp_sync_obsnum,
+                                          int *network_send_objects,
+                                          int *network_send_objnum,
+                                          fix64 now,
+                                          struct netgame_info *netgame)
 {
 	int obsnum = 0;
 
-	if (!netgame || !sync_player)
-		return;
+	if (!netgame || !sync_player || netgame->numobservers >= netgame->max_numobservers ||
+	    netgame->numobservers >= MAX_OBSERVERS) return 0;
+
+	while (obsnum < MAX_OBSERVERS && netgame->observers[obsnum].connected)
+		obsnum++;
+	if (obsnum == MAX_OBSERVERS) return 0;
 
 	netgame->numobservers++;
-	while (netgame->observers[obsnum].connected == 1)
-		obsnum++;
-
 	sync_player->player.connected = OBSERVER_PLAYER_ID;
 	if (udp_sync_obsnum)
 		*udp_sync_obsnum = obsnum;
@@ -873,7 +891,9 @@ void android_net_udp_prepare_observer_join(UDP_sequence_packet *sync_player,
 	netgame->observers[obsnum].LastPacketTime = now;
 	netgame->observers[obsnum].connected = 0;
 	netgame->observers[obsnum].protocol.udp.addr = sync_player->player.protocol.udp.addr;
-	strncpy((char *) &netgame->observers[obsnum].callsign, sync_player->player.callsign, 8);
+	strncpy(netgame->observers[obsnum].callsign, sync_player->player.callsign, CALLSIGN_LEN);
+	netgame->observers[obsnum].callsign[CALLSIGN_LEN] = 0;
+	return 1;
 }
 
 void android_net_udp_prepare_reconnect_player(int player_num,
@@ -912,11 +932,11 @@ void android_net_udp_begin_welcome_sync(UDP_sequence_packet *sync_player,
                                         fix64 now,
                                         fix64 *last_packet_time)
 {
-	if (sync_player)
-		sync_player->player.connected = player_num;
+	if (!sync_player || player_num < 0 || player_num >= MAX_PLAYERS) return;
+	sync_player->player.connected = player_num;
 #ifdef __ANDROID__
 	/* Pending transfers publish their identity with the successful SYNC */
-	if (sync_player && !sync_player->join_attempt)
+	if (!sync_player->join_attempt)
 		android_net_udp_auth_store_player(player_num, sync_player);
 #endif
 	if (player_tokens)
@@ -936,19 +956,10 @@ int android_net_udp_objnum_is_past(int objnum,
                                    int network_send_object_mode,
                                    int network_send_objnum)
 {
-	int obj_mode = !((object_owner_value == -1) || (object_owner_value == player_num));
-
-	if (!network_send_objects)
-		return 0;
-
-	if (obj_mode > network_send_object_mode)
-		return 0;
-	else if (obj_mode < network_send_object_mode)
-		return 1;
-	else if (objnum < network_send_objnum)
-		return 1;
-	else
-		return 0;
+	if (!network_send_objects) return 0;
+	const int obj_mode = object_owner_value != -1 && object_owner_value != player_num;
+	if (obj_mode != network_send_object_mode) return obj_mode < network_send_object_mode;
+	return objnum < network_send_objnum;
 }
 
 int android_net_udp_rebind_for_hosting(int *udp_socket, int *udp_bind_loopback,

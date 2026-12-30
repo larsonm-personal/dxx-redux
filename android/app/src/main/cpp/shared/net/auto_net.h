@@ -85,6 +85,7 @@ extern char auto_net_client_id[AUTO_NET_CLIENT_ID_LEN];
 
 /* True when callsign is the launcher's transient multiplayer callsign */
 int auto_net_is_transient_callsign(const char *callsign);
+int auto_net_should_mirror_player_file(const char *callsign);
 
 /* Auto-create a pilot with auto_net_callsign if no pilot exists.
  * Called from main_menu_handler before check_auto_net(). */

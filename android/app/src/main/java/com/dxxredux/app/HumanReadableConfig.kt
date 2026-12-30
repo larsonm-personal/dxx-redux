@@ -144,87 +144,11 @@ object HumanReadableConfig {
                 )
             }
             for (key in listOf("sticks", "buttons", "sliders", "radialMenus", "dpads")) {
-                if (!json.has(key) || json.optJSONArray(key) == null) {
-                    throw IllegalArgumentException("$key must be an array")
-                }
+                require(json.optJSONArray(key) != null) { "$key must be an array" }
             }
-            validateTouchLayoutJsonNumbers(json)?.let { throw IllegalArgumentException(it) }
-            val sticks =
-                parseArraySafe(json, "sticks", warnings) { j, w ->
-                    parseStick(j, w)
-                }
-            val buttons =
-                parseArraySafe(json, "buttons", warnings) { j, w ->
-                    parseButton(j, w)
-                }
-            val sliders =
-                parseArraySafe(json, "sliders", warnings) { j, w ->
-                    parseSlider(j, w)
-                }
-            val radials =
-                parseArraySafe(json, "radialMenus", warnings) { j, w ->
-                    parseRadial(j, w)
-                }
-            val dpads =
-                parseArraySafe(json, "dpads", warnings) { j, w ->
-                    parseDPad(j, w)
-                }
-            val diagnostics =
-                if (json.has("diagnostics")) {
-                    val arr = json.getJSONArray("diagnostics")
-                    (0 until arr.length()).mapNotNull { i ->
-                        try {
-                            DiagnosticControl.fromJson(arr.getJSONObject(i))
-                        } catch (e: Exception) {
-                            warnings.add("diagnostic[$i]: ${e.message}")
-                            null
-                        }
-                    }
-                } else {
-                    emptyList()
-                }
-            val axisRegions =
-                parseArraySafe(json, "axisRegions", warnings) { j, w ->
-                    parseAxisRegion(j, w)
-                }
-            val gyro =
-                if (json.has("gyro")) {
-                    parseGyro(json.getJSONObject("gyro"), warnings)
-                } else {
-                    GyroConfig()
-                }
-            val moreActions =
-                if (json.has("moreActions")) {
-                    MoreActionsControl.fromJson(json.getJSONObject("moreActions"))
-                } else {
-                    MoreActionsControl()
-                }
-            val layout =
-                TouchLayout(
-                    version = version,
-                    name = json.optString("name", "Imported"),
-                    hideControllerBoundControls = json.optBoolean("hideControllerBoundControls", true),
-                    globalOpacity =
-                        json
-                            .optDouble(
-                                "globalOpacity",
-                                TouchBindings.DEFAULT_GLOBAL_OPACITY.toDouble(),
-                            ).toFloat(),
-                    sticks = sticks,
-                    buttons = buttons,
-                    sliders = sliders,
-                    radialMenus = radials,
-                    dpads = dpads,
-                    diagnostics = diagnostics,
-                    axisRegions = axisRegions,
-                    moreActions = moreActions,
-                    gyro = gyro,
-                )
-            if (warnings.isNotEmpty()) {
-                throw IllegalArgumentException(warnings.joinToString("; "))
-            }
-            validateTouchLayoutDomains(layout)?.let { throw IllegalArgumentException(it) }
-            return ParseResult(layout, warnings)
+            val normalized = resolveControlNames(json, warnings)
+            if (warnings.isNotEmpty()) return ParseResult(null, warnings)
+            return ParseResult(TouchLayout.fromJson(normalized), warnings)
         } catch (e: Exception) {
             warnings.add("Failed to parse touch layout: ${e.message}")
             try {
@@ -236,456 +160,173 @@ object HumanReadableConfig {
         }
     }
 
-    private fun parseStick(
-        j: JSONObject,
+    // Only axes and bindings have a different representation here. Leave the
+    // remaining fields, defaults and validation to the ordinary layout reader
+    private fun resolveControlNames(
+        source: JSONObject,
         warnings: MutableList<String>,
-    ): AnalogStickControl? {
-        val id = j.optString("id", "")
-        val axisX = resolveAxis(j, "axisX", warnings, "stick '$id'") ?: return null
-        val axisY = resolveAxis(j, "axisY", warnings, "stick '$id'") ?: return null
-        val buttonMode = j.optBoolean("buttonMode")
-        // Migration: old configs have single "sensitivity", new have sensitivityX/Y
-        val baseSens = j.optDouble("sensitivity", 1.0).toFloat()
-        val sensX = j.optDouble("sensitivityX", baseSens.toDouble()).toFloat()
-        val sensY = j.optDouble("sensitivityY", baseSens.toDouble()).toFloat()
-        return AnalogStickControl(
-            id = id,
-            xPct = j.getDouble("x").toFloat(),
-            yPct = j.getDouble("y").toFloat(),
-            sizeMult = j.optDouble("size", 1.0).toFloat(),
-            opacity = j.optDouble("opacity", 0.7).toFloat(),
-            axisX = axisX,
-            axisY = axisY,
-            invertX = j.optBoolean("invertX"),
-            invertY = j.optBoolean("invertY"),
-            deadzone = j.optInt("deadzone", 15),
-            responseCurve = ResponseCurve.valueOf(j.optString("responseCurve", "LINEAR")),
-            exponent = j.optDouble("exponent", TouchBindings.DEFAULT_EXPONENT.toDouble()).toFloat(),
-            sensitivityX = sensX,
-            sensitivityY = sensY,
-            floating = j.optBoolean("floating"),
-            floatingZone =
-                if (j.has("floatingZone")) {
-                    FloatingZone.fromJson(j.getJSONObject("floatingZone"))
-                } else {
-                    FloatingZone()
-                },
-            hapticFeedback = j.optBoolean("haptic", true),
-            mouseMode = j.optBoolean("mouseMode"),
-            mouseExponential = j.optBoolean("mouseExponential", true),
-            mouseExponentialMax = j.optDouble("mouseExponentialMax", 3.0).toFloat(),
-            mouseEdgeContinuousMovement = j.optBoolean("mouseEdgeContinuousMovement"),
-            mouseEdgeRegionPct =
-                j
-                    .optDouble(
-                        "mouseEdgeRegionPct",
-                        TouchBindings.DEFAULT_MOUSE_EDGE_REGION_PCT.toDouble(),
-                    ).toFloat(),
-            mouseScreenEdgeZonePct =
-                j
-                    .optDouble(
-                        "mouseScreenEdgeZonePct",
-                        TouchBindings.DEFAULT_MOUSE_SCREEN_EDGE_ZONE_PCT.toDouble(),
-                    ).toFloat(),
-            mouseEdgeMaxRatePct =
-                j
-                    .optDouble(
-                        "mouseEdgeMaxRatePct",
-                        TouchBindings.DEFAULT_MOUSE_EDGE_MAX_RATE_PCT.toDouble(),
-                    ).toFloat(),
-            buttonMode = buttonMode,
-            negXBinding =
-                if (buttonMode) {
-                    resolveBinding(j, "negXBinding", warnings, "stick '$id'")
-                        ?: TouchBindings.BTN_FIRE_PRIMARY
-                } else {
-                    TouchBindings.BTN_FIRE_PRIMARY
-                },
-            posXBinding =
-                if (buttonMode) {
-                    resolveBinding(j, "posXBinding", warnings, "stick '$id'")
-                        ?: TouchBindings.BTN_FIRE_PRIMARY
-                } else {
-                    TouchBindings.BTN_FIRE_PRIMARY
-                },
-            negYBinding =
-                if (buttonMode) {
-                    resolveBinding(j, "negYBinding", warnings, "stick '$id'")
-                        ?: TouchBindings.BTN_FIRE_PRIMARY
-                } else {
-                    TouchBindings.BTN_FIRE_PRIMARY
-                },
-            posYBinding =
-                if (buttonMode) {
-                    resolveBinding(j, "posYBinding", warnings, "stick '$id'")
-                        ?: TouchBindings.BTN_FIRE_PRIMARY
-                } else {
-                    TouchBindings.BTN_FIRE_PRIMARY
-                },
-            doubleTapBinding =
-                if (j.has("doubleTapBinding")) {
-                    resolveBinding(j, "doubleTapBinding", warnings, "stick '$id'", allowNone = true) ?: -1
-                } else {
-                    -1
-                },
-            doubleTapMode =
-                try {
-                    DoubleTapMode.valueOf(j.optString("doubleTapMode", "REPEAT_FIRE"))
-                } catch (
-                    _: IllegalArgumentException,
-                ) {
-                    DoubleTapMode.REPEAT_FIRE
-                },
-            extremeActions = parseStickExtremeActions(j, warnings, id),
+    ): JSONObject {
+        val layout = source.copyFields()
+        layout.put("name", source.optString("name", "Imported"))
+
+        fun controls(
+            key: String,
+            kind: String,
+            convert: (JSONObject, String) -> Unit,
+        ) {
+            layout.mapObjects(key, warnings) { item, _ ->
+                val id = item.optString("id", "")
+                item.put("id", id)
+                convert(item, "$kind '$id'")
+            }
+        }
+
+        fun axis(
+            item: JSONObject,
+            key: String,
+            context: String,
+            optional: Boolean = false,
+        ) = resolveField(
+            item,
+            key,
+            context,
+            warnings,
+            optional,
+            "axis",
+            TouchBindings::nameToAxis,
+            TouchBindings::isSupportedAxis,
         )
+
+        fun binding(
+            item: JSONObject,
+            key: String,
+            context: String,
+            optional: Boolean = false,
+        ) = resolveField(
+            item,
+            key,
+            context,
+            warnings,
+            optional,
+            "binding",
+            TouchBindings::nameToBinding,
+            TouchBindings::isSupportedBinding,
+        )
+
+        controls("sticks", "stick") { stick, context ->
+            axis(stick, "axisX", context)
+            axis(stick, "axisY", context)
+            val buttonMode = stick.optBoolean("buttonMode")
+            for (key in listOf("negXBinding", "posXBinding", "negYBinding", "posYBinding")) {
+                if (buttonMode) binding(stick, key, context) else stick.remove(key)
+            }
+            binding(stick, "doubleTapBinding", context, optional = true)
+            stick.mapObjects("extremeActions", warnings) { action, i ->
+                if (action.has("binding")) binding(action, "binding", "$context extreme action $i")
+            }
+        }
+        controls("buttons", "button") { button, context ->
+            binding(button, "binding", context)
+            binding(button, "longPressBinding", "$context long press", optional = true)
+        }
+        controls("sliders", "slider") { slider, context ->
+            axis(slider, "axis", context)
+        }
+        controls("radialMenus", "radial") { radial, context ->
+            if (radial.optJSONArray("segments") == null) {
+                warnings.add("Radial menu '${radial.getString("id")}': missing segments array")
+            }
+            radial.mapObjects("segments", warnings) { segment, i ->
+                binding(segment, "binding", "$context segment $i")
+            }
+            binding(radial, "centerBinding", "$context center", optional = true)
+        }
+        controls("dpads", "dpad") { dpad, context ->
+            for (key in listOf("up", "down", "left", "right")) binding(dpad, key, context)
+        }
+        controls("axisRegions", "axis_region") { region, context ->
+            axis(region, "axis", context)
+        }
+        if (layout.has("gyro")) {
+            val gyro = layout.getJSONObject("gyro").copyFields()
+            axis(gyro, "axisX", "gyro")
+            axis(gyro, "axisY", "gyro")
+            axis(gyro, "axisZ", "gyro", optional = true)
+            layout.put("gyro", gyro)
+        }
+        return layout
     }
 
-    private fun parseStickExtremeActions(
-        j: JSONObject,
+    // Copy just the objects we change so an import never rewrites the caller's preset
+    private fun JSONObject.copyFields(): JSONObject = JSONObject(this, keys().asSequence().toList().toTypedArray())
+
+    private fun JSONObject.mapObjects(
+        key: String,
         warnings: MutableList<String>,
-        stickId: String,
-    ): List<StickExtremeAction> {
-        val arr = j.optJSONArray("extremeActions") ?: return emptyList()
-        val actions = mutableListOf<StickExtremeAction>()
-        for (i in 0 until arr.length()) {
+        convert: (JSONObject, Int) -> Unit,
+    ) {
+        if (!has(key)) return
+        val source = getJSONArray(key)
+        val result = JSONArray()
+        for (i in 0 until source.length()) {
             try {
-                val item = arr.getJSONObject(i)
-                val binding =
-                    if (item.has("binding")) {
-                        resolveBinding(item, "binding", warnings, "stick '$stickId' extreme action $i")
-                    } else {
-                        TouchBindings.BTN_AFTERBURNER
-                    } ?: continue
-                actions.add(
-                    normalizeStickExtremeAction(
-                        StickExtremeAction.fromJson(item).copy(binding = binding),
-                    ),
-                )
-            } catch (e: Exception) {
-                warnings.add("stick '$stickId' extreme action $i: ${e.message}")
-            }
-        }
-        return actions
-    }
-
-    private fun parseButton(
-        j: JSONObject,
-        warnings: MutableList<String>,
-    ): ButtonControl? {
-        val id = j.optString("id", "")
-        val binding = resolveBinding(j, "binding", warnings, "button '$id'") ?: return null
-        val longPressBinding =
-            if (j.has("longPressBinding")) {
-                resolveBinding(j, "longPressBinding", warnings, "button '$id' long press", allowNone = true) ?: -1
-            } else {
-                -1
-            }
-        return ButtonControl(
-            id = id,
-            xPct = j.getDouble("x").toFloat(),
-            yPct = j.getDouble("y").toFloat(),
-            sizeMult = j.optDouble("size", 1.0).toFloat(),
-            opacity = j.optDouble("opacity", 0.7).toFloat(),
-            binding = binding,
-            label = j.optString("label", ""),
-            shape = ButtonShape.valueOf(j.optString("shape", "CIRCLE")),
-            toggle = j.optBoolean("toggle"),
-            hapticFeedback = j.optBoolean("haptic", true),
-            longPressEnabled = j.optBoolean("longPressEnabled"),
-            longPressBinding = longPressBinding,
-            longPressDurationMs =
-                normalizeButtonLongPressDurationMs(
-                    j.optInt(
-                        "longPressDurationMs",
-                        TouchBindings.DEFAULT_LONG_PRESS_DURATION_MS,
-                    ),
-                ),
-        )
-    }
-
-    private fun parseSlider(
-        j: JSONObject,
-        warnings: MutableList<String>,
-    ): SliderControl? {
-        val id = j.optString("id", "")
-        val axis = resolveAxis(j, "axis", warnings, "slider '$id'") ?: return null
-        return SliderControl(
-            id = id,
-            xPct = j.getDouble("x").toFloat(),
-            yPct = j.getDouble("y").toFloat(),
-            sizeMult = j.optDouble("size", 1.0).toFloat(),
-            opacity = j.optDouble("opacity", 0.7).toFloat(),
-            axis = axis,
-            orientation = SliderOrientation.valueOf(j.optString("orientation", "VERTICAL")),
-            responseCurve = ResponseCurve.valueOf(j.optString("responseCurve", "LINEAR")),
-            exponent = j.optDouble("exponent", TouchBindings.DEFAULT_EXPONENT.toDouble()).toFloat(),
-            sensitivity = j.optDouble("sensitivity", 1.0).toFloat(),
-            springBack = j.optBoolean("springBack", true),
-        )
-    }
-
-    private fun parseRadial(
-        j: JSONObject,
-        warnings: MutableList<String>,
-    ): RadialMenuControl? {
-        val id = j.optString("id", "")
-        val segArr = j.optJSONArray("segments")
-        if (segArr == null) {
-            warnings.add("Radial menu '$id': missing segments array")
-            return null
-        }
-        val segments = mutableListOf<RadialSegment>()
-        for (i in 0 until segArr.length()) {
-            val sj = segArr.getJSONObject(i)
-            val binding = resolveBinding(sj, "binding", warnings, "radial '$id' segment $i")
-            if (binding != null) {
-                segments.add(
-                    RadialSegment(
-                        label = sj.getString("label"),
-                        binding = binding,
-                        iconRes = sj.optString("iconRes", ""),
-                        weaponIndex = sj.optInt("wpnIdx", -1),
-                        bindingType = sj.optString("bindingType", "keycode"),
-                    ),
-                )
-            }
-        }
-        val centerBinding =
-            if (j.has("centerBinding")) {
-                resolveBinding(j, "centerBinding", warnings, "radial '$id' center", allowNone = true) ?: -1
-            } else {
-                -1
-            }
-        return RadialMenuControl(
-            id = id,
-            xPct = j.getDouble("x").toFloat(),
-            yPct = j.getDouble("y").toFloat(),
-            sizeMult = j.optDouble("size", 1.0).toFloat(),
-            ringSizeMult = j.optDouble("ringSize", 1.0).toFloat(),
-            opacity = j.optDouble("opacity", 0.7).toFloat(),
-            segments = segments,
-            centerLabel = j.optString("centerLabel", ""),
-            centerBinding = centerBinding,
-            hapticFeedback = j.optBoolean("haptic", true),
-            presentation =
-                runCatching {
-                    SelectorPresentation.valueOf(j.optString("presentation", SelectorPresentation.WHEEL.name))
-                }.getOrDefault(SelectorPresentation.WHEEL),
-            stripOrientation =
-                runCatching {
-                    SliderOrientation.valueOf(j.optString("stripOrientation", SliderOrientation.HORIZONTAL.name))
-                }.getOrDefault(SliderOrientation.HORIZONTAL),
-            stripDragSpanWidthPct = j.optDouble("stripDragSpanWidthPct", 20.0).toFloat(),
-            stripLabelAngleDeg = j.optDouble("stripLabelAngleDeg", 0.0).toFloat(),
-            stripSelectedScale =
-                j.optDouble("stripSelectedScale", DEFAULT_SCROLL_STRIP_SELECTED_SCALE.toDouble()).toFloat(),
-            stripCardScale =
-                j
-                    .optDouble("stripCardScale", DEFAULT_SCROLL_STRIP_CARD_SCALE.toDouble())
-                    .toFloat()
-                    .coerceIn(MIN_SCROLL_STRIP_CARD_SCALE, MAX_SCROLL_STRIP_CARD_SCALE),
-            stripRowOffset =
-                runCatching {
-                    ScrollStripRowOffset.valueOf(
-                        j.optString("stripRowOffset", ScrollStripRowOffset.ABOVE_LEFT.name),
-                    )
-                }.getOrDefault(ScrollStripRowOffset.ABOVE_LEFT),
-        )
-    }
-
-    private fun parseDPad(
-        j: JSONObject,
-        warnings: MutableList<String>,
-    ): DPadControl? {
-        val id = j.optString("id", "")
-        val up = resolveBinding(j, "up", warnings, "dpad '$id'") ?: return null
-        val down = resolveBinding(j, "down", warnings, "dpad '$id'") ?: return null
-        val left = resolveBinding(j, "left", warnings, "dpad '$id'") ?: return null
-        val right = resolveBinding(j, "right", warnings, "dpad '$id'") ?: return null
-        return DPadControl(
-            id = id,
-            xPct = j.getDouble("x").toFloat(),
-            yPct = j.getDouble("y").toFloat(),
-            sizeMult = j.optDouble("size", 1.0).toFloat(),
-            opacity = j.optDouble("opacity", 0.7).toFloat(),
-            mode = DPadMode.valueOf(j.optString("mode", "INDIVIDUAL")),
-            upBinding = up,
-            downBinding = down,
-            leftBinding = left,
-            rightBinding = right,
-            swipeThreshold =
-                j
-                    .optDouble(
-                        "swipeThreshold",
-                        TouchBindings.DEFAULT_SWIPE_THRESHOLD.toDouble(),
-                    ).toFloat(),
-            hapticFeedback = j.optBoolean("haptic", true),
-        )
-    }
-
-    private fun parseGyro(
-        j: JSONObject,
-        warnings: MutableList<String>,
-    ): GyroConfig {
-        val axisX =
-            resolveAxis(j, "axisX", warnings, "gyro")
-                ?: TouchBindings.AXIS_RIGHT_X
-        val axisY =
-            resolveAxis(j, "axisY", warnings, "gyro")
-                ?: TouchBindings.AXIS_RIGHT_Y
-        val axisZ =
-            if (j.has("axisZ")) {
-                resolveAxis(j, "axisZ", warnings, "gyro", allowNone = true) ?: -1
-            } else {
-                -1
-            }
-        return GyroConfig(
-            enabled = j.optBoolean("enabled"),
-            activation = GyroActivation.valueOf(j.optString("activation", "ALWAYS")),
-            mode = GyroMode.valueOf(j.optString("mode", "ABSOLUTE")),
-            invertX = j.optBoolean("invertX"),
-            invertY = j.optBoolean("invertY"),
-            invertZ = j.optBoolean("invertZ"),
-            axisX = axisX,
-            axisY = axisY,
-            axisZ = axisZ,
-            deadzoneX = j.optDouble("deadzoneX", 0.1).toFloat(),
-            deadzoneY = j.optDouble("deadzoneY", 0.1).toFloat(),
-            deadzoneZ = j.optDouble("deadzoneZ", 0.3).toFloat(),
-            maxAngleX = j.optDouble("maxAngleX", 0.436).toFloat(),
-            maxAngleY = j.optDouble("maxAngleY", 0.436).toFloat(),
-            maxAngleZ = j.optDouble("maxAngleZ", 0.436).toFloat(),
-        )
-    }
-
-    private fun parseAxisRegion(
-        j: JSONObject,
-        warnings: MutableList<String>,
-    ): AxisRegionControl? {
-        val id = j.optString("id", "")
-        val axis = resolveAxis(j, "axis", warnings, "axis_region '$id'") ?: return null
-        return AxisRegionControl(
-            id = id,
-            axis = axis,
-            orientation = SliderOrientation.valueOf(j.optString("orientation", "VERTICAL")),
-            zone = if (j.has("zone")) FloatingZone.fromJson(j.getJSONObject("zone")) else FloatingZone(),
-            sensitivity = j.optDouble("sensitivity", 1.0).toFloat(),
-            responseCurve = ResponseCurve.valueOf(j.optString("responseCurve", "LINEAR")),
-            exponent = j.optDouble("exponent", TouchBindings.DEFAULT_EXPONENT.toDouble()).toFloat(),
-            opacity = j.optDouble("opacity", 0.3).toFloat(),
-        )
-    }
-
-    // ── Binding / axis field resolution (string or integer) ──
-
-    /** Resolve a field that may be a string name or an integer. Returns null on error. */
-    private fun resolveBinding(
-        j: JSONObject,
-        key: String,
-        warnings: MutableList<String>,
-        context: String,
-        allowNone: Boolean = false,
-    ): Int? {
-        if (!j.has(key)) {
-            warnings.add("$context: missing required field '$key'")
-            return null
-        }
-        val raw = j.get(key)
-        if (raw is Int || raw is Long) {
-            val value = (raw as Number).toLong()
-            if (allowNone && value == -1L) return -1
-            if (value in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() &&
-                TouchBindings.isSupportedBinding(value.toInt())
-            ) {
-                return value.toInt()
-            }
-            warnings.add("$context: unsupported binding '$value' for field '$key'")
-            return null
-        }
-        if (raw is Number) {
-            warnings.add("$context: field '$key' must be an integer or maintained binding name")
-            return null
-        }
-        val name = raw.toString()
-        val resolved = TouchBindings.nameToBinding(name)
-        if (resolved == null) {
-            warnings.add("$context: unknown binding name '$name' for field '$key'")
-        }
-        if (resolved != null && !TouchBindings.isSupportedBinding(resolved)) {
-            warnings.add("$context: unsupported binding '$resolved' for field '$key'")
-            return null
-        }
-        return resolved
-    }
-
-    /** Resolve an axis field that may be a string name or an integer. */
-    private fun resolveAxis(
-        j: JSONObject,
-        key: String,
-        warnings: MutableList<String>,
-        context: String,
-        allowNone: Boolean = false,
-    ): Int? {
-        if (!j.has(key)) {
-            warnings.add("$context: missing required field '$key'")
-            return null
-        }
-        val raw = j.get(key)
-        if (raw is Int || raw is Long) {
-            val value = (raw as Number).toLong()
-            if (allowNone && value == -1L) return -1
-            if (value in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() &&
-                TouchBindings.isSupportedAxis(value.toInt())
-            ) {
-                return value.toInt()
-            }
-            warnings.add("$context: unsupported axis '$value' for field '$key'")
-            return null
-        }
-        if (raw is Number) {
-            warnings.add("$context: field '$key' must be an integer or maintained axis name")
-            return null
-        }
-        val name = raw.toString()
-        val resolved = TouchBindings.nameToAxis(name)
-        if (resolved == null) {
-            warnings.add("$context: unknown axis name '$name' for field '$key'")
-        }
-        if (resolved != null && !TouchBindings.isSupportedAxis(resolved)) {
-            warnings.add("$context: unsupported axis '$resolved' for field '$key'")
-            return null
-        }
-        return resolved
-    }
-
-    /** Parse a JSON array, skipping elements that fail to parse. */
-    private fun <T> parseArraySafe(
-        parent: JSONObject,
-        key: String,
-        warnings: MutableList<String>,
-        parse: (JSONObject, MutableList<String>) -> T?,
-    ): List<T> {
-        val arr = parent.optJSONArray(key) ?: return emptyList()
-        val result = mutableListOf<T>()
-        for (i in 0 until arr.length()) {
-            try {
-                val item = parse(arr.getJSONObject(i), warnings)
-                if (item != null) result.add(item)
+                val item = source.getJSONObject(i).copyFields()
+                convert(item, i)
+                result.put(item)
             } catch (e: Exception) {
                 warnings.add("$key[$i]: parse error: ${e.message}")
             }
         }
-        return result
+        put(key, result)
+    }
+
+    private fun resolveField(
+        item: JSONObject,
+        key: String,
+        context: String,
+        warnings: MutableList<String>,
+        optional: Boolean,
+        kind: String,
+        fromName: (String) -> Int?,
+        supported: (Int) -> Boolean,
+    ) {
+        if (!item.has(key)) {
+            if (!optional) warnings.add("$context: missing required field '$key'")
+            return
+        }
+        val raw = item.get(key)
+        val value =
+            when (raw) {
+                is Int, is Long -> {
+                    (raw as Number).toLong()
+                }
+
+                is Number -> {
+                    warnings.add("$context: field '$key' must be an integer or maintained $kind name")
+                    return
+                }
+
+                else -> {
+                    val resolved = fromName(raw.toString())
+                    if (resolved == null) {
+                        warnings.add("$context: unknown $kind name '$raw' for field '$key'")
+                        return
+                    }
+                    resolved.toLong()
+                }
+            }
+        if (optional && raw is Number && value == -1L) return
+        if (value !in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() || !supported(value.toInt())) {
+            warnings.add("$context: unsupported $kind '$value' for field '$key'")
+            return
+        }
+        item.put(key, value.toInt())
     }
 
     // ── Controller Config: human-readable ──
 
-    fun controllerConfigToHumanJson(
-        bindings: Map<String, String>,
-        inverts: Set<String>,
-        thresholds: Map<String, Int> = emptyMap(),
-        axisResponses: Map<String, ControllerAxisResponse> = emptyMap(),
-    ): JSONObject {
+    internal fun controllerConfigToHumanJson(config: ControllerConfigState): JSONObject {
+        val (bindings, inverts, thresholds, axisResponses) = config
         val j = JSONObject()
         j.put("type", "controller_config")
         j.put("version", 1)
@@ -706,14 +347,7 @@ object HumanReadableConfig {
         return j
     }
 
-    data class ControllerConfigData(
-        val bindings: Map<String, String>,
-        val inverts: Set<String>,
-        val thresholds: Map<String, Int>,
-        val axisResponses: Map<String, ControllerAxisResponse>,
-    )
-
-    fun humanJsonToControllerConfig(json: JSONObject): ParseResult<ControllerConfigData> {
+    internal fun humanJsonToControllerConfig(json: JSONObject): ParseResult<ControllerConfigState> {
         val warnings = mutableListOf<String>()
         try {
             if (!json.has("bindings")) {
@@ -732,10 +366,11 @@ object HumanReadableConfig {
                     inverts.add(invertsArr.getString(i))
                 }
             }
-            val thresholds = mutableMapOf<String, Int>()
-            val tObj = json.optJSONObject("thresholds")
-            if (tObj != null) {
-                for (key in tObj.keys()) thresholds[key] = tObj.getInt(key).coerceIn(0, 95)
+            val thresholds = defaultThresholds().toMutableMap()
+            json.optJSONObject("thresholds")?.let { values ->
+                for (key in values.keys()) {
+                    if (key in thresholds) thresholds[key] = values.getInt(key).coerceIn(0, 95)
+                }
             }
             val axisResponses = mutableMapOf<String, ControllerAxisResponse>()
             val eObj = json.optJSONObject("axis_responses")
@@ -744,7 +379,15 @@ object HumanReadableConfig {
                     axisResponses[key] = ControllerAxisResponse.fromJson(eObj.getJSONObject(key))
                 }
             }
-            return ParseResult(ControllerConfigData(bindings, inverts, thresholds, axisResponses), warnings)
+            return ParseResult(
+                ControllerConfigState(
+                    bindings,
+                    inverts,
+                    thresholds,
+                    clampedControllerAxisResponses(axisResponses, bindings),
+                ),
+                warnings,
+            )
         } catch (e: Exception) {
             warnings.add("Controller config parse failed: ${e.message}")
             Log.e(TAG, "Controller config parse failed", e)

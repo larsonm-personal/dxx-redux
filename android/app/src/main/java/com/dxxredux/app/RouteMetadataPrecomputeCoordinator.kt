@@ -91,7 +91,7 @@ internal fun countImportedCdAudioTracks(sources: List<AudioSourceManager.AudioSo
 internal object RouteMetadataPrecomputeOrdering {
     fun order(
         jobs: List<RouteMetadataPrecomputeJob>,
-        recent: ResumeSaveBridge.ResumeSaveCandidate?,
+        recent: SaveSummary?,
         focusedSourceIdentity: String? = null,
         attemptedAtMs: (RouteMetadataPrecomputeJob) -> Long = { 0L },
     ): List<RouteMetadataPrecomputeJob> =
@@ -112,7 +112,7 @@ internal object RouteMetadataPrecomputeOrdering {
 
     fun matchesRecentLevel(
         job: RouteMetadataPrecomputeJob,
-        recent: ResumeSaveBridge.ResumeSaveCandidate?,
+        recent: SaveSummary?,
     ): Boolean =
         recent != null &&
             job.target.game == recent.game &&
@@ -126,7 +126,7 @@ internal object RouteMetadataPrecomputeOrdering {
 
     fun matchesRecentMission(
         job: RouteMetadataPrecomputeJob,
-        recent: ResumeSaveBridge.ResumeSaveCandidate?,
+        recent: SaveSummary?,
     ): Boolean =
         recent != null &&
             recent.missionName.isNotBlank() &&

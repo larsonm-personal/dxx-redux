@@ -138,6 +138,19 @@ class DiscDatabaseContractTest {
     }
 
     @Test
+    fun unusableTracklistLabelDoesNotHideAMaintainedName() {
+        val track =
+            JSONObject()
+                .put("track", 3)
+                .put("name", "Maintained Title")
+                .put("name_source", "tracklist")
+                .put("tracklist_name", "[unknown] - [untitled]")
+        assertEquals("Maintained Title", fingerprintTrackName(track))
+        track.put("name", "  ")
+        assertEquals("Track 3", fingerprintTrackName(track))
+    }
+
+    @Test
     fun fingerprintProjectionPrefersCuratedTracklistName() {
         val albums =
             """

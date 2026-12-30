@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,7 +51,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -132,7 +130,7 @@ internal fun saveExplorerPageIndexAfter(
 
 internal data class SaveExplorerRow(
     val slotIndex: Int,
-    val slot: SaveExplorerBridge.SaveExplorerSlot?,
+    val slot: SaveExplorerSlot?,
 )
 
 internal data class SaveExplorerDetailRow(
@@ -143,10 +141,10 @@ internal data class SaveExplorerDetailRow(
 @Composable
 internal fun SaveExplorerDialog(
     filesDir: File,
-    resumeOptions: ResumeSaveBridge.ResumeSaveOptions? = null,
+    resumeOptions: ResumeSaveOptions? = null,
     refreshTrigger: Int = 0,
     canLaunchGame: (String) -> Boolean,
-    onLoadCandidate: (ResumeSaveBridge.ResumeSaveCandidate) -> Unit,
+    onLoadCandidate: (SaveSummary) -> Unit,
     onChanged: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -161,12 +159,12 @@ internal fun SaveExplorerDialog(
     var selectedPilot by remember { mutableStateOf("") }
     var selectedMission by remember { mutableStateOf("") }
     var orphanOnly by remember { mutableStateOf(false) }
-    var pendingDelete by remember { mutableStateOf<SaveExplorerBridge.SaveExplorerSlot?>(null) }
-    var pendingDetails by remember { mutableStateOf<SaveExplorerBridge.SaveExplorerSlot?>(null) }
+    var pendingDelete by remember { mutableStateOf<SaveExplorerSlot?>(null) }
+    var pendingDetails by remember { mutableStateOf<SaveExplorerSlot?>(null) }
     var deleteError by remember { mutableStateOf<String?>(null) }
 
     var slots by remember(refreshKey, refreshTrigger) {
-        mutableStateOf<List<SaveExplorerBridge.SaveExplorerSlot>?>(null)
+        mutableStateOf<List<SaveExplorerSlot>?>(null)
     }
     var slotsProgress by remember(refreshKey, refreshTrigger) {
         mutableStateOf(MetadataLoadProgress("Scanning saves", 0, 2))
@@ -179,11 +177,15 @@ internal fun SaveExplorerDialog(
         slots = loadedSlots
         slotsProgress = MetadataLoadProgress("Save list ready", 2, 2)
     }
-    val gameOptions = remember(slots) { slots?.map { it.game }?.filter { it.isNotBlank() }?.distinct() ?: emptyList() }
+    val gameOptions =
+        remember(slots) {
+            slots?.map { it.save.game }?.filter { it.isNotBlank() }?.distinct()
+                ?: emptyList()
+        }
     val scopeOptions =
         remember(slots, selectedGame) {
             slots
-                ?.filter { selectedGame.isBlank() || it.game == selectedGame }
+                ?.filter { selectedGame.isBlank() || it.save.game == selectedGame }
                 ?.map { it.scope.ifBlank { "single" } }
                 ?.distinct()
                 ?: emptyList()
@@ -191,8 +193,8 @@ internal fun SaveExplorerDialog(
     val pilotOptions =
         remember(slots, selectedGame, selectedScope) {
             slots
-                ?.filter { it.game == selectedGame && it.scope == selectedScope }
-                ?.map { it.pilot.ifBlank { it.callsign } }
+                ?.filter { it.save.game == selectedGame && it.scope == selectedScope }
+                ?.map { it.pilot.ifBlank { it.save.callsign } }
                 ?.filter { it.isNotBlank() }
                 ?.distinct()
                 ?: emptyList()
@@ -201,10 +203,10 @@ internal fun SaveExplorerDialog(
         remember(slots, selectedGame, selectedScope, selectedPilot) {
             slots
                 ?.filter {
-                    it.game == selectedGame &&
+                    it.save.game == selectedGame &&
                         it.scope == selectedScope &&
-                        (selectedPilot.isBlank() || it.pilot == selectedPilot || it.callsign == selectedPilot)
-                }?.map { it.missionKey.ifBlank { it.missionName } }
+                        (selectedPilot.isBlank() || it.pilot == selectedPilot || it.save.callsign == selectedPilot)
+                }?.map { it.missionKey.ifBlank { it.save.missionName } }
                 ?.filter { it.isNotBlank() }
                 ?.distinct()
                 ?: emptyList()
@@ -324,7 +326,7 @@ internal fun SaveExplorerDialog(
                                     try {
                                         val uri =
                                             withContext(Dispatchers.IO) {
-                                                val source = File(slot.path)
+                                                val source = File(slot.save.path)
                                                 FileProviderGrantStore.publish(
                                                     context,
                                                     FileProviderGrantStore.FILE_VIEW,
@@ -388,7 +390,7 @@ internal fun SaveExplorerDialog(
                     buildString {
                         append(saveExplorerIdentityLine(slot))
                         append("\n")
-                        append(slot.relativePath.ifBlank { slot.path })
+                        append(slot.save.relativePath.ifBlank { slot.save.path })
                     },
                 )
             },
@@ -527,9 +529,9 @@ private fun SaveExplorerTabButton(
 @Composable
 private fun SaveExplorerPage(
     mode: SaveExplorerMode,
-    slots: List<SaveExplorerBridge.SaveExplorerSlot>?,
+    slots: List<SaveExplorerSlot>?,
     slotsProgress: MetadataLoadProgress,
-    resumeOptions: ResumeSaveBridge.ResumeSaveOptions?,
+    resumeOptions: ResumeSaveOptions?,
     selectedGame: String,
     gameOptions: List<String>,
     onGameSelected: (String) -> Unit,
@@ -545,10 +547,10 @@ private fun SaveExplorerPage(
     orphanOnly: Boolean,
     onOrphanOnlyChanged: (Boolean) -> Unit,
     canLaunchGame: (String) -> Boolean,
-    onOpenDetails: (SaveExplorerBridge.SaveExplorerSlot) -> Unit,
-    onLoadCandidate: (ResumeSaveBridge.ResumeSaveCandidate) -> Unit,
-    onDelete: (SaveExplorerBridge.SaveExplorerSlot) -> Unit,
-    onShare: (SaveExplorerBridge.SaveExplorerSlot) -> Unit,
+    onOpenDetails: (SaveExplorerSlot) -> Unit,
+    onLoadCandidate: (SaveSummary) -> Unit,
+    onDelete: (SaveExplorerSlot) -> Unit,
+    onShare: (SaveExplorerSlot) -> Unit,
 ) {
     when (mode) {
         SaveExplorerMode.Choose -> {
@@ -565,7 +567,7 @@ private fun SaveExplorerPage(
                 slotsProgress = slotsProgress,
                 rows =
                     remember(slots) {
-                        saveExplorerRecentSlots(slots.orEmpty()).map { SaveExplorerRow(it.slot, it) }
+                        saveExplorerRecentSlots(slots.orEmpty()).map { SaveExplorerRow(it.save.slot, it) }
                     },
                 canLaunchGame = canLaunchGame,
                 onOpenDetails = onOpenDetails,
@@ -627,7 +629,7 @@ private fun SaveExplorerPage(
                             slots
                                 .orEmpty()
                                 .filter { !orphanOnly || it.orphan }
-                                .map { SaveExplorerRow(it.slot, it) }
+                                .map { SaveExplorerRow(it.save.slot, it) }
                         },
                     canLaunchGame = canLaunchGame,
                     onOpenDetails = onOpenDetails,
@@ -643,14 +645,14 @@ private fun SaveExplorerPage(
 
 @Composable
 private fun SaveExplorerSlotPageBody(
-    slots: List<SaveExplorerBridge.SaveExplorerSlot>?,
+    slots: List<SaveExplorerSlot>?,
     slotsProgress: MetadataLoadProgress,
     rows: List<SaveExplorerRow>,
     canLaunchGame: (String) -> Boolean,
-    onOpenDetails: (SaveExplorerBridge.SaveExplorerSlot) -> Unit,
-    onLoadCandidate: (ResumeSaveBridge.ResumeSaveCandidate) -> Unit,
-    onDelete: (SaveExplorerBridge.SaveExplorerSlot) -> Unit,
-    onShare: (SaveExplorerBridge.SaveExplorerSlot) -> Unit,
+    onOpenDetails: (SaveExplorerSlot) -> Unit,
+    onLoadCandidate: (SaveSummary) -> Unit,
+    onDelete: (SaveExplorerSlot) -> Unit,
+    onShare: (SaveExplorerSlot) -> Unit,
     modifier: Modifier = Modifier.fillMaxSize(),
 ) {
     if (slots == null) {
@@ -668,7 +670,7 @@ private fun SaveExplorerSlotPageBody(
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             items(rows, key = { row ->
-                "${row.slotIndex}:${row.slot?.path.orEmpty()}"
+                "${row.slotIndex}:${row.slot?.save?.path.orEmpty()}"
             }) { row ->
                 SaveExplorerSlotRow(
                     row = row,
@@ -680,14 +682,14 @@ private fun SaveExplorerSlotPageBody(
                 )
             }
         }
-        SharedLazyListScrollArrows(slotListState)
+        SharedScrollArrows(slotListState)
     }
 }
 
 @Composable
 private fun SaveExplorerChooseSaveTab(
-    options: ResumeSaveBridge.ResumeSaveOptions?,
-    onLoadCandidate: (ResumeSaveBridge.ResumeSaveCandidate) -> Unit,
+    options: ResumeSaveOptions?,
+    onLoadCandidate: (SaveSummary) -> Unit,
     modifier: Modifier,
 ) {
     val choices = remember(options) { options?.let(::resumeSaveChoiceRows).orEmpty() }
@@ -712,20 +714,17 @@ private fun SaveExplorerChooseSaveTab(
                 SaveExplorerChooseSaveRow(choiceRow, onLoadCandidate)
             }
         }
-        SharedLazyListScrollArrows(listState)
+        SharedScrollArrows(listState)
     }
 }
 
 @Composable
 private fun SaveExplorerChooseSaveRow(
     choiceRow: ResumeSaveChoiceRow,
-    onLoadCandidate: (ResumeSaveBridge.ResumeSaveCandidate) -> Unit,
+    onLoadCandidate: (SaveSummary) -> Unit,
 ) {
     val choice = choiceRow.candidate
-    val thumbnail =
-        remember(choice.path, choice.saveTimeUnixSeconds, choice.thumbnailRgb6) {
-            decodeResumeSaveThumbnail(choice)
-        }
+    val thumbnail = rememberSaveThumbnail(choice)
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(6.dp),
@@ -759,92 +758,56 @@ private fun SaveExplorerChooseSaveRow(
 }
 
 internal fun saveExplorerSaveSetRows(
-    slots: List<SaveExplorerBridge.SaveExplorerSlot>,
+    slots: List<SaveExplorerSlot>,
     selectedGame: String,
     selectedScope: String,
     selectedPilot: String,
     selectedMission: String,
 ): List<SaveExplorerRow> {
-    val bySlot =
-        slots
-            .filter {
-                it.slot in 0..9 &&
-                    it.game == selectedGame &&
-                    it.scope == selectedScope &&
-                    (
-                        selectedPilot.isBlank() || it.pilot == selectedPilot ||
-                            it.callsign == selectedPilot
-                    ) &&
-                    (
-                        selectedMission.isBlank() ||
-                            it.missionKey == selectedMission ||
-                            it.missionName == selectedMission
-                    )
-            }.groupBy { it.slot }
-            .mapValues { (_, slotSaves) ->
-                slotSaves.maxWithOrNull(
-                    compareBy<SaveExplorerBridge.SaveExplorerSlot> { saveExplorerSortTimestamp(it) }
-                        .thenBy { saveExplorerKindPriority(it.saveKind) }
-                        .thenByDescending { it.modifiedUnixSeconds },
-                )
-            }
-
     val occupied =
-        bySlot
-            .values
-            .filterNotNull()
-            .sortedWith(
-                compareByDescending<SaveExplorerBridge.SaveExplorerSlot> { saveExplorerSortTimestamp(it) }
-                    .thenByDescending { saveExplorerKindPriority(it.saveKind) }
-                    .thenByDescending { it.modifiedUnixSeconds }
-                    .thenBy { it.slot },
-            ).map { SaveExplorerRow(it.slot, it) }
-    val empty =
-        (0..9)
-            .filter { it !in bySlot }
-            .map { SaveExplorerRow(it, null) }
-    return occupied + empty
+        slots
+            .filter { slot ->
+                val save = slot.save
+                save.slot in 0..9 && save.game == selectedGame && slot.scope == selectedScope &&
+                    (selectedPilot.isBlank() || slot.pilot == selectedPilot || save.callsign == selectedPilot) &&
+                    (
+                        selectedMission.isBlank() || slot.missionKey == selectedMission ||
+                            save.missionName == selectedMission
+                    )
+            }.sortedWith(saveExplorerOrder)
+            .distinctBy { it.save.slot }
+            .map { SaveExplorerRow(it.save.slot, it) }
+    val used = occupied.map { it.slotIndex }.toSet()
+    return occupied + (0..9).filterNot { it in used }.map { SaveExplorerRow(it, null) }
 }
 
-internal fun saveExplorerRecentSlots(
-    slots: List<SaveExplorerBridge.SaveExplorerSlot>,
-): List<SaveExplorerBridge.SaveExplorerSlot> =
-    slots
-        .sortedWith(
-            compareByDescending<SaveExplorerBridge.SaveExplorerSlot> { it.saveTimeUnixSeconds }
-                .thenByDescending { saveExplorerKindPriority(it.saveKind) }
-                .thenBy { it.relativePath.ifBlank { it.path } },
-        ).distinctBy { saveExplorerRecentDedupKey(it) }
-        .take(10)
+private val saveExplorerOrder =
+    compareByDescending<SaveExplorerSlot> { it.sortTimestamp }
+        .thenByDescending { it.saveKindPriority }
+        .thenByDescending { it.modifiedUnixSeconds }
+        .thenBy { it.save.relativePath.ifBlank { it.save.path } }
 
-private fun saveExplorerSortTimestamp(slot: SaveExplorerBridge.SaveExplorerSlot): Long =
-    slot.saveTimeUnixSeconds.takeIf { it > 0L } ?: slot.modifiedUnixSeconds
+private val SaveExplorerSlot.sortTimestamp: Long
+    get() = save.saveTimeUnixSeconds.takeIf { it > 0L } ?: modifiedUnixSeconds
 
-// Keep in sync with android_save_meta_kind_priority in android_save_meta.c.
-private fun saveExplorerKindPriority(kind: String): Int =
-    when (kind) {
-        "auto_abort" -> 6
-        "auto_exit" -> 5
-        "auto_minimize" -> 4
-        "auto_progress" -> 3
-        "auto_periodic" -> 2
-        else -> 1
-    }
+internal fun saveExplorerRecentSlots(slots: List<SaveExplorerSlot>): List<SaveExplorerSlot> =
+    slots.sortedWith(saveExplorerOrder).distinctBy(::saveExplorerRecentDedupKey).take(10)
 
-private fun saveExplorerRecentDedupKey(slot: SaveExplorerBridge.SaveExplorerSlot): String {
-    if (!slot.saveKind.startsWith("auto_")) {
-        return "file:" + slot.path.ifBlank { slot.relativePath }
+private fun saveExplorerRecentDedupKey(slot: SaveExplorerSlot): String {
+    val save = slot.save
+    if (!save.saveKind.startsWith("auto_")) {
+        return "file:" + save.path.ifBlank { save.relativePath }
     }
     return listOf(
-        slot.game,
+        save.game,
         slot.scope.ifBlank { "single" },
-        slot.pilot.ifBlank { slot.callsign }.lowercase(Locale.US),
-        slot.missionKey.ifBlank { slot.missionName }.lowercase(Locale.US),
-        slot.saveTimeUnixSeconds.toString(),
-        slot.levelNum.toString(),
-        slot.levelName.lowercase(Locale.US),
-        slot.levelSeconds.toString(),
-        slot.totalSeconds.toString(),
+        slot.pilot.ifBlank { save.callsign }.lowercase(Locale.US),
+        slot.missionKey.ifBlank { save.missionName }.lowercase(Locale.US),
+        slot.sortTimestamp.toString(),
+        save.levelNum.toString(),
+        save.levelName.lowercase(Locale.US),
+        save.levelSeconds.toString(),
+        save.totalSeconds.toString(),
         slot.sizeBytes.toString(),
     ).joinToString("|")
 }
@@ -853,30 +816,14 @@ private fun saveExplorerRecentDedupKey(slot: SaveExplorerBridge.SaveExplorerSlot
 private fun SaveExplorerSlotRow(
     row: SaveExplorerRow,
     canLaunchGame: (String) -> Boolean,
-    onOpenDetails: (SaveExplorerBridge.SaveExplorerSlot) -> Unit,
-    onLoadCandidate: (ResumeSaveBridge.ResumeSaveCandidate) -> Unit,
-    onDelete: (SaveExplorerBridge.SaveExplorerSlot) -> Unit,
-    onShare: (SaveExplorerBridge.SaveExplorerSlot) -> Unit,
+    onOpenDetails: (SaveExplorerSlot) -> Unit,
+    onLoadCandidate: (SaveSummary) -> Unit,
+    onDelete: (SaveExplorerSlot) -> Unit,
+    onShare: (SaveExplorerSlot) -> Unit,
 ) {
     val slot = row.slot
-    val candidateState =
-        produceState<ResumeSaveBridge.ResumeSaveCandidate?>(
-            initialValue = null,
-            slot?.path,
-            slot?.saveTimeUnixSeconds,
-        ) {
-            value =
-                if (slot != null) {
-                    withContext(Dispatchers.IO) { slot.toResumeCandidate() }
-                } else {
-                    null
-                }
-        }
-    val candidate = candidateState.value
-    val thumbnail =
-        remember(candidate?.path, candidate?.saveTimeUnixSeconds, candidate?.thumbnailRgb6) {
-            candidate?.let { decodeResumeSaveThumbnail(it) }
-        }
+    val candidate = slot?.toResumeCandidate()
+    val thumbnail = rememberSaveThumbnail(candidate)
 
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -935,7 +882,7 @@ private fun SaveExplorerSlotRow(
             }
             Button(
                 onClick = { candidate?.let(onLoadCandidate) },
-                enabled = candidate != null && slot != null && canLaunchGame(slot.game),
+                enabled = candidate != null && canLaunchGame(candidate.game),
                 modifier = Modifier.height(32.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
             ) {
@@ -978,22 +925,10 @@ private fun SaveExplorerSlotRow(
 
 @Composable
 private fun SaveExplorerDetailsDialog(
-    slot: SaveExplorerBridge.SaveExplorerSlot,
+    slot: SaveExplorerSlot,
     onDismiss: () -> Unit,
 ) {
-    val candidateState =
-        produceState<ResumeSaveBridge.ResumeSaveCandidate?>(
-            initialValue = null,
-            slot.path,
-            slot.saveTimeUnixSeconds,
-        ) {
-            value = withContext(Dispatchers.IO) { slot.toResumeCandidate() }
-        }
-    val candidate = candidateState.value
-    val thumbnail =
-        remember(candidate?.path, candidate?.saveTimeUnixSeconds, candidate?.thumbnailRgb6) {
-            candidate?.let { decodeResumeSaveThumbnail(it) }
-        }
+    val thumbnail = rememberSaveThumbnail(slot.toResumeCandidate())
     val detailRows = remember(slot) { saveExplorerDetailRows(slot) }
 
     Dialog(
@@ -1157,63 +1092,67 @@ private fun SaveExplorerDropdown(
     }
 }
 
-private fun saveExplorerPrimaryLine(slot: SaveExplorerBridge.SaveExplorerSlot): String {
+private fun saveExplorerPrimaryLine(slot: SaveExplorerSlot): String {
+    val save = slot.save
     val displayGame =
-        if (slot.game == "d1") {
+        if (save.game == "d1") {
             "D1"
-        } else if (slot.game == "d2") {
+        } else if (save.game == "d2") {
             "D2"
         } else {
             "?"
         }
     val scope = if (slot.scope == "coop") "Coop" else "Single"
-    val description = slot.description.ifBlank { slot.callsign.ifBlank { "Save" } }
-    return "Slot ${slot.slot}: $description | $displayGame | $scope | ${slot.pilot.ifBlank { slot.callsign }}"
+    val description = save.description.ifBlank { save.callsign.ifBlank { "Save" } }
+    return "Slot ${save.slot}: $description | $displayGame | $scope | ${slot.pilot.ifBlank { save.callsign }}"
 }
 
-internal fun saveExplorerSecondaryLine(slot: SaveExplorerBridge.SaveExplorerSlot): String {
-    val level = ("${slot.levelNum} ${slot.levelName}").trim().ifBlank { slot.missionKey.ifBlank { "Unknown level" } }
-    return "$level | ${saveMetadataKindLabel(slot.saveKind)} | ${saveExplorerTime(slot.saveTimeUnixSeconds)} | " +
+internal fun saveExplorerSecondaryLine(slot: SaveExplorerSlot): String {
+    val save = slot.save
+    val level = ("${save.levelNum} ${save.levelName}").trim().ifBlank { slot.missionKey.ifBlank { "Unknown level" } }
+    return "$level | ${saveMetadataKindLabel(save.saveKind)} | ${saveExplorerTime(save.saveTimeUnixSeconds)} | " +
         saveExplorerSize(slot.sizeBytes)
 }
 
-private fun saveExplorerIdentityLine(slot: SaveExplorerBridge.SaveExplorerSlot): String {
+private fun saveExplorerIdentityLine(slot: SaveExplorerSlot): String {
+    val save = slot.save
     val identity =
-        "${slot.game.ifBlank { "unknown" }} / ${slot.scope.ifBlank { "single" }} / " +
-            "${slot.pilot.ifBlank { slot.callsign.ifBlank { "unknown" } }} / " +
-            "${slot.missionKey.ifBlank { slot.missionName.ifBlank { "unknown" } }} / slot ${slot.slot}"
+        "${save.game.ifBlank { "unknown" }} / ${slot.scope.ifBlank { "single" }} / " +
+            "${slot.pilot.ifBlank { save.callsign.ifBlank { "unknown" } }} / " +
+            "${slot.missionKey.ifBlank { save.missionName.ifBlank { "unknown" } }} / slot ${save.slot}"
     return listOfNotNull(saveExplorerMissionHeading(slot), identity).joinToString(" / ")
 }
 
-internal fun saveExplorerDetailRows(slot: SaveExplorerBridge.SaveExplorerSlot): List<SaveExplorerDetailRow> =
+internal fun saveExplorerDetailRows(slot: SaveExplorerSlot): List<SaveExplorerDetailRow> =
     buildList {
+        val save = slot.save
         if (saveExplorerMissionHeading(slot) != null) {
             add(SaveExplorerDetailRow("Level Set", saveExplorerMissionSetLabel(slot)))
         }
-        add(SaveExplorerDetailRow("Game", "${resumeGameDisplayName(slot.game)} (${slot.game.ifBlank { "unknown" }})"))
+        add(SaveExplorerDetailRow("Game", "${resumeGameDisplayName(save.game)} (${save.game.ifBlank { "unknown" }})"))
         if (saveExplorerMissionHeading(slot) == null) {
             add(SaveExplorerDetailRow("Level Set", saveExplorerMissionSetLabel(slot)))
         }
         add(SaveExplorerDetailRow("Scope", if (slot.scope == "coop") "Coop" else "Single-player"))
-        add(SaveExplorerDetailRow("Pilot", slot.pilot.ifBlank { slot.callsign.ifBlank { "Unknown" } }))
-        add(SaveExplorerDetailRow("Description", slot.description.ifBlank { "Save" }))
-        add(SaveExplorerDetailRow("Save Kind", saveMetadataKindLabel(slot.saveKind)))
-        add(SaveExplorerDetailRow("Saved At", formatResumeSaveTime(slot.saveTimeUnixSeconds)))
+        add(SaveExplorerDetailRow("Pilot", slot.pilot.ifBlank { save.callsign.ifBlank { "Unknown" } }))
+        add(SaveExplorerDetailRow("Description", save.description.ifBlank { "Save" }))
+        add(SaveExplorerDetailRow("Save Kind", saveMetadataKindLabel(save.saveKind)))
+        add(SaveExplorerDetailRow("Saved At", formatResumeSaveTime(save.saveTimeUnixSeconds)))
         add(SaveExplorerDetailRow("Level", saveExplorerLevelLabel(slot)))
-        add(SaveExplorerDetailRow("Level Time", formatResumeDuration(slot.levelSeconds)))
-        add(SaveExplorerDetailRow("Total Time", formatResumeDuration(slot.totalSeconds)))
+        add(SaveExplorerDetailRow("Level Time", formatResumeDuration(save.levelSeconds)))
+        add(SaveExplorerDetailRow("Total Time", formatResumeDuration(save.totalSeconds)))
         add(SaveExplorerDetailRow("Difficulty", saveExplorerDifficultyLabel(slot)))
-        add(SaveExplorerDetailRow("Music", saveMetadataMusicTypeLabel(slot.musicType)))
-        add(SaveExplorerDetailRow("Slot", slot.slot.takeIf { it >= 0 }?.toString() ?: "Unknown"))
+        add(SaveExplorerDetailRow("Music", saveMetadataMusicTypeLabel(save.musicType)))
+        add(SaveExplorerDetailRow("Slot", save.slot.takeIf { it >= 0 }?.toString() ?: "Unknown"))
         add(SaveExplorerDetailRow("Size", saveExplorerSize(slot.sizeBytes)))
-        add(SaveExplorerDetailRow("Metadata", if (slot.metadataBacked) "Present" else "Missing or incompatible"))
+        add(SaveExplorerDetailRow("Metadata", if (save.metadataBacked) "Present" else "Missing or incompatible"))
         if (slot.orphan) {
             add(SaveExplorerDetailRow("Status", saveExplorerStatusMessage(slot)))
         }
-        add(SaveExplorerDetailRow("Path", slot.relativePath.ifBlank { slot.path }))
+        add(SaveExplorerDetailRow("Path", save.relativePath.ifBlank { save.path }))
     }
 
-internal fun saveExplorerStatusMessage(slot: SaveExplorerBridge.SaveExplorerSlot): String {
+internal fun saveExplorerStatusMessage(slot: SaveExplorerSlot): String {
     val reason = slot.orphanReason.ifBlank { "orphaned" }
     return when (reason) {
         "not_loadable_from_launcher" -> {
@@ -1234,32 +1173,36 @@ internal fun saveExplorerStatusMessage(slot: SaveExplorerBridge.SaveExplorerSlot
     }
 }
 
-private fun saveExplorerDetailTitle(slot: SaveExplorerBridge.SaveExplorerSlot): String {
-    val description = slot.description.ifBlank { "Save" }
+private fun saveExplorerDetailTitle(slot: SaveExplorerSlot): String {
+    val description = slot.save.description.ifBlank { "Save" }
     return saveExplorerMissionHeading(slot)?.let { "$it | $description" }
         ?: "$description | ${saveExplorerMissionSetLabel(slot)}"
 }
 
-internal fun saveExplorerMissionHeading(slot: SaveExplorerBridge.SaveExplorerSlot): String? {
+internal fun saveExplorerMissionHeading(slot: SaveExplorerSlot): String? {
     val key = slot.missionKey.trim()
     if (key.isBlank() || key.equals("d1", ignoreCase = true) || key.equals("d2", ignoreCase = true)) return null
-    return slot.missionName.trim().ifBlank { key }
+    return slot.save.missionName
+        .trim()
+        .ifBlank { key }
 }
 
-private fun saveExplorerMissionSetLabel(slot: SaveExplorerBridge.SaveExplorerSlot): String {
+private fun saveExplorerMissionSetLabel(slot: SaveExplorerSlot): String {
     val key = slot.missionKey.ifBlank { "unknown" }
-    val name = slot.missionName
+    val name = slot.save.missionName
     return if (name.isBlank() || name == key) key else "$name ($key)"
 }
 
-private fun saveExplorerLevelLabel(slot: SaveExplorerBridge.SaveExplorerSlot): String {
-    val levelName = slot.levelName.ifBlank { slot.missionKey.ifBlank { "Unknown level" } }
-    return if (slot.levelNum != 0) "${slot.levelNum} $levelName" else levelName
+private fun saveExplorerLevelLabel(slot: SaveExplorerSlot): String {
+    val levelName = slot.save.levelName.ifBlank { slot.missionKey.ifBlank { "Unknown level" } }
+    return if (slot.save.levelNum != 0) "${slot.save.levelNum} $levelName" else levelName
 }
 
-private fun saveExplorerDifficultyLabel(slot: SaveExplorerBridge.SaveExplorerSlot): String {
-    if (!slot.difficultyChanged) return "Unchanged"
-    return "${saveExplorerDifficultyName(slot.difficultyMin)} to ${saveExplorerDifficultyName(slot.difficultyMax)}"
+private fun saveExplorerDifficultyLabel(slot: SaveExplorerSlot): String {
+    if (!slot.save.difficultyChanged) return "Unchanged"
+    return "${saveExplorerDifficultyName(
+        slot.save.difficultyMin,
+    )} to ${saveExplorerDifficultyName(slot.save.difficultyMax)}"
 }
 
 private fun saveExplorerDifficultyName(value: Int): String =
@@ -1279,14 +1222,16 @@ private fun saveExplorerTime(unixSeconds: Long): String {
 
 private fun saveExplorerSize(bytes: Long): String = if (bytes > 0L) formatBinarySize(bytes) else "-"
 
-internal fun saveExplorerShareFilename(slot: SaveExplorerBridge.SaveExplorerSlot): String {
+internal fun saveExplorerShareFilename(slot: SaveExplorerSlot): String {
+    val save = slot.save
+
     fun component(value: String): String = value.replace(Regex("[^A-Za-z0-9_-]"), "_")
-    val source = File(slot.path)
-    val pilot = component(slot.pilot.ifBlank { slot.callsign.ifBlank { source.nameWithoutExtension } }).take(32)
+    val source = File(save.path)
+    val pilot = component(slot.pilot.ifBlank { save.callsign.ifBlank { source.nameWithoutExtension } }).take(32)
     val scope = component(slot.scope.ifBlank { "single" }).take(12)
-    val mission = component(slot.missionName.ifBlank { slot.missionKey.ifBlank { "unknown" } }.take(10))
-    val timestamp = slot.saveTimeUnixSeconds.takeIf { it > 0 } ?: slot.modifiedUnixSeconds.coerceAtLeast(0)
-    val kind = component(slot.saveKind.ifBlank { "unknown" }).take(20)
+    val mission = component(save.missionName.ifBlank { slot.missionKey.ifBlank { "unknown" } }.take(10))
+    val timestamp = slot.sortTimestamp.coerceAtLeast(0)
+    val kind = component(save.saveKind.ifBlank { "unknown" }).take(20)
     val extension = source.extension.let { if (it.isBlank()) "" else ".$it" }
     return "${pilot}_${scope}_${mission}_${timestamp}_$kind$extension"
 }

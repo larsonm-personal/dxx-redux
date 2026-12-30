@@ -9,7 +9,7 @@
   "level_counts": {
     "ok": 5,
     "timeout": 1,
-    "unsupported": 2
+    "unsupported": 1
   },
   "levels": [
     {
@@ -303,13 +303,6 @@
       }
     },
     {
-      "level_num": -1,
-      "level_file": "kcxf2_s0.rl2",
-      "route_input_sha256": "FC350A23CFEFAB6B51ABABF64B7B239D88122824CD571041A6B1971E1E647003",
-      "status": "unsupported",
-      "problem": "level file is missing"
-    },
-    {
       "level_num": -2,
       "level_file": "kcxf2_sc.rl2",
       "route_input_sha256": "4B0B80FD9610926E2C7EAD8B3D991D693A15E24CAE5D58F59F3F4849BB5FF016",
@@ -329,6 +322,16 @@
         "state": 1848832019,
         "calls": 118
       }
+    }
+  ],
+  "excluded_levels": [
+    {
+      "level_num": -1,
+      "level_file": "kcxf2_s0.rl2",
+      "route_input_sha256": "FC350A23CFEFAB6B51ABABF64B7B239D88122824CD571041A6B1971E1E647003",
+      "status": "unsupported",
+      "problem": "level file is missing",
+      "exclusion_reason": "missing_member"
     }
   ]
 }

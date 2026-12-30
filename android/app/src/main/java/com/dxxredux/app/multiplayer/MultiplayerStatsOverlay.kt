@@ -5,10 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.os.Handler
-import android.os.Looper
-import android.view.View
-import com.dxxredux.app.DormancyDiagnostics
+import com.dxxredux.app.PollingOverlay
 import kotlin.math.exp
 
 /**
@@ -20,9 +17,9 @@ import kotlin.math.exp
  *
  * Shared constant: MAX_PLAYERS = 8 (matches C #define in player.h)
  */
-class MultiplayerStatsOverlay(
+internal class MultiplayerStatsOverlay(
     context: Context,
-) : View(context) {
+) : PollingOverlay(context, POLL_INTERVAL_MS) {
     // Data providers set by MainActivity
     var pingProvider: (() -> IntArray?)? = null
     var packetStatsProvider: (() -> IntArray?)? = null
@@ -33,10 +30,6 @@ class MultiplayerStatsOverlay(
     var escortOwnerProvider: (() -> Int)? = null
     var isLan = false
     var localIp: String? = null
-
-    private val handler = Handler(Looper.getMainLooper())
-    private var polling = false
-    private var resumePollingAfterSuspend = false
 
     // Ping history: ring buffer of 30 samples, averaged across all peers
     private val pingHistory = IntArray(GRAPH_SAMPLES)
@@ -82,26 +75,10 @@ class MultiplayerStatsOverlay(
     private var escortOwnerPlayer = -1
 
     // Paints
-    private val bgPaint =
-        Paint().apply {
-            color = 0x66000000
-            style = Paint.Style.FILL
-        }
-    private val textPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            typeface = android.graphics.Typeface.MONOSPACE
-        }
-    private val labelPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFAAAAAAu.toInt()
-            typeface = android.graphics.Typeface.MONOSPACE
-        }
-    private val graphBgPaint =
-        Paint().apply {
-            color = 0x22000000
-            style = Paint.Style.FILL
-        }
+    private val bgPaint = fillPaint(0x66000000)
+    private val textPaint = monospacePaint()
+    private val labelPaint = monospacePaint(0xFFAAAAAAu.toInt())
+    private val graphBgPaint = fillPaint(0x22000000)
     private val graphLinePaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -120,74 +97,15 @@ class MultiplayerStatsOverlay(
             color = 0xFFFF4444u.toInt()
             style = Paint.Style.FILL
         }
-    private val goodPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF44FF44u.toInt()
-            typeface = android.graphics.Typeface.MONOSPACE
-        }
-    private val badPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFFF4444u.toInt()
-            typeface = android.graphics.Typeface.MONOSPACE
-        }
-    private val barBgPaint =
-        Paint().apply {
-            color = 0x44FFFFFF
-            style = Paint.Style.FILL
-        }
-    private val shieldBarPaint =
-        Paint().apply {
-            color = 0xFF4488FFu.toInt()
-            style = Paint.Style.FILL
-        }
-    private val energyBarPaint =
-        Paint().apply {
-            color = 0xFFFFDD44u.toInt()
-            style = Paint.Style.FILL
-        }
+    private val goodPaint = monospacePaint(0xFF44FF44u.toInt())
+    private val badPaint = monospacePaint(0xFFFF4444u.toInt())
+    private val barBgPaint = fillPaint(0x44FFFFFF)
+    private val shieldBarPaint = fillPaint(0xFF4488FFu.toInt())
+    private val energyBarPaint = fillPaint(0xFFFFDD44u.toInt())
 
-    private val pollRunnable =
-        object : Runnable {
-            override fun run() {
-                if (!polling) return
-                DormancyDiagnostics.recordIndependentOverlayPoll()
-                pollStats()
-                invalidate()
-                handler.postDelayed(this, POLL_INTERVAL_MS)
-            }
-        }
-
-    fun show() {
-        visibility = VISIBLE
-        if (!polling) {
-            polling = true
-            handler.post(pollRunnable)
-        }
-    }
-
-    fun hide() {
-        visibility = GONE
-        polling = false
-        handler.removeCallbacks(pollRunnable)
+    override fun hide() {
+        super.hide()
         clearHistory()
-    }
-
-    fun suspendPolling() {
-        resumePollingAfterSuspend = polling
-        polling = false
-        handler.removeCallbacks(pollRunnable)
-    }
-
-    fun resumePolling() {
-        if (resumePollingAfterSuspend && visibility == VISIBLE) {
-            polling = true
-            handler.post(pollRunnable)
-        }
-        resumePollingAfterSuspend = false
-    }
-
-    fun toggle() {
-        if (visibility == VISIBLE) hide() else show()
     }
 
     private fun clearHistory() {
@@ -217,7 +135,7 @@ class MultiplayerStatsOverlay(
         escortOwnerPlayer = -1
     }
 
-    private fun pollStats() {
+    override fun poll() {
         val pings =
             try {
                 pingProvider?.invoke()

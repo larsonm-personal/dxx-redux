@@ -47,7 +47,7 @@ class VerifiedNativeDependenciesTest(unittest.TestCase):
         manifest.write_text(f"FIXTURE_URL={source.as_uri()}\nFIXTURE_SHA256={digest}\n", encoding="ascii")
         return manifest
 
-    def run_fixture(self, manifest: Path, expect_success: bool = True):
+    def run_fixture(self, manifest: Path, expect_success: bool = True, *, offline: bool = False):
         script = self.work / "driver.cmake"
         output = self.work / "output.bin"
         cache = self.work / "cache"
@@ -58,8 +58,9 @@ class VerifiedNativeDependenciesTest(unittest.TestCase):
             f'dxx_verified_source(FIXTURE "{output.as_posix()}")\n',
             encoding="ascii",
         )
+        flags = ["-DFETCHCONTENT_FULLY_DISCONNECTED=ON"] if offline else []
         result = subprocess.run(
-            [CMAKE, "-P", str(script)],
+            [CMAKE, *flags, "-P", str(script)],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -68,8 +69,37 @@ class VerifiedNativeDependenciesTest(unittest.TestCase):
         if expect_success and result.returncode != 0:
             self.fail(result.stdout + result.stderr)
         if not expect_success and result.returncode == 0:
-            self.fail("verification unexpectedly accepted hostile bytes")
+            self.fail("expected the fixture configuration to fail")
         return result, output, cache
+
+    def test_source_tree_ignores_upstream_build_and_supports_repeat_use(self):
+        package = self.work / "package"
+        package.mkdir()
+        (package / "CMakeLists.txt").write_text('message(FATAL_ERROR "unexpected upstream build")\n')
+        (package / "sample.h").write_text("fixture")
+        archive = Path(shutil.make_archive(str(self.work / "sample"), "gztar", self.work, package.name))
+        manifest = self.write_manifest(archive, archive.read_bytes())
+
+        (self.work / "CMakeLists.txt").write_text(
+            f"""cmake_minimum_required(VERSION 3.16)
+project(verified_source_tree NONE)
+set(DXX_DEPENDENCY_MANIFEST "{manifest.as_posix()}")
+include("{HELPER.as_posix()}")
+dxx_verified_source_tree(sample FIXTURE)
+dxx_verified_source_tree(sample FIXTURE)
+configure_file("${{sample_SOURCE_DIR}}/sample.h" "copied.h" COPYONLY)
+""",
+            encoding="utf-8",
+        )
+        build = self.work / "build"
+        result = subprocess.run(
+            [CMAKE, "-S", str(self.work), "-B", str(build), "-Werror=dev"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual("fixture", (build / "copied.h").read_text())
 
     def test_manifest_covers_every_production_download(self):
         values = {
@@ -92,6 +122,17 @@ class VerifiedNativeDependenciesTest(unittest.TestCase):
             self.assertNotIn("file(\n        DOWNLOAD", text)
             self.assertNotIn(" URL https://", text)
 
+    def test_disconnected_configuration_does_not_fetch_a_missing_file(self):
+        source = self.work / "available.bin"
+        source.write_bytes(b"local stand-in for a remote dependency")
+        manifest = self.write_manifest(source, source.read_bytes())
+
+        result, output, cache = self.run_fixture(manifest, expect_success=False, offline=True)
+        self.assertIn("FETCHCONTENT_FULLY_DISCONNECTED", result.stderr)
+        self.assertNotIn("Downloading", result.stdout)
+        self.assertFalse(output.exists())
+        self.assertFalse(list(cache.glob("FIXTURE-*")))
+
     def test_verified_cache_supports_offline_reuse_and_rejects_corruption(self):
         source = self.work / "source.bin"
         expected = b"reviewed dependency bytes\n"
@@ -103,12 +144,12 @@ class VerifiedNativeDependenciesTest(unittest.TestCase):
 
         source.unlink()
         output.unlink()
-        self.run_fixture(manifest)
+        self.run_fixture(manifest, offline=True)
         self.assertEqual(expected, output.read_bytes())
 
         cached_file = next(cache.glob("FIXTURE-*.source"))
         cached_file.write_bytes(b"hostile cache body\n")
-        result, _, _ = self.run_fixture(manifest, expect_success=False)
+        result, _, _ = self.run_fixture(manifest, expect_success=False, offline=True)
         self.assertIn("Cached FIXTURE SHA-256 mismatch", result.stdout + result.stderr)
 
     def test_hostile_download_and_changed_pin_are_checked(self):

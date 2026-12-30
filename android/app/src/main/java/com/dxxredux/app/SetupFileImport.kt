@@ -271,7 +271,7 @@ internal suspend fun extractZipContents(
         try {
             val extractionContext = currentCoroutineContext()
             context.contentResolver.openInputStream(zipUri)?.use { raw ->
-                openZipInputStreamSkippingPreamble(raw).use { zis ->
+                withStagedZip(raw) { zis, _ ->
                     var entry = zis.nextEntry
                     while (entry != null) {
                         extractionContext.ensureActive()

@@ -455,9 +455,20 @@ startup_failed:
 	atomic_store(&g_engine_state, ANDROID_ENGINE_IDLE);
 }
 
+static void notify_preview_finished(JNIEnv *env, jobject thiz, const char *error)
+{
+	jclass cls = (*env)->GetObjectClass(env, thiz);
+	if (!cls || (*env)->ExceptionCheck(env)) return;
+	jmethodID finished = (*env)->GetMethodID(env, cls, "onNativePreviewFinished", "(Ljava/lang/String;)V");
+	if (!finished || (*env)->ExceptionCheck(env)) return;
+	jstring message = dxx_jni_string_from_utf8(env, error ? error : "");
+	if (!message || (*env)->ExceptionCheck(env)) return;
+	(*env)->CallVoidMethod(env, thiz, finished, message);
+}
+
 static void android_start_preview(
     JNIEnv *env, jobject thiz, jstring jrequest_path, jstring jdata_dir,
-    const char *finished_method, const char *preview_label, int enable_sound)
+    const char *preview_label, int enable_sound)
 {
 	char *request_path = NULL;
 	char *data_dir = NULL;
@@ -469,14 +480,7 @@ static void android_start_preview(
 	if (!jrequest_path || !jdata_dir)
 		return;
 	if (!android_engine_admit()) {
-		jclass cls = (*env)->GetObjectClass(env, thiz);
-		if (!cls || (*env)->ExceptionCheck(env)) return;
-		jmethodID finished = (*env)->GetMethodID(
-		    env, cls, finished_method, "(Ljava/lang/String;)V");
-		if (!finished || (*env)->ExceptionCheck(env)) return;
-		jstring error = (*env)->NewStringUTF(env, "Another native engine is already running");
-		if (!error || (*env)->ExceptionCheck(env)) return;
-		(*env)->CallVoidMethod(env, thiz, finished, error);
+		notify_preview_finished(env, thiz, "Another native engine is already running");
 		return;
 	}
 	dxx_jni_string_to_utf8(env, jrequest_path, &request_path);
@@ -520,18 +524,7 @@ static void android_start_preview(
 	error = android_level_preview_last_error();
 	if (result && (!error || !error[0]))
 		error = "Native preview exited with an error";
-	{
-		jclass cls = (*env)->GetObjectClass(env, thiz);
-		if (!cls || (*env)->ExceptionCheck(env)) goto preview_cleanup;
-		jmethodID finished = (*env)->GetMethodID(
-		    env, cls, finished_method, "(Ljava/lang/String;)V");
-		if (!finished || (*env)->ExceptionCheck(env)) goto preview_cleanup;
-		jstring jerror = dxx_jni_string_from_utf8(env, error ? error : "");
-		if (!jerror || (*env)->ExceptionCheck(env)) goto preview_cleanup;
-		(*env)->CallVoidMethod(env, thiz, finished, jerror);
-		if ((*env)->ExceptionCheck(env)) goto preview_cleanup;
-	}
-preview_cleanup:
+	notify_preview_finished(env, thiz, error);
 	free(request_path);
 	free(data_dir);
 	unsetenv("DXX_ANDROID_LEVEL_PREVIEW_DATA_DIR");
@@ -544,7 +537,7 @@ Java_com_dxxredux_app_LevelPreviewActivity_startLevelPreview(
     JNIEnv *env, jobject thiz, jstring jrequest_path, jstring jdata_dir)
 {
 	android_start_preview(
-	    env, thiz, jrequest_path, jdata_dir, "onNativePreviewFinished", "level preview", 0);
+	    env, thiz, jrequest_path, jdata_dir, "level preview", 0);
 }
 
 JNIEXPORT void JNICALL
@@ -552,7 +545,15 @@ Java_com_dxxredux_app_RobotPreviewActivity_startRobotPreview(
     JNIEnv *env, jobject thiz, jstring jrequest_path, jstring jdata_dir)
 {
 	android_start_preview(
-	    env, thiz, jrequest_path, jdata_dir, "onNativeRobotPreviewFinished", "robot preview", 1);
+	    env, thiz, jrequest_path, jdata_dir, "robot preview", 1);
+}
+
+JNIEXPORT void JNICALL
+Java_com_dxxredux_app_LevelPreviewActivity_nativeRequestClose(JNIEnv *env, jobject thiz)
+{
+	(void) env;
+	(void) thiz;
+	android_level_preview_request_close();
 }
 
 JNIEXPORT void JNICALL
@@ -626,30 +627,6 @@ Java_com_dxxredux_app_RobotPreviewActivity_nativeRobotPreviewAttackSummary(
 	(void) thiz;
 	return (*env)->NewStringUTF(env, android_robot_preview_attack_summary());
 }
-
-#ifdef INTROSPECT_ON
-JNIEXPORT void JNICALL
-Java_com_dxxredux_app_RobotPreviewActivity_nativeRequestIntrospect(JNIEnv *env, jobject thiz)
-{
-	(void) env;
-	(void) thiz;
-	game_introspect_request();
-}
-
-JNIEXPORT void JNICALL
-Java_com_dxxredux_app_RobotPreviewActivity_nativeSetIntrospectPath(
-    JNIEnv *env, jobject thiz, jstring jpath)
-{
-	char *path;
-	(void) thiz;
-	if (!jpath)
-		return;
-	if (dxx_jni_string_to_utf8(env, jpath, &path)) {
-		game_introspect_set_path(path);
-		free(path);
-	}
-}
-#endif
 
 /*
  * android_finish_and_exit -- clean fatal exit for Error() calls.
@@ -752,7 +729,7 @@ enum {
 	ANDROID_NETGAME_STATE_SIZE = 5,
 	ANDROID_COOP_ROBOT_STATE_SIZE = 5 + 2 * MAX_PLAYERS,
 	ANDROID_TEAMMATE_STATE_SIZE = 3 + 5 * MAX_PLAYERS,
-	ANDROID_VIDEO_STATE_SIZE = 40,
+	ANDROID_VIDEO_STATE_SIZE = 40, /* Keep synchronized with VideoInfoOverlay.VIDEO_STATE_SIZE */
 	ANDROID_WARP_STATE_SIZE = 2
 };
 
@@ -878,7 +855,7 @@ Java_com_dxxredux_app_MainActivity_nativeSetIntrospectPath(JNIEnv *env, jobject 
 }
 
 JNIEXPORT void JNICALL
-Java_com_dxxredux_app_LevelPreviewActivity_nativeRequestIntrospect(JNIEnv *env, jobject thiz)
+Java_com_dxxredux_app_PreviewActivity_nativeRequestIntrospect(JNIEnv *env, jobject thiz)
 {
 	(void) env;
 	(void) thiz;
@@ -886,15 +863,7 @@ Java_com_dxxredux_app_LevelPreviewActivity_nativeRequestIntrospect(JNIEnv *env, 
 }
 
 JNIEXPORT void JNICALL
-Java_com_dxxredux_app_LevelPreviewActivity_nativeRequestClose(JNIEnv *env, jobject thiz)
-{
-	(void) env;
-	(void) thiz;
-	android_level_preview_request_close();
-}
-
-JNIEXPORT void JNICALL
-Java_com_dxxredux_app_LevelPreviewActivity_nativeSetIntrospectPath(
+Java_com_dxxredux_app_PreviewActivity_nativeSetIntrospectPath(
     JNIEnv *env, jobject thiz, jstring jpath)
 {
 	char *path;
@@ -1526,6 +1495,16 @@ Java_com_dxxredux_app_MainActivity_nativeGetTeammateStatus(JNIEnv *env, jobject 
  *   [17] = cache_time_ms    (time spent in last ogl_cache_level_textures)
  *   [18] = aniso_level       (current anisotropic filtering level, 0=off)
  *   [19] = aniso_max         (max aniso level supported by GPU)
+ *   [20] = ogl_msaa_samples     (requested MSAA samples)
+ *   [21] = ogl_msaa_max_samples
+ *   [22] = gpu_time_us
+ *   [23] = gpu_timer_available
+ *   [24] = shader_switches
+ *   [25] = mask_draws
+ *   [26] = color_depth
+ *   [27] = tex_filt_level
+ *   [28] = menu_tex_filt
+ *   [29] = hud_tex_filt
  *   [30] = merged_wall_mode      (OFF/Alpha/RGB debug view)
  *   [31] = reserved
  *   [32] = swap_time_us          (eglSwapBuffers or swap wrapper time)
@@ -1535,6 +1514,7 @@ Java_com_dxxredux_app_MainActivity_nativeGetTeammateStatus(JNIEnv *env, jobject 
  *   [36] = cache_png_read_ms     (PNG/JPG/TGA read/decode time during cache pass)
  *   [37] = cache_upload_ms       (texture upload time during cache pass)
  *   [38] = cache_mask_ms         (mask load/upload time during cache pass)
+ *   [39] = effective_samples     (actual MSAA samples)
  *
  * android port: video diagnostics overlay
  */
@@ -1585,27 +1565,6 @@ static void android_overlay_capture_video(jint *buf)
 	memset(buf, 0, sizeof(jint) * ANDROID_VIDEO_STATE_SIZE);
 
 	buf[0] = (jint) g_current_fps;
-
-	/* Count hi-res textures (same logic as game_introspect.cpp) */
-#ifdef OGL
-	int total = 0, replaced = 0, max_w = 0, max_h = 0;
-	for (int i = 0; i < Num_bitmap_files; i++) {
-		ogl_texture *t = GameBitmaps[i].gltexture;
-		if (!t || t->w == 0)
-			continue;
-		total++;
-		if (t->handle && t->replacement_source) {
-			replaced++;
-			if (t->w > max_w) max_w = t->w;
-			if (t->h > max_h) max_h = t->h;
-		}
-	}
-	buf[1] = (jint) total;
-	buf[2] = (jint) replaced;
-	buf[3] = (jint) max_w;
-	buf[4] = (jint) max_h;
-	buf[5] = (jint) ogl_max_texture_size;
-	buf[6] = (jint) (ogl_get_texture_bytes() / 1024);
 	buf[7] = (jint) grd_curscreen_w();
 	buf[8] = (jint) grd_curscreen_h();
 	buf[9] = (jint) android_surface_get_display_width();
@@ -1613,6 +1572,15 @@ static void android_overlay_capture_video(jint *buf)
 	buf[11] = (jint) g_frame_time_us;
 	buf[12] = (jint) g_frame_time_avg_us;
 	buf[13] = (jint) g_frame_time_max_us;
+
+#ifdef OGL
+	const android_texture_stats stats = android_get_texture_stats();
+	buf[1] = stats.total_loaded;
+	buf[2] = stats.hires_count;
+	buf[3] = stats.max_hires_w;
+	buf[4] = stats.max_hires_h;
+	buf[5] = (jint) ogl_max_texture_size;
+	buf[6] = (jint) (ogl_get_texture_bytes() / 1024);
 	buf[14] = (jint) r_texbinds;
 	buf[15] = (jint) r_texbind_reuse;
 	buf[16] = (jint) (r_polyc + r_tpolyc);
@@ -1631,10 +1599,6 @@ static void android_overlay_capture_video(jint *buf)
 	buf[29] = (jint) GameCfg.HudTexFilt;
 #ifdef INTROSPECT_ON
 	buf[30] = (jint) g_merged_wall_debug_mode;
-	buf[31] = 0;
-#else
-	buf[30] = 0;
-	buf[31] = 0;
 #endif
 	buf[32] = (jint) g_swap_time_us;
 	buf[33] = (jint) g_msaa_resolve_time_us;
@@ -1647,14 +1611,6 @@ static void android_overlay_capture_video(jint *buf)
 	struct android_ogl_msaa_diagnostics msaa_diagnostics = { 0 };
 	ogl_msaa_get_diagnostics(&msaa_diagnostics);
 	buf[39] = (jint) msaa_diagnostics.effective_samples;
-#else
-	buf[7] = (jint) grd_curscreen_w();
-	buf[8] = (jint) grd_curscreen_h();
-	buf[9] = (jint) android_surface_get_display_width();
-	buf[10] = (jint) android_surface_get_display_height();
-	buf[11] = (jint) g_frame_time_us;
-	buf[12] = (jint) g_frame_time_avg_us;
-	buf[13] = (jint) g_frame_time_max_us;
 #endif
 }
 

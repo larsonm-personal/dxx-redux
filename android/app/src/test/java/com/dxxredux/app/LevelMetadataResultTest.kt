@@ -251,7 +251,7 @@ class LevelMetadataResultTest {
                 """.trimIndent(),
             )
 
-        val projection = levelMetadataTrackNamesJson(result.musicTracks)
+        val projection = result.automationJson().getJSONArray("track_names")
 
         val row = projection.getJSONObject(0)
         assertEquals(setOf("track", "name", "filename", "format", "length_s"), row.keys().asSequence().toSet())
@@ -285,7 +285,7 @@ class LevelMetadataResultTest {
                 """.trimIndent(),
             )
 
-        val row = levelMetadataTrackNamesJson(result.musicTracks).getJSONObject(0)
+        val row = result.automationJson().getJSONArray("track_names").getJSONObject(0)
         assertEquals(0, row.getInt("length_s"))
         assertEquals("invalid", row.getString("parse_status"))
     }
@@ -312,6 +312,73 @@ class LevelMetadataResultTest {
         assertEquals(listOf("guided_missile", "guided_missile", ""), steps.map { it.requiredWeapon })
         assertEquals("Shoot using guided missile", steps[0].label)
         assertEquals("Shoot using guided missile", steps[1].label)
+    }
+
+    @Test
+    fun projectionRetainsLauncherFailuresAndBatchIdentity() {
+        val failure = LevelMetadataResult.failed("Fixture", "d2", "No mission", listOf("missing file"))
+        assertEquals("analysis_failed", failure.failureKind)
+        val projected =
+            failure.automationJson(
+                MissionProjectionOverrides(missionName = "Batch item", missionPath = "mine.mn2", targetIndex = 3),
+            )
+        assertEquals("failed", projected.getString("status"))
+        assertEquals("Fixture", projected.getString("source"))
+        assertEquals("d2", projected.getString("game"))
+        assertEquals("Batch item", projected.getString("mission_name"))
+        assertEquals("mine.mn2", projected.getString("mission_path"))
+        assertEquals(3, projected.getInt("target_index"))
+        assertEquals(0, projected.getInt("level_count"))
+        assertEquals(0, projected.getJSONArray("levels").length())
+        assertEquals("No mission", projected.getJSONArray("problems").getString(0))
+        assertEquals("missing file", projected.getJSONArray("diagnostics").getString(0))
+    }
+
+    @Test
+    fun projectionRoundsLongTrackDurationsWithoutOverflow() {
+        val result =
+            LevelMetadataResult.fromJson(
+                """{"music_tracks":[{"resolved_name":"Long","duration_ms":2147483647,"parse_status":"ok"}]}""",
+            )
+        val track = result.automationJson().getJSONArray("track_names").getJSONObject(0)
+        assertEquals(2147484, track.getInt("length_s"))
+    }
+
+    @Test
+    fun routeShowsClosuresAndWeaponSpecificInstructions() {
+        val result =
+            LevelMetadataResult.fromJson(
+                """
+                {"levels":[{"level_num":1, "route_required_key_mask":0, "route_completing_key_mask_set":1, "route_steps":[
+                  {"kind":"trigger","activation_kind":"shoot_switch","required_weapon":"phoenix",
+                   "label":"Wait for the reflecting door to close","closes":[{"seg":8,"wall":0}],"object":17},
+                  {"kind":"trigger","activation_kind":"shoot_switch","required_weapon":"vulcan",
+                   "opens":[{"seg":9,"side":4}]}
+                ]}]}
+                """.trimIndent(),
+            )
+        val steps = result.levels.single().routeSteps
+        assertEquals("Closes segment 8 wall 0", steps[0].routeLinkSummary())
+        assertEquals("Opens segment 9 side 4", steps[1].routeLinkSummary())
+        assertEquals(
+            listOf("1. Wait for the reflecting door to close", "2. Shoot using the Vulcan cannon"),
+            levelMetadataRouteStepHeadings(steps),
+        )
+        val projected =
+            result
+                .automationJson()
+                .getJSONArray("levels")
+                .getJSONObject(0)
+                .getJSONArray("route_steps")
+        assertEquals(17, projected.getJSONObject(0).getInt("object"))
+        assertEquals(
+            8,
+            projected
+                .getJSONObject(0)
+                .getJSONArray("closes")
+                .getJSONObject(0)
+                .getInt("seg"),
+        )
     }
 
     @Test

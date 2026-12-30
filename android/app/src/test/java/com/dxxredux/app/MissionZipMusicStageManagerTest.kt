@@ -6,7 +6,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -16,6 +18,8 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class MissionZipMusicStageManagerTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun rejectsMidiLargerThanMaterializationLimitBeforeReading() {
         val track =
@@ -30,7 +34,9 @@ class MissionZipMusicStageManagerTest {
             )
         val catalog = MissionZipMusicCatalog("missing.zip", emptyList(), "large-midi")
 
-        assertNull(MissionZipMusicStageManager(testCacheDir("large-midi")).readMidiTrackBytes(catalog, track))
+        assertNull(
+            MissionZipMusicStageManager(temporaryFolder.newFolder("large-midi")).readMidiTrackBytes(catalog, track),
+        )
     }
 
     @Test
@@ -50,7 +56,7 @@ class MissionZipMusicStageManagerTest {
 
         val staged =
             MissionZipMusicStageManager(
-                testCacheDir("stage-top-level"),
+                temporaryFolder.newFolder("stage-top-level"),
             ).stageCompressedAudioTrack(catalog, track)
 
         assertNotNull(staged)
@@ -70,7 +76,7 @@ class MissionZipMusicStageManagerTest {
                 .single()
                 .tracks
                 .single()
-        val manager = MissionZipMusicStageManager(testCacheDir("stage-reuse"))
+        val manager = MissionZipMusicStageManager(temporaryFolder.newFolder("stage-reuse"))
         val first = manager.stageCompressedAudioTrack(catalog, track)!!
         val fixedMtime = 1_781_012_345_000L
         first.setLastModified(fixedMtime)
@@ -102,7 +108,10 @@ class MissionZipMusicStageManagerTest {
                 .tracks
                 .single()
 
-        val staged = MissionZipMusicStageManager(testCacheDir("stage-dxa")).stageCompressedAudioTrack(catalog, track)
+        val staged =
+            MissionZipMusicStageManager(
+                temporaryFolder.newFolder("stage-dxa"),
+            ).stageCompressedAudioTrack(catalog, track)
 
         assertNotNull(staged)
         assertArrayEquals(payload, staged!!.readBytes())
@@ -129,16 +138,89 @@ class MissionZipMusicStageManagerTest {
                 .tracks
                 .single()
 
-        val staged = MissionZipMusicStageManager(testCacheDir("stage-hog")).stageCompressedAudioTrack(catalog, track)
+        val staged =
+            MissionZipMusicStageManager(
+                temporaryFolder.newFolder("stage-hog"),
+            ).stageCompressedAudioTrack(catalog, track)
 
         assertNotNull(staged)
         assertArrayEquals(payload, staged!!.readBytes())
     }
 
     @Test
+    fun nestedHogTracksAreIdenticalAcrossZipDirectoryAndDirectSources() {
+        val audio = byteArrayOf(5, 6, 7)
+        val midi = byteArrayOf(1, 2, 3, 4)
+        val dxa =
+            createZipBytes {
+                writeEntry("unrelated", byteArrayOf(0))
+                writeEntry("Music.HOG", createHogBytes("a.ogg" to audio, "b.hmp" to midi))
+            }
+        val dir = temporaryFolder.newFolder("nested-hog")
+        val source = File(dir, "music.dxa").apply { writeBytes(dxa) }
+        val zip = createZip("nested-hog") { writeEntry("Music.Dxa", dxa) }
+        val manager = MissionZipMusicStageManager(dir)
+        for (mode in listOf("zip", "directory", "file")) {
+            val container = if (mode == "zip") zip else dir
+            val catalog = MissionZipMusicCatalog(container.absolutePath, emptyList(), mode)
+            val track =
+                MissionZipMusicTrack(
+                    id = "audio",
+                    displayName = "a.ogg",
+                    archiveEntryPath = "music.dxa",
+                    nestedEntryPath = "music.hog",
+                    hogEntryName = "A.OGG",
+                    kind = MissionZipMusic.KIND_COMPRESSED_AUDIO,
+                    extension = "ogg",
+                    sizeBytes = audio.size.toLong(),
+                    playable = true,
+                    sourceFilePath = if (mode == "file") source.absolutePath else null,
+                )
+            val preview =
+                track.copy(
+                    id = "midi",
+                    displayName = "b.hmp",
+                    hogEntryName = "B.HMP",
+                    kind = MissionZipMusic.KIND_MIDI,
+                    extension = "hmp",
+                    sizeBytes = midi.size.toLong(),
+                )
+            assertArrayEquals(mode, audio, manager.stageCompressedAudioTrack(catalog, track)?.readBytes())
+            assertArrayEquals(mode, midi, manager.readMidiTrackBytes(catalog, preview))
+            assertNull(mode, manager.readMidiTrackBytes(catalog, preview.copy(hogEntryName = "missing.hmp")))
+        }
+    }
+
+    @Test
+    fun changedMidiSizeRequiresTheCatalogToBeRefreshed() {
+        val dir = temporaryFolder.newFolder("changed-midi")
+        val source = File(dir, "song.hmp").apply { writeBytes(byteArrayOf(1, 2)) }
+        val catalog = MissionZipMusicCatalog(dir.absolutePath, emptyList(), "changed-midi")
+        val track =
+            MissionZipMusicTrack(
+                id = "midi",
+                displayName = source.name,
+                archiveEntryPath = source.name,
+                kind = MissionZipMusic.KIND_MIDI,
+                extension = "hmp",
+                sizeBytes = source.length(),
+                playable = true,
+                sourceFilePath = source.absolutePath,
+            )
+        val manager = MissionZipMusicStageManager(dir)
+        assertArrayEquals(source.readBytes(), manager.readMidiTrackBytes(catalog, track))
+        source.appendBytes(byteArrayOf(3, 4))
+        assertNull(manager.readMidiTrackBytes(catalog, track))
+        assertArrayEquals(
+            source.readBytes(),
+            manager.readMidiTrackBytes(catalog, track.copy(sizeBytes = source.length())),
+        )
+    }
+
+    @Test
     fun rejectsTruncatedHogAudioAndMidiEntries() {
         val hog =
-            File.createTempFile("truncated-music", ".hog").apply {
+            temporaryFolder.newFile("truncated-music.hog").apply {
                 writeBytes(createTruncatedHogBytes("game01.ogg", 8, byteArrayOf(1, 2, 3, 4)))
             }
         val audio =
@@ -159,7 +241,7 @@ class MissionZipMusicStageManagerTest {
                 listOf(MissionZipMusicSource("hog", "HOG", hog.name, listOf(audio))),
                 "truncated-hog",
             )
-        val manager = MissionZipMusicStageManager(testCacheDir("truncated-hog"))
+        val manager = MissionZipMusicStageManager(temporaryFolder.newFolder("truncated-hog"))
 
         assertNull(manager.stageCompressedAudioTrack(catalog, audio))
         assertNull(manager.readMidiTrackBytes(catalog, audio.copy(kind = MissionZipMusic.KIND_MIDI)))
@@ -174,7 +256,7 @@ class MissionZipMusicStageManagerTest {
                 .single()
                 .tracks
                 .single()
-        val cacheDir = testCacheDir("publish-failure")
+        val cacheDir = temporaryFolder.newFolder("publish-failure")
         val manager =
             MissionZipMusicStageManager(
                 cacheDir,
@@ -196,7 +278,7 @@ class MissionZipMusicStageManagerTest {
                 .single()
                 .tracks
                 .single()
-        val cacheDir = testCacheDir("concurrent-stage")
+        val cacheDir = temporaryFolder.newFolder("concurrent-stage")
         val pool = Executors.newFixedThreadPool(6)
         val staged =
             try {
@@ -232,7 +314,7 @@ class MissionZipMusicStageManagerTest {
                 .single()
                 .tracks
                 .single()
-        val cacheDir = testCacheDir("stage-large")
+        val cacheDir = temporaryFolder.newFolder("stage-large")
 
         val staged = MissionZipMusicStageManager(cacheDir).stageCompressedAudioTrack(catalog, track)
 
@@ -246,7 +328,7 @@ class MissionZipMusicStageManagerTest {
 
     @Test
     fun sameNamedArchivesWithSameMetadataStageTheirOwnContent() {
-        val cacheDir = testCacheDir("same-name")
+        val cacheDir = temporaryFolder.newFolder("same-name")
         val first = createZip("same-name-a") { writeEntry("song01.ogg", byteArrayOf(1, 2, 3, 4)) }
         val second = File(first.parentFile, "other/${first.name}").also { it.parentFile?.mkdirs() }
         createZip("same-name-b") { writeEntry("song01.ogg", byteArrayOf(4, 3, 2, 1)) }.copyTo(second)
@@ -282,7 +364,7 @@ class MissionZipMusicStageManagerTest {
 
     @Test
     fun cleanupEvictsOldestGenerationsToReserveCacheCapacity() {
-        val cacheDir = testCacheDir("capacity-cleanup")
+        val cacheDir = temporaryFolder.newFolder("capacity-cleanup")
         val root = File(cacheDir, "mission_zip_music")
         val old = File(root, "old").also { it.mkdirs() }
         val recent = File(root, "recent").also { it.mkdirs() }
@@ -303,7 +385,7 @@ class MissionZipMusicStageManagerTest {
 
     @Test
     fun inPlaceSameMetadataReplacementInvalidatesStagedContent() {
-        val cacheDir = testCacheDir("replacement")
+        val cacheDir = temporaryFolder.newFolder("replacement")
         val zip = createZip("replacement") { writeEntry("song01.ogg", byteArrayOf(1, 2, 3, 4)) }
         val fixedMtime = 1_781_012_345_000L
         zip.setLastModified(fixedMtime)
@@ -350,7 +432,10 @@ class MissionZipMusicStageManagerTest {
                 .tracks
                 .single()
 
-        val data = MissionZipMusicStageManager(testCacheDir("stage-midi-top-level")).readMidiTrackBytes(catalog, track)
+        val data =
+            MissionZipMusicStageManager(
+                temporaryFolder.newFolder("stage-midi-top-level"),
+            ).readMidiTrackBytes(catalog, track)
 
         assertArrayEquals(payload, data)
     }
@@ -375,7 +460,10 @@ class MissionZipMusicStageManagerTest {
                 .tracks
                 .single()
 
-        val data = MissionZipMusicStageManager(testCacheDir("stage-midi-dxa")).readMidiTrackBytes(catalog, track)
+        val data =
+            MissionZipMusicStageManager(
+                temporaryFolder.newFolder("stage-midi-dxa"),
+            ).readMidiTrackBytes(catalog, track)
 
         assertArrayEquals(payload, data)
     }
@@ -401,25 +489,19 @@ class MissionZipMusicStageManagerTest {
                 .tracks
                 .single()
 
-        val data = MissionZipMusicStageManager(testCacheDir("stage-midi-hog")).readMidiTrackBytes(catalog, track)
+        val data =
+            MissionZipMusicStageManager(
+                temporaryFolder.newFolder("stage-midi-hog"),
+            ).readMidiTrackBytes(catalog, track)
 
         assertArrayEquals(payload, data)
     }
-
-    private fun testCacheDir(name: String): File =
-        File("build/test-mission-zip-music-stage/$name")
-            .absoluteFile
-            .also {
-                it.deleteRecursively()
-                it.mkdirs()
-            }
 
     private fun createZip(
         prefix: String,
         writeEntries: ZipOutputStream.() -> Unit,
     ): File {
-        val zipFile = File.createTempFile(prefix, ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = File.createTempFile(prefix, ".zip", temporaryFolder.root)
         ZipOutputStream(zipFile.outputStream()).use { it.writeEntries() }
         return zipFile
     }

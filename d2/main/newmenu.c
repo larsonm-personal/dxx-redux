@@ -73,6 +73,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 
 #ifdef ANDROID
 #include "android_crash_handler.h"
+#include "android_menu_navigation.h"
 #include "android_menu_reorder.h"
 #include "android_menu_scale.h"
 #include "android_menu_touch_log.h"
@@ -2305,87 +2306,36 @@ int newmenu_handler(window *wind, d_event *event, newmenu *menu)
 
 #ifdef ANDROID
 		case EVENT_JOYSTICK_BUTTON_DOWN:
+		case EVENT_JOYSTICK_MOVED:
 		{
-			int btn = event_joystick_get_button(event);
-			int keycode = -1;
-			if (menu->reorderitems) {
-				if (btn == 0) {
-					if (menu->reorder.grabbed)
-						newmenu_reorder_drop(menu);
-					else
-						android_menu_reorder_start_button(&menu->reorder, timer_query());
-					return 1;
-				}
-				if (btn == 1 && menu->reorder.grabbed) {
+			android_menu_key_event key = { EVENT_KEY_COMMAND, android_menu_navigation_key(event) };
+			if (key.keycode < 0)
+				break;
+			if (menu->reorderitems && key.keycode == KEY_ENTER) {
+				if (menu->reorder.grabbed)
 					newmenu_reorder_drop(menu);
-					return 1;
-				}
-				if (menu->reorder.grabbed) {
-					if (btn == 22)
-						newmenu_reorder_move(menu, -1);
-					else if (btn == 23)
-						newmenu_reorder_move(menu, 1);
-					if (btn >= 22 && btn <= 25)
-						return 1;
+				else
+					android_menu_reorder_start_button(&menu->reorder, timer_query());
+				return 1;
+			}
+			if (menu->reorderitems && menu->reorder.grabbed) {
+				switch (key.keycode) {
+					case KEY_ESC: newmenu_reorder_drop(menu); return 1;
+					case KEY_UP: newmenu_reorder_move(menu, -1); return 1;
+					case KEY_DOWN: newmenu_reorder_move(menu, 1); return 1;
+					case KEY_LEFT:
+					case KEY_RIGHT: return 1;
 				}
 			}
-			if (btn == 0)       keycode = KEY_ENTER;
-			else if (btn == 1)  keycode = KEY_ESC;
-			else if (btn == 22) keycode = KEY_UP;
-			else if (btn == 23) keycode = KEY_DOWN;
-			else if (btn == 24) keycode = KEY_LEFT;
-			else if (btn == 25) keycode = KEY_RIGHT;
-			else if (btn == 4)  keycode = KEY_PAGEUP;
-			else if (btn == 5)  keycode = KEY_PAGEDOWN;
-			if (keycode >= 0) {
-				struct { event_type type; int keycode; } ke;
-				ke.type = EVENT_KEY_COMMAND;
-				ke.keycode = keycode;
-				return newmenu_handler(wind, (d_event *)&ke, menu);
-			}
-			break;
+			return newmenu_handler(wind, (d_event *)&key, menu);
 		}
 		case EVENT_JOYSTICK_BUTTON_UP:
-		{
-			int btn = event_joystick_get_button(event);
-			if (menu->reorderitems && btn == 0) {
+			if (menu->reorderitems && event_joystick_get_button(event) == 0) {
 				android_menu_reorder_stop_button(&menu->reorder);
 				return 1;
 			}
 			break;
-		}
-		case EVENT_JOYSTICK_MOVED:
-		{
-			int axis, value;
-			static int stick_dir[4]; /* LX, LY, RX, RY: -1/0/+1 */
-			event_joystick_get_axis(event, &axis, &value);
-			if (axis >= 0 && axis <= 3) {
-				int dir = (value < -64) ? -1 : (value > 64) ? 1 : 0;
-				if (dir != stick_dir[axis]) {
-					stick_dir[axis] = dir;
-					if (dir) {
-						int keycode;
-						if (menu->reorderitems && menu->reorder.grabbed) {
-							if (axis == 1 || axis == 3)
-								newmenu_reorder_move(menu, dir < 0 ? -1 : 1);
-							return 1;
-						}
-						if (axis == 0 || axis == 2)
-							keycode = (dir < 0) ? KEY_LEFT : KEY_RIGHT;
-						else
-							keycode = (dir < 0) ? KEY_UP : KEY_DOWN;
-						struct { event_type type; int keycode; } ke;
-						ke.type = EVENT_KEY_COMMAND;
-						ke.keycode = keycode;
-						return newmenu_handler(wind, (d_event *)&ke, menu);
-					}
-				}
-			}
-			break;
-		}
-#endif
 
-#ifdef ANDROID
 		case EVENT_MOUSE_MOVED:
 			if (menu->mouse_state && !menu->drag_happened &&
 			    menu->touch_start_x >= 0 && menu->touch_start_y >= 0) {
@@ -3361,12 +3311,20 @@ int listbox_handler(window *wind, d_event *event, listbox *lb)
 		case EVENT_WINDOW_DEACTIVATED:
 			//event_toggle_focus(1);	// No cursor recentering
 			key_toggle_repeat(0);
+#ifdef ANDROID
+			lb->mouse_state = 0;
+			android_pilot_listbox_hold_clear(lb);
+#endif
 			break;
 
 		case EVENT_MOUSE_BUTTON_DOWN:
 		case EVENT_MOUSE_BUTTON_UP:
 		{
 			int button = event_mouse_get_button(event);
+#ifdef ANDROID
+			if (button == MBTN_LEFT && event->type == EVENT_MOUSE_BUTTON_UP && !lb->mouse_state)
+				return 1;
+#endif
 			lb->mouse_state = event->type == EVENT_MOUSE_BUTTON_DOWN;
 #ifdef ANDROID
 			if (button == MBTN_LEFT) {
@@ -3406,67 +3364,21 @@ int listbox_handler(window *wind, d_event *event, listbox *lb)
 			return lb->drag_happened;
 
 		case EVENT_JOYSTICK_BUTTON_DOWN:
-		{
-			int btn = event_joystick_get_button(event);
-			int keycode = -1;
-			if (btn == 0) {
-				int rval = android_pilot_listbox_joy_button_down(
-					lb, lb->title, lb->nitems, lb->citem, wind,
-					ANDROID_LISTBOX_HOLD_JOY_A,
-					listbox_key_command);
-				if (rval)
-					return rval;
-				keycode = KEY_ENTER;
-			}
-			else if (btn == 1)  keycode = KEY_ESC;
-			else if (btn == 22) keycode = KEY_UP;
-			else if (btn == 23) keycode = KEY_DOWN;
-			else if (btn == 24) keycode = KEY_LEFT;
-			else if (btn == 25) keycode = KEY_RIGHT;
-			else if (btn == 4)  keycode = KEY_PAGEUP;
-			else if (btn == 5)  keycode = KEY_PAGEDOWN;
-			if (keycode >= 0) {
-				struct { event_type type; int keycode; } ke;
-				ke.type = EVENT_KEY_COMMAND;
-				ke.keycode = keycode;
-				return listbox_handler(wind, (d_event *)&ke, lb);
-			}
-			break;
-		}
-		case EVENT_JOYSTICK_BUTTON_UP:
-		{
-			int btn = event_joystick_get_button(event);
-			if (btn == 0)
-				return android_pilot_listbox_joy_button_up(
-					lb, lb->title, lb->nitems, lb->citem, wind,
-					ANDROID_LISTBOX_HOLD_JOY_A,
-					listbox_key_command, lb->listbox_callback, lb->userdata);
-			break;
-		}
 		case EVENT_JOYSTICK_MOVED:
 		{
-			int axis, value;
-			static int stick_dir[4];
-			event_joystick_get_axis(event, &axis, &value);
-			if (axis >= 0 && axis <= 3) {
-				int dir = (value < -64) ? -1 : (value > 64) ? 1 : 0;
-				if (dir != stick_dir[axis]) {
-					stick_dir[axis] = dir;
-					if (dir) {
-						int keycode;
-						if (axis == 0 || axis == 2)
-							keycode = (dir < 0) ? KEY_LEFT : KEY_RIGHT;
-						else
-							keycode = (dir < 0) ? KEY_UP : KEY_DOWN;
-						struct { event_type type; int keycode; } ke;
-						ke.type = EVENT_KEY_COMMAND;
-						ke.keycode = keycode;
-						return listbox_handler(wind, (d_event *)&ke, lb);
-					}
-				}
-			}
-			break;
+			android_menu_key_event key = { EVENT_KEY_COMMAND, android_menu_navigation_key(event) };
+			if (key.keycode < 0)
+				break;
+			if (key.keycode == KEY_ENTER && android_pilot_listbox_joy_a_down(lb, lb->title, lb->nitems, lb->citem))
+				return 1;
+			return listbox_handler(wind, (d_event *)&key, lb);
 		}
+		case EVENT_JOYSTICK_BUTTON_UP:
+			if (event_joystick_get_button(event) == 0)
+				return android_pilot_listbox_joy_a_up(
+					lb, lb->title, lb->nitems, lb->citem, wind,
+					listbox_key_command, lb->listbox_callback, lb->userdata);
+			break;
 #endif
 
 		case EVENT_IDLE:

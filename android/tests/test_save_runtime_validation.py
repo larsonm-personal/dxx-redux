@@ -1,6 +1,7 @@
-import re
 import unittest
 from pathlib import Path
+
+from native_source import function_body
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -14,24 +15,6 @@ D1_LASER = (REPO_ROOT / "d1/main/laser.c").read_text(encoding="utf-8")
 D2_LASER = (REPO_ROOT / "d2/main/laser.c").read_text(encoding="utf-8")
 D1_INPUT_DEMO = (REPO_ROOT / "d1/main/input_demo_hooks.c").read_text(encoding="utf-8")
 TRANSLATOR = (REPO_ROOT / "d2/main/d1_in_d2/d1_save_translate.c").read_text(encoding="utf-8")
-
-
-def function_body(source: str, name: str) -> str:
-    match = re.search(rf"\b{name}\s*\([^;]*?\)\s*\{{", source, re.DOTALL)
-    if not match:
-        raise AssertionError(f"function not found: {name}")
-    start = match.end()
-    depth = 1
-    cursor = start
-    while cursor < len(source) and depth:
-        if source[cursor] == "{":
-            depth += 1
-        elif source[cursor] == "}":
-            depth -= 1
-        cursor += 1
-    if depth:
-        raise AssertionError(f"unterminated function: {name}")
-    return source[start : cursor - 1]
 
 
 def allocator_valid(in_use: list[bool], num_objects: int, highest: int, free_tail: list[int]) -> bool:

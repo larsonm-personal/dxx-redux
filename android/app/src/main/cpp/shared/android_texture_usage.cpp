@@ -35,6 +35,21 @@ const char *android_texture_source_name(unsigned int id)
 	return id && id <= sources.size() ? sources[id - 1].c_str() : "";
 }
 
+android_texture_stats android_get_texture_stats(void)
+{
+	android_texture_stats stats{};
+	for (int i = 0; i < Num_bitmap_files; ++i) {
+		const auto *texture = GameBitmaps[i].gltexture;
+		if (!texture || !texture->w) continue;
+		++stats.total_loaded;
+		if (!texture->handle || !texture->replacement_source) continue;
+		++stats.hires_count;
+		stats.max_hires_w = (std::max) (stats.max_hires_w, texture->w);
+		stats.max_hires_h = (std::max) (stats.max_hires_h, texture->h);
+	}
+	return stats;
+}
+
 const char *android_texture_usage_json(void)
 {
 	struct counts {
@@ -99,6 +114,10 @@ const char *android_texture_usage_json(void)
 	return snapshot.c_str();
 }
 #else
+android_texture_stats android_get_texture_stats(void)
+{
+	return {};
+}
 const char *android_texture_source_name(unsigned int)
 {
 	return "";

@@ -11,6 +11,8 @@
 void android_save_set_sanitize_component(char *dst, size_t dst_size,
                                          const char *src,
                                          const char *fallback);
+/* Returns the slot number for .sg0-.sg9 or .mg0-.mg9, otherwise -1 */
+int android_save_set_parse_slot(const char *path, int *coop);
 int android_save_set_build_slot_path(char *dst, size_t dst_size,
                                      int use_players_dir,
                                      const char *scope,

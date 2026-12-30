@@ -22,6 +22,7 @@ data class MissionProjectionOverrides(
     val missionFilename: String = "",
     val missionPath: String = "",
     val targetIndex: Int? = null,
+    val missionName: String = "",
 )
 
 object MissionMetadataProjection {
@@ -39,7 +40,7 @@ object MissionMetadataProjection {
             copy(raw, "status", "ok")
             put("source", overrides.sourceName.ifBlank { raw.string("source").ifBlank { raw.string("mission_name") } })
             copy(raw, "game", "")
-            copy(raw, "mission_name", "")
+            put("mission_name", overrides.missionName.ifBlank { raw.string("mission_name") })
             put("mission_filename", overrides.missionFilename.ifBlank { raw.string("mission_filename") })
             raw["provenance"]?.takeUnless { it is JsonNull }?.let { put("provenance", it) }
             raw["mission_intent"]?.takeUnless { it is JsonNull }?.let { put("mission_intent", it) }
@@ -69,7 +70,7 @@ object MissionMetadataProjection {
             copy(track, "filename", "")
             copy(track, "format", "")
             val duration = track.int("duration_ms")
-            put("length_s", if (duration > 0) (duration + 500) / 1000 else 0)
+            put("length_s", if (duration > 0) ((duration.toLong() + 500) / 1000).toInt() else 0)
             val parseStatus = track.string("parse_status")
             if (parseStatus !in setOf("ok", "no_tags")) {
                 put("parse_status", parseStatus)
@@ -117,7 +118,9 @@ object MissionMetadataProjection {
                 val block = validateMatcenRegression(it)
                 if (block.string("admission") != "loaded" || block.string("capture_status") != "complete" ||
                     block.int("declared_disk_count") != 0 ||
-                    listOf("bindings", "disk_records", "triggers", "robot_models").any { name -> block.array(name).isNotEmpty() }
+                    listOf("bindings", "disk_records", "triggers", "robot_models").any { name ->
+                        block.array(name).isNotEmpty()
+                    }
                 ) {
                     put("matcen_regression", block)
                 }
@@ -184,7 +187,11 @@ object MissionMetadataProjection {
             val block = Json.parseToJsonElement(prettyText.substring(start, close)).jsonObject
             output.append(prettyText, offset, start).append("{\n")
             block.entries.forEachIndexed { index, (name, value) ->
-                output.append(indent).append("  ").append(JsonPrimitive(name)).append(": ")
+                output
+                    .append(indent)
+                    .append("  ")
+                    .append(JsonPrimitive(name))
+                    .append(": ")
                 if (value is JsonArray && value.isNotEmpty()) {
                     output.append("[\n")
                     value.forEachIndexed { rowIndex, row ->
@@ -207,11 +214,19 @@ object MissionMetadataProjection {
 
     private fun inlineJson(value: JsonElement): String =
         when (value) {
-            is JsonObject -> value.entries.joinToString(", ", "{", "}") { (name, child) ->
-                "${JsonPrimitive(name)}: ${inlineJson(child)}"
+            is JsonObject -> {
+                value.entries.joinToString(", ", "{", "}") { (name, child) ->
+                    "${JsonPrimitive(name)}: ${inlineJson(child)}"
+                }
             }
-            is JsonArray -> value.joinToString(", ", "[", "]", transform = ::inlineJson)
-            else -> value.toString()
+
+            is JsonArray -> {
+                value.joinToString(", ", "[", "]", transform = ::inlineJson)
+            }
+
+            else -> {
+                value.toString()
+            }
         }
 
     private fun JsonObject.string(

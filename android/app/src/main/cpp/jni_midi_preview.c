@@ -86,35 +86,35 @@ Java_com_dxxredux_app_MidiPreviewBridge_nativeStart(
 
 JNIEXPORT void JNICALL
 Java_com_dxxredux_app_MidiPreviewBridge_nativeStop(
-    JNIEnv *env, jclass clazz)
+    JNIEnv *env, jobject player)
 {
 	midi_preview_stop();
 }
 
 JNIEXPORT void JNICALL
 Java_com_dxxredux_app_MidiPreviewBridge_nativePause(
-    JNIEnv *env, jclass clazz)
+    JNIEnv *env, jobject player)
 {
 	midi_preview_pause();
 }
 
 JNIEXPORT void JNICALL
 Java_com_dxxredux_app_MidiPreviewBridge_nativeResume(
-    JNIEnv *env, jclass clazz)
+    JNIEnv *env, jobject player)
 {
 	midi_preview_resume();
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_dxxredux_app_MidiPreviewBridge_nativeSeek(
-    JNIEnv *env, jclass clazz, jfloat fraction)
+    JNIEnv *env, jobject player, jfloat fraction)
 {
 	return midi_preview_seek(fraction) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_dxxredux_app_MidiPreviewBridge_nativeGetState(
-    JNIEnv *env, jclass clazz)
+    JNIEnv *env, jobject player)
 {
 	int pos = 0, dur = 0;
 	int state = midi_preview_get_state(&pos, &dur);

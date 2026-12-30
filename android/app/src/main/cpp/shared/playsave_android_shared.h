@@ -1,16 +1,25 @@
 #ifndef PLAYSAVE_ANDROID_SHARED_H
 #define PLAYSAVE_ANDROID_SHARED_H
 
-/* Shared Android playsave helpers. Implementation lives in playsave_android_shared.c. */
+#include <stdio.h>
+#include "pstypes.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+struct PHYSFS_File;
+void playsave_android_read_music_section(struct PHYSFS_File *file);
+void playsave_android_write_music_section(struct PHYSFS_File *file);
+
+int android_is_real_pilot_callsign(const char *callsign);
+int android_pilot_filename_is_selectable(const char *filename);
+int android_find_fallback_pilot(char *callsign, const char *excluded_callsign);
 
 void android_get_default_pilot_prefs(int *cockpit_mode, int *auto_leveling);
 void android_get_default_visual_prefs(int *alpha_effects, int *dynlight_color);
-void android_get_default_hud_count_prefs(int *show_counts);
-void android_get_default_boss_health_bar_prefs(int *show_boss_health_bar);
-void android_get_default_map_cheats_prefs(int *map_cheats_accessible);
+void android_get_default_hud_prefs(int *show_counts, int *show_boss_health_bar, int *map_cheats_accessible);
 void android_get_default_music_prefs(int *source, int *prefer_mission, int *play_order, int *volume);
-int plx_read_robot_hostage_counts(const char *path, int *show_counts);
-int plx_write_robot_hostage_counts(const char *path, int show_counts);
 int plx_read_hud_prefs(const char *path, int *show_counts, int *show_boss_health_bar, int *map_cheats_accessible);
 int plx_write_hud_prefs(const char *path, int show_counts, int show_boss_health_bar, int map_cheats_accessible);
 int plx_read_original_homing(const char *path, int *original_homing);
@@ -32,5 +41,9 @@ int playsave_android_patch_u8_values(const char *path, const long *offsets,
 int playsave_android_patch_weapon_order(const char *path, long offset,
                                         const ubyte *primary, int primary_len, const ubyte *secondary,
                                         int secondary_len);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* PLAYSAVE_ANDROID_SHARED_H */

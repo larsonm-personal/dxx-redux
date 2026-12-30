@@ -2,26 +2,44 @@ param(
     [Parameter(Mandatory)][string]$DataDirectory,
     [ValidateSet('d1', 'd2')][string]$Game = 'd1',
     [ValidateSet('d1', 'd2')][string]$ContentGame,
-    [string]$Serial = 'emulator-5554',
+    [string]$Serial,
     [string]$AdbPath = 'C:/local/android-sdk/platform-tools/adb.exe',
     [string]$OutputDirectory,
-    [int]$TimeoutSeconds = 120
+    [int]$TimeoutSeconds = 120,
+    [ValidateSet('retail', 'shareware')][string]$DataEdition = 'retail'
 )
 
 $ErrorActionPreference = 'Stop'
-if ($Serial -notmatch '^emulator-\d+$') { throw 'Use a test emulator' }
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+. (Join-Path $repo 'android/helpers/test_target.ps1')
+$Serial = Initialize-AndroidTestTarget -Serial $Serial -NonInteractive
+if ($Serial -notmatch '^emulator-\d+$') { throw 'Use a test emulator' }
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repo "temp/android-metadata-worker-$Game" }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 & (Join-Path $repo 'android/helpers/retain-recent-artifacts.ps1') -Artifacts $OutputDirectory
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
-$package = 'com.dxxredux.app'
 $backup = '.metadata-worker-check-backup'
 $moved = @()
 $created = @()
 $observed = [Collections.Generic.List[object]]::new()
 if (-not $ContentGame) { $ContentGame = $Game }
-$level = if ($ContentGame -eq 'd1') { 'level01.rdl' } else { 'd2leva-1.rl2' }
+$mission = if ($ContentGame -eq 'd1' -and $Game -eq 'd2') { 'descent' } else { '' }
+if ($DataEdition -eq 'shareware') {
+    . (Join-Path $repo 'android/helpers/shareware_test_data.ps1')
+    $DataDirectory = Resolve-SharewareTestData -RepoRoot $repo -Game $ContentGame -DataDir $DataDirectory
+    $config = Get-SharewareTestGameConfig -RepoRoot $repo -Game $ContentGame
+    $level = $config.FirstLevel
+    if ($ContentGame -eq 'd2') { $mission = $config.Mission }
+    $fixtureNames = $config.RequiredFiles
+} elseif ($ContentGame -eq 'd1') {
+    $level = 'level01.rdl'
+    $fixtureNames = @('descent.hog', 'descent.pig')
+} else {
+    $level = 'd2leva-1.rl2'
+    $fixtureNames = @('descent2.hog', 'descent2.ham', 'descent2.s11', 'descent2.s22', 'groupa.pig')
+}
+$dataFiles = @(Get-ChildItem -LiteralPath $DataDirectory -File | Where-Object { $_.Name -in $fixtureNames })
+if ($dataFiles.Count -lt 2) { throw 'Missing base game fixture files' }
 $service = if ($Game -eq 'd1') { 'LevelMetadataD1AnalysisService' } else { 'LevelMetadataD2AnalysisService' }
 $dataPath = "/data/user/0/$package/files/imported/sets/default"
 
@@ -43,7 +61,7 @@ function Request([string]$Name, [string]$Data, [string]$LevelFile) {
     $request = [ordered]@{
         schema = 'dxx-level-metadata-request-v1'; request_id = $requestId; game = $Game
         source_name = $Name; source_type = 'active_level'; data_dir = $Data
-        content_game = $ContentGame; mission_name = $(if ($ContentGame -eq 'd1' -and $Game -eq 'd2') { 'descent' } else { '' })
+        content_game = $ContentGame; mission_name = $mission
         level_file = $LevelFile; level_num = 1
         result_path = "$work/result.json"; checkpoint_path = "$work/checkpoint.json"
         priority = 'active'; cpu_duty_percent = 100
@@ -53,7 +71,7 @@ function Request([string]$Name, [string]$Data, [string]$LevelFile) {
     Device @('shell', 'run-as', $package, 'mkdir', '-p', $work) | Out-Null
     Device @('push', $requestFile, '/data/local/tmp/metadata-worker-request.json') | Out-Null
     Device @('shell', 'run-as', $package, 'cp', '/data/local/tmp/metadata-worker-request.json', "$work/request.json") | Out-Null
-    Device @('shell', 'run-as', $package, 'am', 'startservice', '--user', '0', '-n', "$package/.$service", '--es', 'request_path', "$work/request.json") | Out-Null
+    Device @('shell', 'run-as', $package, 'am', 'startservice', '--user', '0', '-n', "$package/com.dxxredux.app.$service", '--es', 'request_path', "$work/request.json") | Out-Null
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     do {
         Start-Sleep -Milliseconds 200
@@ -83,7 +101,7 @@ try {
         $created += $name
     }
     # Stop launcher discovery before staging so the first request owns a cold worker
-    Device @('shell', 'am', 'start', '-W', '-n', "$package/.SetupActivity") | Out-Null
+    Device @('shell', 'am', 'start', '-W', '-n', "$package/com.dxxredux.app.SetupActivity") | Out-Null
     Device @('logcat', '-c') | Out-Null
     Device @('shell', 'am', 'broadcast', '-a', 'com.dxxredux.SETUP_COMMAND', '-p', $package,
         '--es', 'command', 'pause_route_metadata_precompute') | Out-Null
@@ -95,11 +113,6 @@ try {
     } while ([DateTime]::UtcNow -lt $deadline)
     if ($pauseLog -notmatch 'pause_route_metadata_precompute: stopped') { throw 'Launcher precompute did not stop before worker isolation' }
     Device @('shell', 'run-as', $package, 'mkdir', '-p', $dataPath, 'files/empty') | Out-Null
-    $dataFiles = Get-ChildItem -LiteralPath $DataDirectory -File | Where-Object {
-        if ($ContentGame -eq 'd1') { $_.Name -in @('descent.hog', 'descent.pig') }
-        else { $_.Name -in @('descent2.hog', 'descent2.ham', 'descent2.s11', 'descent2.s22', 'groupa.pig') }
-    }
-    if ($dataFiles.Count -lt 2) { throw 'Missing base game fixture files' }
     foreach ($file in $dataFiles) {
         $deviceFile = '/data/local/tmp/metadata-worker-' + $file.Name.ToLowerInvariant()
         Device @('push', $file.FullName, $deviceFile) | Out-Null

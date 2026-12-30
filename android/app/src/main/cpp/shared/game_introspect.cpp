@@ -99,7 +99,6 @@ extern "C" {
 #include "laser.h"
 #include "cntrlcen.h"
 #include "coop_save.h"
-#include "multi_save_transfer_progress.h"
 #ifdef __ANDROID__
 #include "coop/coop_recovery.h"
 #endif
@@ -2217,9 +2216,8 @@ extern "C" char *game_introspect_get_state(void)
 	}
 	{
 		int is_error = 0;
-		const char *message = coop_restore_status_message(&is_error);
 		int download_percent;
-		multi_save_transfer_status(&download_percent);
+		const char *message = coop_restore_status_message(&is_error, &download_percent);
 		int local_loaded;
 		uint64_t barrier_visit;
 		const char *barrier_phase = multi_save_transfer_barrier_status(&local_loaded, &barrier_visit);
@@ -3784,28 +3782,16 @@ extern "C" char *game_introspect_get_state(void)
 
 	/* -- Hi-res texture stats (count PNG/JPG replacements) ------------ */
 	if (Current_level_num != 0) {
-		int total = 0, replaced = 0;
-		int max_w = 0, max_h = 0;
-		for (int i = 0; i < Num_bitmap_files; i++) {
-			ogl_texture *t = GameBitmaps[i].gltexture;
-			if (!t || t->w == 0)
-				continue;
-			total++;
-			if (t->handle && t->replacement_source) {
-				replaced++;
-				if (t->w > max_w) max_w = t->w;
-				if (t->h > max_h) max_h = t->h;
-			}
-		}
+		const auto stats = android_get_texture_stats();
 		json tex;
-		tex["total_loaded"] = total;
-		tex["hires_count"] = replaced;
-		tex["hires_pct"] = (total > 0) ? (replaced * 100 / total) : 0;
+		tex["total_loaded"] = stats.total_loaded;
+		tex["hires_count"] = stats.hires_count;
+		tex["hires_pct"] = stats.total_loaded ? stats.hires_count * 100 / stats.total_loaded : 0;
 		tex["hires_found"] = r_hires_found;
 		tex["hires_uploaded"] = r_hires_loaded;
 		tex["replacement_pct"] = (r_hires_found > 0) ? (r_hires_loaded * 100 / r_hires_found) : 0;
-		tex["max_hires_w"] = max_w;
-		tex["max_hires_h"] = max_h;
+		tex["max_hires_w"] = stats.max_hires_w;
+		tex["max_hires_h"] = stats.max_hires_h;
 		j["hires_textures"] = tex;
 		j["texture_packs"] = json::parse(android_texture_usage_json());
 	}

@@ -21,6 +21,24 @@ internal fun resolveCdAudioSourceFile(
     return if (direct.isAbsolute || isLocalCdContentPath(path)) direct.absoluteFile else File(filesDir, path)
 }
 
+internal fun resolveCdPreviewLocalBinPaths(
+    filesDir: File,
+    source: AudioSourceManager.AudioSource,
+): List<String>? =
+    when {
+        source.binContentUris.isNotEmpty() && source.binContentUris.all(::isLocalCdContentPath) -> {
+            source.binContentUris
+        }
+
+        source.binContentUris.isEmpty() && source.binPaths.isNotEmpty() -> {
+            source.binPaths.map { resolveCdAudioSourceFile(filesDir, it).absolutePath }
+        }
+
+        else -> {
+            null
+        }
+    }
+
 internal fun hasSafLinkedCdContent(source: AudioSourceManager.AudioSource): Boolean =
     source.binContentUris.any { !isLocalCdContentPath(it) } ||
         source.cueContentUri?.let { !isLocalCdContentPath(it) } == true

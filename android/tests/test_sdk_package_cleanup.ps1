@@ -101,7 +101,7 @@ exit 0
         $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
         $command = 'Start-Sleep -Seconds 30'
         if ($mode -eq 'command-line') { $command += "; # $sdk" }
-        Set-HeadlessProcessArguments -StartInfo $start -Arguments @('-NoProfile', '-Command', $command)
+        Set-CompatibleProcessArguments -StartInfo $start -Arguments @('-NoProfile', '-Command', $command)
         $start.UseShellExecute = $false
         $start.WorkingDirectory = if ($mode -eq 'working-directory') { $sdk } else { $checkout }
         $child = [Diagnostics.Process]::Start($start)
@@ -203,7 +203,7 @@ function Remove-Item {
         Assert-Action @(& $cleaner -RepoRoot $checkout -AvdRoots $avds -Apply) $oldVersion Protected 'uninstall incomplete'
         Remove-Item -LiteralPath (Join-Path $sdk 'fail-partial'), (Join-Path $sdk 'fail-metadata')
         $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
-        Set-HeadlessProcessArguments -StartInfo $start -Arguments @('-NoProfile', '-File', $crashWorker, '-Cleaner', $cleaner, '-Checkout', $checkout, '-CrashPoint', $point)
+        Set-CompatibleProcessArguments -StartInfo $start -Arguments @('-NoProfile', '-File', $crashWorker, '-Cleaner', $cleaner, '-Checkout', $checkout, '-CrashPoint', $point)
         $start.UseShellExecute = $false
         $child = [Diagnostics.Process]::Start($start)
         try {

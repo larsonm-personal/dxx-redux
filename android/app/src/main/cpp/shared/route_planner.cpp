@@ -1,4 +1,3 @@
-#include <map>
 #include "route_planner.h"
 #include "route_planner_c.h"
 #include "guidebot_route_decision.h"
@@ -15,6 +14,7 @@
 #include <map>
 #include <queue>
 #include <set>
+#include <tuple>
 #include <unordered_map>
 
 namespace dxx_route
@@ -347,6 +347,36 @@ bool valid_wall(const route_snapshot &snapshot, int wall)
 	       wall < static_cast<int>(snapshot.topology.walls.size());
 }
 
+int opposite_wall(const route_snapshot &snapshot, const route_topology_side &side)
+{
+	if (!valid_segment(snapshot, side.child) || side.reverse_side < 0 ||
+	    side.reverse_side >= LEVEL_METADATA_MAX_SIDES)
+		return -1;
+	return snapshot.topology.segments[side.child].sides[side.reverse_side].wall;
+}
+
+int opposite_wall(const route_snapshot &snapshot, int wall)
+{
+	if (!valid_wall(snapshot, wall))
+		return -1;
+	const auto &source = snapshot.topology.walls[wall];
+	if (!valid_segment(snapshot, source.segment) || source.side < 0 ||
+	    source.side >= LEVEL_METADATA_MAX_SIDES)
+		return -1;
+	return opposite_wall(snapshot, snapshot.topology.segments[source.segment].sides[source.side]);
+}
+
+bool set_wall_pair(const route_snapshot &snapshot, std::vector<unsigned char> &flags, int wall, bool value)
+{
+	if (!valid_wall(snapshot, wall) || wall >= static_cast<int>(flags.size()))
+		return false;
+	flags[wall] = value;
+	const int reverse = opposite_wall(snapshot, wall);
+	if (reverse >= 0 && reverse < static_cast<int>(flags.size()))
+		flags[reverse] = value;
+	return true;
+}
+
 bool valid_trigger(const route_snapshot &snapshot, int trigger)
 {
 	return trigger >= 0 &&
@@ -462,9 +492,8 @@ bool trigger_effect_needed(
 		if (!valid_segment(snapshot, link.segment) || link.side < 0 || link.side >= LEVEL_METADATA_MAX_SIDES)
 			continue;
 		const auto &side = snapshot.topology.segments[link.segment].sides[link.side];
-		if (wall_needs_effect(side.wall, false)) return true;
-		if (valid_segment(snapshot, side.child) && side.reverse_side >= 0 && side.reverse_side < LEVEL_METADATA_MAX_SIDES &&
-		    wall_needs_effect(snapshot.topology.segments[side.child].sides[side.reverse_side].wall, true)) return true;
+		if (wall_needs_effect(side.wall, false) || wall_needs_effect(opposite_wall(snapshot, side), true))
+			return true;
 	}
 	return false;
 }
@@ -985,6 +1014,29 @@ int key_index(route_key_requirement key)
 	}
 }
 
+int key_bit(route_key_requirement key)
+{
+	const int index = key_index(key);
+	return index < 0 ? 0 : 1 << index;
+}
+
+int plan_key_mask(const route_plan_result &plan)
+{
+	int mask = 0;
+	for (const auto &step : plan.steps)
+		if (step.kind == route_semantic_step_kind::key)
+			mask |= key_bit(step.key);
+	return mask;
+}
+
+// A single completed route has one key combination. When several routes
+// succeed, the planner intersects their required keys and records every combination
+void set_single_route_key_masks(route_plan_result &plan)
+{
+	plan.required_key_mask = plan_key_mask(plan);
+	plan.completing_key_mask_set = 1 << plan.required_key_mask;
+}
+
 } // namespace
 
 void reset_route_planner_work_summary()
@@ -1074,9 +1126,7 @@ static void apply_navigation_wall_actions(
 			continue;
 		const auto &side = snapshot.topology.segments[link.segment].sides[link.side];
 		apply_wall(side.wall, false);
-		if (!valid_segment(snapshot, side.child) || side.reverse_side < 0 || side.reverse_side >= LEVEL_METADATA_MAX_SIDES)
-			continue;
-		apply_wall(snapshot.topology.segments[side.child].sides[side.reverse_side].wall, true);
+		apply_wall(opposite_wall(snapshot, side), true);
 	}
 	/* A contrary transition rearms only the previously fired actions whose
 	 * linked effect is needed again. This permits useful open/close cycles
@@ -1197,9 +1247,7 @@ static void route_progress_destroy_control_center(const route_snapshot &snapshot
 				continue;
 			const auto &link = snapshot.topology.segments[segment].sides[side];
 			open_wall(link.wall);
-			if (valid_segment(snapshot, link.child) && link.reverse_side >= 0 &&
-			    link.reverse_side < LEVEL_METADATA_MAX_SIDES)
-				open_wall(snapshot.topology.segments[link.child].sides[link.reverse_side].wall);
+			open_wall(opposite_wall(snapshot, link));
 		}
 }
 
@@ -1208,24 +1256,7 @@ bool route_progress_open_hidden_wall(
     route_progress_state &progress,
     int wall)
 {
-	if (wall < 0 || wall >= static_cast<int>(snapshot.topology.walls.size()) ||
-	    wall >= static_cast<int>(progress.opened_hidden_walls.size()))
-		return false;
-	progress.opened_hidden_walls[wall] = 1;
-	const auto &source = snapshot.topology.walls[wall];
-	if (!valid_segment(snapshot, source.segment) || source.side < 0 ||
-	    source.side >= LEVEL_METADATA_MAX_SIDES)
-		return true;
-	const auto &side = snapshot.topology.segments[source.segment].sides[source.side];
-	if (!valid_segment(snapshot, side.child) || side.reverse_side < 0 ||
-	    side.reverse_side >= LEVEL_METADATA_MAX_SIDES)
-		return true;
-	const int reverse_wall =
-	    snapshot.topology.segments[side.child].sides[side.reverse_side].wall;
-	if (reverse_wall >= 0 &&
-	    reverse_wall < static_cast<int>(progress.opened_hidden_walls.size()))
-		progress.opened_hidden_walls[reverse_wall] = 1;
-	return true;
+	return set_wall_pair(snapshot, progress.opened_hidden_walls, wall, true);
 }
 
 bool route_progress_destroy_blastable_wall(
@@ -1233,24 +1264,7 @@ bool route_progress_destroy_blastable_wall(
     route_progress_state &progress,
     int wall)
 {
-	if (!valid_wall(snapshot, wall) ||
-	    wall >= static_cast<int>(progress.destroyed_blastable_walls.size()))
-		return false;
-	progress.destroyed_blastable_walls[wall] = 1;
-	const auto &source = snapshot.topology.walls[wall];
-	if (!valid_segment(snapshot, source.segment) || source.side < 0 ||
-	    source.side >= LEVEL_METADATA_MAX_SIDES)
-		return true;
-	const auto &side = snapshot.topology.segments[source.segment].sides[source.side];
-	if (!valid_segment(snapshot, side.child) || side.reverse_side < 0 ||
-	    side.reverse_side >= LEVEL_METADATA_MAX_SIDES)
-		return true;
-	const int reverse_wall =
-	    snapshot.topology.segments[side.child].sides[side.reverse_side].wall;
-	if (reverse_wall >= 0 &&
-	    reverse_wall < static_cast<int>(progress.destroyed_blastable_walls.size()))
-		progress.destroyed_blastable_walls[reverse_wall] = 1;
-	return true;
+	return set_wall_pair(snapshot, progress.destroyed_blastable_walls, wall, true);
 }
 
 route_search_result search_routes(
@@ -1587,9 +1601,7 @@ int path_traversed_key_mask(
 		const int wall = snapshot.topology.segments[segment].sides[side].wall;
 		if (!valid_wall(snapshot, wall))
 			continue;
-		const int key = key_index(route_progress_wall_key(snapshot, progress, wall));
-		if (key >= 0)
-			mask |= 1 << key;
+		mask |= key_bit(route_progress_wall_key(snapshot, progress, wall));
 	}
 	return mask;
 }
@@ -1733,6 +1745,23 @@ static route_search_result search_trigger_approaches(
 	return unavailable;
 }
 
+static int switch_shot_quality(int incidence, bool approximate)
+{
+	if (approximate)
+		return LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE;
+	return incidence < ROUTE_SWITCH_STEEP_COSINE * LEVEL_METADATA_SHOT_COSINE_ONE
+	           ? LEVEL_METADATA_SWITCH_SHOT_CONFIRMED_STEEP
+	           : LEVEL_METADATA_SWITCH_SHOT_CONFIRMED;
+}
+
+static double shot_angle_multiplier(int incidence)
+{
+	const double cosine = static_cast<double>(incidence) / LEVEL_METADATA_SHOT_COSINE_ONE;
+	return cosine < ROUTE_SWITCH_STEEP_COSINE
+	           ? ROUTE_SWITCH_STEEP_COSINE / std::max(cosine, ROUTE_SWITCH_MIN_COSINE)
+	           : 1.0;
+}
+
 static route_trigger_path_selection select_trigger_firing_path_internal(
     const route_snapshot &snapshot,
     const route_search_result &search,
@@ -1789,6 +1818,13 @@ static route_trigger_path_selection select_trigger_firing_path_internal(
 		                       snapshot.topology.walls[source.source_wall]
 		                           .shootable_trigger;
 		if (shootable) {
+			const auto shot_incidence = [&](const route_position &position) {
+				if (!visibility.wall_shot_incidence_cosine)
+					return LEVEL_METADATA_SHOT_COSINE_ONE;
+				const int cosine = visibility.wall_shot_incidence_cosine(
+				    visibility.user, position, source.source_wall);
+				return std::clamp(cosine, 0, LEVEL_METADATA_SHOT_COSINE_ONE);
+			};
 			auto record_guidance_candidate = [&](
 			                                     int segment,
 			                                     const route_position &terminal,
@@ -1826,41 +1862,19 @@ static route_trigger_path_selection select_trigger_firing_path_internal(
 			                           double initial_start_utility = -1.0) {
 				auto path = build_route_path(search, segment);
 				path.distance += extra_distance;
-				int incidence = LEVEL_METADATA_SHOT_COSINE_ONE;
-				if (visibility.wall_shot_incidence_cosine)
-					incidence = std::max(
-					    0,
-					    std::min(
-					        LEVEL_METADATA_SHOT_COSINE_ONE,
-					        visibility.wall_shot_incidence_cosine(
-					            visibility.user, terminal,
-					            source.source_wall)));
-				const double incidence_ratio =
-				    static_cast<double>(incidence) /
-				    LEVEL_METADATA_SHOT_COSINE_ONE;
-				const double angle_multiplier =
-				    incidence_ratio < ROUTE_SWITCH_STEEP_COSINE
-				        ? ROUTE_SWITCH_STEEP_COSINE /
-				              std::max(incidence_ratio, ROUTE_SWITCH_MIN_COSINE)
-				        : 1.0;
+				const int incidence = shot_incidence(terminal);
+				const double angle_multiplier = shot_angle_multiplier(incidence);
 				/* A remote line of fire may be technically valid while providing no
 				 * useful switch guidance.  Weight shot length strongly enough that
 				 * Guide-Bot leads the player near the switch.  Steep confirmed shots
 				 * remain valid but lose to similarly useful square-on positions. */
-				const double score =
-				    path.distance +
-				    point_distance(terminal, source.source_position) *
-				        ROUTE_SWITCH_SHOT_DISTANCE_WEIGHT * angle_multiplier;
-				const int quality = visibility.approximate_shots
-				                        ? LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE
-				                    : incidence_ratio < ROUTE_SWITCH_STEEP_COSINE
-				                        ? LEVEL_METADATA_SWITCH_SHOT_CONFIRMED_STEEP
-				                        : LEVEL_METADATA_SWITCH_SHOT_CONFIRMED;
+				const double shot_distance = point_distance(terminal, source.source_position);
+				const double score = path.distance +
+				                     shot_distance * ROUTE_SWITCH_SHOT_DISTANCE_WEIGHT * angle_multiplier;
+				const int quality = switch_shot_quality(incidence, visibility.approximate_shots);
 				record_guidance_candidate(
 				    segment, terminal, quality, incidence,
-				    point_distance(terminal, source.source_position) *
-				        angle_multiplier,
-				    initial_start_utility);
+				    shot_distance * angle_multiplier, initial_start_utility);
 				if (candidate.found &&
 				    (score > candidate_score ||
 				     (score == candidate_score &&
@@ -1932,27 +1946,11 @@ static route_trigger_path_selection select_trigger_firing_path_internal(
 						    snapshot.topology.segments[segment].center;
 						if (!center.valid)
 							continue;
-						int incidence = LEVEL_METADATA_SHOT_COSINE_ONE;
-						if (visibility.wall_shot_incidence_cosine)
-							incidence = std::max(
-							    0,
-							    std::min(
-							        LEVEL_METADATA_SHOT_COSINE_ONE,
-							        visibility.wall_shot_incidence_cosine(
-							            visibility.user, center,
-							            source.source_wall)));
-						const double incidence_ratio =
-						    static_cast<double>(incidence) /
-						    LEVEL_METADATA_SHOT_COSINE_ONE;
-						const double angle_multiplier =
-						    incidence_ratio >= ROUTE_SWITCH_STEEP_COSINE
-						        ? 1.0
-						        : ROUTE_SWITCH_STEEP_COSINE /
-						              std::max(incidence_ratio, 0.01);
+						const int incidence = shot_incidence(center);
 						const double utility =
 						    strategic_distance[segment] +
 						    point_distance(center, source.source_position) *
-						        angle_multiplier * 0.001;
+						        shot_angle_multiplier(incidence) * 0.001;
 						if (utility < best_utility ||
 						    (utility == best_utility && segment < best_segment)) {
 							best_segment = segment;
@@ -1998,23 +1996,9 @@ static route_trigger_path_selection select_trigger_firing_path_internal(
 							keyed_result.path = std::move(path);
 							keyed_result.terminal_segment = source.source_segment;
 							keyed_result.terminal_position = terminal;
-							keyed_result.switch_shot_quality =
-							    LEVEL_METADATA_SWITCH_SHOT_CONFIRMED;
-							keyed_result.switch_shot_incidence_cosine =
-							    visibility.wall_shot_incidence_cosine
-							        ? std::max(
-							              0,
-							              std::min(
-							                  LEVEL_METADATA_SHOT_COSINE_ONE,
-							                  visibility.wall_shot_incidence_cosine(
-							                      visibility.user, terminal,
-							                      source.source_wall)))
-							        : LEVEL_METADATA_SHOT_COSINE_ONE;
-							if (keyed_result.switch_shot_incidence_cosine <
-							    LEVEL_METADATA_SHOT_COSINE_ONE *
-							        ROUTE_SWITCH_STEEP_COSINE)
-								keyed_result.switch_shot_quality =
-								    LEVEL_METADATA_SWITCH_SHOT_CONFIRMED_STEEP;
+							keyed_result.switch_shot_incidence_cosine = shot_incidence(terminal);
+							keyed_result.switch_shot_quality = switch_shot_quality(
+							    keyed_result.switch_shot_incidence_cosine, visibility.approximate_shots);
 							route_trigger_path_selection::guidance_candidate guidance;
 							guidance.segment = source.source_segment;
 							guidance.position = terminal;
@@ -2069,26 +2053,10 @@ static route_trigger_path_selection select_trigger_firing_path_internal(
 				const auto &center = snapshot.topology.segments[segment].center;
 				if (!center.valid)
 					continue;
-				int incidence = LEVEL_METADATA_SHOT_COSINE_ONE;
-				if (visibility.wall_shot_incidence_cosine)
-					incidence = std::max(
-					    0,
-					    std::min(
-					        LEVEL_METADATA_SHOT_COSINE_ONE,
-					        visibility.wall_shot_incidence_cosine(
-					            visibility.user, center, source.source_wall)));
-				const double incidence_ratio =
-				    static_cast<double>(incidence) /
-				    LEVEL_METADATA_SHOT_COSINE_ONE;
-				const double angle_multiplier =
-				    incidence_ratio >= ROUTE_SWITCH_STEEP_COSINE
-				        ? 1.0
-				        : ROUTE_SWITCH_STEEP_COSINE /
-				              std::max(incidence_ratio, 0.01);
 				detailed_guidance.push_back({
 				    segment,
 				    point_distance(center, source.source_position) *
-				        angle_multiplier,
+				        shot_angle_multiplier(shot_incidence(center)),
 				});
 			}
 			std::sort(
@@ -2192,11 +2160,8 @@ route_trigger_path_selection select_trigger_firing_path(
 route_target_inventory discover_route_targets(const route_snapshot &snapshot)
 {
 	route_target_inventory result;
-	for (const auto &wall : snapshot.state.walls) {
-		const int key = key_index(wall.key);
-		if (key >= 0)
-			result.required_key_mask |= 1 << key;
-	}
+	for (const auto &wall : snapshot.state.walls)
+		result.required_key_mask |= key_bit(wall.key);
 	for (std::size_t object_index = 0;
 	     object_index < snapshot.state.objects.size(); ++object_index) {
 		const auto &object = snapshot.state.objects[object_index];
@@ -3304,7 +3269,7 @@ class dependency_planner
 			    !snapshot_.topology.triggers[door.trigger].has_action(route_trigger_kind::exit))
 				continue;
 			for (int wall = 0; wall < static_cast<int>(snapshot_.state.walls.size()); ++wall) {
-				const int reverse = reverse_wall(wall);
+				const int reverse = opposite_wall(snapshot_, wall);
 				if (!valid_wall(snapshot_, reverse) || snapshot_.state.walls[wall].kind != route_wall_kind::door ||
 				    snapshot_.state.walls[wall].locked || snapshot_.state.walls[wall].key != route_key_requirement::none ||
 				    !snapshot_.state.walls[reverse].locked || snapshot_.state.walls[reverse].kind != route_wall_kind::door)
@@ -5318,14 +5283,7 @@ class dependency_planner
 					const auto &topology_side = topology_segment.sides[side];
 					if (topology_side.child != target.segment)
 						continue;
-					const int reverse_side = topology_side.reverse_side;
-					const int reverse_wall =
-					    reverse_side >= 0 &&
-					            reverse_side < LEVEL_METADATA_MAX_SIDES
-					        ? snapshot_.topology.segments[target.segment]
-					              .sides[reverse_side]
-					              .wall
-					        : -1;
+					const int reverse_wall = opposite_wall(snapshot_, topology_side);
 					const bool buddy_proof =
 					    (valid_wall(snapshot_, topology_side.wall) &&
 					     snapshot_.state.walls[topology_side.wall].buddy_proof) ||
@@ -5499,84 +5457,45 @@ class dependency_planner
 		return true;
 	}
 
-	int reverse_wall(int wall) const
-	{
-		if (!valid_wall(snapshot_, wall))
-			return -1;
-		const auto &source = snapshot_.topology.walls[wall];
-		if (!valid_segment(snapshot_, source.segment) || source.side < 0 ||
-		    source.side >= LEVEL_METADATA_MAX_SIDES)
-			return -1;
-		const auto &side =
-		    snapshot_.topology.segments[source.segment].sides[source.side];
-		if (!valid_segment(snapshot_, side.child) || side.reverse_side < 0 ||
-		    side.reverse_side >= LEVEL_METADATA_MAX_SIDES)
-			return -1;
-		return snapshot_.topology.segments[side.child]
-		    .sides[side.reverse_side]
-		    .wall;
-	}
-
-	void set_wall_pair(std::vector<unsigned char> &values, int wall, bool value)
-	{
-		if (wall >= 0 && wall < static_cast<int>(values.size()))
-			values[wall] = value;
-		const int reverse = reverse_wall(wall);
-		if (reverse >= 0 && reverse < static_cast<int>(values.size()))
-			values[reverse] = value;
-	}
-
-	bool append_hidden_door_step(
-	    int segment, int side, int wall, int action_segment = -1)
+	route_semantic_step wall_step(int segment, int side, int wall, int action_segment) const
 	{
 		route_semantic_step step;
-		step.kind = route_semantic_step_kind::hidden_door;
-		step.segment = valid_segment(snapshot_, action_segment)
-		                   ? action_segment
-		                   : segment;
-		// A firing pose does not request a crossing, even in the door's own room
-		step.side = valid_segment(snapshot_, action_segment) ? -1 : side;
+		step.segment = valid_segment(snapshot_, action_segment) ? action_segment : segment;
 		step.wall = wall;
-		step.activation = route_activation_kind::open_hidden_door;
-		step.label = "Open hidden door";
 		if (valid_wall(snapshot_, wall)) {
 			step.aim_position = snapshot_.topology.walls[wall].target;
 			step.label_position = step.aim_position;
 		}
 		step.opened_links.push_back({ segment, side, wall });
-		const int reverse = reverse_wall(wall);
+		const int reverse = opposite_wall(snapshot_, wall);
 		if (valid_wall(snapshot_, reverse) &&
 		    step.opened_links.size() < LEVEL_METADATA_MAX_ROUTE_LINKS) {
-			const auto &reverse_topology = snapshot_.topology.walls[reverse];
-			step.opened_links.push_back({ reverse_topology.segment, reverse_topology.side, reverse });
+			const auto &back = snapshot_.topology.walls[reverse];
+			step.opened_links.push_back({ back.segment, back.side, reverse });
 		}
+		return step;
+	}
+
+	bool append_hidden_door_step(
+	    int segment, int side, int wall, int action_segment = -1)
+	{
+		auto step = wall_step(segment, side, wall, action_segment);
+		// A firing pose does not request a crossing, even in the door's own room
+		step.side = valid_segment(snapshot_, action_segment) ? -1 : side;
+		step.kind = route_semantic_step_kind::hidden_door;
+		step.activation = route_activation_kind::open_hidden_door;
+		step.label = "Open hidden door";
 		return append_step(std::move(step));
 	}
 
 	bool append_blastable_wall_step(
 	    int segment, int side, int wall, int action_segment = -1)
 	{
-		route_semantic_step step;
-		step.kind = route_semantic_step_kind::blastable_wall;
-		step.segment = valid_segment(snapshot_, action_segment)
-		                   ? action_segment
-		                   : segment;
+		auto step = wall_step(segment, side, wall, action_segment);
 		step.side = step.segment == segment ? side : -1;
-		step.wall = wall;
+		step.kind = route_semantic_step_kind::blastable_wall;
 		step.activation = route_activation_kind::destroy_blastable_wall;
 		step.label = "Destroy blastable wall";
-		if (valid_wall(snapshot_, wall)) {
-			step.aim_position = snapshot_.topology.walls[wall].target;
-			step.label_position = step.aim_position;
-		}
-		step.opened_links.push_back({ segment, side, wall });
-		const int reverse = reverse_wall(wall);
-		if (valid_wall(snapshot_, reverse) &&
-		    step.opened_links.size() < LEVEL_METADATA_MAX_ROUTE_LINKS) {
-			const auto &reverse_topology = snapshot_.topology.walls[reverse];
-			step.opened_links.push_back(
-			    { reverse_topology.segment, reverse_topology.side, reverse });
-		}
 		return append_step(std::move(step));
 	}
 
@@ -5710,7 +5629,7 @@ class dependency_planner
 		if (state_flag(state_.progress.opened_hidden_walls, wall))
 			return true;
 		if (state_flag(state_.hidden_door_in_progress, wall) ||
-		    state_flag(state_.hidden_door_in_progress, reverse_wall(wall))) {
+		    state_flag(state_.hidden_door_in_progress, opposite_wall(snapshot_, wall))) {
 			set_problem("hidden door route dependency loop");
 			return false;
 		}
@@ -5724,20 +5643,17 @@ class dependency_planner
 			set_problem("hidden door source missing");
 			return false;
 		}
-		set_wall_pair(state_.hidden_door_in_progress, wall, true);
-		if (!move_to_target(segment, position, depth + 1)) {
-			set_wall_pair(state_.hidden_door_in_progress, wall, false);
+		if (!set_wall_pair(snapshot_, state_.hidden_door_in_progress, wall, true))
 			return false;
+		bool opened = move_to_target(segment, position, depth + 1);
+		if (opened) {
+			state_.progress.current_segment = segment;
+			state_.progress.current_position = position;
+			opened = append_hidden_door_step(segment, side, wall) &&
+			         route_progress_open_hidden_wall(snapshot_, state_.progress, wall);
 		}
-		state_.progress.current_segment = segment;
-		state_.progress.current_position = position;
-		if (!append_hidden_door_step(segment, side, wall)) {
-			set_wall_pair(state_.hidden_door_in_progress, wall, false);
-			return false;
-		}
-		route_progress_open_hidden_wall(snapshot_, state_.progress, wall);
-		set_wall_pair(state_.hidden_door_in_progress, wall, false);
-		return true;
+		set_wall_pair(snapshot_, state_.hidden_door_in_progress, wall, false);
+		return opened;
 	}
 
 	bool find_guided_shot(int wall, const route_search_result &search, guided_missile_route &result, bool needs_access = false)
@@ -5817,7 +5733,7 @@ class dependency_planner
 	bool prepare_phoenix_door(int wall, const route_search_result &search, int depth, bool collected_shot_energy = false)
 	{
 		const auto *view = visibility_.native_recovery_view;
-		const int opposite = reverse_wall(wall);
+		const int opposite = opposite_wall(snapshot_, wall);
 		if (!view || !view->phoenix_door_aim || !valid_wall(snapshot_, opposite) ||
 		    !route_progress_wall_locked(snapshot_, state_.progress, opposite) ||
 		    route_progress_wall_locked(snapshot_, state_.progress, wall))
@@ -5942,7 +5858,7 @@ class dependency_planner
 		if (!allow_guided_shots_ || !visibility_.guided_route_nearby_interior ||
 		    !valid_segment(snapshot_, room) || !valid_segment(snapshot_, back.segment) ||
 		    face.side < 0 || face.side >= LEVEL_METADATA_MAX_SIDES ||
-		    reverse_wall(front) != wall || !consume_analysis_work(visibility_, snapshot_.topology.segments.size()))
+		    opposite_wall(snapshot_, front) != wall || !consume_analysis_work(visibility_, snapshot_.topology.segments.size()))
 			return false;
 		const auto &side = snapshot_.topology.segments[room].sides[face.side];
 		if (side.clearance_radius < query_.navigator.radius || !snapshot_.topology.segments[back.segment].center.valid)
@@ -6175,10 +6091,10 @@ class dependency_planner
 				    route_progress_wall_key(snapshot_, state_.progress, second.wall) != route_key_requirement::none ||
 				    point_distance(first.center, second.center) * LEVEL_METADATA_FIX_SCALE >= query_.navigator.radius)
 					continue;
-				const int faces[] = { first.wall, reverse_wall(first.wall), second.wall, reverse_wall(second.wall) };
+				const int faces[] = { first.wall, opposite_wall(snapshot_, first.wall), second.wall, opposite_wall(snapshot_, second.wall) };
 				route_position stance;
 				if (!valid_wall(snapshot_, faces[1]) || !valid_wall(snapshot_, faces[3]) ||
-				    reverse_wall(faces[1]) != first.wall || reverse_wall(faces[3]) != second.wall ||
+				    opposite_wall(snapshot_, faces[1]) != first.wall || opposite_wall(snapshot_, faces[3]) != second.wall ||
 				    faces[1] == faces[3] || faces[1] == second.wall ||
 				    std::find(std::begin(faces), std::end(faces), target) != std::end(faces))
 					continue;
@@ -6242,7 +6158,7 @@ class dependency_planner
 			set_problem("remote door shooting unavailable");
 			return false;
 		}
-		const int front = reverse_wall(wall);
+		const int front = opposite_wall(snapshot_, wall);
 		if (valid_wall(snapshot_, front) && snapshot_.state.walls[front].kind == route_wall_kind::other)
 			return !before_opening && open_guided_back_door(wall, front);
 		const auto &topology = snapshot_.topology.walls[wall];
@@ -6977,9 +6893,7 @@ class dependency_planner
 				                                 step.wall, aperture, step.aim_position.value.data()))
 					    return false;
 				    if (!confirmed) {
-					    step.switch_shot_quality = step.switch_shot_incidence_cosine < ROUTE_SWITCH_STEEP_COSINE * LEVEL_METADATA_SHOT_COSINE_ONE
-					                                   ? LEVEL_METADATA_SWITCH_SHOT_CONFIRMED_STEEP
-					                                   : LEVEL_METADATA_SWITCH_SHOT_CONFIRMED;
+					    step.switch_shot_quality = switch_shot_quality(step.switch_shot_incidence_cosine, false);
 					    if (!step.switch_guidance_candidates.empty())
 						    step.switch_guidance_candidates.front().quality = step.switch_shot_quality;
 				    }
@@ -8197,7 +8111,7 @@ class dependency_planner
 		const auto &face = snapshot_.topology.segments[segment].sides[side];
 		if (!valid_wall(snapshot_, face.wall))
 			return false;
-		const int reverse = reverse_wall(face.wall);
+		const int reverse = opposite_wall(snapshot_, face.wall);
 		for (const auto &gate : snapshot_.state.counted_gate_openings) {
 			const auto wall_kind = route_progress_wall_kind(snapshot_, state_.progress, face.wall);
 			const bool unlock = gate.timed_master >= 0 && gate.opening == gate.timed_master;
@@ -9107,17 +9021,6 @@ route_plan_result plan_route(
 	std::vector<route_plan_result> completing_plans;
 	route_plan_result best_partial;
 	bool have_partial = false;
-	auto key_step_mask = [](const route_plan_result &plan) {
-		int mask = 0;
-		for (const auto &step : plan.steps) {
-			if (step.kind != route_semantic_step_kind::key)
-				continue;
-			const int key = key_index(step.key);
-			if (key >= 0)
-				mask |= 1 << key;
-		}
-		return mask;
-	};
 	auto has_unresolved_trigger = [](const route_plan_result &plan) {
 		return std::any_of(
 		    plan.steps.begin(), plan.steps.end(), [](const auto &step) {
@@ -9272,8 +9175,7 @@ route_plan_result plan_route(
 					if (confirmed && native_complete && !recovery.exhausted && !budget->was_cancelled &&
 					    complete.status == route_plan_status::ok && !has_unresolved_trigger(complete)) {
 						budget->exhausted = false;
-						complete.required_key_mask = key_step_mask(complete);
-						complete.completing_key_mask_set = 1 << complete.required_key_mask;
+						set_single_route_key_masks(complete);
 						return complete;
 					}
 				}
@@ -9319,8 +9221,7 @@ route_plan_result plan_route(
 				    !transport_budget.exhausted && !transport_budget.was_cancelled) {
 					if (budget)
 						budget->exhausted = false;
-					continuation.required_key_mask = key_step_mask(continuation);
-					continuation.completing_key_mask_set = 1 << continuation.required_key_mask;
+					set_single_route_key_masks(continuation);
 					return continuation;
 				}
 			}
@@ -9340,8 +9241,7 @@ route_plan_result plan_route(
 				budget->was_cancelled = gate_budget.was_cancelled;
 			}
 			if (!gate_budget.exhausted && !gate_budget.was_cancelled && gate_route.status == route_plan_status::ok) {
-				gate_route.required_key_mask = key_step_mask(gate_route);
-				gate_route.completing_key_mask_set = 1 << gate_route.required_key_mask;
+				set_single_route_key_masks(gate_route);
 				return gate_route;
 			}
 		}
@@ -9377,8 +9277,7 @@ route_plan_result plan_route(
 				if (counted_route.status == route_plan_status::ok) {
 					if (budget)
 						budget->exhausted = false;
-					counted_route.required_key_mask = key_step_mask(counted_route);
-					counted_route.completing_key_mask_set = 1 << counted_route.required_key_mask;
+					set_single_route_key_masks(counted_route);
 					return counted_route;
 				}
 				// Keep verified group progress after the original prefix even if a later step remains unresolved.
@@ -9413,8 +9312,7 @@ route_plan_result plan_route(
 				auto route = continuation.plan_continuously_after(contact);
 				if (route.status == route_plan_status::ok && !has_unresolved_trigger(route) &&
 				    (!budget || (!budget->exhausted && !budget->was_cancelled))) {
-					route.required_key_mask = key_step_mask(route);
-					route.completing_key_mask_set = 1 << route.required_key_mask;
+					set_single_route_key_masks(route);
 					return route;
 				}
 			}
@@ -9440,8 +9338,7 @@ route_plan_result plan_route(
 				    route.steps.size() > prefix.steps.size()) {
 					budget->exhausted = false;
 					if (route.status == route_plan_status::ok) {
-						route.required_key_mask = key_step_mask(route);
-						route.completing_key_mask_set = 1 << route.required_key_mask;
+						set_single_route_key_masks(route);
 						return route;
 					}
 					best_partial = std::move(route);
@@ -9474,8 +9371,7 @@ route_plan_result plan_route(
 				if (native_complete && !recovery_budget.exhausted && !budget->was_cancelled &&
 				    route.status == route_plan_status::ok && route.steps.size() > prefix.steps.size()) {
 					budget->exhausted = false;
-					route.required_key_mask = key_step_mask(route);
-					route.completing_key_mask_set = 1 << route.required_key_mask;
+					set_single_route_key_masks(route);
 					return route;
 				}
 				// A guided search can suggest an unrelated supply on a partial
@@ -9527,8 +9423,7 @@ route_plan_result plan_route(
 				    std::any_of(route.steps.begin(), route.steps.end(), [](const auto &step) { return step.guided_shot.point_count > 0; })) {
 					budget->exhausted = false;
 					if (route.status == route_plan_status::ok) {
-						route.required_key_mask = key_step_mask(route);
-						route.completing_key_mask_set = 1 << route.required_key_mask;
+						set_single_route_key_masks(route);
 					}
 					return route;
 				}
@@ -9576,8 +9471,7 @@ route_plan_result plan_route(
 				if (native_complete && !return_budget.exhausted && !return_budget.was_cancelled &&
 				    alternate.status == route_plan_status::ok) {
 					budget->exhausted = false;
-					alternate.required_key_mask = key_step_mask(alternate);
-					alternate.completing_key_mask_set = 1 << alternate.required_key_mask;
+					set_single_route_key_masks(alternate);
 					return alternate;
 				}
 			}
@@ -9635,8 +9529,7 @@ route_plan_result plan_route(
 				if (native_complete && !exit_budget.exhausted && !exit_budget.was_cancelled &&
 				    route.status == route_plan_status::ok && !has_unresolved_trigger(route)) {
 					budget->exhausted = false;
-					route.required_key_mask = key_step_mask(route);
-					route.completing_key_mask_set = 1 << route.required_key_mask;
+					set_single_route_key_masks(route);
 					return route;
 				}
 			}
@@ -9699,8 +9592,7 @@ route_plan_result plan_route(
 			    complete.status != route_plan_status::ok || !confirmed_shots)
 				return {};
 			budget->exhausted = false;
-			complete.required_key_mask = key_step_mask(complete);
-			complete.completing_key_mask_set = 1 << complete.required_key_mask;
+			set_single_route_key_masks(complete);
 			return complete;
 		};
 		if (has_timed_unlock_group &&
@@ -9751,8 +9643,7 @@ route_plan_result plan_route(
 				    })) {
 					budget->exhausted = false;
 					if (route.status == route_plan_status::ok) {
-						route.required_key_mask = key_step_mask(route);
-						route.completing_key_mask_set = 1 << route.required_key_mask;
+						set_single_route_key_masks(route);
 					} else if (has_timed_unlock_group) {
 						auto upgraded = timed_key_route(route, route.progress);
 						if (!upgraded.steps.empty()) {
@@ -9777,8 +9668,8 @@ route_plan_result plan_route(
 	auto best = std::min_element(
 	    completing_plans.begin(), completing_plans.end(),
 	    [&](const route_plan_result &left, const route_plan_result &right) {
-		    const int left_keys = bit_count(key_step_mask(left));
-		    const int right_keys = bit_count(key_step_mask(right));
+		    const int left_keys = bit_count(plan_key_mask(left));
+		    const int right_keys = bit_count(plan_key_mask(right));
 		    if (left_keys != right_keys)
 			    return left_keys < right_keys;
 		    if (left.travel_distance != right.travel_distance)
@@ -9788,7 +9679,7 @@ route_plan_result plan_route(
 	int required_key_mask = relevant_key_mask;
 	int completing_key_mask_set = 0;
 	for (const auto &candidate : completing_plans) {
-		const int acquired_key_mask = key_step_mask(candidate);
+		const int acquired_key_mask = plan_key_mask(candidate);
 		required_key_mask &= acquired_key_mask;
 		completing_key_mask_set |= 1 << acquired_key_mask;
 	}
@@ -9972,11 +9863,7 @@ static route_plan_result recover_full_radius_passage(const route_snapshot &snaps
 					if (candidate.status != route_plan_status::ok || candidate.steps.empty() ||
 					    candidate.steps.back().kind != route_semantic_step_kind::exit) continue;
 					if (verify_passages(snapshot, query, visibility, candidate, rejected_segment, rejected_side, cache)) {
-						candidate.required_key_mask = 0;
-						for (const auto &step : candidate.steps)
-							if (step.kind == route_semantic_step_kind::key)
-								candidate.required_key_mask |= 1 << key_index(step.key);
-						candidate.completing_key_mask_set = 1 << candidate.required_key_mask;
+						set_single_route_key_masks(candidate);
 						return candidate;
 					}
 					if (rejected_segment >= 0) break;
@@ -10004,16 +9891,6 @@ void copy_problem(char *out, int capacity, const char *problem)
 		              problem ? problem : "");
 }
 
-int semantic_key_index(dxx_route::route_key_requirement key)
-{
-	switch (key) {
-		case dxx_route::route_key_requirement::blue: return 0;
-		case dxx_route::route_key_requirement::red: return 1;
-		case dxx_route::route_key_requirement::gold: return 2;
-		default: return -1;
-	}
-}
-
 const char *semantic_key_name(int key)
 {
 	switch (key) {
@@ -10026,6 +9903,8 @@ const char *semantic_key_name(int key)
 
 struct view_visibility_context {
 	const level_metadata_scan_view *view;
+	dxx_route::visibility_sample_cache samples{};
+	dxx_route::route_analysis_budget budget{};
 	// Key-order trials share the same native object poses for this plan.
 	// A later plan or a live step certification must query the mine again.
 	std::map<std::pair<int, int>, dxx_route::route_position> key_contacts = {};
@@ -10173,17 +10052,39 @@ int view_wall_shot_incidence_cosine(
 	    context->view->user, from.value.data(), wall);
 }
 
-int plan_key_mask(const dxx_route::route_plan_result &plan)
+dxx_route::route_visibility_query make_view_visibility(view_visibility_context &context)
 {
-	int mask = 0;
-	for (const auto &step : plan.steps) {
-		if (step.kind != dxx_route::route_semantic_step_kind::key)
-			continue;
-		const int key = semantic_key_index(step.key);
-		if (key >= 0)
-			mask |= 1 << key;
-	}
-	return mask;
+	const auto *view = context.view;
+	context.budget.work_limit = 2000000;
+	context.budget.cache_entry_limit = 65536;
+	context.budget.cancel_user = view->cancel_user;
+	context.budget.cancelled = view->cancelled;
+	dxx_route::route_visibility_query visibility;
+	visibility.user = &context;
+	if (view->target_visible_from_segment)
+		visibility.target_visible = view_target_visible;
+	if (view->wall_shootable_from_position)
+		visibility.wall_shootable = view_wall_shootable;
+	if (view->wall_potentially_shootable_from_position)
+		visibility.wall_potentially_shootable =
+		    view_wall_potentially_shootable;
+	if (view->wall_shootable_without_transparency_from_position)
+		visibility.wall_shootable_without_transparency =
+		    view_wall_shootable_without_transparency;
+	if (view->wall_conditionally_shootable_from_position)
+		visibility.wall_conditionally_shootable =
+		    view_wall_conditionally_shootable;
+	if (view->wall_first_shot_blocker_from_position)
+		visibility.wall_first_shot_blocker =
+		    view_wall_first_shot_blocker;
+	if (view->wall_shot_incidence_cosine)
+		visibility.wall_shot_incidence_cosine =
+		    view_wall_shot_incidence_cosine;
+	visibility.progress_user = view->progress_user;
+	visibility.progress = view->progress;
+	visibility.sample_cache = &context.samples;
+	visibility.analysis_budget = &context.budget;
+	return visibility;
 }
 
 int snapshot_present_key_mask(const dxx_route::route_snapshot &snapshot)
@@ -10192,12 +10093,9 @@ int snapshot_present_key_mask(const dxx_route::route_snapshot &snapshot)
 	for (const auto &object : snapshot.state.objects) {
 		if (object.should_be_dead)
 			continue;
-		const int direct_key = semantic_key_index(object.key);
-		if (direct_key >= 0)
-			mask |= 1 << direct_key;
-		const int contained_key = semantic_key_index(object.contains_key);
-		if (contained_key >= 0 && object.contains_count > 0)
-			mask |= 1 << contained_key;
+		mask |= dxx_route::key_bit(object.key);
+		if (object.contains_count > 0)
+			mask |= dxx_route::key_bit(object.contains_key);
 	}
 	return mask;
 }
@@ -10209,11 +10107,8 @@ int keys_before_transparent_shot(
 	for (const auto &step : plan.steps) {
 		if (step.uses_transparent_surface)
 			return mask;
-		if (step.kind != dxx_route::route_semantic_step_kind::key)
-			continue;
-		const int key = semantic_key_index(step.key);
-		if (key >= 0)
-			mask |= 1 << key;
+		if (step.kind == dxx_route::route_semantic_step_kind::key)
+			mask |= dxx_route::key_bit(step.key);
 	}
 	return 0;
 }
@@ -10257,7 +10152,7 @@ void annotate_bypassable_keys(
 	for (auto &step : plan.steps) {
 		if (step.kind != dxx_route::route_semantic_step_kind::key)
 			continue;
-		const int key = semantic_key_index(step.key);
+		const int key = dxx_route::key_index(step.key);
 		if (key < 0 || (key_mask & (1 << key)) == 0)
 			continue;
 		step.can_be_bypassed = true;
@@ -10299,7 +10194,7 @@ bool project_step(
 	destination.wall_num = source.wall;
 	destination.trigger_num = source.trigger;
 	destination.trigger_type = source.trigger_raw_type;
-	destination.key_index = semantic_key_index(source.key);
+	destination.key_index = dxx_route::key_index(source.key);
 	destination.key_carrier_objnum = source.key_carrier_object;
 	destination.can_be_bypassed = source.can_be_bypassed ? 1 : 0;
 	destination.activation_kind = static_cast<int>(source.activation);
@@ -10488,22 +10383,12 @@ extern "C" int route_planner_plan_view(
 				return 0;
 		}
 		view_visibility_context visibility_context = { view };
-		dxx_route::visibility_sample_cache sample_cache;
-		dxx_route::route_analysis_budget analysis_budget;
-		analysis_budget.work_limit = 2000000;
-		analysis_budget.cache_entry_limit = 65536;
-		analysis_budget.cancel_user = view->cancel_user;
-		analysis_budget.cancelled = view->cancelled;
-		dxx_route::route_visibility_query visibility;
-		visibility.user = &visibility_context;
-		if (view->target_visible_from_segment)
-			visibility.target_visible = view_target_visible;
+		auto visibility = make_view_visibility(visibility_context);
+		auto &analysis_budget = visibility_context.budget;
 		if (view->target_visible_with_open_wall)
 			visibility.target_visible_with_open_wall = view_target_visible_with_open_wall;
 		if (view->target_visible_with_open_walls)
 			visibility.target_visible_with_open_walls = view_target_visible_with_open_walls;
-		if (view->wall_shootable_from_position)
-			visibility.wall_shootable = view_wall_shootable;
 		if (view->guided_route)
 			visibility.guided_route = view_guided_route;
 		if (view->guided_route_nearby_interior)
@@ -10516,25 +10401,6 @@ extern "C" int route_planner_plan_view(
 			visibility.trigger_contact_poses = view_trigger_contact_poses;
 		if (view->door_shot_aim_from_position)
 			visibility.door_shot_aim = view_door_shot_aim;
-		if (view->wall_potentially_shootable_from_position)
-			visibility.wall_potentially_shootable =
-			    view_wall_potentially_shootable;
-		if (view->wall_shootable_without_transparency_from_position)
-			visibility.wall_shootable_without_transparency =
-			    view_wall_shootable_without_transparency;
-		if (view->wall_conditionally_shootable_from_position)
-			visibility.wall_conditionally_shootable =
-			    view_wall_conditionally_shootable;
-		if (view->wall_first_shot_blocker_from_position)
-			visibility.wall_first_shot_blocker =
-			    view_wall_first_shot_blocker;
-		if (view->wall_shot_incidence_cosine)
-			visibility.wall_shot_incidence_cosine =
-			    view_wall_shot_incidence_cosine;
-		visibility.progress_user = view->progress_user;
-		visibility.progress = view->progress;
-		visibility.sample_cache = &sample_cache;
-		visibility.analysis_budget = &analysis_budget;
 		visibility.native_recovery_view = view;
 		auto result = dxx_route::plan_route(snapshot, query, visibility);
 		// These retries can replace a partial plan only with a complete exit.
@@ -10597,8 +10463,8 @@ extern "C" int route_planner_plan_view(
 				    snapshot, query, strict_visibility, false);
 				analysis_budget.work_used = strict_budget.work_used;
 				analysis_budget.was_cancelled = strict_budget.was_cancelled;
-				const int result_keys = plan_key_mask(result);
-				const int strict_keys = plan_key_mask(strict);
+				const int result_keys = dxx_route::plan_key_mask(result);
+				const int strict_keys = dxx_route::plan_key_mask(strict);
 				const int bypassable_keys =
 				    preceding_keys & strict_keys;
 				if (!strict_budget.exhausted && !strict_budget.was_cancelled &&
@@ -10655,7 +10521,7 @@ extern "C" int route_planner_plan_view(
 		if (endpoint_kind == ROUTE_PLANNER_ENDPOINT_END_OF_LEVEL &&
 		    result.status == dxx_route::route_plan_status::ok)
 			state->unnecessary_key_mask =
-			    snapshot_present_key_mask(snapshot) & ~plan_key_mask(result);
+			    snapshot_present_key_mask(snapshot) & ~dxx_route::plan_key_mask(result);
 		return 1;
 	} catch (const std::exception &error) {
 		copy_problem(problem, problem_capacity, error.what());
@@ -11230,37 +11096,8 @@ extern "C" int route_planner_segment_reachable_view(
 		query.endpoint = dxx_route::route_endpoint_kind::segment;
 		query.target_segment = target_segment;
 		view_visibility_context visibility_context = { view };
-		dxx_route::visibility_sample_cache sample_cache;
-		dxx_route::route_analysis_budget analysis_budget;
-		analysis_budget.work_limit = 2000000;
-		analysis_budget.cache_entry_limit = 65536;
-		analysis_budget.cancel_user = view->cancel_user;
-		analysis_budget.cancelled = view->cancelled;
-		dxx_route::route_visibility_query visibility;
-		visibility.user = &visibility_context;
-		if (view->target_visible_from_segment)
-			visibility.target_visible = view_target_visible;
-		if (view->wall_shootable_from_position)
-			visibility.wall_shootable = view_wall_shootable;
-		if (view->wall_potentially_shootable_from_position)
-			visibility.wall_potentially_shootable =
-			    view_wall_potentially_shootable;
-		if (view->wall_shootable_without_transparency_from_position)
-			visibility.wall_shootable_without_transparency =
-			    view_wall_shootable_without_transparency;
-		if (view->wall_conditionally_shootable_from_position)
-			visibility.wall_conditionally_shootable =
-			    view_wall_conditionally_shootable;
-		if (view->wall_first_shot_blocker_from_position)
-			visibility.wall_first_shot_blocker =
-			    view_wall_first_shot_blocker;
-		if (view->wall_shot_incidence_cosine)
-			visibility.wall_shot_incidence_cosine =
-			    view_wall_shot_incidence_cosine;
-		visibility.progress_user = view->progress_user;
-		visibility.progress = view->progress;
-		visibility.sample_cache = &sample_cache;
-		visibility.analysis_budget = &analysis_budget;
+		auto visibility = make_view_visibility(visibility_context);
+		auto &analysis_budget = visibility_context.budget;
 		const auto result = dxx_route::plan_route(snapshot, query, visibility);
 		return !analysis_budget.exhausted && !analysis_budget.was_cancelled &&
 		       result.status == dxx_route::route_plan_status::ok;

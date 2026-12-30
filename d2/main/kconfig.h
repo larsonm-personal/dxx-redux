@@ -80,17 +80,4 @@ extern int kconfig_get_keyboard_count(void);
 extern void kconfig_get_joystick_item(int idx, const char **name, int *type, int *value);
 #endif
 
-#ifdef ANDROID
-/*
- * Build joystick/keyboard KeySettings arrays from (index, value) pairs.
- * Indices are kc_joystick[]/kc_keyboard[] positions shared with
- * BUTTON_KC_INDEX / AXIS_KC_INDEX / KB_KC_INDEX in ControllerConfigPage.kt.
- * Update both locations when the layout changes.
- */
-extern void kconfig_fill_joy_settings(const int *indices, const int *values, int count, ubyte *out);
-extern void kconfig_fill_kb_settings(const int *indices, const int *values, int count, ubyte *out);
-extern void kconfig_get_default_settings(ubyte *kb_out, ubyte *joy_out, ubyte *mouse_out);
-extern void kconfig_set_joystick_item(int idx, int value);
-#endif
-
 #endif /* _KCONFIG_H */

@@ -121,10 +121,13 @@ static int get_d1_colormap( ubyte *d1_palette, ubyte *colormap )
 {
 	int freq[256];
 	PHYSFS_file * palette_file = PHYSFSX_openReadBuffered(D1_PALETTE);
-	if (!palette_file || PHYSFS_fileLength(palette_file) != 9472)
+	if (!palette_file)
 		return -1;
-	PHYSFS_read( palette_file, d1_palette, 256, 3 );
-	PHYSFS_close( palette_file );
+	if (PHYSFS_fileLength(palette_file) != 9472 || PHYSFS_read(palette_file, d1_palette, 256, 3) != 3) {
+		PHYSFS_close(palette_file);
+		return -1;
+	}
+	PHYSFS_close(palette_file);
 	build_colormap_good( d1_palette, colormap, freq );
 	// don't change transparencies:
 	colormap[254] = 254;
@@ -300,12 +303,57 @@ void d1_in_d2_free_bitmaps(d1_bitmap_generation *generation)
 	d_free(generation);
 }
 
+typedef struct d1_bitmap_directory {
+	int count;
+	int sound_count;
+	int header_start;
+	int data_start;
+	int has_texture_table;
+} d1_bitmap_directory;
+
+// The original bitmap bank, wall replacements and exit textures share one PIG directory
+static int read_d1_bitmap_directory(PHYSFS_file *fp, d1_bitmap_directory *directory)
+{
+	const PHYSFS_sint64 size = PHYSFS_fileLength(fp);
+	PHYSFS_sint64 header_size;
+	int offset;
+	if (size < 8 || size > 0x7fffffff)
+		return 0;
+	switch (size) {
+	case D1_SHARE_BIG_PIGSIZE:
+	case D1_SHARE_10_PIGSIZE:
+	case D1_SHARE_PIGSIZE:
+	case D1_10_BIG_PIGSIZE:
+	case D1_10_PIGSIZE:
+		directory->has_texture_table = 0;
+		offset = 0;
+		break;
+	default:
+		directory->has_texture_table = 1;
+		offset = PHYSFSX_readInt(fp);
+		break;
+	}
+	if (!d1_pig_validate_span(size, offset, 8) || !PHYSFS_seek(fp, offset))
+		return 0;
+	directory->count = PHYSFSX_readInt(fp);
+	directory->sound_count = PHYSFSX_readInt(fp);
+	if (directory->count < 0 || directory->count > D1_MAX_TMAP_NUM || directory->sound_count < 0)
+		return 0;
+	directory->header_start = offset + 8;
+	header_size = (PHYSFS_sint64)directory->count * DISKBITMAPHEADER_D1_SIZE +
+	              (PHYSFS_sint64)directory->sound_count * sizeof(DiskSoundHeader);
+	if (!d1_pig_validate_span(size, directory->header_start, header_size))
+		return 0;
+	directory->data_start = directory->header_start + (int)header_size;
+	return 1;
+}
+
 d1_bitmap_generation *d1_in_d2_read_bitmaps(const char *pig_name, const char *palette_name)
 {
 	PHYSFS_file *fp = NULL, *palette_file = NULL;
-	PHYSFS_sint64 size, directory_size, data_start;
+	d1_bitmap_directory directory;
 	d1_bitmap_generation *generation = NULL;
-	int directory, count, sound_count, i;
+	int count, i;
 	ubyte identity[256];
 	if (!pig_name || !palette_name)
 		return NULL;
@@ -313,33 +361,9 @@ d1_bitmap_generation *d1_in_d2_read_bitmaps(const char *pig_name, const char *pa
 	palette_file = PHYSFSX_openReadBuffered(palette_name);
 	if (!fp || !palette_file || PHYSFS_fileLength(palette_file) != 9472)
 		goto failed;
-	size = PHYSFS_fileLength(fp);
-	if (size < 8 || size > 0x7fffffff)
+	if (!read_d1_bitmap_directory(fp, &directory) || !directory.count || directory.sound_count > MAX_SOUND_FILES)
 		goto failed;
-	switch (size) {
-	case D1_SHARE_BIG_PIGSIZE:
-	case D1_SHARE_10_PIGSIZE:
-	case D1_SHARE_PIGSIZE:
-	case D1_10_BIG_PIGSIZE:
-	case D1_10_PIGSIZE:
-		directory = 0;
-		break;
-	default:
-		directory = PHYSFSX_readInt(fp);
-		break;
-	}
-	if (!d1_pig_validate_span(size, directory, 8) ||
-	    PHYSFSX_fseek(fp, directory, SEEK_SET))
-		goto failed;
-	count = PHYSFSX_readInt(fp);
-	sound_count = PHYSFSX_readInt(fp);
-	if (count <= 0 || count > D1_MAX_TMAP_NUM || sound_count < 0 || sound_count > MAX_SOUND_FILES)
-		goto failed;
-	directory_size = (PHYSFS_sint64)count * DISKBITMAPHEADER_D1_SIZE +
-	                 (PHYSFS_sint64)sound_count * sizeof(DiskSoundHeader);
-	if (!d1_pig_validate_span(size, (PHYSFS_sint64)directory + 8, directory_size))
-		goto failed;
-	data_start = directory + 8 + directory_size;
+	count = directory.count;
 	generation = d_malloc(sizeof(*generation));
 	if (!generation)
 		goto failed;
@@ -361,7 +385,7 @@ d1_bitmap_generation *d1_in_d2_read_bitmaps(const char *pig_name, const char *pa
 	for (i = 1; i <= count; i++) {
 		DiskBitmapHeader header;
 		char name[9];
-		if (PHYSFSX_fseek(fp, directory + 8 + (i - 1) * DISKBITMAPHEADER_D1_SIZE, SEEK_SET))
+		if (PHYSFSX_fseek(fp, directory.header_start + (i - 1) * DISKBITMAPHEADER_D1_SIZE, SEEK_SET))
 			goto failed;
 		DiskBitmapHeader_d1_read(&header, fp);
 		/* D1's large-width bit is required by original 320-pixel cockpit art */
@@ -372,7 +396,7 @@ d1_bitmap_generation *d1_in_d2_read_bitmaps(const char *pig_name, const char *pa
 			snprintf(generation->names[i], sizeof(generation->names[i]), "%s#%d", name, header.dflags & 63);
 		else
 			snprintf(generation->names[i], sizeof(generation->names[i]), "%s", name);
-		if (!bitmap_read_d1(&generation->bitmaps[i], fp, (int)data_start, &header,
+		if (!bitmap_read_d1(&generation->bitmaps[i], fp, directory.data_start, &header,
 		                    NULL, NULL, generation->palette, 1, identity))
 			goto failed;
 	}
@@ -770,15 +794,12 @@ void load_d1_bitmap_replacements()
 {
 	PHYSFS_file * d1_Piggy_fp;
 	DiskBitmapHeader bmh;
-	int pig_data_start, bitmap_header_start, bitmap_data_start;
-	int N_bitmaps;
-	PHYSFS_sint64 header_size;
+	d1_bitmap_directory directory;
 	short d1_index;
 	int d2_index;
 	ubyte colormap[256];
 	ubyte d1_palette[256*3];
 	char *p;
-	int pigsize;
 	ubyte is_effect[MAX_BITMAP_FILES] = {0};
 
 	memset(&Last_d1_bitmap_replacement_stats, 0, sizeof(Last_d1_bitmap_replacement_stats));
@@ -794,59 +815,24 @@ void load_d1_bitmap_replacements()
 	//first, free up data allocated for old bitmaps
 	free_bitmap_replacements();
 
-	if (get_d1_colormap( d1_palette, colormap ) != 0) {
+	if (get_d1_colormap(d1_palette, colormap) != 0) {
 		Last_d1_bitmap_replacement_stats.colormap_failed = 1;
-		Warning("Could not load descent 1 color palette");
-	}
-
-	pigsize = PHYSFS_fileLength(d1_Piggy_fp);
-	Last_d1_bitmap_replacement_stats.pig_size = pigsize;
-	switch (pigsize) {
-	case D1_SHARE_BIG_PIGSIZE:
-	case D1_SHARE_10_PIGSIZE:
-	case D1_SHARE_PIGSIZE:
-	case D1_10_BIG_PIGSIZE:
-	case D1_10_PIGSIZE:
-		pig_data_start = 0;
-		// OK, now we need to read d1_tmap_nums by emulating d1's gamedata_read_tbl()
-		read_d1_tmap_nums_from_hog(d1_Piggy_fp);
-		break;
-
-	case D1_PIGSIZE:
-	case D1_OEM_PIGSIZE:
-	case D1_MAC_PIGSIZE:
-	case D1_MAC_SHARE_PIGSIZE:
-		pig_data_start = PHYSFSX_readInt(d1_Piggy_fp );
-		bm_read_d1_tmap_nums(d1_Piggy_fp); //was: bm_read_all_d1(fp);
-		//for (i = 0; i < 1800; i++) GameBitmapXlat[i] = PHYSFSX_readShort(d1_Piggy_fp);
-		break;
-
-	default:
-		pig_data_start = PHYSFSX_readInt(d1_Piggy_fp );
-		bm_read_d1_tmap_nums(d1_Piggy_fp);	
-	}
-
-	if (pig_data_start < 0 || pig_data_start > pigsize - 2 * (int)sizeof(int) ||
-	    PHYSFSX_fseek(d1_Piggy_fp, pig_data_start, SEEK_SET)) {
 		PHYSFS_close(d1_Piggy_fp);
-		Warning(D1_PIG_LOAD_FAILED ": invalid data offset");
+		Warning("Could not load descent 1 color palette");
 		return;
 	}
-	N_bitmaps = PHYSFSX_readInt(d1_Piggy_fp);
-	{
-		int N_sounds = PHYSFSX_readInt(d1_Piggy_fp);
-		header_size = (PHYSFS_sint64)N_bitmaps * DISKBITMAPHEADER_D1_SIZE
-			+ (PHYSFS_sint64)N_sounds * sizeof(DiskSoundHeader);
-		bitmap_header_start = pig_data_start + 2 * sizeof(int);
-		if (pig_data_start < 0 || N_bitmaps < 0 || N_bitmaps > D1_MAX_TMAP_NUM ||
-		    N_sounds < 0 || header_size < 0 ||
-		    (PHYSFS_sint64)bitmap_header_start + header_size > pigsize) {
-			PHYSFS_close(d1_Piggy_fp);
-			Warning(D1_PIG_LOAD_FAILED ": invalid bitmap table");
-			return;
-		}
-		bitmap_data_start = bitmap_header_start + (int)header_size;
+
+	Last_d1_bitmap_replacement_stats.pig_size = PHYSFS_fileLength(d1_Piggy_fp);
+	if (!read_d1_bitmap_directory(d1_Piggy_fp, &directory)) {
+		PHYSFS_close(d1_Piggy_fp);
+		Warning(D1_PIG_LOAD_FAILED ": invalid bitmap table");
+		return;
 	}
+	if (directory.has_texture_table)
+		bm_read_d1_tmap_nums(d1_Piggy_fp); // was: bm_read_all_d1(fp)
+	else
+		// Read d1_tmap_nums by emulating d1's gamedata_read_tbl()
+		read_d1_tmap_nums_from_hog(d1_Piggy_fp);
 
 	MALLOC( Bitmap_replacement_data, ubyte, D1_BITMAPS_SIZE);
 	if (!Bitmap_replacement_data) {
@@ -870,14 +856,15 @@ void load_d1_bitmap_replacements()
 	Bitmap_replacement_end = Bitmap_replacement_data + D1_BITMAPS_SIZE;
 	remap_d1_destroyed_lights(is_effect);
 
-	for (d1_index = 1; d1_index <= N_bitmaps; d1_index++ ) {
+	for (d1_index = 1; d1_index <= directory.count; d1_index++ ) {
 		d2_index = d2_index_for_d1_index(d1_index);
 		if (d2_index != -1 && !is_effect[d2_index]) {
 			Last_d1_bitmap_replacement_stats.wall_entries++;
-			PHYSFSX_fseek(d1_Piggy_fp, bitmap_header_start + (d1_index-1) * DISKBITMAPHEADER_D1_SIZE, SEEK_SET);
+			if (!PHYSFS_seek(d1_Piggy_fp, directory.header_start + (d1_index - 1) * DISKBITMAPHEADER_D1_SIZE))
+				continue;
 			DiskBitmapHeader_d1_read(&bmh, d1_Piggy_fp);
 
-			if (!bitmap_read_d1(&GameBitmaps[d2_index], d1_Piggy_fp, bitmap_data_start,
+			if (!bitmap_read_d1(&GameBitmaps[d2_index], d1_Piggy_fp, directory.data_start,
 			                    &bmh, &Bitmap_replacement_next, Bitmap_replacement_end,
 			                    d1_palette, 0, colormap)) {
 				Warning("Skipped invalid or over-limit D1 bitmap replacement %d", d1_index);
@@ -908,98 +895,38 @@ void load_d1_bitmap_replacements()
 	texmerge_flush();       //for re-merging with new textures
 }
 
-extern int extra_bitmap_num;
-
 /*
  * Find and load the named bitmap from descent.pig
  * similar to read_extra_bitmap_iff
  */
-bitmap_index read_extra_bitmap_d1_pig(char *name)
+int read_extra_bitmap_d1_pig(const char *name, grs_bitmap *bitmap)
 {
-	bitmap_index bitmap_num;
-	grs_bitmap * n = &GameBitmaps[extra_bitmap_num];
-
-	bitmap_num.index = 0;
-
-	{
-		PHYSFS_file *d1_Piggy_fp;
-		DiskBitmapHeader bmh;
-		int pig_data_start, bitmap_header_start, bitmap_data_start;
-		int i, N_bitmaps;
-		ubyte colormap[256];
-		ubyte d1_palette[256*3];
-		int pigsize;
-
-		d1_Piggy_fp = PHYSFSX_openReadBuffered(D1_PIGFILE);
-
-		if (!d1_Piggy_fp)
-		{
-			Warning(D1_PIG_LOAD_FAILED);
-			return bitmap_num;
-		}
-
-		if (get_d1_colormap( d1_palette, colormap ) != 0)
-			Warning("Could not load descent 1 color palette");
-
-		pigsize = PHYSFS_fileLength(d1_Piggy_fp);
-		switch (pigsize) {
-		case D1_SHARE_BIG_PIGSIZE:
-		case D1_SHARE_10_PIGSIZE:
-		case D1_SHARE_PIGSIZE:
-		case D1_10_BIG_PIGSIZE:
-		case D1_10_PIGSIZE:
-			pig_data_start = 0;
-			break;
-		default:
-			Warning("Unknown size for " D1_PIGFILE);
-			Int3();
-			// fall through
-		case D1_PIGSIZE:
-		case D1_OEM_PIGSIZE:
-		case D1_MAC_PIGSIZE:
-		case D1_MAC_SHARE_PIGSIZE:
-			pig_data_start = PHYSFSX_readInt(d1_Piggy_fp );
-
-			break;
-		}
-
-		PHYSFSX_fseek( d1_Piggy_fp, pig_data_start, SEEK_SET );
-		N_bitmaps = PHYSFSX_readInt(d1_Piggy_fp);
-		{
-			int N_sounds = PHYSFSX_readInt(d1_Piggy_fp);
-			int header_size = N_bitmaps * DISKBITMAPHEADER_D1_SIZE
-				+ N_sounds * sizeof(DiskSoundHeader);
-			bitmap_header_start = pig_data_start + 2 * sizeof(int);
-			bitmap_data_start = bitmap_header_start + header_size;
-		}
-
-		for (i = 1; i <= N_bitmaps; i++)
-		{
-			DiskBitmapHeader_d1_read(&bmh, d1_Piggy_fp);
-			if (!d_strnicmp(bmh.name, name, 8))
-				break;
-		}
-
-		if (d_strnicmp(bmh.name, name, 8))
-		{
-			con_printf(CON_DEBUG, "could not find bitmap %s\n", name);
-			return bitmap_num;
-		}
-
-		if (!bitmap_read_d1(n, d1_Piggy_fp, bitmap_data_start, &bmh, NULL, NULL,
-		                    d1_palette, 0, colormap)) {
-			PHYSFS_close(d1_Piggy_fp);
-			return bitmap_num;
-		}
-
-		PHYSFS_close(d1_Piggy_fp);
+	d1_bitmap_directory directory;
+	ubyte colormap[256], palette[256 * 3];
+	PHYSFS_file *fp = PHYSFSX_openReadBuffered(D1_PIGFILE);
+	int loaded = 0;
+	if (!fp) {
+		Warning(D1_PIG_LOAD_FAILED);
+		return 0;
 	}
+	if (get_d1_colormap(palette, colormap) != 0) {
+		Warning("Could not load descent 1 color palette");
+		goto done;
+	}
+	if (!read_d1_bitmap_directory(fp, &directory))
+		goto done;
 
-	n->avg_color = 0;	//compute_average_pixel(n);
+	for (int i = 0; i < directory.count; ++i) {
+		DiskBitmapHeader header;
+		DiskBitmapHeader_d1_read(&header, fp);
+		if (!d_strnicmp(header.name, name, 8)) {
+			loaded = bitmap_read_d1(bitmap, fp, directory.data_start, &header, NULL, NULL, palette, 0, colormap);
+			goto done;
+		}
+	}
+	con_printf(CON_DEBUG, "could not find bitmap %s\n", name);
 
-	bitmap_num.index = extra_bitmap_num;
-
-	GameBitmaps[extra_bitmap_num++] = *n;
-
-	return bitmap_num;
+done:
+	PHYSFS_close(fp);
+	return loaded;
 }

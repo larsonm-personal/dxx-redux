@@ -230,47 +230,42 @@ class GraphicsConfigHelpersTest {
     }
 
     @Test
-    fun writeUtf8Batch_restoresEveryTargetAfterLaterPublishFailure() {
-        val filesDir = tmp.newFolder("batchRollback")
-        val root = File(filesDir, "root.cfg").apply { writeText("root-old") }
-        val d1 = File(filesDir, "d1.cfg").apply { writeText("d1-old") }
-        val d2 = File(filesDir, "d2.cfg").apply { writeText("d2-old") }
-
-        try {
-            AtomicFilePublication.writeUtf8Batch(
-                listOf(root to "root-new", d1 to "d1-new", d2 to "d2-new"),
-            ) { index, _, _ ->
-                if (index == 2) error("injected third-target failure")
-            }
-            throw AssertionError("Expected injected publication failure")
-        } catch (failure: IllegalStateException) {
-            assertEquals("injected third-target failure", failure.message)
-        }
-
-        assertEquals("root-old", root.readText())
-        assertEquals("d1-old", d1.readText())
-        assertEquals("d2-old", d2.readText())
+    fun configReadsMatchNativeLastAssignmentAndGamePrecedence() {
+        val root = filesDirWithConfigs()
+        File(root, "descent.cfg").writeText("MainViewFov=90\nGammaLevel=3\n")
+        File(root, "d1x-redux/descent.cfg").writeText("MainViewFov=95\nMainViewFov=110\n")
+        File(root, "d2x-redux/descent.cfg").writeText("MainViewFov=100\r\nMainViewFov=120\r\n")
+        assertEquals("120", readConfigValue(root, "MainViewFov"))
+        assertEquals("110", readConfigValueForGame(root, "d1", "MainViewFov"))
+        assertEquals("3", readConfigValueForGame(root, "d2", "GammaLevel"))
+        assertEquals(120, readGraphicsConfigSnapshot(root, "d2").toMap()["main_view_fov"])
     }
 
     @Test
-    fun writeUtf8Batch_removesNewTargetDuringRollback() {
-        val filesDir = tmp.newFolder("batchNewTargetRollback")
-        val root = File(filesDir, "root.cfg")
-        val d1 = File(filesDir, "d1.cfg").apply { writeText("d1-old") }
-
+    fun sharedSnapshotReadsProtectedSettingsOnceAndDoesNotSubstituteRawValues() {
+        val root = filesDirWithConfigs()
+        File(root, "d2x-redux/descent.cfg").writeText("TexFilt=1\nMsaaLevel=4\nGammaLevel=3\n")
+        val previous = GraphicsConfigSerialization.nativeRead
+        var reads = 0
         try {
-            AtomicFilePublication.writeUtf8Batch(listOf(root to "root-new", d1 to "d1-new")) {
-                index,
-                _,
-                _,
-                ->
-                if (index == 1) error("injected second-target failure")
+            GraphicsConfigSerialization.nativeRead = {
+                reads++
+                mapOf("TexFilt" to 2)
             }
-            throw AssertionError("Expected injected publication failure")
-        } catch (_: IllegalStateException) {
+            val values = readConfigValues(root, listOf("TexFilt", "MsaaLevel", "GammaLevel"))
+            assertEquals(mapOf("TexFilt" to "2", "GammaLevel" to "3"), values)
+            assertEquals(1, reads)
+        } finally {
+            GraphicsConfigSerialization.nativeRead = previous
         }
+    }
 
-        assertFalse(root.exists())
-        assertEquals("d1-old", d1.readText())
+    @Test
+    fun configWritePreservesUnknownRecordsAndUsesLiteralKeys() {
+        val root = filesDirWithConfigs()
+        val file = File(root, "descent.cfg")
+        file.writeText("OtherXOption=1\r\nUnknown=trailing spaces  \r\n")
+        updateAllConfigFiles(root, listOf("Other.Option" to "2", "Other.Option" to "3"))
+        assertEquals("OtherXOption=1\r\nUnknown=trailing spaces  \r\nOther.Option=3\r\n", file.readText())
     }
 }

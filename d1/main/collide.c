@@ -66,6 +66,7 @@ COPYRIGHT 1993-1998 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "cntrlcen.h"
 #include "newdemo.h"
 #include "input_demo_hooks.h"
+#include "weapon_damage_parent.h"
 #include "input_demo_debug_logging.h"
 #include "input_demo_recorder.h"
 #include "input_demo_replay.h"
@@ -1474,7 +1475,7 @@ void apply_damage_to_player(object *player, object *killer, fix damage, ubyte po
 			// Don't auto select when you're dead.
 			reset_auto_select();
 
-  			Players[Player_num].killer_objnum = killer-Objects;
+			Players[Player_num].killer_objnum = killer ? (int)(killer - Objects) : -1;
 
 //			if ( killer && (killer->type == OBJ_PLAYER))
 //				Players[Player_num].killer_objnum = killer-Objects;
@@ -1519,7 +1520,7 @@ char* weapon_id_to_name(int weapon_id) {
 void collide_player_and_weapon( object * player, object * weapon, vms_vector *collision_point )
 {
 	fix		damage = weapon->shields;
-	object * killer=NULL;
+	object *killer = weapon_damage_parent(weapon);
 	int boss_objnum;
 
 	if (object_is_observer(player)) {
@@ -1609,9 +1610,6 @@ void collide_player_and_weapon( object * player, object * weapon, vms_vector *co
 	bump_two_objects(player, weapon, 0);	//no damage from bump
 
 	if ( !Weapon_info[weapon->id].damage_radius ) {
-		if ( weapon->ctype.laser_info.parent_num > -1 )
-			killer = &Objects[weapon->ctype.laser_info.parent_num];
-
 //		if (weapon->id == SMART_HOMING_ID)
 //			damage /= 4;
 
@@ -1621,7 +1619,7 @@ void collide_player_and_weapon( object * player, object * weapon, vms_vector *co
 				char* killer_name;
 				char* weapon_name; 
 
-				short parent_type = weapon->ctype.laser_info.parent_type;
+				short parent_type = killer ? weapon->ctype.laser_info.parent_type : OBJ_NONE;
 				switch(parent_type) {
 					case OBJ_PLAYER: 
 						killer_name = Players[killer->id].callsign; 
@@ -1649,7 +1647,8 @@ void collide_player_and_weapon( object * player, object * weapon, vms_vector *co
 					con_printf(CON_NORMAL, "You took %.1f damage from %s's %s, shields now %.1f\n",
 						f2fl(damage), killer_name, weapon_name, f2fl(Players[Player_num].shields - damage));
 
-					multi_send_damage(damage, Players[Player_num].shields, killer->type, killer->id, DAMAGE_WEAPON, weapon);
+					multi_send_damage(damage, Players[Player_num].shields, killer ? killer->type : OBJ_NONE,
+					                  killer ? killer->id : 0, DAMAGE_WEAPON, weapon);
 				}
 				#endif
 			}

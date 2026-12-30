@@ -1,9 +1,10 @@
-import re
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
+from native_source import function_body, kotlin_function_body, require_order
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -23,46 +24,6 @@ MOD_MANAGER = (REPO_ROOT / "android/app/src/main/java/com/dxxredux/app/ModManage
 SETUP_SECTIONS = (REPO_ROOT / "android/app/src/main/java/com/dxxredux/app/SetupSections.kt").read_text(encoding="utf-8")
 STATE_SHARED = (REPO_ROOT / "android/app/src/main/cpp/shared/state_android_shared.c").read_text(encoding="utf-8")
 SAVE_META = (REPO_ROOT / "android/app/src/main/cpp/shared/android_save_meta.h").read_text(encoding="utf-8")
-
-
-def function_body(source: str, name: str) -> str:
-    match = re.search(rf"\b{name}\s*\([^;]*?\)\s*\{{", source, re.DOTALL)
-    if not match:
-        raise AssertionError(f"missing function {name}")
-    start = match.end() - 1
-    depth = 0
-    for index in range(start, len(source)):
-        if source[index] == "{":
-            depth += 1
-        elif source[index] == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start + 1 : index]
-    raise AssertionError(f"unterminated function {name}")
-
-
-def kotlin_function_body(source: str, name: str) -> str:
-    match = re.search(rf"\bfun\s+{name}\s*\([^)]*\)[^={{]*\{{", source, re.DOTALL)
-    if not match:
-        raise AssertionError(f"missing Kotlin function {name}")
-    start = match.end() - 1
-    depth = 0
-    for index in range(start, len(source)):
-        if source[index] == "{":
-            depth += 1
-        elif source[index] == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start + 1 : index]
-    raise AssertionError(f"unterminated Kotlin function {name}")
-
-
-def require_order(test: unittest.TestCase, text: str, *needles: str) -> None:
-    position = 0
-    for needle in needles:
-        found = text.find(needle, position)
-        test.assertNotEqual(-1, found, f"missing ordered token: {needle}")
-        position = found + len(needle)
 
 
 class AndroidAudioLifecycleTest(unittest.TestCase):

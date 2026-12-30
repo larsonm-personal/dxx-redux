@@ -16,8 +16,9 @@
 #include "cue_parser.h"
 
 #ifdef _MSC_VER
-#define strncasecmp _strnicmp
-#define strcasecmp  _stricmp
+#define strcasecmp _stricmp
+#else
+#include <strings.h>
 #endif
 
 #ifdef ANDROID
@@ -56,21 +57,76 @@ int cue_msf_to_sector(const char *msf)
 	return sector <= INT_MAX ? (int) sector : -1;
 }
 
-/* Extract a quoted string from a line like:  FILE "name.bin" BINARY
- * Writes into dst (max dst_len-1 chars).  Returns 1 on success. */
-static int extract_quoted(const char *line, char *dst, int dst_len)
+/* Preserve the source length so a filename can never refer to a truncated path */
+static size_t copy_quoted(const char *args, char *out, size_t capacity)
 {
-	const char *q1 = strchr(line, '"');
-	const char *q2;
-	int len;
-	if (!q1) return 0;
-	q1++;
-	q2 = strchr(q1, '"');
-	if (!q2) return 0;
-	len = (int) (q2 - q1);
-	if (len >= dst_len) len = dst_len - 1;
-	memcpy(dst, q1, len);
-	dst[len] = '\0';
+	const char *first = strchr(args, '"');
+	const char *last = first ? strchr(first + 1, '"') : NULL;
+	if (!last) return 0;
+	size_t length = (size_t) (last - first - 1);
+	size_t copied = length < capacity ? length : capacity - 1;
+	memcpy(out, first + 1, copied);
+	out[copied] = '\0';
+	return length;
+}
+
+/* TRACK and INDEX both take a decimal number followed by a single token */
+static char *numbered_value(char *args, int *number)
+{
+	char *end;
+	long n = strtol(args, &end, 10);
+	if (end == args || n < 0 || n > CUE_MAX_TRACKS || (*end != ' ' && *end != '\t'))
+		return NULL;
+	end += strspn(end, " \t");
+	if (!*end) return NULL;
+	end[strcspn(end, " \t")] = '\0';
+	*number = (int) n;
+	return end;
+}
+
+static int set_track_format(cue_track_info_t *track, const char *name)
+{
+	static const struct {
+		const char *name;
+		int mode, stride, offset;
+	} formats[] = {
+		{ "AUDIO", CUE_SECTOR_AUDIO, CUE_SECTOR_SIZE, 0 },
+		{ "MODE1/2352", CUE_SECTOR_MODE1_2352, CUE_SECTOR_SIZE, 16 },
+		{ "MODE1/2048", CUE_SECTOR_MODE1_2048, 2048, 0 },
+		{ "MODE2/2352", CUE_SECTOR_MODE2_2352, CUE_SECTOR_SIZE, 24 }
+	};
+	for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); ++i) {
+		if (strcasecmp(name, formats[i].name)) continue;
+		track->sector_mode = formats[i].mode;
+		track->sector_size = formats[i].stride;
+		track->user_data_offset = formats[i].offset;
+		track->type = track->sector_mode == CUE_SECTOR_AUDIO ? CUE_TRACK_AUDIO : CUE_TRACK_DATA;
+		return 1;
+	}
+	return 0;
+}
+
+/* Each FILE appends a contiguous group. Its last track ends at the file size,
+ * which the caller may omit on the first pass while discovering filenames */
+static int set_track_lengths(cue_disc_t *disc)
+{
+	for (int i = 0; i < disc->num_tracks; ++i) {
+		cue_track_info_t *track = &disc->tracks[i];
+		const cue_track_info_t *next = i + 1 < disc->num_tracks ? &disc->tracks[i + 1] : NULL;
+		if (track->start_sector < 0) return 0;
+		if (next && next->file_index == track->file_index) {
+			if (next->sector_size != track->sector_size || next->start_sector <= track->start_sector)
+				return 0;
+			track->num_sectors = next->start_sector - track->start_sector;
+		} else {
+			long long bytes = disc->files[track->file_index].file_size;
+			if (bytes < 0) continue;
+			if (bytes % track->sector_size != 0) return 0;
+			long long sectors = bytes / track->sector_size;
+			if (sectors > INT_MAX || sectors <= track->start_sector) return 0;
+			track->num_sectors = (int) sectors - track->start_sector;
+		}
+	}
 	return 1;
 }
 
@@ -79,169 +135,71 @@ int cue_parse(const char *cue_text,
               cue_disc_t *out)
 {
 	const char *p = cue_text;
-	int cur_file = -1;
-	int cur_track = -1;
-	unsigned char has_index[CUE_MAX_TRACKS] = { 0 };
-
+	cue_track_info_t *track = NULL;
 	if (!cue_text || !out) return 0;
-
 	memset(out, 0, sizeof(*out));
 
 	while (*p) {
 		char line[512];
-		int li = 0;
+		size_t length = strcspn(p, "\r\n");
+		size_t copied = length < sizeof(line) ? length : sizeof(line) - 1;
+		memcpy(line, p, copied);
+		line[copied] = '\0';
+		p += length;
+		p += strspn(p, "\r\n");
 
-		/* Read one line */
-		while (*p && *p != '\n' && li < (int) sizeof(line) - 1) {
-			if (*p != '\r')
-				line[li++] = *p;
-			p++;
-		}
-		if (*p == '\n') p++;
-		line[li] = '\0';
+		char *key = line + strspn(line, " \t");
+		char *args = key + strcspn(key, " \t");
+		if (!*args) continue;
+		*args++ = '\0';
+		args += strspn(args, " \t");
 
-		/* Skip leading whitespace for matching */
-		const char *trimmed = line;
-		while (*trimmed == ' ' || *trimmed == '\t') trimmed++;
-
-		/* FILE "name.bin" BINARY */
-		if (strncasecmp(trimmed, "FILE", 4) == 0 &&
-		    (trimmed[4] == ' ' || trimmed[4] == '\t')) {
-			if (out->num_files >= CUE_MAX_FILES) {
-				memset(out, 0, sizeof(*out));
-				return 0;
+		if (!strcasecmp(key, "FILE")) {
+			if (out->num_files >= CUE_MAX_FILES) goto parse_failure;
+			int index = out->num_files++;
+			cue_bin_file_t *file = &out->files[index];
+			file->file_index = index;
+			file->file_size = -1;
+			if (bin_sizes && index < num_bin_sizes) {
+				if (bin_sizes[index] <= 0) goto parse_failure;
+				file->file_size = bin_sizes[index];
 			}
-			cur_file = out->num_files;
-			out->files[cur_file].file_index = cur_file;
-			out->files[cur_file].file_size = -1;
-			if (bin_sizes && cur_file < num_bin_sizes)
-				out->files[cur_file].file_size = bin_sizes[cur_file];
-			extract_quoted(trimmed, out->files[cur_file].filename, CUE_FILENAME_LEN);
-			out->num_files++;
-			continue;
-		}
-
-		/* TRACK nn TYPE */
-		if (strncasecmp(trimmed, "TRACK", 5) == 0 &&
-		    (trimmed[5] == ' ' || trimmed[5] == '\t')) {
-			int tnum;
-			char ttype[32];
-			if (sscanf(trimmed + 5, " %d %31s", &tnum, ttype) == 2) {
-				if (tnum >= 1 && tnum <= CUE_MAX_TRACKS && cur_file >= 0) {
-					if (out->num_tracks >= CUE_MAX_TRACKS) {
-						memset(out, 0, sizeof(*out));
-						return 0;
-					}
-					int idx = out->num_tracks;
-					cur_track = tnum;
-					out->tracks[idx].track_num = tnum;
-					out->tracks[idx].file_index = cur_file;
-					if (strcasecmp(ttype, "AUDIO") == 0) {
-						out->tracks[idx].type = CUE_TRACK_AUDIO;
-						out->tracks[idx].sector_mode = CUE_SECTOR_AUDIO;
-						out->tracks[idx].sector_size = 2352;
-						out->tracks[idx].user_data_offset = 0;
-					} else if (strcasecmp(ttype, "MODE1/2352") == 0) {
-						out->tracks[idx].type = CUE_TRACK_DATA;
-						out->tracks[idx].sector_mode = CUE_SECTOR_MODE1_2352;
-						out->tracks[idx].sector_size = 2352;
-						out->tracks[idx].user_data_offset = 16;
-					} else if (strcasecmp(ttype, "MODE1/2048") == 0) {
-						out->tracks[idx].type = CUE_TRACK_DATA;
-						out->tracks[idx].sector_mode = CUE_SECTOR_MODE1_2048;
-						out->tracks[idx].sector_size = 2048;
-						out->tracks[idx].user_data_offset = 0;
-					} else if (strcasecmp(ttype, "MODE2/2352") == 0) {
-						out->tracks[idx].type = CUE_TRACK_DATA;
-						out->tracks[idx].sector_mode = CUE_SECTOR_MODE2_2352;
-						out->tracks[idx].sector_size = 2352;
-						out->tracks[idx].user_data_offset = 24;
-					} else {
-						goto parse_failure;
-					}
-					out->tracks[idx].title[0] = '\0';
-					out->num_tracks++;
-				}
-				continue;
-			}
-		}
-
-		/* TITLE "..." */
-		if (strncasecmp(trimmed, "TITLE", 5) == 0 && cur_track >= 1 && out->num_tracks > 0) {
-			extract_quoted(trimmed, out->tracks[out->num_tracks - 1].title, CUE_TITLE_LEN);
-			continue;
-		}
-
-		/* INDEX 01 MM:SS:FF */
-		if (strncasecmp(trimmed, "INDEX", 5) == 0 &&
-		    (trimmed[5] == ' ' || trimmed[5] == '\t')) {
-			int idx_num;
-			int sector;
-			char msf[32];
-			if (cur_track >= 1 && out->num_tracks > 0 &&
-			    sscanf(trimmed + 5, " %d %31s", &idx_num, msf) == 2 && idx_num == 1) {
-				int track_index = out->num_tracks - 1;
-				sector = cue_msf_to_sector(msf);
-				if (sector < 0 || has_index[track_index]) goto parse_failure;
-				out->tracks[track_index].start_sector = sector;
-				has_index[track_index] = 1;
-			}
-		}
-	}
-
-	/* Compute sector counts for each track.
-	 * For tracks within the same BIN file, length = next_track.start - this.start.
-	 * For the last track in a BIN file, length = (file_size / SECTOR_SIZE) - start. */
-	{
-		int i;
-		for (i = 0; i < out->num_tracks; i++) {
-			int fi = out->tracks[i].file_index;
-			if (!has_index[i] || fi < 0 || fi >= out->num_files)
+			if (copy_quoted(args, file->filename, sizeof(file->filename)) >= sizeof(file->filename))
 				goto parse_failure;
-			/* Find the next track in the same file */
-			int j;
-			int found_next = 0;
-			for (j = i + 1; j < out->num_tracks; j++) {
-				if (out->tracks[j].file_index == fi) {
-					if (out->tracks[j].sector_size != out->tracks[i].sector_size)
-						goto parse_failure;
-					int ns = out->tracks[j].start_sector - out->tracks[i].start_sector;
-					if (ns <= 0) goto parse_failure;
-					out->tracks[i].num_sectors = ns;
-					found_next = 1;
-					break;
-				}
-			}
-			if (!found_next) {
-				/* Last track in this file — use file size */
-				long long fsize = out->files[fi].file_size;
-				if (bin_sizes && fi < num_bin_sizes) {
-					long long total = fsize / out->tracks[i].sector_size;
-					if (fsize <= 0 || total > INT_MAX ||
-					    out->tracks[i].start_sector >= total)
-						goto parse_failure;
-					out->tracks[i].num_sectors =
-					    (int) (total - out->tracks[i].start_sector);
-				}
-				/* else: leave as 0, caller can fix up */
-			}
+			track = NULL;
+		} else if (!strcasecmp(key, "TRACK")) {
+			int number;
+			char *format = numbered_value(args, &number);
+			if (!format || !number || !out->num_files || out->num_tracks >= CUE_MAX_TRACKS)
+				goto parse_failure;
+			track = &out->tracks[out->num_tracks++];
+			track->track_num = number;
+			track->file_index = out->num_files - 1;
+			track->start_sector = -1; /* Waiting for INDEX 01 */
+			if (!set_track_format(track, format)) goto parse_failure;
+		} else if (track && !strcasecmp(key, "TITLE")) {
+			copy_quoted(args, track->title, sizeof(track->title));
+		} else if (track && !strcasecmp(key, "INDEX")) {
+			int number;
+			const char *msf = numbered_value(args, &number);
+			if (!msf) goto parse_failure;
+			if (number != 1) continue;
+			if (track->start_sector >= 0) goto parse_failure;
+			track->start_sector = cue_msf_to_sector(msf);
+			if (track->start_sector < 0) goto parse_failure;
 		}
 	}
 
+	if (!set_track_lengths(out)) goto parse_failure;
 	CUE_LOG("Parsed %d files, %d tracks", out->num_files, out->num_tracks);
-	{
-		int i;
-		for (i = 0; i < out->num_tracks; i++) {
-			CUE_LOG("  Track %d: %s  file=%d  start=%d  len=%d  title='%s'",
-			        out->tracks[i].track_num,
-			        out->tracks[i].type == CUE_TRACK_AUDIO ? "audio" : "data",
-			        out->tracks[i].file_index,
-			        out->tracks[i].start_sector,
-			        out->tracks[i].num_sectors,
-			        out->tracks[i].title);
-		}
+#ifdef ANDROID
+	for (int i = 0; i < out->num_tracks; ++i) {
+		track = &out->tracks[i];
+		CUE_LOG("  Track %d: %s  file=%d  start=%d  len=%d  title='%s'",
+		        track->track_num, track->type == CUE_TRACK_AUDIO ? "audio" : "data",
+		        track->file_index, track->start_sector, track->num_sectors, track->title);
 	}
-
+#endif
 	return out->num_tracks;
 
 parse_failure:

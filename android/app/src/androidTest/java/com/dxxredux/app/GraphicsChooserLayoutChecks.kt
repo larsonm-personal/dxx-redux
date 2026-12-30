@@ -22,7 +22,42 @@ internal class GraphicsChooserLayoutChecks(
         result!!.getOrThrow()
     }
 
+    private fun checkVideoPolling() {
+        val overlay = VideoInfoOverlay(instrumentation.targetContext)
+
+        fun polling() = overlay.controllerNavigationState().getValue("video_polling") == true
+
+        try {
+            for (graphicsFirst in listOf(true, false)) {
+                overlay.show()
+                check(polling())
+                val first = if (graphicsFirst) OverlayPause.GRAPHICS_CONFIRMATION else OverlayPause.UI
+                val second = if (graphicsFirst) OverlayPause.UI else OverlayPause.GRAPHICS_CONFIRMATION
+                overlay.suspendPolling(first)
+                overlay.suspendPolling(second)
+                check(!polling())
+                overlay.resumePolling(first)
+                check(!polling()) { "Video polling resumed during $second" }
+                overlay.resumePolling(second)
+                check(polling()) { "Video polling did not resume after app and graphics pauses" }
+            }
+
+            overlay.suspendPolling()
+            overlay.hide()
+            overlay.resumePolling()
+            check(!polling()) { "A hidden overlay resumed polling" }
+            overlay.suspendPolling()
+            overlay.show()
+            check(!polling()) { "A suspended overlay started polling" }
+            overlay.resumePolling()
+            check(polling())
+        } finally {
+            overlay.hide()
+        }
+    }
+
     private fun checkLayouts() {
+        checkVideoPolling()
         val base = instrumentation.targetContext
         for (fontScale in listOf(1f, 1.3f, 2f)) {
             val config =

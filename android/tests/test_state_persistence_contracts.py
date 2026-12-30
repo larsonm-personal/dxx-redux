@@ -2,6 +2,8 @@ import re
 import unittest
 from pathlib import Path
 
+from native_source import function_body, require_order
+
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -42,14 +44,14 @@ class StatePersistenceContractsTest(unittest.TestCase):
         self.assertIn("PHYSFS_delete(staged_filename)", body)
         self.assertLess(publish, body.index("state_android_write_last_save_set"))
 
-        start = self.state.index("static int state_android_publish_single_file")
-        publish_body = self.state[start : self.state.index("static int state_android_publish_save_slot", start)]
-        for token in (
+        require_order(
+            self,
+            function_body(self.state, "state_android_publish_single_file"),
             "PHYSFSX_rename(filename, backup)",
             "PHYSFSX_rename(temporary, filename)",
             "PHYSFSX_rename(backup, filename)",
-        ):
-            self.assertIn(token, publish_body)
+            "PHYSFS_delete(backup)",
+        )
 
     def test_paired_and_coop_saves_publish_in_commit_order(self) -> None:
         for game in ("d1", "d2"):
@@ -68,16 +70,15 @@ class StatePersistenceContractsTest(unittest.TestCase):
         self.assertIn("return 0;", body[save:notify])
 
     def test_coop_inventory_validates_before_mutation(self) -> None:
-        writer = self.coop.index("static void coop_write_progress_inventory_file")
-        loader = self.coop.index("int coop_load_progress_inventory", writer)
-        writer_body = self.coop[writer:loader]
-        for token in (
+        require_order(
+            self,
+            function_body(self.coop, "coop_write_progress_inventory_file"),
             '"%s.tmp"',
             "PHYSFS_flush(fp)",
             "PHYSFS_close(fp) && write_ok",
-            "coop_progress_inventory_publish",
-        ):
-            self.assertIn(token, writer_body)
+            "state_android_publish_single_file(temporary, filename)",
+        )
+        loader = self.coop.index("int coop_load_progress_inventory")
         body = self.coop[loader : self.coop.index("void coop_write_progress_json", loader)]
         apply = body.index("coop_apply_record_to_player")
         self.assertLess(body.index("PHYSFS_fileLength(fp) != expected_length"), apply)
@@ -129,8 +130,11 @@ class StatePersistenceContractsTest(unittest.TestCase):
         self.assertLess(parse, validate)
         self.assertLess(validate, publish)
         self.assertLess(publish, body.index("android_axis_mailbox_set_button_deadzone", publish))
-        self.assertIn("layout->joystick_size, layout->joystick_size", body)
-        self.assertIn("layout->settings_size, KCONFIG_ANDROID_MAX_SETTINGS", body)
+        self.assertIn("cfg[joy_key], staged.KeySettings[1], layout->joystick_size", body)
+        self.assertIn("cfg[keyboard_key], staged.KeySettings[0], layout->settings_size", body)
+        for game in ("d1", "d2"):
+            self.assertIn(f"key_settings_keyboard_{game}", body)
+            self.assertIn(f"key_settings_joystick_{game}", body)
 
     def test_rewind_session_owns_full_mission_identity(self) -> None:
         source = (ROOT / "android/app/src/main/cpp/shared/android_rewind.c").read_text(encoding="utf-8")
@@ -145,13 +149,24 @@ class StatePersistenceContractsTest(unittest.TestCase):
         self.assertNotIn("ANDROID_REWIND_MISSION_LEN", source)
 
     def test_resume_metadata_identity_precedes_publication(self) -> None:
-        source = (ROOT / "android/app/src/main/cpp/jni_resume_save.cpp").read_text(encoding="utf-8")
-        start = source.index("static bool read_resume_candidate")
-        self.assertLess(
-            source.index("save_metadata_path_identity_error(path, meta)", start),
-            source.index("out->meta = meta", start),
+        source = (ROOT / "android/app/src/main/cpp/shared/save_catalog.cpp").read_text(encoding="utf-8")
+        identity = function_body(source, "save_metadata_path_identity_error")
+        require_order(
+            self,
+            function_body(source, "load_error"),
+            "save_metadata_path_identity_error(file, meta)",
+            "file.coop != coop",
+            "is_sentinel_callsign",
         )
-        self.assertLess(source.index("save_path_is_coop(path.c_str())", start), source.index("out->meta = meta", start))
+        require_order(
+            self,
+            function_body(source, "read_candidate"),
+            "file.coop != coop",
+            "android_save_meta_read_path(",
+            "load_error(file, meta, coop)",
+            "return {};",
+            "return candidate;",
+        )
         for reason in (
             "metadata_game_path_mismatch",
             "metadata_scope_extension_mismatch",
@@ -159,11 +174,15 @@ class StatePersistenceContractsTest(unittest.TestCase):
             "metadata_pilot_path_mismatch",
             "metadata_mission_path_mismatch",
         ):
-            self.assertIn(reason, source)
-        explorer = source.index("static json save_explorer_slot_json")
-        self.assertLess(
-            source.index("const char *identity_error", explorer),
-            source.index("identity_error ? identity_error", explorer),
+            self.assertIn(reason, identity)
+        require_order(
+            self,
+            function_body(source, "save_explorer_slot_json"),
+            "android_save_meta_read_path_error(",
+            "load_error(file, meta, false)",
+            "const bool loadable = !error || legacy_loadable",
+            'out["loadable"] = loadable',
+            'out["orphan_reason"]',
         )
 
     def test_single_player_restore_rejects_coop_save_before_header_parse(self) -> None:

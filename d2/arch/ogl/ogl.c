@@ -169,16 +169,7 @@ static struct android_ogl_msaa_state ogl_msaa_state;
 int g_msaa_fbo_bound = 0;       /* 1 while rendering to MSAA FBO */
 static int g_msaa_frame_depth = 0; /* nesting depth: >0 = sub-window render */
 /* android port: GPU timer via EXT_disjoint_timer_query */
-#define GL_TIME_ELAPSED_EXT  0x88BF
-#define GL_GPU_DISJOINT_EXT  0x8FBB
 int ogl_gpu_timer_available = 0;
-int g_gpu_time_us = 0;          /* last completed GPU frame time in microseconds */
-/* Triple-buffered queries: write_idx advances each frame, read oldest completed */
-#define GPU_QUERY_COUNT 3
-static GLuint ogl_gpu_queries[GPU_QUERY_COUNT] = {0, 0, 0};
-static int ogl_gpu_query_write = 0;  /* next slot to begin a query in */
-static int ogl_gpu_query_count = 0;  /* number of in-flight + completed queries */
-static int ogl_gpu_query_in_flight = 0; /* 1 while a query is between begin/end */
 int ogl_color_depth = 16; /* actual framebuffer color depth: 16=RGB565, 32=RGBA8888 */
 int g_swap_time_us = 0;
 int g_msaa_resolve_time_us = 0;
@@ -499,9 +490,7 @@ void ogl_smash_texture_list_internal(void){
 	if (android_egl_discarding_lost_context_resources()) {
 		android_ogl_msaa_forget_context(&ogl_msaa_state, &g_msaa_fbo_bound, &g_msaa_frame_depth);
 		android_ogl_viewport_invalidate(&ogl_android_viewport_state);
-		memset(ogl_gpu_queries, 0, sizeof(ogl_gpu_queries));
-		ogl_gpu_query_write = ogl_gpu_query_count = ogl_gpu_query_in_flight = 0;
-		g_gpu_time_us = 0;
+		android_ogl_gpu_timer_forget_context();
 		GL_TEXTURE_2D_enabled = GL_texclamp_enabled = -1;
 		android_ogl_reset_texture_bindings(&ogl_bind_texture_state);
 	}
@@ -2347,18 +2336,8 @@ void ogl_start_frame(void){
 			ogl_msaa_log_message, NULL);
 	}
 	/* GPU timer: read oldest completed query, begin new query */
-	if (ogl_gpu_timer_available && !camera_target) {
-		struct android_ogl_gpu_timer_state gpu_timer_state = {
-			ogl_gpu_queries,
-			GPU_QUERY_COUNT,
-			&ogl_gpu_query_write,
-			&ogl_gpu_query_count,
-			&ogl_gpu_query_in_flight,
-			&g_gpu_time_us
-		};
-
-		android_ogl_gpu_timer_begin_frame(&gpu_timer_state);
-	}
+	if (ogl_gpu_timer_available && !camera_target)
+		android_ogl_gpu_timer_begin_frame();
 #endif
 
 	if (camera_target)
@@ -2593,21 +2572,9 @@ void gr_flip(void)
 	ogl_do_palfx();
 	/* android port: end GPU timer query before resolve/swap */
 #ifdef ANDROID
-	{
-		if (trace_flip)
-			crash_breadcrumb("gr_flip: gpu_timer_end");
-
-		struct android_ogl_gpu_timer_state gpu_timer_state = {
-			ogl_gpu_queries,
-			GPU_QUERY_COUNT,
-			&ogl_gpu_query_write,
-			&ogl_gpu_query_count,
-			&ogl_gpu_query_in_flight,
-			&g_gpu_time_us
-		};
-
-		android_ogl_gpu_timer_end_frame(&gpu_timer_state);
-	}
+	if (trace_flip)
+		crash_breadcrumb("gr_flip: gpu_timer_end");
+	android_ogl_gpu_timer_end_frame();
 #endif
 	/* android port: resolve MSAA FBO to default framebuffer before readback.
 	 * Frame depth is balanced in ogl_start_frame/ogl_end_frame for every 3D

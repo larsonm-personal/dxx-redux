@@ -5,6 +5,7 @@ import com.dxxredux.app.VisualReplacementPolicy
 import com.dxxredux.app.multiplayer.MissionCompatibilityStatus
 import com.dxxredux.app.multiplayer.MissionRequirement
 import com.dxxredux.app.multiplayer.MissionStatusReport
+import com.dxxredux.app.multiplayer.NetworkConstants
 import org.json.JSONObject
 
 // LAN lobby discovery protocol. JSON-over-UDP on port 42400.
@@ -63,7 +64,7 @@ data class LanLobbyAnnounce(
     val levelNum: Int = -1,
     // Game engine port the host is listening on (default ENGINE_PORT;
     // HOST_PROXY_PORT after host migration with proxy)
-    val hostPort: Int = com.dxxredux.app.multiplayer.NetworkConstants.ENGINE_PORT,
+    val hostPort: Int = NetworkConstants.ENGINE_PORT,
     val hostClientId: String? = null,
     val restrictNonCoopFovToBase: Boolean = false,
     val stockVisualsEnforced: Boolean = false,
@@ -74,29 +75,36 @@ data class LanLobbyAnnounce(
     val saveCompatibilityWarning: String? = null,
 )
 
-/** Build a JSON ANNOUNCE packet for broadcasting. */
-fun buildAnnounce(
+internal fun announceFromJson(
+    json: JSONObject,
     lobbyId: String,
-    callsign: String,
-    game: String,
-    mission: String,
-    mode: String,
-    playerCount: Int,
-    maxPlayers: Int,
-    status: String = "lobby",
-    difficulty: Int = -1,
-    levelNum: Int = -1,
-    hostPort: Int = com.dxxredux.app.multiplayer.NetworkConstants.ENGINE_PORT,
-    hostClientId: String? = null,
-    restrictNonCoopFovToBase: Boolean = false,
-    stockVisualsEnforced: Boolean = false,
-    omittedVisualModCount: Int = 0,
-    omittedVisualTextureCount: Int = 0,
-    omittedVisualModNames: List<String> = emptyList(),
-    missionRequirement: MissionRequirement? = null,
-    saveCompatibilityWarning: String? = null,
-    queryReply: Boolean = false,
-): ByteArray {
+    senderAddr: String,
+): LanLobbyAnnounce =
+    LanLobbyAnnounce(
+        lobbyId = lobbyId,
+        callsign = json.optString("callsign", "Unknown"),
+        game = json.optString("game", "d2"),
+        mission = json.optString("mission", ""),
+        mode = json.optString("mode", ""),
+        playerCount = json.optInt("player_count", 1),
+        maxPlayers = json.optInt("max_players", 4),
+        hostAddress = senderAddr,
+        build = json.optString("build", ""),
+        status = json.optString("status", "lobby"),
+        difficulty = json.optInt("difficulty", -1),
+        levelNum = json.optInt("level_num", -1),
+        hostPort = json.optInt("host_port", NetworkConstants.ENGINE_PORT),
+        hostClientId = json.optString("host_client_id", "").takeIf { it.isNotBlank() },
+        restrictNonCoopFovToBase = json.optBoolean("restrict_noncoop_fov_to_base", false),
+        stockVisualsEnforced = json.optBoolean(VisualReplacementPolicy.STOCK_VISUALS_ENFORCED, false),
+        omittedVisualModCount = json.optInt(VisualReplacementPolicy.OMITTED_VISUAL_MOD_COUNT, 0),
+        omittedVisualTextureCount = json.optInt(VisualReplacementPolicy.OMITTED_VISUAL_TEXTURE_COUNT, 0),
+        omittedVisualModNames = VisualReplacementPolicy.namesFromJson(json),
+        saveCompatibilityWarning = json.optString("save_compatibility_warning").takeIf { it.isNotBlank() },
+        missionRequirement = missionRequirementFromJson(json.optJSONObject("mission_requirement")),
+    )
+
+internal fun LanLobbyAnnounce.toAnnouncePacket(queryReply: Boolean = false): ByteArray {
     val json = JSONObject()
     json.put("type", MSG_ANNOUNCE)
     if (queryReply) json.put("query_reply", true)
@@ -114,7 +122,7 @@ fun buildAnnounce(
     json.put("status", status)
     if (difficulty >= 0) json.put("difficulty", difficulty)
     if (levelNum >= 0) json.put("level_num", levelNum)
-    if (hostPort != com.dxxredux.app.multiplayer.NetworkConstants.ENGINE_PORT) json.put("host_port", hostPort)
+    if (hostPort != NetworkConstants.ENGINE_PORT) json.put("host_port", hostPort)
     if (!hostClientId.isNullOrBlank()) json.put("host_client_id", hostClientId)
     json.put("restrict_noncoop_fov_to_base", restrictNonCoopFovToBase)
     VisualReplacementPolicy.putJsonFields(

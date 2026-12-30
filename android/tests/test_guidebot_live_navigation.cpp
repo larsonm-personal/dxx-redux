@@ -2644,7 +2644,7 @@ static void exit_bend(object *bot, ExitBend kind, const std::string &prefix)
 		create_guidebot_route_path_to_segment(bot, start + 4, 16, 1);
 		return ai.hide_index >= 0 && ai.path_length >= 5 && ai.hide_index + ai.path_length <= MAX_POINT_SEGS &&
 		       Point_segs[ai.hide_index + ai.path_length - 1].segnum == start + 4 &&
-		       guidebot_route_legs_clear(bot, Point_segs + ai.hide_index, ai.path_length) == clear;
+		       guidebot_route_legs_clear(bot, Point_segs + ai.hide_index, ai.path_length) == (clear ? 1 : 0);
 	};
 	if (closing) {
 		auto &action = Triggers[Num_triggers - 1];

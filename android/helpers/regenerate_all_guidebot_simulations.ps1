@@ -99,21 +99,6 @@ function Write-GuidebotStatus {
     Write-Host "[$([DateTime]::Now.ToString('HH:mm:ss'))] $Message" -ForegroundColor $Color
 }
 
-function Get-GuidebotMissionEntries {
-    param([Parameter(Mandatory)][string]$Path)
-
-    $text = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
-    $value = $text | ConvertFrom-CompatibleJsonValue
-    $entries = @($value)
-    if ($entries.Count -eq 0 -or @($entries | Where-Object {
-                $null -eq $_.PSObject.Properties['levels'] -or
-                $null -eq $_.PSObject.Properties['mission_filename']
-            }).Count -gt 0) {
-        throw "Not a mission metadata JSON file: $Path"
-    }
-    return $entries
-}
-
 function Get-GuidebotMissionFiles {
     $files = @(Get-ChildItem -LiteralPath $missionRoot -Recurse -File -Filter '*.json' |
             Where-Object {
@@ -161,6 +146,11 @@ function Get-GuidebotWorkItems {
                 if ($LevelFileFilter -and [string](Get-GuidebotPropertyValue $levelRecord 'level_file' '') -notin $LevelFileFilter) { continue }
                 $levelFile = [string](Get-GuidebotPropertyValue $levelRecord 'level_file' '')
                 $identity = "$relative|$targetIndex|$levelNumber|$levelFile"
+                $reason = Get-GuidebotExclusionReason $routeExclusions $relative $mission $levelRecord
+                if ($reason -and $ExitTrigger -lt 0) {
+                    $excludedItems.Add([pscustomobject]@{ identity = $identity; reason = $reason })
+                    continue
+                }
                 [pscustomobject]@{
                     Name = $identity
                     Identity = $identity
@@ -596,7 +586,7 @@ function Get-ExistingGuidebotLevelMap {
     [int](Get-GuidebotPropertyValue $record[0] 'generation' -1) -eq $script:GuidebotSimulationGeneration -and
     [int](Get-GuidebotPropertyValue $record[0] 'fixed_hz' -1) -eq $script:GuidebotSimulationFixedHz -and
     [uint32](Get-GuidebotPropertyValue $record[0] 'seed' 0) -eq $script:GuidebotSimulationSeed
-    foreach ($levelRecord in @($record[0].levels)) {
+    foreach ($levelRecord in (@($record[0].levels) + @(Get-GuidebotPropertyValue $record[0] 'excluded_levels' @()))) {
         $map["$($levelRecord.level_num)|$($levelRecord.level_file)"] = $levelRecord
     }
     return $map
@@ -607,6 +597,7 @@ function Write-GuidebotSimulationFile {
         [Parameter(Mandatory)][IO.FileInfo]$MetadataFile,
         [Parameter(Mandatory)][hashtable]$ResultsByIdentity,
         [Parameter(Mandatory)][string]$Destination,
+        [hashtable]$RoutingExclusions = @{},
         [Collections.Generic.List[object]]$HeadedComparisons,
         [string]$ComparisonIdentity
     )
@@ -625,44 +616,57 @@ function Write-GuidebotSimulationFile {
         if ([string](Get-GuidebotPropertyValue $mission 'game' '') -notin @('d1', 'd2')) { continue }
         $targetIndex = [int](Get-GuidebotPropertyValue $mission 'target_index' 0)
         $existing = Get-ExistingGuidebotLevelMap -Records $existingRecords -TargetIndex $targetIndex
-        $levels = foreach ($levelRecord in @($mission.levels)) {
-            $levelNumber = [int]$levelRecord.level_num
-            $levelFile = [string]$levelRecord.level_file
-            $identity = "$relative|$targetIndex|$levelNumber|$levelFile"
-            if ($ResultsByIdentity.ContainsKey($identity)) {
-                if ($Mode -eq 'Headed' -and $null -ne $HeadedComparisons -and $identity -eq $ComparisonIdentity) {
-                    $existingKey = "$levelNumber|$levelFile"
-                    $canonical = if ($existing.ContainsKey($existingKey)) { $existing[$existingKey] } else { $null }
-                    $headed = $ResultsByIdentity[$identity]
-                    $HeadedComparisons.Add([ordered]@{
-                            identity = $identity
-                            canonical_present = $null -ne $canonical
-                            semantic_match = $null -ne $canonical -and
-                            [string]$canonical.route_input_sha256 -eq [string]$headed.route_input_sha256 -and
-                            [string]$canonical.status -eq [string]$headed.status -and
-                            (@($canonical.objectives.n) -join "`0") -ceq
-                            (@($headed.objectives.n) -join "`0")
-                            canonical_status = if ($canonical) { [string]$canonical.status } else { '' }
-                            headed_status = [string]$headed.status
-                            canonical_frames = if ($canonical) { Get-GuidebotPropertyValue $canonical 'total_frames' $null } else { $null }
-                            headed_frames = Get-GuidebotPropertyValue $headed 'total_frames' $null
-                        })
+        $excludedLevels = [Collections.Generic.List[object]]::new()
+        $levels = @(foreach ($levelRecord in @($mission.levels)) {
+                $levelNumber = [int]$levelRecord.level_num
+                $levelFile = [string]$levelRecord.level_file
+                $identity = "$relative|$targetIndex|$levelNumber|$levelFile"
+                $existingKey = "$levelNumber|$levelFile"
+                $reason = Get-GuidebotExclusionReason $RoutingExclusions $relative $mission $levelRecord
+                if ($reason) {
+                    $diagnostic = if ($ResultsByIdentity.ContainsKey($identity)) {
+                        $ResultsByIdentity[$identity]
+                    } elseif ($existing.ContainsKey($existingKey)) {
+                        $existing[$existingKey]
+                    } else {
+                        New-GuidebotNotRunResult -Mission $mission -LevelRecord $levelRecord
+                    }
+                    $diagnostic | Add-Member -NotePropertyName exclusion_reason -NotePropertyValue $reason -Force
+                    $excludedLevels.Add($diagnostic)
+                    continue
                 }
-                $ResultsByIdentity[$identity]
-                continue
-            }
-            $existingKey = "$levelNumber|$levelFile"
-            $currentHash = Get-GuidebotRouteInputHash -Mission $mission -Level $levelRecord
-            if ($existing.ContainsKey($existingKey)) {
-                $old = $existing[$existingKey]
-                $currentContract = [bool]$existing['__contract_current'] -and
-                [string]$old.route_input_sha256 -eq $currentHash
-                if ($currentContract) { $old } else { New-GuidebotNotRunResult -Mission $mission -LevelRecord $levelRecord -Status stale }
-            } else {
-                New-GuidebotNotRunResult -Mission $mission -LevelRecord $levelRecord
-            }
-        }
-        $record = New-GuidebotMissionSimulationRecord -Mission $mission -Levels @($levels)
+                if ($ResultsByIdentity.ContainsKey($identity)) {
+                    if ($Mode -eq 'Headed' -and $null -ne $HeadedComparisons -and $identity -eq $ComparisonIdentity) {
+                        $canonical = if ($existing.ContainsKey($existingKey)) { $existing[$existingKey] } else { $null }
+                        $headed = $ResultsByIdentity[$identity]
+                        $HeadedComparisons.Add([ordered]@{
+                                identity = $identity
+                                canonical_present = $null -ne $canonical
+                                semantic_match = $null -ne $canonical -and
+                                [string]$canonical.route_input_sha256 -eq [string]$headed.route_input_sha256 -and
+                                [string]$canonical.status -eq [string]$headed.status -and
+                                (@($canonical.objectives.n) -join "`0") -ceq
+                                (@($headed.objectives.n) -join "`0")
+                                canonical_status = if ($canonical) { [string]$canonical.status } else { '' }
+                                headed_status = [string]$headed.status
+                                canonical_frames = if ($canonical) { Get-GuidebotPropertyValue $canonical 'total_frames' $null } else { $null }
+                                headed_frames = Get-GuidebotPropertyValue $headed 'total_frames' $null
+                            })
+                    }
+                    $ResultsByIdentity[$identity]
+                    continue
+                }
+                $currentHash = Get-GuidebotRouteInputHash -Mission $mission -Level $levelRecord
+                if ($existing.ContainsKey($existingKey)) {
+                    $old = $existing[$existingKey]
+                    $currentContract = -not $old.PSObject.Properties['exclusion_reason'] -and [bool]$existing['__contract_current'] -and
+                    [string]$old.route_input_sha256 -eq $currentHash
+                    if ($currentContract) { $old } else { New-GuidebotNotRunResult -Mission $mission -LevelRecord $levelRecord -Status stale }
+                } else {
+                    New-GuidebotNotRunResult -Mission $mission -LevelRecord $levelRecord
+                }
+            })
+        $record = New-GuidebotMissionSimulationRecord -Mission $mission -Levels $levels -ExcludedLevels $excludedLevels.ToArray()
         Test-GuidebotMissionSimulationRecord -Record $record -ThrowOnError | Out-Null
         $record
     }
@@ -675,9 +679,15 @@ function Write-GuidebotSimulationFile {
 }
 
 $files = @(Get-GuidebotMissionFiles)
+# Avoid reading every reviewed archive for a single-mission regression
+$relativePaths = @(foreach ($file in $files) {
+        $file.FullName.Substring($missionRoot.Length).TrimStart('\', '/').Replace('\', '/')
+    })
+$routeExclusions = Get-GuidebotRoutingExclusions -MetadataRoot $missionRoot -RelativePaths $relativePaths
+$excludedItems = [Collections.Generic.List[object]]::new()
 $allItems = @(Get-GuidebotWorkItems -Files $files)
 $selectedItems = $allItems
-if ($SampleFraction -lt 1.0) {
+if ($SampleFraction -lt 1.0 -and $allItems.Count) {
     if ($SampleSeed -eq 0) { $SampleSeed = Get-Random -Minimum 1 -Maximum ([int]::MaxValue) }
     $selectedItems = @(Select-RuntimeHashRingFractionItems -Items $allItems -Fraction $SampleFraction `
             -Seed ($SampleSeed -bxor 611) -StatePath $SampleStatePath `
@@ -721,7 +731,7 @@ try {
     $resolvedHogDir = $null
     $resolvedD1InD2HogDir = $null
     $d1InD2Selected = @($selectedItems | Where-Object D1InD2).Count -gt 0
-    if ($Mode -in @('Headless', 'Desktop')) {
+    if ($selectedItems.Count -and $Mode -in @('Headless', 'Desktop')) {
         $dependencies = @(Get-StandardGameDataDeps)
         $d2Candidates = @(Get-StandardGameDataCandidates -RepoRoot $repoRoot -Game d2)
         if ($HogDir) {
@@ -753,7 +763,7 @@ try {
     if ($Mode -eq 'Headed' -and $WriteRegression) {
         Write-GuidebotStatus 'Warning: headed results are noncanonical and will update regression files only because -WriteRegression was explicit' 'Yellow'
     }
-    if (-not $NoBuild) {
+    if ($selectedItems.Count -and -not $NoBuild) {
         if ($Mode -in @('Headless', 'Desktop')) {
             Invoke-RegressionHostBuild -RepoRoot $repoRoot -Target d2
         } else {
@@ -762,8 +772,8 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "Android build failed with exit code $LASTEXITCODE" }
         }
     }
-    if ($Mode -eq 'Headless' -and -not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Route executable not found: $exe" }
-    if ($Mode -eq 'Desktop' -and -not (Test-Path -LiteralPath $desktopExe -PathType Leaf)) { throw "Desktop route executable not found: $desktopExe" }
+    if ($selectedItems.Count -and $Mode -eq 'Headless' -and -not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Route executable not found: $exe" }
+    if ($selectedItems.Count -and $Mode -eq 'Desktop' -and -not (Test-Path -LiteralPath $desktopExe -PathType Leaf)) { throw "Desktop route executable not found: $desktopExe" }
     New-Item -ItemType Directory -Path $runRoot, $rawRoot, $stageRoot, $logRoot, $resultRoot -Force | Out-Null
 
     if ($ExitTrigger -ge 0) {
@@ -821,7 +831,7 @@ try {
             Join-Path $resultRoot $Item.MetadataFile.Name.Replace('.json', '.simulation.json')
         }
         Write-GuidebotSimulationFile -MetadataFile $Item.MetadataFile `
-            -ResultsByIdentity $resultsByIdentity -Destination $incrementalPath `
+            -ResultsByIdentity $resultsByIdentity -Destination $incrementalPath -RoutingExclusions $routeExclusions `
             -HeadedComparisons $headedComparisons -ComparisonIdentity $Item.Identity
         if ($WriteRegression -and -not $changedFiles.Contains($simulationPath)) { $changedFiles.Add($simulationPath) }
         $publication.Pending = 0
@@ -1026,7 +1036,7 @@ try {
         $simulationPath = Join-Path $file.DirectoryName ($file.BaseName + '.simulation.json')
         $targetPath = if ($WriteRegression) { $simulationPath } else { Join-Path $resultRoot $file.Name.Replace('.json', '.simulation.json') }
         Write-GuidebotSimulationFile -MetadataFile $file -ResultsByIdentity $resultsByIdentity `
-            -Destination $targetPath
+            -Destination $targetPath -RoutingExclusions $routeExclusions
         if ($WriteRegression -and -not $changedFiles.Contains($simulationPath)) { $changedFiles.Add($simulationPath) }
     }
 
@@ -1038,7 +1048,8 @@ try {
         write_regression = [bool]$WriteRegression
         changed_files = @($changedFiles)
         elapsed_seconds = [Math]::Round(([DateTime]::UtcNow - $batchStart).TotalSeconds, 3)
-        selected_work_items = @($selectedItems.Identity)
+        selected_work_items = @($selectedItems | ForEach-Object { $_.Identity })
+        excluded_work_items = $excludedItems.ToArray()
         infrastructure_failures = @($infrastructureFailures)
         expected_timeouts = @($expectedTimeouts)
         headed_comparisons = @($headedComparisons)

@@ -43,12 +43,11 @@ internal fun effectiveTouchOverlayLayout(
  */
 object TouchLayoutRepository {
     private const val TAG = "TouchLayoutRepository"
-    private const val FILENAME = "touch_layout.json"
     private const val BUNDLED_DIR = "configs/touch"
     private const val USER_DIR = "configs/touch"
 
     fun load(context: Context): TouchLayout {
-        val file = File(context.filesDir, FILENAME)
+        val file = TouchLayoutSlotRepository.activeFile(context.filesDir)
         if (!file.exists()) return defaultLayout(context)
         return try {
             TouchLayout.fromJson(JSONObject(file.readText()))
@@ -57,13 +56,6 @@ object TouchLayoutRepository {
             runCatching { LauncherDebugLog.log("Stored touch layout could not be loaded: ${e.message}") }
             defaultLayout(context)
         }
-    }
-
-    fun save(
-        context: Context,
-        layout: TouchLayout,
-    ) {
-        File(context.filesDir, FILENAME).writeText(layout.toJson().toString(2))
     }
 
     /** Default layout: first bundled preset, or a minimal hard-coded fallback. */

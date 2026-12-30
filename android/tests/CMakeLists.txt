@@ -20,6 +20,10 @@ if(TARGET test_upstream_compat)
                                                              --headless-connectivity)
     set_tests_properties(test_headless_connectivity_warning PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE
                                                                        77)
+    add_test(NAME test_game_window_close COMMAND test_upstream_compat --game-window-close)
+    set_tests_properties(
+        test_game_window_close PROPERTIES TIMEOUT 15 FAIL_REGULAR_EXPRESSION
+                                          "Warning: MEM:|MEM_FREE_NULL|MEM_LEAKAGE")
     add_test(
         NAME test_headless_audio_lifecycle
         COMMAND ${CMAKE_COMMAND} -DHEADLESS_TEST_EXECUTABLE=$<TARGET_FILE:test_upstream_compat> -P
@@ -38,8 +42,12 @@ if(TARGET test_upstream_compat)
     endif()
     add_test(NAME test_matcen_stations COMMAND test_upstream_compat --matcen-stations
                                                matcen-stations.json)
+    # This fixture creates and deletes descent.cfg and first-run disc markers.
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/config-policy")
     add_test(NAME test_config_policy COMMAND test_upstream_compat --config-policy
-                                             config-policy.json)
+                                             "${CMAKE_CURRENT_BINARY_DIR}/config-policy.json")
+    set_tests_properties(test_config_policy PROPERTIES WORKING_DIRECTORY
+                                                       "${CMAKE_CURRENT_BINARY_DIR}/config-policy")
     add_test(NAME test_config_roundtrip
              COMMAND ${CMAKE_COMMAND} -DENGINE=$<TARGET_FILE:test_upstream_compat> -P
                      ${CMAKE_CURRENT_LIST_DIR}/test_config_roundtrip.cmake)
@@ -59,24 +67,12 @@ endif()
 include_directories("${DXX_TEST_GAME_SOURCE_DIR}/include"
                     "${DXX_TEST_GAME_SOURCE_DIR}/arch/include" "${DXX_TEST_GAME_SOURCE_DIR}/main")
 
-if(NOT TARGET nlohmann_json::nlohmann_json)
-    include(FetchContent)
-    FetchContent_Declare(nlohmann_json GIT_REPOSITORY https://github.com/nlohmann/json.git
-                         GIT_TAG v3.11.3 GIT_SHALLOW TRUE)
-    set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
-    set(JSON_Install OFF CACHE BOOL "" FORCE)
-    set(JSON_MultipleHeaders OFF CACHE BOOL "" FORCE)
-    FetchContent_MakeAvailable(nlohmann_json)
-endif()
-
 include("${CMAKE_CURRENT_LIST_DIR}/game_automate_input.cmake")
 
-include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/input-demo-codec-deps.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/input-demo-build-metadata.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/input-demo-targets.cmake")
 
 find_package(PhysFS REQUIRED)
 find_package(SDL)
-find_package(ZLIB REQUIRED)
 
 add_executable(
     test_guidebot_metadata_snapshot test_guidebot_metadata_snapshot.c
@@ -444,32 +440,24 @@ add_executable(test_level_statistics test_level_statistics.cpp)
 target_compile_features(test_level_statistics PRIVATE cxx_std_11)
 target_include_directories(test_level_statistics PRIVATE "${DXX_TEST_SHARED_SOURCE_DIR}")
 
-add_executable(
-    test_level_metadata_scan
-    test_level_metadata_scan.c
+add_library(
+    test_route_support STATIC
     "${DXX_TEST_SHARED_SOURCE_DIR}/level_metadata_scan.c"
     "${DXX_TEST_SHARED_SOURCE_DIR}/route_snapshot.cpp"
     "${DXX_TEST_SHARED_SOURCE_DIR}/route_edge.cpp"
     "${DXX_TEST_SHARED_SOURCE_DIR}/route_planner.cpp"
     "${DXX_TEST_SHARED_SOURCE_DIR}/guidebot_route_decision.c"
     "${DXX_TEST_SHARED_SOURCE_DIR}/guidebot_route_certifier.c")
-target_compile_features(test_level_metadata_scan PRIVATE cxx_std_11)
-target_link_libraries(test_level_metadata_scan PRIVATE ${DXX_TARGET_PREFIX}maths)
-target_include_directories(test_level_metadata_scan PRIVATE "${DXX_TEST_SHARED_SOURCE_DIR}")
+target_compile_features(test_route_support PUBLIC cxx_std_17)
+target_link_libraries(test_route_support PUBLIC ${DXX_TARGET_PREFIX}maths)
+target_include_directories(test_route_support PUBLIC "${DXX_TEST_SHARED_SOURCE_DIR}")
 
-add_executable(
-    test_route_snapshot
-    test_route_snapshot.cpp
-    "${DXX_TEST_SHARED_SOURCE_DIR}/route_snapshot.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/route_edge.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/route_planner.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/guidebot_route_decision.c"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/guidebot_route_certifier.c"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/route_analysis_cache.c"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/level_metadata_scan.c")
-target_compile_features(test_route_snapshot PRIVATE cxx_std_11)
-target_link_libraries(test_route_snapshot PRIVATE ${DXX_TARGET_PREFIX}maths)
-target_include_directories(test_route_snapshot PRIVATE "${DXX_TEST_SHARED_SOURCE_DIR}")
+add_executable(test_level_metadata_scan test_level_metadata_scan.c)
+target_link_libraries(test_level_metadata_scan PRIVATE test_route_support)
+
+add_executable(test_route_snapshot test_route_snapshot.cpp
+                                   "${DXX_TEST_SHARED_SOURCE_DIR}/route_analysis_cache.c")
+target_link_libraries(test_route_snapshot PRIVATE test_route_support nlohmann_json::nlohmann_json)
 
 add_executable(test_pilot_controls test_pilot_controls.cpp)
 target_compile_features(test_pilot_controls PRIVATE cxx_std_17)
@@ -484,19 +472,9 @@ add_executable(
                                  "${DXX_TEST_SHARED_SOURCE_DIR}/guidebot_route_decision.c")
 target_include_directories(test_guidebot_route_decision PRIVATE "${DXX_TEST_SHARED_SOURCE_DIR}")
 
-add_executable(
-    test_guidebot_route_certifier
-    test_guidebot_route_certifier.c
-    "${DXX_TEST_SHARED_SOURCE_DIR}/guidebot_goal_search.c"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/guidebot_route_certifier.c"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/guidebot_route_decision.c"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/level_metadata_scan.c"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/route_snapshot.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/route_edge.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/route_planner.cpp")
-target_compile_features(test_guidebot_route_certifier PRIVATE cxx_std_11)
-target_link_libraries(test_guidebot_route_certifier PRIVATE ${DXX_TARGET_PREFIX}maths)
-target_include_directories(test_guidebot_route_certifier PRIVATE "${DXX_TEST_SHARED_SOURCE_DIR}")
+add_executable(test_guidebot_route_certifier test_guidebot_route_certifier.c
+                                             "${DXX_TEST_SHARED_SOURCE_DIR}/guidebot_goal_search.c")
+target_link_libraries(test_guidebot_route_certifier PRIVATE test_route_support)
 
 add_executable(
     test_android_route_metadata_progress
@@ -551,53 +529,30 @@ target_link_libraries(test_input_demo_fixture PRIVATE ${DXX_TARGET_PREFIX}maths
 target_include_directories(test_input_demo_fixture PRIVATE "${DXX_TEST_SHARED_SOURCE_DIR}")
 dxx_input_demo_apply_build_metadata(test_input_demo_fixture)
 
-add_executable(
-    test_input_demo_recorder
-    test_input_demo_recorder.cpp
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_controls.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_fixture.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_codec.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_result.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_state_trace.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_fp_env.c"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_replay.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_direct_command_policy.c"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_recorder.cpp")
-target_compile_features(test_input_demo_recorder PRIVATE cxx_std_11)
-target_compile_definitions(test_input_demo_recorder PRIVATE ${DXX_INPUT_DEMO_TEST_DEFINITION})
-target_link_libraries(test_input_demo_recorder PRIVATE ${DXX_TARGET_PREFIX}maths
-                                                       nlohmann_json::nlohmann_json ZLIB::ZLIB)
-target_include_directories(test_input_demo_recorder PRIVATE "${DXX_TEST_SHARED_SOURCE_DIR}")
-dxx_input_demo_apply_codec_deps(test_input_demo_recorder)
-dxx_input_demo_apply_build_metadata(test_input_demo_recorder)
+# Both integration tests use the same codec and game profile
+add_library(test_input_demo_support OBJECT ${DXX_INPUT_DEMO_SOURCES}
+                                           "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_fp_env.c")
+target_compile_features(test_input_demo_support PUBLIC cxx_std_11)
+target_compile_definitions(test_input_demo_support PUBLIC ${DXX_INPUT_DEMO_TEST_DEFINITION})
+target_link_libraries(test_input_demo_support PUBLIC ${DXX_TARGET_PREFIX}maths
+                                                     nlohmann_json::nlohmann_json ZLIB::ZLIB)
+target_include_directories(test_input_demo_support PUBLIC "${DXX_TEST_SHARED_SOURCE_DIR}")
+
+add_executable(test_input_demo_recorder test_input_demo_recorder.cpp)
+add_executable(test_input_demo_replay test_input_demo_replay.cpp test_input_demo_policy_pack1.c
+                                      test_input_demo_policy_pack16.c)
+target_link_libraries(test_input_demo_recorder PRIVATE test_input_demo_support)
+target_link_libraries(test_input_demo_replay PRIVATE test_input_demo_support)
+foreach(target IN ITEMS test_input_demo_support test_input_demo_recorder test_input_demo_replay)
+    dxx_input_demo_apply_codec_deps(${target})
+    dxx_input_demo_apply_build_metadata(${target})
+endforeach()
 
 add_executable(test_input_demo_result test_input_demo_result.cpp
                                       "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_result.cpp")
 target_compile_features(test_input_demo_result PRIVATE cxx_std_11)
 target_link_libraries(test_input_demo_result PRIVATE nlohmann_json::nlohmann_json)
 target_include_directories(test_input_demo_result PRIVATE "${DXX_TEST_SHARED_SOURCE_DIR}")
-
-add_executable(
-    test_input_demo_replay
-    test_input_demo_replay.cpp
-    test_input_demo_policy_pack1.c
-    test_input_demo_policy_pack16.c
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_controls.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_fixture.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_codec.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_result.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_state_trace.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_fp_env.c"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_recorder.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_replay.cpp"
-    "${DXX_TEST_SHARED_SOURCE_DIR}/input_demo_direct_command_policy.c")
-target_compile_features(test_input_demo_replay PRIVATE cxx_std_11)
-target_compile_definitions(test_input_demo_replay PRIVATE ${DXX_INPUT_DEMO_TEST_DEFINITION})
-target_link_libraries(test_input_demo_replay PRIVATE ${DXX_TARGET_PREFIX}maths
-                                                     nlohmann_json::nlohmann_json ZLIB::ZLIB)
-target_include_directories(test_input_demo_replay PRIVATE "${DXX_TEST_SHARED_SOURCE_DIR}")
-dxx_input_demo_apply_codec_deps(test_input_demo_replay)
-dxx_input_demo_apply_build_metadata(test_input_demo_replay)
 
 foreach(fp_variant IN ITEMS environment unqualified fast)
     set(fp_target test_input_demo_fp_${fp_variant})

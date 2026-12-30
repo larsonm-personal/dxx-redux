@@ -29,64 +29,69 @@ internal fun isSupportedAndroidRenderResolution(
         height in 200..4096 &&
         width.toLong() * height.toLong() <= 3840L * 2160L
 
+// Apply the root file first. The selected game overrides it, with D2 preferred for shared reads
+internal fun descentConfigFiles(
+    filesDir: File,
+    game: String? = null,
+): List<File> =
+    buildList {
+        add(File(filesDir, "descent.cfg"))
+        for (id in listOf("d1", "d2")) {
+            if (game != null && game != id) continue
+            val dir = File(filesDir, "${id}x-redux")
+            if (dir.isDirectory) add(File(dir, "descent.cfg"))
+        }
+    }
+
+internal fun readConfigValues(
+    filesDir: File,
+    keys: Collection<String>,
+    game: String? = null,
+): Map<String, String> {
+    val values = mutableMapOf<String, String>()
+    val requested = keys.toMutableSet()
+    val nativeRead = GraphicsConfigSerialization.nativeRead
+    if (game == null && nativeRead != null && requested.any { it in GraphicsConfigSerialization.protectedKeys }) {
+        val native = nativeRead(filesDir)
+        for (key in GraphicsConfigSerialization.protectedKeys) {
+            if (requested.remove(key)) native[key]?.let { values[key] = it.toString() }
+        }
+    }
+    if (requested.isEmpty()) return values
+    for (file in descentConfigFiles(filesDir, game)) {
+        if (!file.isFile) continue
+        file.forEachLine { line ->
+            val separator = line.indexOf('=')
+            if (separator <= 0) return@forEachLine
+            val key = line.substring(0, separator)
+            if (key in requested) values[key] = line.substring(separator + 1).trim()
+        }
+    }
+    return values
+}
+
+internal fun readConfigResolution(filesDir: File): String? {
+    val values = readConfigValues(filesDir, listOf("ResolutionX", "ResolutionY"))
+    val width = values["ResolutionX"] ?: return null
+    val height = values["ResolutionY"] ?: return null
+    return "${width}x$height"
+}
+
 internal fun readConfigValue(
     filesDir: File,
     key: String,
-): String? {
-    if (key in GraphicsConfigSerialization.protectedKeys) {
-        GraphicsConfigSerialization.nativeRead?.let { return it(filesDir)[key]?.toString() }
-    }
-    for (subdir in listOf("d2x-redux", "d1x-redux", "")) {
-        val cfgFile =
-            if (subdir.isEmpty()) {
-                File(
-                    filesDir,
-                    "descent.cfg",
-                )
-            } else {
-                File(File(filesDir, subdir), "descent.cfg")
-            }
-        if (!cfgFile.exists()) continue
-        val regex = Regex("^$key=(.*)$", RegexOption.MULTILINE)
-        val match = regex.find(cfgFile.readText()) ?: continue
-        return match.groupValues[1].trim()
-    }
-    return null
-}
+): String? = readConfigValues(filesDir, listOf(key))[key]
 
 internal fun readConfigValueForGame(
     filesDir: File,
     game: String,
     key: String,
-): String? {
-    val gameSubdir = if (game == "d1") "d1x-redux" else "d2x-redux"
-    for (subdir in listOf(gameSubdir, "")) {
-        val cfgFile =
-            if (subdir.isEmpty()) {
-                File(
-                    filesDir,
-                    "descent.cfg",
-                )
-            } else {
-                File(File(filesDir, subdir), "descent.cfg")
-            }
-        if (!cfgFile.exists()) continue
-        val regex = Regex("^$key=(.*)$", RegexOption.MULTILINE)
-        val match = regex.find(cfgFile.readText()) ?: continue
-        return match.groupValues[1].trim()
-    }
-    return null
-}
+): String? = readConfigValues(filesDir, listOf(key), game)[key]
 
 internal fun readGraphicsConfigSnapshot(
     filesDir: File,
     game: String,
 ): List<Pair<String, Int>> {
-    val gameSubdir = if (game == "d1") "d1x-redux" else "d2x-redux"
-    val configTexts =
-        listOf(File(filesDir, "$gameSubdir/descent.cfg"), File(filesDir, "descent.cfg"))
-            .filter(File::exists)
-            .map(File::readText)
     val options =
         mutableListOf(
             "GammaLevel" to "gamma_level",
@@ -100,16 +105,9 @@ internal fun readGraphicsConfigSnapshot(
             "ClassicDepth" to "classic_depth",
         )
     if (game == "d2") options.add("MovieTexFilt" to "movie_tex_filt")
+    val values = readConfigValues(filesDir, options.map { it.first }, game)
     return options.mapNotNull { (configKey, nativeName) ->
-        configTexts
-            .firstNotNullOfOrNull { text ->
-                Regex("^$configKey=(.*)$", RegexOption.MULTILINE)
-                    .find(text)
-                    ?.groupValues
-                    ?.get(1)
-                    ?.trim()
-            }?.toIntOrNull()
-            ?.let { nativeName to it }
+        values[configKey]?.toIntOrNull()?.let { nativeName to it }
     }
 }
 
@@ -118,46 +116,50 @@ internal fun applyGraphicsOptionSnapshot(
     apply: (String, Int) -> Boolean,
 ): Boolean = options.all { (name, value) -> apply(name, value) }
 
-private fun updateConfigPaths(
+private val configLine = Regex("""(?m)^([^=\r\n]+)=[^\r\n]*""")
+
+private fun updatedConfigText(
+    file: File,
+    settings: Map<String, String>,
+): String {
+    val original = if (file.isFile) file.readText() else ""
+    val missing = settings.keys.toMutableSet()
+    val replaced =
+        configLine.replace(original) { match ->
+            val key = match.groupValues[1]
+            val value = settings[key] ?: return@replace match.value
+            missing.remove(key)
+            "$key=$value"
+        }
+    if (missing.isEmpty()) return replaced
+    val newline = if (original.contains("\r\n")) "\r\n" else "\n"
+    return buildString {
+        append(replaced)
+        if (isNotEmpty() && last() != '\n') append(newline)
+        for (key in missing) append(key).append('=').append(settings.getValue(key)).append(newline)
+    }
+}
+
+private fun updateConfigFiles(
     filesDir: File,
-    cfgPaths: List<File>,
+    game: String?,
     settings: List<Pair<String, String>>,
 ) {
     GraphicsConfigSerialization.transaction(filesDir) {
+        val paths = descentConfigFiles(filesDir, game)
         val nativeStage = GraphicsConfigSerialization.nativeStage
-        val protected =
-            if (nativeStage !=
-                null
-            ) {
-                settings.filter { it.first in GraphicsConfigSerialization.protectedKeys }
-            } else {
-                emptyList()
-            }
-        if (protected.isNotEmpty()) nativeStage?.invoke(filesDir, protected)
-        val directSettings =
-            if (nativeStage !=
-                null
-            ) {
-                settings.filter { it.first !in GraphicsConfigSerialization.protectedKeys }
-            } else {
-                settings
-            }
-        if (directSettings.isEmpty()) return@transaction
-        val updates =
-            cfgPaths.distinctBy { it.absolutePath }.map { cfgFile ->
-                var text = if (cfgFile.exists()) cfgFile.readText() else ""
-                for ((key, value) in directSettings) {
-                    val regex = Regex("^$key=.*$", RegexOption.MULTILINE)
-                    text =
-                        if (regex.containsMatchIn(text)) {
-                            regex.replace(text) { "$key=$value" }
-                        } else {
-                            text.trimEnd() + "\n$key=$value\n"
-                        }
+        val direct = settings.toMap(linkedMapOf())
+        if (nativeStage != null) {
+            val protected =
+                GraphicsConfigSerialization.protectedKeys.mapNotNull { key ->
+                    direct.remove(key)?.let { key to it }
                 }
-                cfgFile to text
-            }
-        AtomicFilePublication.writeUtf8Batch(updates)
+            if (protected.isNotEmpty()) nativeStage(filesDir, protected)
+        }
+        if (direct.isNotEmpty()) {
+            AtomicFilePublication.writeUtf8Batch(paths.map { it to updatedConfigText(it, direct) })
+        }
+        setupLogInfo("Updated ${paths.size} descent.cfg files: ${settings.joinToString { "${it.first}=${it.second}" }}")
     }
 }
 
@@ -172,32 +174,13 @@ private fun setupLogInfo(message: String) {
 internal fun updateAllConfigFiles(
     filesDir: File,
     settings: List<Pair<String, String>>,
-) {
-    val cfgPaths = mutableListOf(File(filesDir, "descent.cfg"))
-    for (subdir in listOf("d1x-redux", "d2x-redux")) {
-        val dir = File(filesDir, subdir)
-        if (dir.isDirectory) cfgPaths.add(File(dir, "descent.cfg"))
-    }
-    updateConfigPaths(filesDir, cfgPaths, settings)
-    setupLogInfo(
-        "Updated ${cfgPaths.size} descent.cfg files: ${settings.joinToString { "${it.first}=${it.second}" }}",
-    )
-}
+) = updateConfigFiles(filesDir, null, settings)
 
 internal fun updateConfigFilesForGame(
     filesDir: File,
     game: String,
     settings: List<Pair<String, String>>,
-) {
-    val subdir = if (game == "d1") "d1x-redux" else "d2x-redux"
-    val cfgPaths = mutableListOf(File(filesDir, "descent.cfg"))
-    val dir = File(filesDir, subdir)
-    if (dir.isDirectory) cfgPaths.add(File(dir, "descent.cfg"))
-    updateConfigPaths(filesDir, cfgPaths, settings)
-    setupLogInfo(
-        "Updated ${cfgPaths.size} $game descent.cfg file(s): ${settings.joinToString { "${it.first}=${it.second}" }}",
-    )
-}
+) = updateConfigFiles(filesDir, game, settings)
 
 internal fun enableRedbookInConfig(
     filesDir: File,

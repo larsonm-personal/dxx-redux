@@ -1,0 +1,6362 @@
+{
+  "schema": "dxx-guidebot-routing-survey-v1",
+  "date": "2026-12-07",
+  "base": "c286152b02a169cb2f26a00acfcf6351a3b8c2f9",
+  "p21_patch_sha256": "29f4a0c8eed9f3260b579822efed2a744169e67144c8a38b597662074928e98c",
+  "local_receipts": "E:/dxx-redux-builds/gbs_20261207_1605",
+  "design_sha256": "7ab90d475d96dfd34b6f85734e0c00ab2722fa1b6440b0f0c82c70c6ed9bd03c",
+  "starting_population": {
+    "eligible": 1222,
+    "complete": 1170,
+    "incomplete": 52,
+    "excluded": 128
+  },
+  "reviewed_population": {
+    "routing": {
+      "eligible": 1219,
+      "analyzed": 1219,
+      "complete": 1170,
+      "outstanding": 49
+    },
+    "exclusions": {
+      "missing_member": 30,
+      "missing_textures": 1,
+      "no_authored_exit": 36,
+      "no_normal_exit": 60,
+      "sealed_normal_exit": 3,
+      "secret_exit_only": 1
+    },
+    "xl_routing": {
+      "eligible": 225,
+      "analyzed": 225,
+      "complete": 209,
+      "outstanding": 16
+    }
+  },
+  "matched_unrounded_reference_routes": 59,
+  "workers": {
+    "reference": {
+      "d1": "3c4174a22f07b36be05ab194d76651fee0450f5a183af9a7a89ff1307c3ec7da",
+      "d2": "7482fcc9b1e716b5d8f9f96614ca9585ead8c49b196e38856933d796830ede5a"
+    },
+    "first": {
+      "d1": "599ebe75af8214e53a16d9c7aab31e5914c94363d35f0ff5c0c834789b9d5734",
+      "d2": "056746158a1b23715f54994d75d18de16e413180277257008ca3b7c125a74c92"
+    },
+    "second": {
+      "d1": "a63e292ab6d35a50b33c4a1badc07f0df60f7e0c2bae6350289297a62575e6ed",
+      "d2": "79df77b8b5f89af50ef043f1f15a279f292e8c4247d47b8fb1c22573df386347"
+    },
+    "third": {
+      "d1": "2290d8f4c1e59eeef9faef13c3934164ea672220df02a0a94280d77feb274786",
+      "d2": "1d251d16b6d2a10e5a153f3a6f550f41089a41330b19b14684f5918610cb8e7d"
+    },
+    "fourth": {
+      "d1": "0dac4b5e1301af6fba8bf2f1da54634da611cbda8f86d13b5263446c6dfbf0ac",
+      "d2": "8672abf6ca941233da7a6a062b5a940aafc1a5208a57f7b2476b223d9882e291"
+    },
+    "ordinary_flight": "836cb869d59d645822aeb50577c5dd98f8aa508f50e99ff1c0a7ba896389879f"
+  },
+  "worker_requests": {
+    "reference": 59,
+    "inspect": 59,
+    "keys": 59,
+    "unlock": 59,
+    "exit_first": 59,
+    "budget4": 14,
+    "sight": 16,
+    "continuous": 59,
+    "blue": 26,
+    "red": 26,
+    "gold": 26,
+    "entry": 17,
+    "probe": 17,
+    "turns": 17
+  },
+  "outcomes": {
+    "reference": {
+      "development": {
+        "tested": 42,
+        "complete": 0,
+        "ordered_route_changed": 0,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "held_out": {
+        "tested": 10,
+        "complete": 0,
+        "ordered_route_changed": 0,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "control": {
+        "tested": 7,
+        "complete": 7,
+        "ordered_route_changed": 0,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      }
+    },
+    "inspect": {
+      "development": {
+        "tested": 42,
+        "complete": 0,
+        "ordered_route_changed": 0,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "held_out": {
+        "tested": 10,
+        "complete": 0,
+        "ordered_route_changed": 0,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "control": {
+        "tested": 7,
+        "complete": 7,
+        "ordered_route_changed": 0,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      }
+    },
+    "keys": {
+      "development": {
+        "tested": 42,
+        "complete": 14,
+        "ordered_route_changed": 21,
+        "still_incomplete_longer_prefix": 3,
+        "still_incomplete_shorter_prefix": 2
+      },
+      "held_out": {
+        "tested": 10,
+        "complete": 5,
+        "ordered_route_changed": 7,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 2
+      },
+      "control": {
+        "tested": 7,
+        "complete": 7,
+        "ordered_route_changed": 4,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      }
+    },
+    "unlock": {
+      "development": {
+        "tested": 42,
+        "complete": 11,
+        "ordered_route_changed": 24,
+        "still_incomplete_longer_prefix": 3,
+        "still_incomplete_shorter_prefix": 8
+      },
+      "held_out": {
+        "tested": 10,
+        "complete": 4,
+        "ordered_route_changed": 7,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 2
+      },
+      "control": {
+        "tested": 7,
+        "complete": 7,
+        "ordered_route_changed": 5,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      }
+    },
+    "exit_first": {
+      "development": {
+        "tested": 42,
+        "complete": 0,
+        "ordered_route_changed": 4,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 2
+      },
+      "held_out": {
+        "tested": 10,
+        "complete": 2,
+        "ordered_route_changed": 2,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "control": {
+        "tested": 7,
+        "complete": 7,
+        "ordered_route_changed": 0,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      }
+    },
+    "budget4": {
+      "development": {
+        "tested": 5,
+        "complete": 0,
+        "ordered_route_changed": 2,
+        "still_incomplete_longer_prefix": 1,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "held_out": {
+        "tested": 2,
+        "complete": 0,
+        "ordered_route_changed": 0,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "control": {
+        "tested": 7,
+        "complete": 7,
+        "ordered_route_changed": 0,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      }
+    },
+    "sight": {
+      "development": {
+        "tested": 11,
+        "complete": 0,
+        "ordered_route_changed": 0,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "held_out": {
+        "tested": 3,
+        "complete": 0,
+        "ordered_route_changed": 0,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "control": {
+        "tested": 2,
+        "complete": 2,
+        "ordered_route_changed": 0,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      }
+    },
+    "continuous": {
+      "development": {
+        "tested": 42,
+        "complete": 8,
+        "ordered_route_changed": 25,
+        "still_incomplete_longer_prefix": 2,
+        "still_incomplete_shorter_prefix": 1
+      },
+      "held_out": {
+        "tested": 10,
+        "complete": 2,
+        "ordered_route_changed": 7,
+        "still_incomplete_longer_prefix": 2,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "control": {
+        "tested": 7,
+        "complete": 7,
+        "ordered_route_changed": 7,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      }
+    },
+    "blue": {
+      "development": {
+        "tested": 14,
+        "complete": 5,
+        "ordered_route_changed": 14,
+        "still_incomplete_longer_prefix": 3,
+        "still_incomplete_shorter_prefix": 6
+      },
+      "held_out": {
+        "tested": 5,
+        "complete": 3,
+        "ordered_route_changed": 5,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 2
+      },
+      "control": {
+        "tested": 7,
+        "complete": 7,
+        "ordered_route_changed": 4,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      }
+    },
+    "red": {
+      "development": {
+        "tested": 14,
+        "complete": 6,
+        "ordered_route_changed": 10,
+        "still_incomplete_longer_prefix": 1,
+        "still_incomplete_shorter_prefix": 1
+      },
+      "held_out": {
+        "tested": 5,
+        "complete": 2,
+        "ordered_route_changed": 5,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 3
+      },
+      "control": {
+        "tested": 7,
+        "complete": 7,
+        "ordered_route_changed": 4,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      }
+    },
+    "gold": {
+      "development": {
+        "tested": 14,
+        "complete": 5,
+        "ordered_route_changed": 13,
+        "still_incomplete_longer_prefix": 1,
+        "still_incomplete_shorter_prefix": 4
+      },
+      "held_out": {
+        "tested": 5,
+        "complete": 2,
+        "ordered_route_changed": 4,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "control": {
+        "tested": 7,
+        "complete": 7,
+        "ordered_route_changed": 3,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      }
+    },
+    "entry": {
+      "development": {
+        "tested": 8,
+        "complete": 0,
+        "ordered_route_changed": 4,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "held_out": {
+        "tested": 2,
+        "complete": 0,
+        "ordered_route_changed": 2,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "control": {
+        "tested": 7,
+        "complete": 7,
+        "ordered_route_changed": 7,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      }
+    },
+    "probe": {
+      "development": {
+        "tested": 8,
+        "complete": 8,
+        "ordered_route_changed": 8,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "held_out": {
+        "tested": 2,
+        "complete": 2,
+        "ordered_route_changed": 2,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "control": {
+        "tested": 7,
+        "complete": 7,
+        "ordered_route_changed": 7,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      }
+    },
+    "turns": {
+      "development": {
+        "tested": 8,
+        "complete": 8,
+        "ordered_route_changed": 8,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "held_out": {
+        "tested": 2,
+        "complete": 2,
+        "ordered_route_changed": 2,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      },
+      "control": {
+        "tested": 7,
+        "complete": 7,
+        "ordered_route_changed": 7,
+        "still_incomplete_longer_prefix": 0,
+        "still_incomplete_shorter_prefix": 0
+      }
+    }
+  },
+  "splits": {
+    "development": 42,
+    "control": 7,
+    "held_out": 10
+  },
+  "arms": {
+    "reference": "Frozen P21 worker.",
+    "inspect": "P21 with initial graph and counters; unmodified game state.",
+    "keys": "Pre-grant all three inventory bits in copied planner state.",
+    "unlock": "Clear locked bit on doors in copied planner state. Native collision and ordinary key requirements remain.",
+    "exit_first": "Attempt the existing prepared normal-exit routine before ordinary key/reactor progression; author switch effects and exit gate still required.",
+    "budget4": "Use 8,000,000 abstract work units in place of 2,000,000. Native collision limits remain.",
+    "blue_red_gold": "Pre-grant exactly one key. Follow-up on the 19 three-key responders and seven controls.",
+    "sight": "Native rays from seven positions in each portal-connected room, with doors in their original state. Sampled sight does not prove that a ship can reach the firing pose.",
+    "continuous": "Record every entry side and omit P21's transit-mask rejection. Diagnostic proposal only.",
+    "entry": "Record every entry side and preserve the original turn and empty narrow-portal masks.",
+    "probe": "On the continuous proposal, sample a 15 by 15 grid on each reported rejected portal. Require full-radius endpoint fit and an engine sweep across exactly the two original rooms.",
+    "turns": "On each rejected consecutive turn, take the first valid full-size crossing from each bounded face search, then sweep between the two exact poses in the middle room. Closed cold doors are recorded."
+  },
+  "pairing": "Archive or Pumo owner and descriptor fingerprint, target index, descriptor, signed catalog ordinal and member. Complete raw ordered-route signatures compare status, diagnostic, key masks and every ordered step.",
+  "topology_models": {
+    "portal_rooms": "All authored child links from the original start, ignoring walls and hull size.",
+    "portal_and_transport_rooms": "Adds native contact destinations and all raw wall-teleport links; destination selection and activation are unverified.",
+    "coarse": "A room-level fixed point for pickups, boss/reactor links and monotonic wall-trigger effects. It omits exact poses, combat, timed effects and object-trigger activation. Korpse is a completed control that this approximation misses."
+  },
+  "ordinary_flights": [
+    {
+      "id": "39-asteriod",
+      "mode": "exit_first",
+      "member_sha256": "6547a4f3eede9395df385811453ef11c5bab9e244a6ab62881a0d9de8532581e",
+      "status": "failed",
+      "problem": "player died during route flight",
+      "frames": 1415,
+      "crossings": 9,
+      "advice": "ready",
+      "trigger": 6,
+      "activation_frame": 0,
+      "effect_frame": 0,
+      "completed_objectives": 0
+    },
+    {
+      "id": "39-asteriod",
+      "mode": "reference",
+      "member_sha256": "6547a4f3eede9395df385811453ef11c5bab9e244a6ab62881a0d9de8532581e",
+      "status": "unsupported",
+      "problem": "the exit needs the reactor, but no reachable room has a clear firing line",
+      "frames": 0,
+      "crossings": 0,
+      "advice": "no_target",
+      "trigger": -1,
+      "activation_frame": null,
+      "effect_frame": null,
+      "completed_objectives": 0
+    },
+    {
+      "id": "53-asteroid",
+      "mode": "exit_first",
+      "member_sha256": "c85f86fdc1cc657ed215d5e0349bc42f988dbb32f9e834c23866c0800ace7365",
+      "status": "failed",
+      "problem": "player died during route flight",
+      "frames": 1252,
+      "crossings": 6,
+      "advice": "ready",
+      "trigger": 6,
+      "activation_frame": 0,
+      "effect_frame": 0,
+      "completed_objectives": 0
+    },
+    {
+      "id": "53-asteroid",
+      "mode": "reference",
+      "member_sha256": "c85f86fdc1cc657ed215d5e0349bc42f988dbb32f9e834c23866c0800ace7365",
+      "status": "unsupported",
+      "problem": "the exit needs the reactor, but no reachable room has a clear firing line",
+      "frames": 0,
+      "crossings": 0,
+      "advice": "no_target",
+      "trigger": -1,
+      "activation_frame": null,
+      "effect_frame": null,
+      "completed_objectives": 0
+    }
+  ],
+  "sealed_exit_evidence": {
+    "16-ariel": {
+      "level_version": 7,
+      "game_version": 31,
+      "exit_room": 251,
+      "exit_side": 4,
+      "exit_trigger": 0,
+      "door_faces": [
+        12,
+        13
+      ],
+      "wall_types": [
+        2,
+        2
+      ],
+      "states": [
+        0,
+        0
+      ],
+      "locks": [
+        1,
+        1
+      ],
+      "shootable_overlays": [
+        0,
+        0
+      ],
+      "reactor_link": [
+        251,
+        4
+      ],
+      "controlling_triggers": [
+        0,
+        0
+      ],
+      "linked_walls": [
+        -1,
+        -1
+      ],
+      "incoming_linked_walls": [],
+      "ordinary_wall_openers": [],
+      "trigger_types": [
+        3,
+        11,
+        9,
+        11,
+        9,
+        11,
+        9,
+        11,
+        9
+      ],
+      "primary_objects": [
+        {
+          "kind": 1,
+          "object": 6,
+          "room": 462,
+          "room_has_portal": false,
+          "incoming_portal": false
+        }
+      ]
+    },
+    "26-fusion-b": {
+      "level_version": 7,
+      "game_version": 31,
+      "exit_room": 51,
+      "exit_side": 2,
+      "exit_trigger": 0,
+      "door_faces": [
+        0,
+        1
+      ],
+      "wall_types": [
+        2,
+        2
+      ],
+      "states": [
+        0,
+        0
+      ],
+      "locks": [
+        1,
+        1
+      ],
+      "shootable_overlays": [
+        0,
+        0
+      ],
+      "reactor_link": [
+        51,
+        2
+      ],
+      "controlling_triggers": [
+        0,
+        0
+      ],
+      "linked_walls": [
+        -1,
+        -1
+      ],
+      "incoming_linked_walls": [],
+      "ordinary_wall_openers": [],
+      "trigger_types": [
+        3
+      ],
+      "primary_objects": [
+        {
+          "kind": 1,
+          "object": 26,
+          "room": 64,
+          "room_has_portal": false,
+          "incoming_portal": false
+        }
+      ]
+    },
+    "32-nk2": {
+      "level_version": 7,
+      "game_version": 32,
+      "exit_room": 238,
+      "exit_side": 1,
+      "exit_trigger": 0,
+      "door_faces": [
+        40,
+        41
+      ],
+      "wall_types": [
+        2,
+        2
+      ],
+      "states": [
+        0,
+        0
+      ],
+      "locks": [
+        1,
+        1
+      ],
+      "shootable_overlays": [
+        0,
+        0
+      ],
+      "reactor_link": [
+        238,
+        1
+      ],
+      "controlling_triggers": [
+        0,
+        0
+      ],
+      "linked_walls": [
+        -1,
+        -1
+      ],
+      "incoming_linked_walls": [],
+      "ordinary_wall_openers": [],
+      "trigger_types": [
+        3
+      ],
+      "primary_objects": [
+        {
+          "kind": 1,
+          "object": 8,
+          "room": 233,
+          "room_has_portal": true,
+          "incoming_portal": true
+        }
+      ]
+    },
+    "44-thustk": {
+      "level_version": 7,
+      "game_version": 31,
+      "exit_room": 665,
+      "exit_side": 3,
+      "exit_trigger": 0,
+      "door_faces": [
+        40,
+        41
+      ],
+      "wall_types": [
+        2,
+        2
+      ],
+      "states": [
+        0,
+        0
+      ],
+      "locks": [
+        1,
+        1
+      ],
+      "shootable_overlays": [
+        0,
+        0
+      ],
+      "reactor_link": [
+        665,
+        3
+      ],
+      "controlling_triggers": [
+        0,
+        0
+      ],
+      "linked_walls": [
+        -1,
+        -1
+      ],
+      "incoming_linked_walls": [],
+      "ordinary_wall_openers": [],
+      "trigger_types": [
+        3
+      ],
+      "primary_objects": []
+    }
+  },
+  "sight_columns": [
+    "objective_kind_1_reactor_2_boss",
+    "room",
+    "object",
+    "probes",
+    "line_of_sight_hits",
+    "hits_from_initially_direct_rooms",
+    "first_direct_room",
+    "first_face_or_minus1_center"
+  ],
+  "sight": {
+    "13-3worlds": [
+      [
+        1,
+        110,
+        8,
+        2975,
+        41,
+        41,
+        106,
+        -1
+      ]
+    ],
+    "14-percept": [
+      [
+        1,
+        170,
+        2,
+        1253,
+        16,
+        0,
+        -1,
+        -2
+      ]
+    ],
+    "16-ariel": [
+      [
+        1,
+        462,
+        6,
+        3276,
+        0,
+        0,
+        -1,
+        -2
+      ]
+    ],
+    "18-bricks2": [
+      [
+        1,
+        253,
+        75,
+        1778,
+        28,
+        0,
+        -1,
+        -2
+      ]
+    ],
+    "19-crystcav": [
+      [
+        1,
+        288,
+        103,
+        2233,
+        0,
+        0,
+        -1,
+        -2
+      ]
+    ],
+    "21-darkmatr": [
+      [
+        1,
+        300,
+        54,
+        3717,
+        7,
+        0,
+        -1,
+        -2
+      ]
+    ],
+    "25-dth": [
+      [
+        1,
+        146,
+        8,
+        1764,
+        152,
+        0,
+        -1,
+        -2
+      ]
+    ],
+    "26-fusion-b": [
+      [
+        1,
+        64,
+        26,
+        511,
+        0,
+        0,
+        -1,
+        -2
+      ]
+    ],
+    "28-hydra": [
+      [
+        1,
+        292,
+        174,
+        3332,
+        21,
+        0,
+        -1,
+        -2
+      ]
+    ],
+    "32-nk2": [
+      [
+        1,
+        233,
+        8,
+        1708,
+        15,
+        8,
+        231,
+        5
+      ]
+    ],
+    "37-magfiltx": [
+      [
+        1,
+        733,
+        68,
+        5215,
+        39,
+        0,
+        -1,
+        -2
+      ]
+    ],
+    "39-asteriod": [
+      [
+        2,
+        369,
+        1,
+        2632,
+        0,
+        0,
+        -1,
+        -2
+      ]
+    ],
+    "40-puck": [
+      [
+        1,
+        53,
+        1,
+        455,
+        30,
+        0,
+        -1,
+        -2
+      ]
+    ],
+    "44-thustk": [],
+    "51-darkmatr": [
+      [
+        1,
+        300,
+        1,
+        3717,
+        7,
+        0,
+        -1,
+        -2
+      ]
+    ],
+    "53-asteroid": [
+      [
+        2,
+        369,
+        1,
+        2632,
+        0,
+        0,
+        -1,
+        -2
+      ]
+    ]
+  },
+  "entry_crossing_columns": [
+    "reason_1_empty_reverse_mask_2_rejected_turn",
+    "tested_source_room",
+    "tested_source_side",
+    "turn_room",
+    "turn_exit_side",
+    "native_crossing_minus1_cold_closed_0_no_sample_1_verified"
+  ],
+  "native_local_crossings": {
+    "04-control": [],
+    "05-charlie": [
+      [
+        1,
+        223,
+        2,
+        223,
+        2,
+        0
+      ],
+      [
+        1,
+        226,
+        0,
+        226,
+        0,
+        0
+      ],
+      [
+        2,
+        223,
+        2,
+        226,
+        4,
+        0
+      ]
+    ],
+    "09-arkon01": [],
+    "13-3worlds": [],
+    "24-drgpit": [
+      [
+        1,
+        18,
+        2,
+        18,
+        2,
+        1
+      ],
+      [
+        1,
+        19,
+        2,
+        19,
+        2,
+        1
+      ],
+      [
+        1,
+        36,
+        2,
+        36,
+        2,
+        0
+      ],
+      [
+        1,
+        38,
+        2,
+        38,
+        2,
+        0
+      ],
+      [
+        1,
+        88,
+        2,
+        88,
+        2,
+        0
+      ],
+      [
+        1,
+        93,
+        2,
+        93,
+        2,
+        0
+      ],
+      [
+        1,
+        347,
+        3,
+        347,
+        3,
+        0
+      ],
+      [
+        2,
+        18,
+        2,
+        60,
+        2,
+        1
+      ],
+      [
+        2,
+        19,
+        2,
+        55,
+        2,
+        1
+      ],
+      [
+        2,
+        36,
+        2,
+        89,
+        2,
+        0
+      ],
+      [
+        2,
+        38,
+        2,
+        94,
+        2,
+        0
+      ],
+      [
+        2,
+        347,
+        3,
+        350,
+        1,
+        0
+      ]
+    ],
+    "25-dth": [
+      [
+        1,
+        1,
+        2,
+        1,
+        2,
+        1
+      ],
+      [
+        1,
+        2,
+        2,
+        2,
+        2,
+        1
+      ],
+      [
+        1,
+        3,
+        5,
+        3,
+        5,
+        0
+      ],
+      [
+        1,
+        5,
+        2,
+        5,
+        2,
+        1
+      ],
+      [
+        1,
+        6,
+        2,
+        6,
+        2,
+        1
+      ],
+      [
+        1,
+        7,
+        5,
+        7,
+        5,
+        0
+      ],
+      [
+        1,
+        122,
+        4,
+        122,
+        4,
+        0
+      ],
+      [
+        1,
+        123,
+        4,
+        123,
+        4,
+        0
+      ],
+      [
+        1,
+        138,
+        4,
+        138,
+        4,
+        0
+      ],
+      [
+        1,
+        138,
+        5,
+        138,
+        5,
+        1
+      ],
+      [
+        1,
+        139,
+        1,
+        139,
+        1,
+        1
+      ],
+      [
+        1,
+        139,
+        4,
+        139,
+        4,
+        1
+      ],
+      [
+        1,
+        146,
+        4,
+        146,
+        4,
+        0
+      ],
+      [
+        1,
+        150,
+        3,
+        150,
+        3,
+        1
+      ],
+      [
+        1,
+        150,
+        5,
+        150,
+        5,
+        0
+      ],
+      [
+        1,
+        155,
+        4,
+        155,
+        4,
+        0
+      ],
+      [
+        1,
+        155,
+        5,
+        155,
+        5,
+        0
+      ],
+      [
+        1,
+        156,
+        0,
+        156,
+        0,
+        1
+      ],
+      [
+        1,
+        158,
+        0,
+        158,
+        0,
+        0
+      ],
+      [
+        1,
+        159,
+        5,
+        159,
+        5,
+        0
+      ],
+      [
+        1,
+        161,
+        3,
+        161,
+        3,
+        1
+      ],
+      [
+        1,
+        162,
+        5,
+        162,
+        5,
+        0
+      ],
+      [
+        1,
+        164,
+        4,
+        164,
+        4,
+        0
+      ],
+      [
+        1,
+        164,
+        5,
+        164,
+        5,
+        0
+      ],
+      [
+        1,
+        165,
+        4,
+        165,
+        4,
+        0
+      ],
+      [
+        1,
+        165,
+        5,
+        165,
+        5,
+        0
+      ],
+      [
+        1,
+        166,
+        0,
+        166,
+        0,
+        0
+      ],
+      [
+        1,
+        166,
+        2,
+        166,
+        2,
+        0
+      ],
+      [
+        1,
+        167,
+        4,
+        167,
+        4,
+        0
+      ],
+      [
+        1,
+        167,
+        5,
+        167,
+        5,
+        0
+      ],
+      [
+        1,
+        168,
+        5,
+        168,
+        5,
+        0
+      ],
+      [
+        1,
+        170,
+        5,
+        170,
+        5,
+        0
+      ],
+      [
+        1,
+        172,
+        5,
+        172,
+        5,
+        0
+      ],
+      [
+        1,
+        179,
+        5,
+        179,
+        5,
+        0
+      ],
+      [
+        1,
+        180,
+        5,
+        180,
+        5,
+        0
+      ],
+      [
+        1,
+        181,
+        0,
+        181,
+        0,
+        0
+      ],
+      [
+        1,
+        182,
+        0,
+        182,
+        0,
+        0
+      ],
+      [
+        1,
+        183,
+        0,
+        183,
+        0,
+        0
+      ],
+      [
+        1,
+        184,
+        5,
+        184,
+        5,
+        0
+      ],
+      [
+        1,
+        187,
+        2,
+        187,
+        2,
+        0
+      ],
+      [
+        1,
+        188,
+        4,
+        188,
+        4,
+        0
+      ],
+      [
+        1,
+        194,
+        4,
+        194,
+        4,
+        0
+      ],
+      [
+        1,
+        195,
+        4,
+        195,
+        4,
+        0
+      ],
+      [
+        1,
+        223,
+        4,
+        223,
+        4,
+        0
+      ],
+      [
+        1,
+        224,
+        4,
+        224,
+        4,
+        0
+      ],
+      [
+        1,
+        225,
+        4,
+        225,
+        4,
+        0
+      ],
+      [
+        1,
+        226,
+        4,
+        226,
+        4,
+        0
+      ],
+      [
+        1,
+        227,
+        4,
+        227,
+        4,
+        0
+      ],
+      [
+        1,
+        228,
+        4,
+        228,
+        4,
+        0
+      ],
+      [
+        1,
+        229,
+        4,
+        229,
+        4,
+        0
+      ],
+      [
+        1,
+        230,
+        4,
+        230,
+        4,
+        0
+      ],
+      [
+        2,
+        123,
+        4,
+        134,
+        0,
+        0
+      ],
+      [
+        2,
+        159,
+        5,
+        160,
+        3,
+        0
+      ],
+      [
+        2,
+        170,
+        5,
+        169,
+        2,
+        0
+      ],
+      [
+        2,
+        184,
+        5,
+        185,
+        5,
+        0
+      ]
+    ],
+    "27-galtea25": [
+      [
+        1,
+        259,
+        2,
+        259,
+        2,
+        -1
+      ],
+      [
+        1,
+        262,
+        2,
+        262,
+        2,
+        0
+      ],
+      [
+        2,
+        259,
+        2,
+        258,
+        2,
+        -1
+      ],
+      [
+        2,
+        262,
+        2,
+        269,
+        2,
+        0
+      ]
+    ],
+    "32-nk2": [],
+    "33-kmtl-xl": [
+      [
+        1,
+        28,
+        5,
+        28,
+        5,
+        0
+      ],
+      [
+        1,
+        160,
+        0,
+        160,
+        0,
+        -1
+      ],
+      [
+        1,
+        186,
+        0,
+        186,
+        0,
+        -1
+      ],
+      [
+        1,
+        232,
+        2,
+        232,
+        2,
+        0
+      ],
+      [
+        1,
+        233,
+        0,
+        233,
+        0,
+        1
+      ],
+      [
+        1,
+        590,
+        4,
+        590,
+        4,
+        0
+      ],
+      [
+        2,
+        28,
+        5,
+        72,
+        2,
+        0
+      ],
+      [
+        2,
+        160,
+        0,
+        161,
+        4,
+        -1
+      ],
+      [
+        2,
+        233,
+        0,
+        232,
+        5,
+        1
+      ],
+      [
+        2,
+        590,
+        4,
+        587,
+        2,
+        0
+      ]
+    ],
+    "34-kmtl": [
+      [
+        1,
+        28,
+        5,
+        28,
+        5,
+        0
+      ],
+      [
+        1,
+        160,
+        0,
+        160,
+        0,
+        -1
+      ],
+      [
+        1,
+        186,
+        0,
+        186,
+        0,
+        -1
+      ],
+      [
+        1,
+        232,
+        2,
+        232,
+        2,
+        0
+      ],
+      [
+        1,
+        233,
+        0,
+        233,
+        0,
+        1
+      ],
+      [
+        1,
+        590,
+        4,
+        590,
+        4,
+        0
+      ],
+      [
+        2,
+        28,
+        5,
+        72,
+        2,
+        0
+      ],
+      [
+        2,
+        160,
+        0,
+        161,
+        4,
+        -1
+      ],
+      [
+        2,
+        233,
+        0,
+        232,
+        5,
+        1
+      ],
+      [
+        2,
+        590,
+        4,
+        587,
+        2,
+        0
+      ]
+    ],
+    "40-puck": [
+      [
+        1,
+        42,
+        2,
+        42,
+        2,
+        0
+      ],
+      [
+        1,
+        44,
+        2,
+        44,
+        2,
+        0
+      ],
+      [
+        1,
+        45,
+        3,
+        45,
+        3,
+        0
+      ],
+      [
+        1,
+        46,
+        0,
+        46,
+        0,
+        0
+      ],
+      [
+        1,
+        46,
+        2,
+        46,
+        2,
+        0
+      ],
+      [
+        1,
+        47,
+        0,
+        47,
+        0,
+        0
+      ],
+      [
+        1,
+        47,
+        2,
+        47,
+        2,
+        0
+      ],
+      [
+        1,
+        48,
+        0,
+        48,
+        0,
+        0
+      ],
+      [
+        1,
+        48,
+        2,
+        48,
+        2,
+        0
+      ],
+      [
+        1,
+        49,
+        0,
+        49,
+        0,
+        0
+      ],
+      [
+        1,
+        49,
+        2,
+        49,
+        2,
+        0
+      ],
+      [
+        1,
+        50,
+        0,
+        50,
+        0,
+        0
+      ],
+      [
+        1,
+        50,
+        2,
+        50,
+        2,
+        0
+      ],
+      [
+        1,
+        51,
+        0,
+        51,
+        0,
+        0
+      ],
+      [
+        1,
+        51,
+        2,
+        51,
+        2,
+        0
+      ],
+      [
+        1,
+        52,
+        0,
+        52,
+        0,
+        0
+      ],
+      [
+        2,
+        45,
+        3,
+        22,
+        2,
+        0
+      ],
+      [
+        2,
+        46,
+        0,
+        44,
+        0,
+        0
+      ],
+      [
+        2,
+        51,
+        2,
+        52,
+        2,
+        0
+      ]
+    ],
+    "41-qzturb": [
+      [
+        1,
+        348,
+        3,
+        348,
+        3,
+        1
+      ],
+      [
+        1,
+        364,
+        1,
+        364,
+        1,
+        1
+      ],
+      [
+        1,
+        364,
+        3,
+        364,
+        3,
+        1
+      ],
+      [
+        1,
+        368,
+        1,
+        368,
+        1,
+        1
+      ],
+      [
+        2,
+        364,
+        1,
+        348,
+        4,
+        1
+      ],
+      [
+        2,
+        364,
+        3,
+        368,
+        2,
+        1
+      ]
+    ],
+    "43-mond-tit": [
+      [
+        1,
+        5,
+        1,
+        5,
+        1,
+        1
+      ],
+      [
+        1,
+        26,
+        4,
+        26,
+        4,
+        1
+      ],
+      [
+        1,
+        32,
+        4,
+        32,
+        4,
+        0
+      ],
+      [
+        1,
+        32,
+        5,
+        32,
+        5,
+        1
+      ],
+      [
+        1,
+        36,
+        0,
+        36,
+        0,
+        0
+      ],
+      [
+        1,
+        271,
+        3,
+        271,
+        3,
+        1
+      ],
+      [
+        1,
+        337,
+        4,
+        337,
+        4,
+        0
+      ],
+      [
+        1,
+        404,
+        3,
+        404,
+        3,
+        1
+      ],
+      [
+        1,
+        408,
+        3,
+        408,
+        3,
+        1
+      ],
+      [
+        1,
+        467,
+        0,
+        467,
+        0,
+        1
+      ],
+      [
+        1,
+        467,
+        2,
+        467,
+        2,
+        0
+      ],
+      [
+        2,
+        32,
+        4,
+        36,
+        2,
+        0
+      ],
+      [
+        2,
+        32,
+        5,
+        26,
+        2,
+        1
+      ],
+      [
+        2,
+        271,
+        3,
+        331,
+        0,
+        1
+      ],
+      [
+        2,
+        337,
+        4,
+        336,
+        1,
+        0
+      ],
+      [
+        2,
+        404,
+        3,
+        465,
+        2,
+        1
+      ],
+      [
+        2,
+        408,
+        3,
+        468,
+        0,
+        1
+      ],
+      [
+        2,
+        467,
+        0,
+        465,
+        1,
+        1
+      ],
+      [
+        2,
+        467,
+        2,
+        468,
+        1,
+        0
+      ]
+    ],
+    "48-level02": [
+      [
+        1,
+        132,
+        5,
+        132,
+        5,
+        0
+      ],
+      [
+        1,
+        133,
+        4,
+        133,
+        4,
+        0
+      ],
+      [
+        1,
+        133,
+        5,
+        133,
+        5,
+        0
+      ],
+      [
+        1,
+        141,
+        4,
+        141,
+        4,
+        0
+      ],
+      [
+        1,
+        216,
+        4,
+        216,
+        4,
+        0
+      ],
+      [
+        2,
+        133,
+        4,
+        132,
+        4,
+        0
+      ],
+      [
+        2,
+        133,
+        5,
+        141,
+        5,
+        0
+      ]
+    ],
+    "52-eliter": [],
+    "55-satelit": [],
+    "57-mond-tit": [
+      [
+        1,
+        5,
+        1,
+        5,
+        1,
+        1
+      ],
+      [
+        1,
+        26,
+        4,
+        26,
+        4,
+        1
+      ],
+      [
+        1,
+        32,
+        4,
+        32,
+        4,
+        0
+      ],
+      [
+        1,
+        32,
+        5,
+        32,
+        5,
+        1
+      ],
+      [
+        1,
+        36,
+        0,
+        36,
+        0,
+        0
+      ],
+      [
+        1,
+        271,
+        3,
+        271,
+        3,
+        1
+      ],
+      [
+        1,
+        337,
+        4,
+        337,
+        4,
+        0
+      ],
+      [
+        1,
+        404,
+        3,
+        404,
+        3,
+        1
+      ],
+      [
+        1,
+        408,
+        3,
+        408,
+        3,
+        1
+      ],
+      [
+        1,
+        467,
+        0,
+        467,
+        0,
+        1
+      ],
+      [
+        1,
+        467,
+        2,
+        467,
+        2,
+        0
+      ],
+      [
+        2,
+        32,
+        4,
+        36,
+        2,
+        0
+      ],
+      [
+        2,
+        32,
+        5,
+        26,
+        2,
+        1
+      ],
+      [
+        2,
+        271,
+        3,
+        331,
+        0,
+        1
+      ],
+      [
+        2,
+        337,
+        4,
+        336,
+        1,
+        0
+      ],
+      [
+        2,
+        404,
+        3,
+        465,
+        2,
+        1
+      ],
+      [
+        2,
+        408,
+        3,
+        468,
+        0,
+        1
+      ],
+      [
+        2,
+        467,
+        0,
+        465,
+        1,
+        1
+      ],
+      [
+        2,
+        467,
+        2,
+        468,
+        1,
+        0
+      ]
+    ]
+  },
+  "native_turn_columns": [
+    "source_room",
+    "source_side",
+    "middle_room",
+    "departure_side",
+    "result_minus1_cold_closed_0_no_crossing_1_crossings_only_2_joined"
+  ],
+  "native_joined_turns": {
+    "04-control": [],
+    "05-charlie": [
+      [
+        223,
+        2,
+        226,
+        4,
+        0
+      ],
+      [
+        226,
+        0,
+        223,
+        2,
+        0
+      ]
+    ],
+    "09-arkon01": [],
+    "13-3worlds": [],
+    "24-drgpit": [
+      [
+        18,
+        2,
+        60,
+        2,
+        2
+      ],
+      [
+        19,
+        2,
+        55,
+        2,
+        2
+      ],
+      [
+        36,
+        2,
+        89,
+        2,
+        0
+      ],
+      [
+        38,
+        2,
+        94,
+        2,
+        0
+      ],
+      [
+        54,
+        2,
+        19,
+        2,
+        1
+      ],
+      [
+        59,
+        2,
+        18,
+        2,
+        1
+      ],
+      [
+        78,
+        2,
+        93,
+        2,
+        0
+      ],
+      [
+        83,
+        2,
+        88,
+        2,
+        0
+      ],
+      [
+        88,
+        2,
+        36,
+        2,
+        0
+      ],
+      [
+        93,
+        2,
+        38,
+        2,
+        0
+      ],
+      [
+        347,
+        3,
+        350,
+        1,
+        0
+      ]
+    ],
+    "25-dth": [
+      [
+        1,
+        2,
+        2,
+        2,
+        2
+      ],
+      [
+        2,
+        2,
+        3,
+        5,
+        0
+      ],
+      [
+        3,
+        5,
+        184,
+        5,
+        0
+      ],
+      [
+        5,
+        2,
+        1,
+        2,
+        2
+      ],
+      [
+        6,
+        2,
+        5,
+        2,
+        2
+      ],
+      [
+        7,
+        5,
+        6,
+        2,
+        0
+      ],
+      [
+        122,
+        4,
+        123,
+        4,
+        0
+      ],
+      [
+        123,
+        4,
+        134,
+        0,
+        0
+      ],
+      [
+        138,
+        4,
+        155,
+        4,
+        0
+      ],
+      [
+        138,
+        5,
+        139,
+        1,
+        2
+      ],
+      [
+        139,
+        1,
+        150,
+        5,
+        0
+      ],
+      [
+        139,
+        4,
+        138,
+        4,
+        0
+      ],
+      [
+        146,
+        4,
+        150,
+        3,
+        0
+      ],
+      [
+        150,
+        3,
+        139,
+        4,
+        2
+      ],
+      [
+        150,
+        5,
+        146,
+        4,
+        0
+      ],
+      [
+        155,
+        4,
+        164,
+        4,
+        0
+      ],
+      [
+        155,
+        5,
+        138,
+        5,
+        0
+      ],
+      [
+        156,
+        0,
+        158,
+        0,
+        0
+      ],
+      [
+        158,
+        0,
+        159,
+        5,
+        0
+      ],
+      [
+        159,
+        5,
+        160,
+        3,
+        0
+      ],
+      [
+        161,
+        3,
+        162,
+        5,
+        0
+      ],
+      [
+        162,
+        5,
+        166,
+        0,
+        0
+      ],
+      [
+        164,
+        4,
+        165,
+        4,
+        0
+      ],
+      [
+        164,
+        5,
+        155,
+        5,
+        0
+      ],
+      [
+        165,
+        4,
+        167,
+        4,
+        0
+      ],
+      [
+        165,
+        5,
+        164,
+        5,
+        0
+      ],
+      [
+        166,
+        0,
+        167,
+        5,
+        0
+      ],
+      [
+        166,
+        2,
+        168,
+        5,
+        0
+      ],
+      [
+        167,
+        4,
+        166,
+        2,
+        0
+      ],
+      [
+        167,
+        5,
+        165,
+        5,
+        0
+      ],
+      [
+        168,
+        5,
+        170,
+        5,
+        0
+      ],
+      [
+        170,
+        5,
+        169,
+        2,
+        0
+      ],
+      [
+        179,
+        5,
+        180,
+        5,
+        0
+      ],
+      [
+        180,
+        5,
+        183,
+        0,
+        0
+      ],
+      [
+        181,
+        0,
+        172,
+        5,
+        0
+      ],
+      [
+        182,
+        0,
+        181,
+        0,
+        0
+      ],
+      [
+        183,
+        0,
+        182,
+        0,
+        0
+      ],
+      [
+        184,
+        5,
+        185,
+        5,
+        0
+      ],
+      [
+        187,
+        2,
+        188,
+        4,
+        0
+      ],
+      [
+        188,
+        4,
+        230,
+        4,
+        0
+      ],
+      [
+        194,
+        4,
+        122,
+        4,
+        0
+      ],
+      [
+        195,
+        4,
+        194,
+        4,
+        0
+      ],
+      [
+        223,
+        4,
+        195,
+        4,
+        0
+      ],
+      [
+        224,
+        4,
+        223,
+        4,
+        0
+      ],
+      [
+        225,
+        4,
+        224,
+        4,
+        0
+      ],
+      [
+        226,
+        4,
+        225,
+        4,
+        0
+      ],
+      [
+        227,
+        4,
+        226,
+        4,
+        0
+      ],
+      [
+        228,
+        4,
+        227,
+        4,
+        0
+      ],
+      [
+        229,
+        4,
+        228,
+        4,
+        0
+      ],
+      [
+        230,
+        4,
+        229,
+        4,
+        0
+      ]
+    ],
+    "27-galtea25": [
+      [
+        259,
+        2,
+        258,
+        2,
+        -1
+      ],
+      [
+        262,
+        2,
+        269,
+        2,
+        -1
+      ]
+    ],
+    "32-nk2": [],
+    "33-kmtl-xl": [
+      [
+        28,
+        5,
+        72,
+        2,
+        0
+      ],
+      [
+        160,
+        0,
+        161,
+        4,
+        -1
+      ],
+      [
+        186,
+        0,
+        160,
+        0,
+        -1
+      ],
+      [
+        232,
+        2,
+        233,
+        0,
+        0
+      ],
+      [
+        233,
+        0,
+        232,
+        5,
+        2
+      ],
+      [
+        590,
+        4,
+        587,
+        2,
+        0
+      ]
+    ],
+    "34-kmtl": [
+      [
+        28,
+        5,
+        72,
+        2,
+        0
+      ],
+      [
+        160,
+        0,
+        161,
+        4,
+        -1
+      ],
+      [
+        186,
+        0,
+        160,
+        0,
+        -1
+      ],
+      [
+        232,
+        2,
+        233,
+        0,
+        0
+      ],
+      [
+        233,
+        0,
+        232,
+        5,
+        2
+      ],
+      [
+        590,
+        4,
+        587,
+        2,
+        0
+      ]
+    ],
+    "40-puck": [
+      [
+        42,
+        2,
+        45,
+        3,
+        0
+      ],
+      [
+        43,
+        2,
+        44,
+        2,
+        0
+      ],
+      [
+        44,
+        2,
+        46,
+        2,
+        0
+      ],
+      [
+        45,
+        3,
+        22,
+        2,
+        0
+      ],
+      [
+        46,
+        0,
+        44,
+        0,
+        0
+      ],
+      [
+        46,
+        2,
+        47,
+        2,
+        0
+      ],
+      [
+        47,
+        0,
+        46,
+        0,
+        0
+      ],
+      [
+        47,
+        2,
+        48,
+        2,
+        0
+      ],
+      [
+        48,
+        0,
+        47,
+        0,
+        0
+      ],
+      [
+        48,
+        2,
+        49,
+        2,
+        0
+      ],
+      [
+        49,
+        0,
+        48,
+        0,
+        0
+      ],
+      [
+        49,
+        2,
+        50,
+        2,
+        0
+      ],
+      [
+        50,
+        0,
+        49,
+        0,
+        0
+      ],
+      [
+        50,
+        2,
+        51,
+        2,
+        0
+      ],
+      [
+        51,
+        0,
+        50,
+        0,
+        0
+      ],
+      [
+        51,
+        2,
+        52,
+        2,
+        0
+      ],
+      [
+        52,
+        0,
+        51,
+        0,
+        0
+      ]
+    ],
+    "41-qzturb": [
+      [
+        348,
+        3,
+        364,
+        3,
+        2
+      ],
+      [
+        364,
+        1,
+        348,
+        4,
+        2
+      ],
+      [
+        364,
+        3,
+        368,
+        2,
+        2
+      ],
+      [
+        368,
+        1,
+        364,
+        1,
+        2
+      ]
+    ],
+    "43-mond-tit": [
+      [
+        5,
+        1,
+        36,
+        0,
+        0
+      ],
+      [
+        26,
+        4,
+        32,
+        4,
+        0
+      ],
+      [
+        29,
+        0,
+        26,
+        4,
+        2
+      ],
+      [
+        32,
+        4,
+        36,
+        2,
+        0
+      ],
+      [
+        32,
+        5,
+        26,
+        2,
+        2
+      ],
+      [
+        36,
+        0,
+        32,
+        5,
+        0
+      ],
+      [
+        271,
+        3,
+        331,
+        0,
+        0
+      ],
+      [
+        337,
+        4,
+        336,
+        1,
+        0
+      ],
+      [
+        404,
+        3,
+        465,
+        2,
+        2
+      ],
+      [
+        408,
+        3,
+        468,
+        0,
+        0
+      ],
+      [
+        467,
+        0,
+        465,
+        1,
+        2
+      ],
+      [
+        467,
+        2,
+        468,
+        1,
+        0
+      ]
+    ],
+    "48-level02": [
+      [
+        132,
+        5,
+        133,
+        5,
+        0
+      ],
+      [
+        133,
+        4,
+        132,
+        4,
+        0
+      ],
+      [
+        133,
+        5,
+        141,
+        5,
+        0
+      ],
+      [
+        135,
+        5,
+        132,
+        5,
+        0
+      ],
+      [
+        141,
+        4,
+        133,
+        4,
+        0
+      ],
+      [
+        216,
+        4,
+        141,
+        4,
+        0
+      ]
+    ],
+    "52-eliter": [],
+    "55-satelit": [],
+    "57-mond-tit": [
+      [
+        5,
+        1,
+        36,
+        0,
+        0
+      ],
+      [
+        26,
+        4,
+        32,
+        4,
+        0
+      ],
+      [
+        29,
+        0,
+        26,
+        4,
+        2
+      ],
+      [
+        32,
+        4,
+        36,
+        2,
+        0
+      ],
+      [
+        32,
+        5,
+        26,
+        2,
+        2
+      ],
+      [
+        36,
+        0,
+        32,
+        5,
+        0
+      ],
+      [
+        271,
+        3,
+        331,
+        0,
+        0
+      ],
+      [
+        337,
+        4,
+        336,
+        1,
+        0
+      ],
+      [
+        404,
+        3,
+        465,
+        2,
+        2
+      ],
+      [
+        408,
+        3,
+        468,
+        0,
+        0
+      ],
+      [
+        467,
+        0,
+        465,
+        1,
+        2
+      ],
+      [
+        467,
+        2,
+        468,
+        1,
+        0
+      ]
+    ]
+  },
+  "cases": [
+    {
+      "id": "00-cefispar",
+      "archive": "af-xl.7z",
+      "descriptor": "af-xl.mn2",
+      "target_index": 0,
+      "ordinal": 7,
+      "member": "cefispar.rl2",
+      "member_sha256": "0cd508db550eb9986db7156760c29537ed852ae65c4a315e1cd0afed2f92796b",
+      "title": "Cefispar Mine",
+      "split": "development",
+      "xl": true,
+      "family": "key_absent",
+      "reference_route_sha256": "d0f6170090c42d4363cb056484a41255af29fdf722c45ea449100ddf8418aaa9",
+      "catalog_route_sha256": "c8a2e9caf4466e96012b91a5a0a701d5321f306fdb78b0ee5c753e7cd4eb3656",
+      "reference_prefix": 1,
+      "reference_problem": "blue key missing",
+      "complete_arms": [
+        "keys",
+        "blue"
+      ],
+      "priority_group": "earned_key_or_opener",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 798,
+        "portal_rooms": 798,
+        "portal_and_transport_rooms": 798,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 2,
+        "primary_in_portals_or_transport": 2,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 134,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          598,
+          0,
+          7
+        ]
+      ]
+    },
+    {
+      "id": "01-13final",
+      "archive": "belialsystemxl.7z",
+      "descriptor": "belialsxl.mn2",
+      "target_index": 0,
+      "ordinal": 12,
+      "member": "13final.rl2",
+      "member_sha256": "2b71bc1656dd2b636b5844347386b17ef729528cdb54db71990b9389fec9916c",
+      "title": "nemesis headquarters",
+      "split": "development",
+      "xl": true,
+      "family": "key_absent",
+      "reference_route_sha256": "741b32f9131f086aadb43c9f847385340137d16a13e031027d9907e0b66fefc8",
+      "catalog_route_sha256": "741b32f9131f086aadb43c9f847385340137d16a13e031027d9907e0b66fefc8",
+      "reference_prefix": 1,
+      "reference_problem": "blue key missing",
+      "complete_arms": [
+        "keys"
+      ],
+      "priority_group": "earned_key_or_opener",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 894,
+        "portal_rooms": 894,
+        "portal_and_transport_rooms": 894,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 189,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          813,
+          1,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "02-watrwrks",
+      "archive": "boilingpoint-xl.zip",
+      "descriptor": "boilpnt.mn2",
+      "target_index": 0,
+      "ordinal": 1,
+      "member": "watrwrks.rl2",
+      "member_sha256": "c60ed421f6147e95939e38d07d92d00ed1467397991cc35e933a02675c444205",
+      "title": "Water Works",
+      "split": "development",
+      "xl": true,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "8d4a650c026f2a9dcbcd02f5e9523a7b08eee3f4ee45eab8f2bad35b60b21578",
+      "catalog_route_sha256": "8d4a650c026f2a9dcbcd02f5e9523a7b08eee3f4ee45eab8f2bad35b60b21578",
+      "reference_prefix": 1,
+      "reference_problem": "route target unreachable",
+      "complete_arms": [],
+      "priority_group": "authored_transport",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 3188,
+        "portal_rooms": 591,
+        "portal_and_transport_rooms": 3169,
+        "normal_in_portals": false,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 1576,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          2233,
+          4,
+          35
+        ]
+      ]
+    },
+    {
+      "id": "03-watrwrks",
+      "archive": "boilpnt.7z",
+      "descriptor": "boilpnt.mn2",
+      "target_index": 0,
+      "ordinal": 1,
+      "member": "watrwrks.rl2",
+      "member_sha256": "13ed67aa5396d325e08214d13f6965ee4beede458ebf6d29958e81af2b291784",
+      "title": "Water Works",
+      "split": "development",
+      "xl": true,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "8d4a650c026f2a9dcbcd02f5e9523a7b08eee3f4ee45eab8f2bad35b60b21578",
+      "catalog_route_sha256": "8d4a650c026f2a9dcbcd02f5e9523a7b08eee3f4ee45eab8f2bad35b60b21578",
+      "reference_prefix": 1,
+      "reference_problem": "route target unreachable",
+      "complete_arms": [],
+      "priority_group": "authored_transport",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 3188,
+        "portal_rooms": 591,
+        "portal_and_transport_rooms": 3169,
+        "normal_in_portals": false,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 1576,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          2233,
+          4,
+          35
+        ]
+      ]
+    },
+    {
+      "id": "04-control",
+      "archive": "boilpnt.7z",
+      "descriptor": "boilpnt.mn2",
+      "target_index": 0,
+      "ordinal": 2,
+      "member": "control.rl2",
+      "member_sha256": "0d2d135ed7062bd1c9572cf3f5e3f8c9935dcdbd32f50176d16a41acc186c727",
+      "title": "Out Of Control",
+      "split": "control",
+      "xl": true,
+      "family": "control",
+      "reference_route_sha256": "de15d6a5ab94c30552bcf9e075c4f57635902a92a91e58ad26326aed819a6e4a",
+      "catalog_route_sha256": "7bb9798f9b5fb4182c867744c8a48bc6d4556365ba2d9d183a572ea72e351ffe",
+      "reference_prefix": 4,
+      "reference_problem": "",
+      "complete_arms": [
+        "reference",
+        "inspect",
+        "keys",
+        "unlock",
+        "exit_first",
+        "budget4",
+        "continuous",
+        "blue",
+        "red",
+        "gold",
+        "entry",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "positive_control",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 3316,
+        "portal_rooms": 3316,
+        "portal_and_transport_rooms": 3316,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 5,
+        "primary_in_portals_or_transport": 5,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 2129,
+          "keys": [],
+          "ordinary_exit_face_passable": true
+        }
+      },
+      "authored_normal_faces": [
+        [
+          3042,
+          0,
+          20
+        ],
+        [
+          3048,
+          0,
+          21
+        ],
+        [
+          3148,
+          1,
+          22
+        ]
+      ]
+    },
+    {
+      "id": "05-charlie",
+      "archive": "d1-levelpack.7z",
+      "descriptor": "charlie.msn",
+      "target_index": 3,
+      "ordinal": 0,
+      "member": "charlie.rdl",
+      "member_sha256": "5c2060fcbe440e2bcd795bc2ca3d4f9370fb1287a9482dceb22bd0f798203079",
+      "title": "checkpoint charlie",
+      "split": "development",
+      "xl": false,
+      "family": "key_unreachable",
+      "reference_route_sha256": "83c1d726d5930b2eac34d637a4175f979dfe669d53b1b63bc2807fb4f480c5e5",
+      "catalog_route_sha256": "83c1d726d5930b2eac34d637a4175f979dfe669d53b1b63bc2807fb4f480c5e5",
+      "reference_prefix": 1,
+      "reference_problem": "blue key unreachable",
+      "complete_arms": [
+        "keys",
+        "continuous",
+        "blue",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "physical_passage",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 800,
+        "portal_rooms": 800,
+        "portal_and_transport_rooms": 800,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": true,
+        "coarse": {
+          "rooms": 773,
+          "keys": [
+            1
+          ],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          8,
+          4,
+          8
+        ]
+      ],
+      "verified_normal_endpoint": {
+        "continuous": true
+      }
+    },
+    {
+      "id": "06-turncoat",
+      "archive": "d1-levelpack.7z",
+      "descriptor": "turncoat.msn",
+      "target_index": 16,
+      "ordinal": 0,
+      "member": "turncoat.rdl",
+      "member_sha256": "0f29bc8e1a537a48944bf36eb84e48b4145c87cd7fa9eff73999d1d7087bcef0",
+      "title": "Turncoat",
+      "split": "development",
+      "xl": false,
+      "family": "planner_budget",
+      "reference_route_sha256": "e15d44d14221ef5f638d35a7620410aa752557681e1e436ac3fa50a9d7b2647b",
+      "catalog_route_sha256": "1c158b4f1412be7ad78e44a40e1c0aa989ab66184a5c090927b3366adf231dcb",
+      "reference_prefix": 5,
+      "reference_problem": "shared route planning reached its work budget",
+      "complete_arms": [
+        "keys",
+        "unlock",
+        "gold"
+      ],
+      "priority_group": "earned_key_or_opener",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 3141,
+        "objectives": 4
+      },
+      "geometry": {
+        "rooms": 752,
+        "portal_rooms": 752,
+        "portal_and_transport_rooms": 752,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 2,
+        "primary_in_portals_or_transport": 2,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 473,
+          "keys": [
+            1
+          ],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          353,
+          5,
+          8
+        ]
+      ],
+      "budget_trials": {
+        "inspect": {
+          "prefix": 5,
+          "diagnostic": "shared route planning reached its work budget",
+          "work": [
+            1999281,
+            2000000,
+            1,
+            16888
+          ]
+        },
+        "budget4": {
+          "prefix": 5,
+          "diagnostic": "red key unreachable",
+          "work": [
+            5972319,
+            8000000,
+            0,
+            58241
+          ]
+        }
+      }
+    },
+    {
+      "id": "07-dh01",
+      "archive": "diehard.7z",
+      "descriptor": "diehard.mn2",
+      "target_index": 0,
+      "ordinal": 1,
+      "member": "dh01.rl2",
+      "member_sha256": "a10a9e0f3e8958072099dcb2e98c64584e1cf3a31b21b0aeb4e204303820a093",
+      "title": "Area 51",
+      "split": "development",
+      "xl": false,
+      "family": "switch_or_door",
+      "reference_route_sha256": "fc8b44c438042e0e0e838f09c36e6c9ad90e36c11a8105dabd0a40106925d4dd",
+      "catalog_route_sha256": "d68c3c571bf143416e03d4cb9efc6ef7c7406601e6e431f6e0d379f92df5d59f",
+      "reference_prefix": 5,
+      "reference_problem": "unlocked door face has no reachable firing position",
+      "complete_arms": [
+        "keys",
+        "unlock",
+        "red"
+      ],
+      "priority_group": "earned_key_or_opener",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 4122,
+        "objectives": 5
+      },
+      "geometry": {
+        "rooms": 685,
+        "portal_rooms": 685,
+        "portal_and_transport_rooms": 685,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 571,
+          "keys": [
+            1,
+            3
+          ],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          683,
+          5,
+          12
+        ]
+      ]
+    },
+    {
+      "id": "08-dinter",
+      "archive": "dinter-1.5.7z",
+      "descriptor": "dinter.mn2",
+      "target_index": 0,
+      "ordinal": 0,
+      "member": "dinter.rl2",
+      "member_sha256": "32c101c6c8a2177be8bc5ca74dcdb44dd1f27a2f637612e632ff30396d99f69b",
+      "title": "Dimensional Intersect",
+      "split": "development",
+      "xl": true,
+      "family": "key_unreachable",
+      "reference_route_sha256": "420c8433f30b20839ccf7defd44a1d99bac2c4447ce004d77ccbb86c108dc66a",
+      "catalog_route_sha256": "420c8433f30b20839ccf7defd44a1d99bac2c4447ce004d77ccbb86c108dc66a",
+      "reference_prefix": 1,
+      "reference_problem": "blue key unreachable",
+      "complete_arms": [],
+      "priority_group": "authored_transport",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 6744,
+        "portal_rooms": 54,
+        "portal_and_transport_rooms": 6304,
+        "normal_in_portals": false,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 10,
+        "primary_in_portals_or_transport": 10,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 3946,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          3984,
+          3,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "09-arkon01",
+      "archive": "ironblade.7z",
+      "descriptor": "ironblad.msn",
+      "target_index": 0,
+      "ordinal": 2,
+      "member": "arkon01.rdl",
+      "member_sha256": "75e0de9ae1e6b29c3075a6df4e556a196f009fe357d4d0dadc4f2bdb8b344d42",
+      "title": "arkon01",
+      "split": "control",
+      "xl": false,
+      "family": "control",
+      "reference_route_sha256": "77662e562d7821f27a7979f6da14e5b3c5fd511a26c2a9397ea63e6570e7e245",
+      "catalog_route_sha256": "3f56a347540310a8f62d736c1b3faf09622cd71d9d0651966c1304faa26409db",
+      "reference_prefix": 7,
+      "reference_problem": "",
+      "complete_arms": [
+        "reference",
+        "inspect",
+        "keys",
+        "unlock",
+        "exit_first",
+        "budget4",
+        "continuous",
+        "blue",
+        "red",
+        "gold",
+        "entry",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "positive_control",
+      "historical_simulation": {
+        "status": "ok",
+        "frames": 6066,
+        "objectives": 6
+      },
+      "geometry": {
+        "rooms": 647,
+        "portal_rooms": 647,
+        "portal_and_transport_rooms": 647,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 647,
+          "keys": [
+            1,
+            2,
+            3
+          ],
+          "ordinary_exit_face_passable": true
+        }
+      },
+      "authored_normal_faces": [
+        [
+          644,
+          4,
+          27
+        ]
+      ]
+    },
+    {
+      "id": "10-hosthell",
+      "archive": "ironblade.7z",
+      "descriptor": "ironblad.msn",
+      "target_index": 0,
+      "ordinal": 3,
+      "member": "hosthell.rdl",
+      "member_sha256": "04d8599a69785735953b123c4b33ef0282dbcf3a7ff2d10ed685157da10dd1f3",
+      "title": "Hostage Hell 1.0",
+      "split": "development",
+      "xl": false,
+      "family": "key_unreachable",
+      "reference_route_sha256": "48cad690b1efe26f5253e4cffbca4ded25e5f10c975b93fe2f3eb60c7a482af3",
+      "catalog_route_sha256": "48cad690b1efe26f5253e4cffbca4ded25e5f10c975b93fe2f3eb60c7a482af3",
+      "reference_prefix": 1,
+      "reference_problem": "gold key unreachable",
+      "complete_arms": [
+        "keys",
+        "unlock"
+      ],
+      "priority_group": "earned_key_or_opener",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 800,
+        "portal_rooms": 800,
+        "portal_and_transport_rooms": 800,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 2,
+        "primary_in_portals_or_transport": 2,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 237,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          644,
+          4,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "11-deadmine",
+      "archive": "kak.7z",
+      "descriptor": "kak-xl.mn2",
+      "target_index": 0,
+      "ordinal": 3,
+      "member": "deadmine.rl2",
+      "member_sha256": "fa29e03f4e1b2c07b64b56117a22b873d0453a07b7f66f0ed1254a590d347f1b",
+      "title": "Ghost mine",
+      "split": "development",
+      "xl": true,
+      "family": "planner_budget",
+      "reference_route_sha256": "9fd1fdaa58d4f4c5b9db046224ca7fbecb68943fd3fc2f12326a6fbd1b7afe82",
+      "catalog_route_sha256": "9fd1fdaa58d4f4c5b9db046224ca7fbecb68943fd3fc2f12326a6fbd1b7afe82",
+      "reference_prefix": 0,
+      "reference_problem": "shared route planning exceeded its work budget",
+      "complete_arms": [],
+      "priority_group": "post_action_continuation",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 839,
+        "portal_rooms": 838,
+        "portal_and_transport_rooms": 838,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 2,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 482,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          2,
+          4,
+          15
+        ],
+        [
+          757,
+          0,
+          14
+        ]
+      ],
+      "budget_trials": {
+        "inspect": {
+          "prefix": 0,
+          "diagnostic": "shared route planning exceeded its work budget",
+          "work": [
+            1999798,
+            2000000,
+            1,
+            8216
+          ]
+        },
+        "budget4": {
+          "prefix": 0,
+          "diagnostic": "shared route planning exceeded its work budget",
+          "work": [
+            7999607,
+            8000000,
+            1,
+            30435
+          ]
+        }
+      }
+    },
+    {
+      "id": "12-deadmine",
+      "archive": "kak.7z",
+      "descriptor": "kak.mn2",
+      "target_index": 1,
+      "ordinal": 3,
+      "member": "deadmine.rl2",
+      "member_sha256": "b8f7fe0bc0ab5f7fe0437bcd7d557a583b11805a1822d13c892753fa38645437",
+      "title": "Ghost mine",
+      "split": "development",
+      "xl": false,
+      "family": "scenery_continuation",
+      "reference_route_sha256": "ab72a43402409f30d0bdca080fd14e37ccc7ca4b61e9df97ef7eed9a388375e5",
+      "catalog_route_sha256": "815842b109f44c39958c08ef48c615ef71de7528f9ef9c8538484b0a33ee059a",
+      "reference_prefix": 4,
+      "reference_problem": "scenery switches require a continuous continuation",
+      "complete_arms": [],
+      "priority_group": "post_action_continuation",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 839,
+        "portal_rooms": 838,
+        "portal_and_transport_rooms": 838,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 2,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 482,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          2,
+          4,
+          15
+        ],
+        [
+          757,
+          0,
+          14
+        ]
+      ]
+    },
+    {
+      "id": "13-3worlds",
+      "archive": "levelpack.7z",
+      "descriptor": "3worlds.mn2",
+      "target_index": 1,
+      "ordinal": 0,
+      "member": "3worlds.rl2",
+      "member_sha256": "0b1a6a207eedb892233c99ef54cebc9dc213a6daff65808ad84343c2a4f19a5c",
+      "title": "3 Worlds",
+      "split": "control",
+      "xl": false,
+      "family": "control",
+      "reference_route_sha256": "ff0ae3b9590be15b1b83965a164f706be2a2e2f5d6443f290b354f995b3aafba",
+      "catalog_route_sha256": "e0eb07ca1cac4473356872e171e2b7dfe52e9d4d396f782d1e83024c58ade899",
+      "reference_prefix": 3,
+      "reference_problem": "",
+      "complete_arms": [
+        "reference",
+        "inspect",
+        "keys",
+        "unlock",
+        "exit_first",
+        "budget4",
+        "sight",
+        "continuous",
+        "blue",
+        "red",
+        "gold",
+        "entry",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "positive_control",
+      "historical_simulation": {
+        "status": "ok",
+        "frames": 1641,
+        "objectives": 2
+      },
+      "geometry": {
+        "rooms": 425,
+        "portal_rooms": 425,
+        "portal_and_transport_rooms": 425,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 398,
+          "keys": [],
+          "ordinary_exit_face_passable": true
+        }
+      },
+      "authored_normal_faces": [
+        [
+          423,
+          4,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "14-percept",
+      "archive": "levelpack.7z",
+      "descriptor": "^percpt^.mn2",
+      "target_index": 4,
+      "ordinal": 0,
+      "member": "percept.rl2",
+      "member_sha256": "df247dc9f72a26446a5790db3a14974cd00c96e31722446d1342f2c05b272b41",
+      "title": "^PERCEPTION^",
+      "split": "development",
+      "xl": false,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "33f56e3110f51feb213c55b64c02a2682930315f41ebb8020fb531e02aaae7d3",
+      "catalog_route_sha256": "33f56e3110f51feb213c55b64c02a2682930315f41ebb8020fb531e02aaae7d3",
+      "reference_prefix": 1,
+      "reference_problem": "route target unreachable",
+      "complete_arms": [],
+      "priority_group": "objective_access",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 179,
+        "portal_rooms": 179,
+        "portal_and_transport_rooms": 179,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": true,
+        "coarse": {
+          "rooms": 173,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          142,
+          2,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "15-antho-d3",
+      "archive": "levelpack.7z",
+      "descriptor": "antho1-3.mn2",
+      "target_index": 14,
+      "ordinal": 3,
+      "member": "antho-d3.rl2",
+      "member_sha256": "a473016f838121e4b2c060daedb7677fdc1e37ff04a0178ffa999ee514273168",
+      "title": "Anthology",
+      "split": "development",
+      "xl": true,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "f9db5f71e041eff36fe60d18b386b5a7ac615e6bb58b757d728a8ed591291c0d",
+      "catalog_route_sha256": "38047d6735df83352aced1604e94935ee6274b813324514e42bbf81a159e9709",
+      "reference_prefix": 5,
+      "reference_problem": "route target unreachable",
+      "complete_arms": [],
+      "priority_group": "post_action_continuation",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 706,
+        "portal_rooms": 703,
+        "portal_and_transport_rooms": 703,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 4,
+        "primary_in_portals_or_transport": 4,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 595,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          311,
+          4,
+          20
+        ],
+        [
+          312,
+          4,
+          21
+        ]
+      ]
+    },
+    {
+      "id": "16-ariel",
+      "archive": "levelpack.7z",
+      "descriptor": "ariel.mn2",
+      "target_index": 18,
+      "ordinal": 0,
+      "member": "ariel.rl2",
+      "member_sha256": "1147a94f5d7026585903bfbb1be5e1f15dcfa4a41b17ecf30b5393bbbc6d0af6",
+      "title": "Ariel",
+      "split": "development",
+      "xl": false,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "ee421802a0cbc787e4ef2c5b102ef249ccbebd0114ec8f02d6647c6f27d1c266",
+      "catalog_route_sha256": "ee421802a0cbc787e4ef2c5b102ef249ccbebd0114ec8f02d6647c6f27d1c266",
+      "reference_prefix": 1,
+      "reference_problem": "route target unreachable",
+      "complete_arms": [],
+      "priority_group": "excluded_sealed_exit",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 469,
+        "portal_rooms": 468,
+        "portal_and_transport_rooms": 468,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 0,
+        "native_direct_normal_room": true,
+        "coarse": {
+          "rooms": 466,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          251,
+          4,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "17-watrwrks",
+      "archive": "levelpack.7z",
+      "descriptor": "boilpnt.mn2",
+      "target_index": 27,
+      "ordinal": 1,
+      "member": "watrwrks.rl2",
+      "member_sha256": "c60ed421f6147e95939e38d07d92d00ed1467397991cc35e933a02675c444205",
+      "title": "Water Works",
+      "split": "development",
+      "xl": true,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "8d4a650c026f2a9dcbcd02f5e9523a7b08eee3f4ee45eab8f2bad35b60b21578",
+      "catalog_route_sha256": "8d4a650c026f2a9dcbcd02f5e9523a7b08eee3f4ee45eab8f2bad35b60b21578",
+      "reference_prefix": 1,
+      "reference_problem": "route target unreachable",
+      "complete_arms": [],
+      "priority_group": "authored_transport",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 3188,
+        "portal_rooms": 591,
+        "portal_and_transport_rooms": 3169,
+        "normal_in_portals": false,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 1576,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          2233,
+          4,
+          35
+        ]
+      ]
+    },
+    {
+      "id": "18-bricks2",
+      "archive": "levelpack.7z",
+      "descriptor": "bricks2.mn2",
+      "target_index": 31,
+      "ordinal": 0,
+      "member": "bricks2.rl2",
+      "member_sha256": "d4f15a6a288b5b61d68f391ba6854ae4a81898d8cbd8e9cc5283f466f7715091",
+      "title": "^Bricks 2^",
+      "split": "held_out",
+      "xl": false,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "006288b31dbdbe6b39d6ddea74b8e94adedc98faf636c30d5b5e3da71e18b69e",
+      "catalog_route_sha256": "006288b31dbdbe6b39d6ddea74b8e94adedc98faf636c30d5b5e3da71e18b69e",
+      "reference_prefix": 1,
+      "reference_problem": "route target unreachable",
+      "complete_arms": [],
+      "priority_group": "objective_access",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 254,
+        "portal_rooms": 254,
+        "portal_and_transport_rooms": 254,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": true,
+        "coarse": {
+          "rooms": 248,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          23,
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "19-crystcav",
+      "archive": "levelpack.7z",
+      "descriptor": "crystcav.mn2",
+      "target_index": 45,
+      "ordinal": 0,
+      "member": "crystcav.rl2",
+      "member_sha256": "a2c99a4bb93d1b14ebef00c264ea5390ee8c06a2ea55979c43a72acba3641348",
+      "title": "Crystal Caverns",
+      "split": "development",
+      "xl": false,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "bce8982bcea34377a404891aa8f01719aef08e35dd217c97119dc59d53c6702d",
+      "catalog_route_sha256": "bce8982bcea34377a404891aa8f01719aef08e35dd217c97119dc59d53c6702d",
+      "reference_prefix": 1,
+      "reference_problem": "route target unreachable",
+      "complete_arms": [
+        "unlock"
+      ],
+      "priority_group": "earned_key_or_opener",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 320,
+        "portal_rooms": 319,
+        "portal_and_transport_rooms": 319,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 0,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 270,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          180,
+          4,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "20-levels3",
+      "archive": "levelpack.7z",
+      "descriptor": "d1conv.mn2",
+      "target_index": 50,
+      "ordinal": -4,
+      "member": "levels3.rl2",
+      "member_sha256": "0547b7e4d02ce9e5607d6930681c36ef1e636cb008beb9da029579b757b09aab",
+      "title": "asteroid robot factory",
+      "split": "development",
+      "xl": false,
+      "family": "planner_budget",
+      "reference_route_sha256": "9fd1fdaa58d4f4c5b9db046224ca7fbecb68943fd3fc2f12326a6fbd1b7afe82",
+      "catalog_route_sha256": "9fd1fdaa58d4f4c5b9db046224ca7fbecb68943fd3fc2f12326a6fbd1b7afe82",
+      "reference_prefix": 0,
+      "reference_problem": "shared route planning exceeded its work budget",
+      "complete_arms": [],
+      "priority_group": "search_repetition",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 484,
+        "portal_rooms": 484,
+        "portal_and_transport_rooms": 484,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 308,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          452,
+          4,
+          0
+        ]
+      ],
+      "budget_trials": {
+        "inspect": {
+          "prefix": 0,
+          "diagnostic": "shared route planning exceeded its work budget",
+          "work": [
+            1999758,
+            2000000,
+            1,
+            15887
+          ]
+        },
+        "budget4": {
+          "prefix": 1,
+          "diagnostic": "blue key missing",
+          "work": [
+            2319989,
+            8000000,
+            0,
+            17596
+          ]
+        }
+      }
+    },
+    {
+      "id": "21-darkmatr",
+      "archive": "levelpack.7z",
+      "descriptor": "darkmatr.mn2",
+      "target_index": 57,
+      "ordinal": 0,
+      "member": "darkmatr.rl2",
+      "member_sha256": "84eb694a67280457ad530a13ca5a7be3e4976c2c335dd7ddeda72e549da7a027",
+      "title": "Dark Matter",
+      "split": "development",
+      "xl": false,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "f844fa47c84268e69b00be0c0779a83b3d6a2fc29e4bcd39037f105f91c08dfb",
+      "catalog_route_sha256": "f844fa47c84268e69b00be0c0779a83b3d6a2fc29e4bcd39037f105f91c08dfb",
+      "reference_prefix": 1,
+      "reference_problem": "route target unreachable",
+      "complete_arms": [],
+      "priority_group": "objective_access",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 531,
+        "portal_rooms": 531,
+        "portal_and_transport_rooms": 531,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": true,
+        "coarse": {
+          "rooms": 492,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          259,
+          5,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "22-dh01",
+      "archive": "levelpack.7z",
+      "descriptor": "diehard.mn2",
+      "target_index": 62,
+      "ordinal": 1,
+      "member": "dh01.rl2",
+      "member_sha256": "5b5bc41a2b6264270cdaf53d67fa0f5282240b6faf98444b57e3a28093eafbac",
+      "title": "Area 51",
+      "split": "development",
+      "xl": false,
+      "family": "switch_or_door",
+      "reference_route_sha256": "e59286e35461c92b2f3b8ecb5ed2f92c74791492893429871a9e6b582d524e7d",
+      "catalog_route_sha256": "bfebdc62cc33e883a369e20f8c733018c7d14f3ad0eaaf7d448be40ead0dc71d",
+      "reference_prefix": 5,
+      "reference_problem": "unlocked door face has no reachable firing position",
+      "complete_arms": [
+        "keys",
+        "unlock",
+        "red"
+      ],
+      "priority_group": "earned_key_or_opener",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 4121,
+        "objectives": 5
+      },
+      "geometry": {
+        "rooms": 685,
+        "portal_rooms": 685,
+        "portal_and_transport_rooms": 685,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 571,
+          "keys": [
+            1,
+            3
+          ],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          683,
+          5,
+          12
+        ]
+      ]
+    },
+    {
+      "id": "23-dinter",
+      "archive": "levelpack.7z",
+      "descriptor": "dinter.mn2",
+      "target_index": 64,
+      "ordinal": 0,
+      "member": "dinter.rl2",
+      "member_sha256": "e931738277cca26bf71944acfb89f7511274206d9e0cb0cfc6358d33c2c71fc5",
+      "title": "Dimensional Intersect",
+      "split": "development",
+      "xl": true,
+      "family": "key_unreachable",
+      "reference_route_sha256": "420c8433f30b20839ccf7defd44a1d99bac2c4447ce004d77ccbb86c108dc66a",
+      "catalog_route_sha256": "420c8433f30b20839ccf7defd44a1d99bac2c4447ce004d77ccbb86c108dc66a",
+      "reference_prefix": 1,
+      "reference_problem": "blue key unreachable",
+      "complete_arms": [],
+      "priority_group": "authored_transport",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 6744,
+        "portal_rooms": 54,
+        "portal_and_transport_rooms": 6304,
+        "normal_in_portals": false,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 10,
+        "primary_in_portals_or_transport": 10,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 3946,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          3984,
+          3,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "24-drgpit",
+      "archive": "levelpack.7z",
+      "descriptor": "drgpit.msn",
+      "target_index": 69,
+      "ordinal": 0,
+      "member": "drgpit.rdl",
+      "member_sha256": "af15de401c14d5785003aca9911e2968306e9978cc954285df4b5f4a9f2d8b31",
+      "title": "drgpit",
+      "split": "development",
+      "xl": false,
+      "family": "key_unreachable",
+      "reference_route_sha256": "395a62b531850e808dfd00b5f0012b1552802bce4d1da19b612caf7181642ca0",
+      "catalog_route_sha256": "5ccacdc1b6a1b5db2485d1d04c95b5c9a398af1c841eed08044eca400474738e",
+      "reference_prefix": 5,
+      "reference_problem": "red key unreachable",
+      "complete_arms": [
+        "keys",
+        "continuous",
+        "red",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "physical_passage",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 1924,
+        "objectives": 5
+      },
+      "geometry": {
+        "rooms": 632,
+        "portal_rooms": 632,
+        "portal_and_transport_rooms": 632,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 2,
+        "primary_in_portals_or_transport": 2,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 620,
+          "keys": [
+            1,
+            2,
+            3
+          ],
+          "ordinary_exit_face_passable": true
+        }
+      },
+      "authored_normal_faces": [
+        [
+          519,
+          0,
+          7
+        ]
+      ],
+      "verified_normal_endpoint": {
+        "continuous": true
+      }
+    },
+    {
+      "id": "25-dth",
+      "archive": "levelpack.7z",
+      "descriptor": "dth.mn2",
+      "target_index": 72,
+      "ordinal": 0,
+      "member": "dth.rl2",
+      "member_sha256": "f3a3c42fe534310f36038a3de69d13bba92ef98bf992dbb23f4ea012073da8da",
+      "title": "Deck The Halls",
+      "split": "development",
+      "xl": false,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "7a456345746e834c9746e9e444280100b342b4db956c5eae45dc0b5ead0cc1b5",
+      "catalog_route_sha256": "7a456345746e834c9746e9e444280100b342b4db956c5eae45dc0b5ead0cc1b5",
+      "reference_prefix": 1,
+      "reference_problem": "route target unreachable",
+      "complete_arms": [
+        "continuous",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "physical_passage",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 252,
+        "portal_rooms": 252,
+        "portal_and_transport_rooms": 252,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 247,
+          "keys": [],
+          "ordinary_exit_face_passable": true
+        }
+      },
+      "authored_normal_faces": [
+        [
+          221,
+          5,
+          0
+        ]
+      ],
+      "verified_normal_endpoint": {
+        "continuous": true
+      }
+    },
+    {
+      "id": "26-fusion-b",
+      "archive": "levelpack.7z",
+      "descriptor": "fusion-b.mn2",
+      "target_index": 91,
+      "ordinal": 0,
+      "member": "fusion-b.rl2",
+      "member_sha256": "9ea47c5f5078c88f61b9d0200c65342995c9063ccc2cfa2372b015b5d059bf4c",
+      "title": "Fusion Bianca",
+      "split": "development",
+      "xl": false,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "f844fa47c84268e69b00be0c0779a83b3d6a2fc29e4bcd39037f105f91c08dfb",
+      "catalog_route_sha256": "f844fa47c84268e69b00be0c0779a83b3d6a2fc29e4bcd39037f105f91c08dfb",
+      "reference_prefix": 1,
+      "reference_problem": "route target unreachable",
+      "complete_arms": [],
+      "priority_group": "excluded_sealed_exit",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 74,
+        "portal_rooms": 73,
+        "portal_and_transport_rooms": 73,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 0,
+        "native_direct_normal_room": true,
+        "coarse": {
+          "rooms": 64,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          51,
+          2,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "27-galtea25",
+      "archive": "levelpack.7z",
+      "descriptor": "galmond2.mn2",
+      "target_index": 94,
+      "ordinal": 7,
+      "member": "galtea25.rl2",
+      "member_sha256": "eadf8fba7a1ee5f2f33dcaa1aa22824be2da2af602f270b008f830ce7ea9dfd1",
+      "title": "Galaxy Mn Galatea 25",
+      "split": "development",
+      "xl": false,
+      "family": "key_unreachable",
+      "reference_route_sha256": "4b65b4026025e41e2c72020280a9e728123a056fe8d861089503496259fac665",
+      "catalog_route_sha256": "4b65b4026025e41e2c72020280a9e728123a056fe8d861089503496259fac665",
+      "reference_prefix": 1,
+      "reference_problem": "gold key unreachable",
+      "complete_arms": [
+        "keys",
+        "unlock",
+        "continuous",
+        "blue",
+        "red",
+        "gold",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "physical_passage",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 550,
+        "portal_rooms": 545,
+        "portal_and_transport_rooms": 545,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 534,
+          "keys": [
+            1,
+            2,
+            3
+          ],
+          "ordinary_exit_face_passable": true
+        }
+      },
+      "authored_normal_faces": [
+        [
+          458,
+          2,
+          0
+        ]
+      ],
+      "verified_normal_endpoint": {
+        "continuous": true
+      }
+    },
+    {
+      "id": "28-hydra",
+      "archive": "levelpack.7z",
+      "descriptor": "hydra.mn2",
+      "target_index": 109,
+      "ordinal": 0,
+      "member": "hydra.rl2",
+      "member_sha256": "43a110dc5db42bc7f856c27c1be73767723bda092e68d2aadd0a01640d392645",
+      "title": "Hydra",
+      "split": "development",
+      "xl": false,
+      "family": "scenery_continuation",
+      "reference_route_sha256": "d02d79002e32f6df117b50e8d4772ac86624ab23ba39b673e8c7755889ca479d",
+      "catalog_route_sha256": "ba34a50841cbdab86c44b74555014bec107213ebf4dbf60b561e2bed30b97784",
+      "reference_prefix": 5,
+      "reference_problem": "scenery switches require a continuous continuation",
+      "complete_arms": [],
+      "priority_group": "post_action_continuation",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 476,
+        "portal_rooms": 476,
+        "portal_and_transport_rooms": 476,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 462,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          293,
+          0,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "29-hosthell",
+      "archive": "levelpack.7z",
+      "descriptor": "ironblad.msn",
+      "target_index": 122,
+      "ordinal": 3,
+      "member": "hosthell.rdl",
+      "member_sha256": "90332090f07f08405173a3d8f4809796557bb80be3cc3fecfb8a50b89722a1f7",
+      "title": "Hostage Hell 1.0",
+      "split": "development",
+      "xl": false,
+      "family": "key_unreachable",
+      "reference_route_sha256": "48cad690b1efe26f5253e4cffbca4ded25e5f10c975b93fe2f3eb60c7a482af3",
+      "catalog_route_sha256": "48cad690b1efe26f5253e4cffbca4ded25e5f10c975b93fe2f3eb60c7a482af3",
+      "reference_prefix": 1,
+      "reference_problem": "gold key unreachable",
+      "complete_arms": [
+        "keys",
+        "unlock"
+      ],
+      "priority_group": "earned_key_or_opener",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 800,
+        "portal_rooms": 800,
+        "portal_and_transport_rooms": 800,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 2,
+        "primary_in_portals_or_transport": 2,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 237,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          644,
+          4,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "30-deadmine",
+      "archive": "levelpack.7z",
+      "descriptor": "kak-xl.mn2",
+      "target_index": 129,
+      "ordinal": 3,
+      "member": "deadmine.rl2",
+      "member_sha256": "bcc695d5cf4b32dd4e540edf6af8ce2013b907fff8e41809efdd752decb61faf",
+      "title": "Ghost mine",
+      "split": "development",
+      "xl": true,
+      "family": "planner_budget",
+      "reference_route_sha256": "9fd1fdaa58d4f4c5b9db046224ca7fbecb68943fd3fc2f12326a6fbd1b7afe82",
+      "catalog_route_sha256": "9fd1fdaa58d4f4c5b9db046224ca7fbecb68943fd3fc2f12326a6fbd1b7afe82",
+      "reference_prefix": 0,
+      "reference_problem": "shared route planning exceeded its work budget",
+      "complete_arms": [],
+      "priority_group": "post_action_continuation",
+      "historical_simulation": {
+        "status": "unsupported",
+        "frames": null,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 839,
+        "portal_rooms": 838,
+        "portal_and_transport_rooms": 838,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 2,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 482,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          2,
+          4,
+          15
+        ],
+        [
+          757,
+          0,
+          14
+        ]
+      ],
+      "budget_trials": {
+        "inspect": {
+          "prefix": 0,
+          "diagnostic": "shared route planning exceeded its work budget",
+          "work": [
+            1999798,
+            2000000,
+            1,
+            8216
+          ]
+        },
+        "budget4": {
+          "prefix": 0,
+          "diagnostic": "shared route planning exceeded its work budget",
+          "work": [
+            7999607,
+            8000000,
+            1,
+            30435
+          ]
+        }
+      }
+    },
+    {
+      "id": "31-deadmine",
+      "archive": "levelpack.7z",
+      "descriptor": "kak.mn2",
+      "target_index": 130,
+      "ordinal": 3,
+      "member": "deadmine.rl2",
+      "member_sha256": "e5740003a3184c78bca52995a71be821cd19b5796680fd1ed7ec2908269d95f1",
+      "title": "Ghost mine",
+      "split": "development",
+      "xl": false,
+      "family": "scenery_continuation",
+      "reference_route_sha256": "01f744acae108c700eeac614510d069b800fcd9ffe5a4086bc23901fbcfc7951",
+      "catalog_route_sha256": "5f624a50082f4cedf4bf350aca7325a0a0948fe62d7d70a8e9e837ec6262c704",
+      "reference_prefix": 4,
+      "reference_problem": "scenery switches require a continuous continuation",
+      "complete_arms": [],
+      "priority_group": "post_action_continuation",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 839,
+        "portal_rooms": 838,
+        "portal_and_transport_rooms": 838,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 2,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 482,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          2,
+          4,
+          15
+        ],
+        [
+          757,
+          0,
+          14
+        ]
+      ]
+    },
+    {
+      "id": "32-nk2",
+      "archive": "levelpack.7z",
+      "descriptor": "kataclsm.mn2",
+      "target_index": 134,
+      "ordinal": 2,
+      "member": "nk2.rl2",
+      "member_sha256": "8c1be7c4e010d772a9828e879062f5477f19952535571cb3b241b76d539c505b",
+      "title": "Korpse",
+      "split": "control",
+      "xl": false,
+      "family": "control",
+      "reference_route_sha256": "06204ab0b66ab199460b99bbaa24f260cc817c1cb18bde625e479a9a0aa6392a",
+      "catalog_route_sha256": "da838069c8c594bfb9167ec580126da83c8f0b661c77e7bf8c7956d17032997e",
+      "reference_prefix": 3,
+      "reference_problem": "",
+      "complete_arms": [
+        "reference",
+        "inspect",
+        "keys",
+        "unlock",
+        "exit_first",
+        "budget4",
+        "sight",
+        "continuous",
+        "blue",
+        "red",
+        "gold",
+        "entry",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "positive_control",
+      "historical_simulation": {
+        "status": "timeout",
+        "frames": 1801,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 244,
+        "portal_rooms": 244,
+        "portal_and_transport_rooms": 244,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": true,
+        "coarse": {
+          "rooms": 239,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          238,
+          1,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "33-kmtl-xl",
+      "archive": "levelpack.7z",
+      "descriptor": "kmtl-xl.mn2",
+      "target_index": 142,
+      "ordinal": 0,
+      "member": "kmtl-xl.rl2",
+      "member_sha256": "ce0e13db7d59b93b25c69136847d94670f4264afaabc591daaebfd01198f48d6",
+      "title": "Kritical Mass Testing Lab",
+      "split": "development",
+      "xl": true,
+      "family": "scenery_continuation",
+      "reference_route_sha256": "ea0798672a74779dc1fd8fc3fb7eea3e64a31958f6ff63f2ca4dfd8f6de9a6d1",
+      "catalog_route_sha256": "26d6bbe2ed0250d9f670669dba5739f3ce6a575814e5f9b287fe584074dab344",
+      "reference_prefix": 11,
+      "reference_problem": "scenery switches require a continuous continuation",
+      "complete_arms": [
+        "continuous",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "physical_passage",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 703,
+        "portal_rooms": 703,
+        "portal_and_transport_rooms": 703,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 131,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          700,
+          1,
+          19
+        ]
+      ],
+      "verified_normal_endpoint": {
+        "continuous": true
+      }
+    },
+    {
+      "id": "34-kmtl",
+      "archive": "levelpack.7z",
+      "descriptor": "kmtl.mn2",
+      "target_index": 143,
+      "ordinal": 0,
+      "member": "kmtl.rl2",
+      "member_sha256": "12530eed368de94ed1012ff21fe53adeb092aaa1830feff853ec6bff00647577",
+      "title": "Kritical Mass Testing Lab",
+      "split": "development",
+      "xl": false,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "474df228f8d7c7cde103f487e7f9f833d1613e31cffe6a6b74d30972a42b8e75",
+      "catalog_route_sha256": "978ea5dc117db5f3e541d755953b9ceec361cc37ca8fea5408511c9c047397c5",
+      "reference_prefix": 14,
+      "reference_problem": "exit unreachable",
+      "complete_arms": [
+        "continuous",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "physical_passage",
+      "historical_simulation": {
+        "status": "timeout",
+        "frames": 12181,
+        "objectives": 12
+      },
+      "geometry": {
+        "rooms": 703,
+        "portal_rooms": 703,
+        "portal_and_transport_rooms": 703,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 131,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          700,
+          1,
+          19
+        ]
+      ],
+      "verified_normal_endpoint": {
+        "continuous": true
+      }
+    },
+    {
+      "id": "35-lfexlvl",
+      "archive": "levelpack.7z",
+      "descriptor": "lfexcntr.msn",
+      "target_index": 164,
+      "ordinal": 0,
+      "member": "lfexlvl.rdl",
+      "member_sha256": "935b82d6c04960b9b88c6898d106f978b02519be689306a2fc72fb6ad85e28a4",
+      "title": "Lavafalls Extraction Center",
+      "split": "development",
+      "xl": false,
+      "family": "planner_budget",
+      "reference_route_sha256": "c4383a0b767f37ee67521506bb7317222464a5b9dcc69c5247e9405cf07d5bad",
+      "catalog_route_sha256": "81a695d97e76d2e1cf564fb08cf246fffe71d2886860c5f51ded4d7210518752",
+      "reference_prefix": 2,
+      "reference_problem": "shared route planning reached its work budget",
+      "complete_arms": [
+        "keys",
+        "unlock",
+        "red",
+        "gold"
+      ],
+      "priority_group": "earned_key_or_opener",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 1048,
+        "objectives": 1
+      },
+      "geometry": {
+        "rooms": 688,
+        "portal_rooms": 688,
+        "portal_and_transport_rooms": 688,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 8,
+        "primary_in_portals_or_transport": 8,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 687,
+          "keys": [
+            1,
+            2,
+            3
+          ],
+          "ordinary_exit_face_passable": true
+        }
+      },
+      "authored_normal_faces": [
+        [
+          565,
+          5,
+          6
+        ]
+      ],
+      "budget_trials": {
+        "inspect": {
+          "prefix": 2,
+          "diagnostic": "shared route planning reached its work budget",
+          "work": [
+            1999337,
+            2000000,
+            1,
+            203104
+          ]
+        },
+        "budget4": {
+          "prefix": 2,
+          "diagnostic": "shared route planning reached its work budget",
+          "work": [
+            7999920,
+            8000000,
+            1,
+            478177
+          ]
+        }
+      }
+    },
+    {
+      "id": "36-lsrbase3",
+      "archive": "levelpack.7z",
+      "descriptor": "lsrbase3.mn2",
+      "target_index": 169,
+      "ordinal": 0,
+      "member": "lsrbase3.rl2",
+      "member_sha256": "d6ed340b738c7e6a3478951760be3d3652d950062cd2c11c7f65e2dc2f2e2644",
+      "title": "LS Ice Refinery",
+      "split": "held_out",
+      "xl": false,
+      "family": "scenery_continuation",
+      "reference_route_sha256": "970e082a243e35bb188c56c84ed6cbf1744025ac0226a581dd8c6e3e1adc8e1e",
+      "catalog_route_sha256": "7cf912b4f8b7306f970b0b287e28e6d261b573ed618b2b22342bf152cdc6d976",
+      "reference_prefix": 8,
+      "reference_problem": "scenery switches require a continuous continuation",
+      "complete_arms": [
+        "keys",
+        "blue"
+      ],
+      "priority_group": "earned_key_or_opener",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 639,
+        "portal_rooms": 639,
+        "portal_and_transport_rooms": 639,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 214,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          604,
+          0,
+          24
+        ]
+      ]
+    },
+    {
+      "id": "37-magfiltx",
+      "archive": "levelpack.7z",
+      "descriptor": "magfilte.msn",
+      "target_index": 172,
+      "ordinal": 0,
+      "member": "magfiltx.rdl",
+      "member_sha256": "49294a091f4e19432ae7ac801fad205359541732b31a64834e1081e10d0d11dd",
+      "title": "New level",
+      "split": "development",
+      "xl": false,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "10cf7306ff97015b739efdaa597a2ec580779051273c0f571fa784dbac46dc47",
+      "catalog_route_sha256": "10cf7306ff97015b739efdaa597a2ec580779051273c0f571fa784dbac46dc47",
+      "reference_prefix": 1,
+      "reference_problem": "route target unreachable",
+      "complete_arms": [],
+      "priority_group": "objective_access",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 745,
+        "portal_rooms": 745,
+        "portal_and_transport_rooms": 745,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": true,
+        "coarse": {
+          "rooms": 697,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          698,
+          0,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "38-level01",
+      "archive": "levelpack.7z",
+      "descriptor": "orionneb.msn",
+      "target_index": 201,
+      "ordinal": 1,
+      "member": "level01.rdl",
+      "member_sha256": "0963ae43ec0a4100da64cea6358f346a4ed7437af74460301dad43353698265f",
+      "title": "POMAT Laboratory",
+      "split": "held_out",
+      "xl": false,
+      "family": "key_unreachable",
+      "reference_route_sha256": "d96138633334d3b80780b3fe81416bf9d4b4d4a235cb051f26afccfa9af35909",
+      "catalog_route_sha256": "21df1d5810a6a8b54fd32be72e3782b40059774a82aef9db9db81710fa08bad6",
+      "reference_prefix": 2,
+      "reference_problem": "gold key unreachable",
+      "complete_arms": [
+        "keys",
+        "unlock",
+        "red"
+      ],
+      "priority_group": "earned_key_or_opener",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 693,
+        "objectives": 1
+      },
+      "geometry": {
+        "rooms": 720,
+        "portal_rooms": 702,
+        "portal_and_transport_rooms": 702,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": true,
+        "coarse": {
+          "rooms": 606,
+          "keys": [
+            1,
+            3
+          ],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          22,
+          4,
+          1
+        ],
+        [
+          23,
+          5,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "39-asteriod",
+      "archive": "levelpack.7z",
+      "descriptor": "pluton2.mn2",
+      "target_index": 215,
+      "ordinal": 6,
+      "member": "asteriod.rl2",
+      "member_sha256": "6547a4f3eede9395df385811453ef11c5bab9e244a6ab62881a0d9de8532581e",
+      "title": "Asteriod Attack",
+      "split": "held_out",
+      "xl": false,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "f844fa47c84268e69b00be0c0779a83b3d6a2fc29e4bcd39037f105f91c08dfb",
+      "catalog_route_sha256": "f844fa47c84268e69b00be0c0779a83b3d6a2fc29e4bcd39037f105f91c08dfb",
+      "reference_prefix": 1,
+      "reference_problem": "route target unreachable",
+      "complete_arms": [
+        "exit_first"
+      ],
+      "priority_group": "alternate_exit_switch",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 377,
+        "portal_rooms": 376,
+        "portal_and_transport_rooms": 376,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 0,
+        "native_direct_normal_room": true,
+        "coarse": {
+          "rooms": 373,
+          "keys": [],
+          "ordinary_exit_face_passable": true
+        }
+      },
+      "authored_normal_faces": [
+        [
+          4,
+          4,
+          5
+        ]
+      ],
+      "verified_normal_endpoint": {
+        "exit_first": true
+      }
+    },
+    {
+      "id": "40-puck",
+      "archive": "levelpack.7z",
+      "descriptor": "puck.mn2",
+      "target_index": 224,
+      "ordinal": 0,
+      "member": "puck.rl2",
+      "member_sha256": "6c1d5b553b9581b2b5dcd033e2b3af200c5c64e6d8dc8209b935071a0a41da95",
+      "title": "Puck",
+      "split": "development",
+      "xl": false,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "f844fa47c84268e69b00be0c0779a83b3d6a2fc29e4bcd39037f105f91c08dfb",
+      "catalog_route_sha256": "f844fa47c84268e69b00be0c0779a83b3d6a2fc29e4bcd39037f105f91c08dfb",
+      "reference_prefix": 1,
+      "reference_problem": "route target unreachable",
+      "complete_arms": [
+        "continuous",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "physical_passage",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 65,
+        "portal_rooms": 65,
+        "portal_and_transport_rooms": 65,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": true,
+        "coarse": {
+          "rooms": 65,
+          "keys": [],
+          "ordinary_exit_face_passable": true
+        }
+      },
+      "authored_normal_faces": [
+        [
+          5,
+          5,
+          0
+        ]
+      ],
+      "verified_normal_endpoint": {
+        "continuous": true
+      }
+    },
+    {
+      "id": "41-qzturb",
+      "archive": "levelpack.7z",
+      "descriptor": "qzturb.mn2",
+      "target_index": 232,
+      "ordinal": 0,
+      "member": "qzturb.rl2",
+      "member_sha256": "3292551deec9e2cce8dd9bd1c32cc53ac933125a66974c592edf46f26ff1b481",
+      "title": "Quartzon Turbine Station ",
+      "split": "development",
+      "xl": false,
+      "family": "key_unreachable",
+      "reference_route_sha256": "7430b0e5b07cd96bcf116e859ef9627ca7f2a241d555157d334c44cd94d96f24",
+      "catalog_route_sha256": "75650ce02a28f64a5bb5248e232d15600c21605012cf0b425310c7163846abf5",
+      "reference_prefix": 3,
+      "reference_problem": "red key unreachable",
+      "complete_arms": [
+        "keys",
+        "continuous",
+        "gold",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "physical_passage",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 1364,
+        "objectives": 2
+      },
+      "geometry": {
+        "rooms": 690,
+        "portal_rooms": 690,
+        "portal_and_transport_rooms": 690,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 666,
+          "keys": [
+            1,
+            2,
+            3
+          ],
+          "ordinary_exit_face_passable": true
+        }
+      },
+      "authored_normal_faces": [
+        [
+          594,
+          2,
+          9
+        ]
+      ],
+      "verified_normal_endpoint": {
+        "continuous": true
+      }
+    },
+    {
+      "id": "42-prom-no",
+      "archive": "levelpack.7z",
+      "descriptor": "saturn_e.mn2",
+      "target_index": 241,
+      "ordinal": 2,
+      "member": "prom-no.rl2",
+      "member_sha256": "543ce61b2add622a9788325481c349045fecb1ef46dee83194d8d8e885ada03f",
+      "title": "Prometheus Nord-Ost Mine",
+      "split": "development",
+      "xl": false,
+      "family": "switch_or_door",
+      "reference_route_sha256": "ef7777462fecfa438d3dd86e0779ab76073f26249b345704e2d2610d24b38fd0",
+      "catalog_route_sha256": "468d8578098e9c35d898e99ebd6ad38b4d0c562c82e38e2b5a317a64daed0714",
+      "reference_prefix": 1,
+      "reference_problem": "switch activation route unresolved",
+      "complete_arms": [
+        "unlock"
+      ],
+      "priority_group": "earned_key_or_opener",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 895,
+        "portal_rooms": 895,
+        "portal_and_transport_rooms": 895,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 884,
+          "keys": [
+            1,
+            2,
+            3
+          ],
+          "ordinary_exit_face_passable": true
+        }
+      },
+      "authored_normal_faces": [
+        [
+          430,
+          1,
+          21
+        ]
+      ]
+    },
+    {
+      "id": "43-mond-tit",
+      "archive": "levelpack.7z",
+      "descriptor": "saturn_e.mn2",
+      "target_index": 241,
+      "ordinal": 6,
+      "member": "mond-tit.rl2",
+      "member_sha256": "f56558cfae1d568f5ab249c4264e498e4e2ebe9b3eac9aa42e0ba0dbbf84167f",
+      "title": "PTMC-Mondbasis auf Titan",
+      "split": "held_out",
+      "xl": false,
+      "family": "switch_or_door",
+      "reference_route_sha256": "35d55ac05faf4091ef1162276688b9da4d1182d3f5a5cb33d66fd94ef4431373",
+      "catalog_route_sha256": "43108c33f78142bacf42159d4367b75bab1cf9dcf391a3bd399458a09f8ba337",
+      "reference_prefix": 5,
+      "reference_problem": "conditional hidden door cannot be unlocked",
+      "complete_arms": [
+        "keys",
+        "unlock",
+        "continuous",
+        "blue",
+        "gold",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "physical_passage",
+      "historical_simulation": {
+        "status": "timeout",
+        "frames": 5764,
+        "objectives": 1
+      },
+      "geometry": {
+        "rooms": 900,
+        "portal_rooms": 899,
+        "portal_and_transport_rooms": 899,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 2,
+        "primary_in_portals_or_transport": 2,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 115,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          494,
+          4,
+          26
+        ]
+      ],
+      "verified_normal_endpoint": {
+        "continuous": true
+      }
+    },
+    {
+      "id": "44-thustk",
+      "archive": "levelpack.7z",
+      "descriptor": "thustk.mn2",
+      "target_index": 272,
+      "ordinal": 0,
+      "member": "thustk.rl2",
+      "member_sha256": "faee0a5f4b33ca3893c9b1094fa698b6ff9641d0cff150f06955753f0ef4fb59",
+      "title": "ThunderStruck!!",
+      "split": "development",
+      "xl": false,
+      "family": "switch_or_door",
+      "reference_route_sha256": "c1ffe8f072e53bc2696a64b233ea0c42682225dd94ef6a3b0eacdc3c55b983a7",
+      "catalog_route_sha256": "c1ffe8f072e53bc2696a64b233ea0c42682225dd94ef6a3b0eacdc3c55b983a7",
+      "reference_prefix": 1,
+      "reference_problem": "unlocked door face has no reachable firing position",
+      "complete_arms": [
+        "unlock"
+      ],
+      "priority_group": "excluded_sealed_exit",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 667,
+        "portal_rooms": 667,
+        "portal_and_transport_rooms": 667,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 0,
+        "primary_in_portals_or_transport": 0,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 649,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          665,
+          3,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "45-unlim21",
+      "archive": "levelpack.7z",
+      "descriptor": "unlim21.mn2",
+      "target_index": 282,
+      "ordinal": 0,
+      "member": "unlim21.rl2",
+      "member_sha256": "3ef624288b83d58676d83cc24e385a88458709ccdb12dd8c5abeb039032752c8",
+      "title": "UNLIMITED V2.1",
+      "split": "development",
+      "xl": false,
+      "family": "key_unreachable",
+      "reference_route_sha256": "eed8224077ef87bcf8328cd738e3f2b72e6345e460e4688e2de8886bca3c66a1",
+      "catalog_route_sha256": "eafd9c9bd079a1208101e54e680b4aeb308ea876d80275f8234d8adb2f6ada76",
+      "reference_prefix": 5,
+      "reference_problem": "blue key unreachable",
+      "complete_arms": [
+        "keys",
+        "blue"
+      ],
+      "priority_group": "earned_key_or_opener",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 4112,
+        "objectives": 4
+      },
+      "geometry": {
+        "rooms": 619,
+        "portal_rooms": 619,
+        "portal_and_transport_rooms": 619,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 517,
+          "keys": [
+            2,
+            3
+          ],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          458,
+          1,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "46-weaptest",
+      "archive": "levelpack.7z",
+      "descriptor": "wshock20.mn2",
+      "target_index": 301,
+      "ordinal": -1,
+      "member": "weaptest.rl2",
+      "member_sha256": "fffc8a13f0928dbb71af6f9f30478a9ba40724b040831ec3ffebad6f4fc550a5",
+      "title": "PTMC Weapon Test Facility",
+      "split": "development",
+      "xl": true,
+      "family": "scenery_continuation",
+      "reference_route_sha256": "06baf86eed21ec8ba83f21814871ffd1f1fd646b6bf56e73b54755db097e3010",
+      "catalog_route_sha256": "4135dff42f077c652249a00d91829551bd2e210941e27564f27b0f8c1964940e",
+      "reference_prefix": 3,
+      "reference_problem": "scenery switches require a continuous continuation",
+      "complete_arms": [],
+      "priority_group": "post_action_continuation",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 900,
+        "portal_rooms": 898,
+        "portal_and_transport_rooms": 898,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 559,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          54,
+          2,
+          85
+        ]
+      ]
+    },
+    {
+      "id": "47-level01",
+      "archive": "orionneb.7z",
+      "descriptor": "orionneb.msn",
+      "target_index": 0,
+      "ordinal": 1,
+      "member": "level01.rdl",
+      "member_sha256": "0963ae43ec0a4100da64cea6358f346a4ed7437af74460301dad43353698265f",
+      "title": "POMAT Laboratory",
+      "split": "held_out",
+      "xl": false,
+      "family": "key_unreachable",
+      "reference_route_sha256": "d96138633334d3b80780b3fe81416bf9d4b4d4a235cb051f26afccfa9af35909",
+      "catalog_route_sha256": "21df1d5810a6a8b54fd32be72e3782b40059774a82aef9db9db81710fa08bad6",
+      "reference_prefix": 2,
+      "reference_problem": "gold key unreachable",
+      "complete_arms": [
+        "keys",
+        "unlock",
+        "red"
+      ],
+      "priority_group": "earned_key_or_opener",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 693,
+        "objectives": 1
+      },
+      "geometry": {
+        "rooms": 720,
+        "portal_rooms": 702,
+        "portal_and_transport_rooms": 702,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": true,
+        "coarse": {
+          "rooms": 606,
+          "keys": [
+            1,
+            3
+          ],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          22,
+          4,
+          1
+        ],
+        [
+          23,
+          5,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "48-level02",
+      "archive": "orionneb.7z",
+      "descriptor": "orionneb.msn",
+      "target_index": 0,
+      "ordinal": 2,
+      "member": "level02.rdl",
+      "member_sha256": "f1a0daaa9d65d90863b3b5f01e1157dab0f32a020b0aad351f2e92918f2b45c7",
+      "title": "Alpha Pavonis Storage Base",
+      "split": "control",
+      "xl": false,
+      "family": "control",
+      "reference_route_sha256": "58a805eb2818dd535a21745de28a9048a483e83b1dae6f0f6e208c0d8f4b8b9d",
+      "catalog_route_sha256": "27b6e96ca1c89d37a53c647a44705adbefe83091cc824d6b0564bab7b97b4ffb",
+      "reference_prefix": 7,
+      "reference_problem": "",
+      "complete_arms": [
+        "reference",
+        "inspect",
+        "keys",
+        "unlock",
+        "exit_first",
+        "budget4",
+        "continuous",
+        "blue",
+        "red",
+        "gold",
+        "entry",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "positive_control",
+      "historical_simulation": {
+        "status": "ok",
+        "frames": 5109,
+        "objectives": 6
+      },
+      "geometry": {
+        "rooms": 499,
+        "portal_rooms": 495,
+        "portal_and_transport_rooms": 495,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 495,
+          "keys": [
+            1,
+            2,
+            3
+          ],
+          "ordinary_exit_face_passable": true
+        }
+      },
+      "authored_normal_faces": [
+        [
+          62,
+          4,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "49-pmlev3",
+      "archive": "pmines_v11.7z",
+      "descriptor": "pmines.mn2",
+      "target_index": 0,
+      "ordinal": 13,
+      "member": "pmlev3.rl2",
+      "member_sha256": "9b1854979641d8ef4196d104f830990d893d027a7afcf2b5eb7588c6f350eeb7",
+      "title": "Cybernetic Menaces Res. Lab.",
+      "split": "held_out",
+      "xl": true,
+      "family": "planner_budget",
+      "reference_route_sha256": "bde4fdcac68087961e96bc3e792e0694e637dc753d0c490616260a8aaf604ea7",
+      "catalog_route_sha256": "bde4fdcac68087961e96bc3e792e0694e637dc753d0c490616260a8aaf604ea7",
+      "reference_prefix": 20,
+      "reference_problem": "shared route planning reached its work budget",
+      "complete_arms": [],
+      "priority_group": "authored_transport",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 4339,
+        "portal_rooms": 4253,
+        "portal_and_transport_rooms": 4338,
+        "normal_in_portals": false,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 467,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          4238,
+          4,
+          38
+        ]
+      ],
+      "budget_trials": {
+        "inspect": {
+          "prefix": 20,
+          "diagnostic": "shared route planning reached its work budget",
+          "work": [
+            2000000,
+            2000000,
+            1,
+            836
+          ]
+        },
+        "budget4": {
+          "prefix": 20,
+          "diagnostic": "shared route planning reached its work budget",
+          "work": [
+            8000000,
+            8000000,
+            1,
+            3340
+          ]
+        }
+      }
+    },
+    {
+      "id": "50-pmlev3",
+      "archive": "pmkartsal-3l-demo-v1.0.rar",
+      "descriptor": "kartsal.mn2",
+      "target_index": 0,
+      "ordinal": 3,
+      "member": "pmlev3.rl2",
+      "member_sha256": "7f28c69846913faafa1c4df460c542907baa997ef94bbdbc09b55276c2cd827f",
+      "title": "Cybernetic Menaces Res. Lab.",
+      "split": "held_out",
+      "xl": true,
+      "family": "planner_budget",
+      "reference_route_sha256": "8b78b85255b86f219c59256d23384eb8535b6d07668916add77d1523d0c81564",
+      "catalog_route_sha256": "0254ff969c0f9a00e2326f37b85828a05daae375cae5b8b7f34b2df26095e857",
+      "reference_prefix": 20,
+      "reference_problem": "shared route planning reached its work budget",
+      "complete_arms": [],
+      "priority_group": "authored_transport",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 4340,
+        "portal_rooms": 4253,
+        "portal_and_transport_rooms": 4338,
+        "normal_in_portals": false,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 467,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          4238,
+          4,
+          38
+        ]
+      ],
+      "budget_trials": {
+        "inspect": {
+          "prefix": 20,
+          "diagnostic": "shared route planning reached its work budget",
+          "work": [
+            2000000,
+            2000000,
+            1,
+            888
+          ]
+        },
+        "budget4": {
+          "prefix": 20,
+          "diagnostic": "shared route planning reached its work budget",
+          "work": [
+            8000000,
+            8000000,
+            1,
+            3521
+          ]
+        }
+      }
+    },
+    {
+      "id": "51-darkmatr",
+      "archive": "po2.7z",
+      "descriptor": "darkmatr.mn2",
+      "target_index": 0,
+      "ordinal": 0,
+      "member": "darkmatr.rl2",
+      "member_sha256": "df8d638050e3e835f88ec52d53aaa8f91801f0d02f21c7fd3f10242866bddaa9",
+      "title": "Dark Matter",
+      "split": "development",
+      "xl": false,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "f844fa47c84268e69b00be0c0779a83b3d6a2fc29e4bcd39037f105f91c08dfb",
+      "catalog_route_sha256": "f844fa47c84268e69b00be0c0779a83b3d6a2fc29e4bcd39037f105f91c08dfb",
+      "reference_prefix": 1,
+      "reference_problem": "route target unreachable",
+      "complete_arms": [],
+      "priority_group": "objective_access",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 531,
+        "portal_rooms": 531,
+        "portal_and_transport_rooms": 531,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": true,
+        "coarse": {
+          "rooms": 492,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          259,
+          5,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "52-eliter",
+      "archive": "po2.7z",
+      "descriptor": "pluton2.mn2",
+      "target_index": 1,
+      "ordinal": 1,
+      "member": "eliter.rl2",
+      "member_sha256": "8f717d80977bbdfc5ae25adebafeb42b5f327b80e6aeaba61defb23fb0619bb4",
+      "title": "Recon Ship-Eliter",
+      "split": "control",
+      "xl": false,
+      "family": "control",
+      "reference_route_sha256": "cebc350b1b9c7d7810ba41ca6a1980da34d777f2096575368aaf50dd9e51796d",
+      "catalog_route_sha256": "a005d68a05886b1fba8035e7e21467e6c0a10362862cfe20716f31940fe32795",
+      "reference_prefix": 6,
+      "reference_problem": "",
+      "complete_arms": [
+        "reference",
+        "inspect",
+        "keys",
+        "unlock",
+        "exit_first",
+        "budget4",
+        "continuous",
+        "blue",
+        "red",
+        "gold",
+        "entry",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "positive_control",
+      "historical_simulation": {
+        "status": "ok",
+        "frames": 1768,
+        "objectives": 5
+      },
+      "geometry": {
+        "rooms": 441,
+        "portal_rooms": 441,
+        "portal_and_transport_rooms": 441,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 439,
+          "keys": [
+            1,
+            2
+          ],
+          "ordinary_exit_face_passable": true
+        }
+      },
+      "authored_normal_faces": [
+        [
+          181,
+          1,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "53-asteroid",
+      "archive": "po2.7z",
+      "descriptor": "pluton2.mn2",
+      "target_index": 1,
+      "ordinal": 6,
+      "member": "asteroid.rl2",
+      "member_sha256": "c85f86fdc1cc657ed215d5e0349bc42f988dbb32f9e834c23866c0800ace7365",
+      "title": "Asteriod Attack",
+      "split": "held_out",
+      "xl": false,
+      "family": "target_or_exit_unreachable",
+      "reference_route_sha256": "f844fa47c84268e69b00be0c0779a83b3d6a2fc29e4bcd39037f105f91c08dfb",
+      "catalog_route_sha256": "f844fa47c84268e69b00be0c0779a83b3d6a2fc29e4bcd39037f105f91c08dfb",
+      "reference_prefix": 1,
+      "reference_problem": "route target unreachable",
+      "complete_arms": [
+        "exit_first"
+      ],
+      "priority_group": "alternate_exit_switch",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 377,
+        "portal_rooms": 376,
+        "portal_and_transport_rooms": 376,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 0,
+        "native_direct_normal_room": true,
+        "coarse": {
+          "rooms": 373,
+          "keys": [],
+          "ordinary_exit_face_passable": true
+        }
+      },
+      "authored_normal_faces": [
+        [
+          4,
+          4,
+          5
+        ]
+      ],
+      "verified_normal_endpoint": {
+        "exit_first": true
+      }
+    },
+    {
+      "id": "54-hyperion",
+      "archive": "prophxl131beta.zip",
+      "descriptor": "prophxl.mn2",
+      "target_index": 0,
+      "ordinal": 5,
+      "member": "hyperion.rl2",
+      "member_sha256": "e2931fbb9d9b0e943bfe17bbfd2b81ca66983d23043b19719d33f6ff7ffe100d",
+      "title": "Omega Station Hyperion",
+      "split": "development",
+      "xl": true,
+      "family": "scenery_continuation",
+      "reference_route_sha256": "cd7b903c8836050a45653ac4c67554124ebb53047179b5d273ff786cee605bcb",
+      "catalog_route_sha256": "c8409f62ae91260203c7aca046a9cd3874618fabf6196eb291ffe8162cfddfad",
+      "reference_prefix": 8,
+      "reference_problem": "scenery switches require a continuous continuation",
+      "complete_arms": [
+        "keys",
+        "blue",
+        "red",
+        "gold"
+      ],
+      "priority_group": "earned_key_or_opener",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 743,
+        "portal_rooms": 743,
+        "portal_and_transport_rooms": 743,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 195,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          546,
+          1,
+          12
+        ]
+      ]
+    },
+    {
+      "id": "55-satelit",
+      "archive": "saturn.7z",
+      "descriptor": "saturn_e.mn2",
+      "target_index": 0,
+      "ordinal": 1,
+      "member": "satelit.rl2",
+      "member_sha256": "233af0b281c918a2d0db2646b679ad1efad85fa764bc3b20d814a3a074486cde",
+      "title": "Mienen-Controll-Station",
+      "split": "control",
+      "xl": false,
+      "family": "control",
+      "reference_route_sha256": "3b929ca8f0bb509f05d3bc14f2a3302f12972b1bb19e3a701369cac31d9adc10",
+      "catalog_route_sha256": "60f84cca87543b689a250abd178d31d902751e66face09fc6c264f476f209eb6",
+      "reference_prefix": 5,
+      "reference_problem": "",
+      "complete_arms": [
+        "reference",
+        "inspect",
+        "keys",
+        "unlock",
+        "exit_first",
+        "budget4",
+        "continuous",
+        "blue",
+        "red",
+        "gold",
+        "entry",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "positive_control",
+      "historical_simulation": {
+        "status": "ok",
+        "frames": 2477,
+        "objectives": 4
+      },
+      "geometry": {
+        "rooms": 899,
+        "portal_rooms": 899,
+        "portal_and_transport_rooms": 899,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 874,
+          "keys": [
+            1,
+            2,
+            3
+          ],
+          "ordinary_exit_face_passable": true
+        }
+      },
+      "authored_normal_faces": [
+        [
+          555,
+          0,
+          10
+        ]
+      ]
+    },
+    {
+      "id": "56-prom-no",
+      "archive": "saturn.7z",
+      "descriptor": "saturn_e.mn2",
+      "target_index": 0,
+      "ordinal": 2,
+      "member": "prom-no.rl2",
+      "member_sha256": "543ce61b2add622a9788325481c349045fecb1ef46dee83194d8d8e885ada03f",
+      "title": "Prometheus Nord-Ost Mine",
+      "split": "development",
+      "xl": false,
+      "family": "switch_or_door",
+      "reference_route_sha256": "ef7777462fecfa438d3dd86e0779ab76073f26249b345704e2d2610d24b38fd0",
+      "catalog_route_sha256": "468d8578098e9c35d898e99ebd6ad38b4d0c562c82e38e2b5a317a64daed0714",
+      "reference_prefix": 1,
+      "reference_problem": "switch activation route unresolved",
+      "complete_arms": [
+        "unlock"
+      ],
+      "priority_group": "earned_key_or_opener",
+      "historical_simulation": {
+        "status": "failed",
+        "frames": 0,
+        "objectives": 0
+      },
+      "geometry": {
+        "rooms": 895,
+        "portal_rooms": 895,
+        "portal_and_transport_rooms": 895,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 884,
+          "keys": [
+            1,
+            2,
+            3
+          ],
+          "ordinary_exit_face_passable": true
+        }
+      },
+      "authored_normal_faces": [
+        [
+          430,
+          1,
+          21
+        ]
+      ]
+    },
+    {
+      "id": "57-mond-tit",
+      "archive": "saturn.7z",
+      "descriptor": "saturn_e.mn2",
+      "target_index": 0,
+      "ordinal": 6,
+      "member": "mond-tit.rl2",
+      "member_sha256": "f56558cfae1d568f5ab249c4264e498e4e2ebe9b3eac9aa42e0ba0dbbf84167f",
+      "title": "PTMC-Mondbasis auf Titan",
+      "split": "held_out",
+      "xl": false,
+      "family": "switch_or_door",
+      "reference_route_sha256": "35d55ac05faf4091ef1162276688b9da4d1182d3f5a5cb33d66fd94ef4431373",
+      "catalog_route_sha256": "43108c33f78142bacf42159d4367b75bab1cf9dcf391a3bd399458a09f8ba337",
+      "reference_prefix": 5,
+      "reference_problem": "conditional hidden door cannot be unlocked",
+      "complete_arms": [
+        "keys",
+        "unlock",
+        "continuous",
+        "blue",
+        "gold",
+        "probe",
+        "turns"
+      ],
+      "priority_group": "physical_passage",
+      "historical_simulation": {
+        "status": "timeout",
+        "frames": 5764,
+        "objectives": 1
+      },
+      "geometry": {
+        "rooms": 900,
+        "portal_rooms": 899,
+        "portal_and_transport_rooms": 899,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 2,
+        "primary_in_portals_or_transport": 2,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 115,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          494,
+          4,
+          26
+        ]
+      ],
+      "verified_normal_endpoint": {
+        "continuous": true
+      }
+    },
+    {
+      "id": "58-weaptest",
+      "archive": "wshock20.7z",
+      "descriptor": "wshock20.mn2",
+      "target_index": 0,
+      "ordinal": -1,
+      "member": "weaptest.rl2",
+      "member_sha256": "a304124ca5b8f87359eb85a9a0ea1b2ad0b5c146b5f68fb46bf23f80249cf6ae",
+      "title": "PTMC Weapon Test Facility",
+      "split": "development",
+      "xl": true,
+      "family": "scenery_continuation",
+      "reference_route_sha256": "06baf86eed21ec8ba83f21814871ffd1f1fd646b6bf56e73b54755db097e3010",
+      "catalog_route_sha256": "4135dff42f077c652249a00d91829551bd2e210941e27564f27b0f8c1964940e",
+      "reference_prefix": 3,
+      "reference_problem": "scenery switches require a continuous continuation",
+      "complete_arms": [],
+      "priority_group": "post_action_continuation",
+      "historical_simulation": null,
+      "geometry": {
+        "rooms": 900,
+        "portal_rooms": 898,
+        "portal_and_transport_rooms": 898,
+        "normal_in_portals": true,
+        "normal_in_portals_or_transport": true,
+        "primary_count": 1,
+        "primary_in_portals_or_transport": 1,
+        "native_direct_normal_room": false,
+        "coarse": {
+          "rooms": 559,
+          "keys": [],
+          "ordinary_exit_face_passable": false
+        }
+      },
+      "authored_normal_faces": [
+        [
+          54,
+          2,
+          85
+        ]
+      ]
+    }
+  ],
+  "priority_groups": {
+    "earned_key_or_opener": 16,
+    "authored_transport": 7,
+    "positive_control": 7,
+    "physical_passage": 10,
+    "post_action_continuation": 8,
+    "objective_access": 5,
+    "excluded_sealed_exit": 3,
+    "search_repetition": 1,
+    "alternate_exit_switch": 2
+  },
+  "historical_simulation_outcomes": {
+    "no_exact_row": 16,
+    "failed": 32,
+    "unsupported": 1,
+    "timeout": 3
+  },
+  "recipe_sha256": {
+    "flight.py": "90757d773454fc59ab73913cc39353db5b3bfd8101e7552fab5c7dadb4a291c2",
+    "install.py": "d0d1660a1554caee1dfb778f537c438a12d6320b5a80eadc4ad1e1246719d4e0",
+    "partition.py": "016557ef830b6aeb893e7832c88e2624490a6911d3d3cb53d2011b1de869d91b",
+    "prepare.py": "217a4dc92177addc9a29917e2db503f3b5c2975791f160e640fa5a848b9e2f16",
+    "report.py": "db42bccfd44ebef614ab3aeb1abb67a94578fd290702727a71cb807d32ef9dac",
+    "run.py": "cf85e2b00754472b2d3207118e76037d1c0f0c0cf6f7f832154c98de80e38988",
+    "sealed.py": "1858faa39fc16ddca8d01f76dbc41b8416c75afc399e78ec23fb74702988972d",
+    "second.py": "92c1dc625bcd30bb14369a866b9d3251778e8e3fc964c6d1781ea2bdb5bfbd6f",
+    "third.py": "af4ba0e2724c46b65077f5ee073c56cf61a060461a48734420f18c90653a071f",
+    "topology.py": "3800dd84c3d127a453f7e2667c6ccf28256698f12306befce648d0d7234020e3",
+    "turns.py": "97e00edeabdd7597fa9ca9e007325eb3565b0418a83fd6b59017ec2530b05416"
+  }
+}

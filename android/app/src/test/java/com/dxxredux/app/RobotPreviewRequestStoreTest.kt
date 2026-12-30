@@ -1,16 +1,24 @@
 package com.dxxredux.app
 
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class RobotPreviewRequestStoreTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun baseRequestDoesNotRequireMissionOrLevelContext() {
-        val root = testRoot("base")
+        val root = temporaryFolder.root
         val cacheDir = File(root, "cache").apply { mkdirs() }
         val dataDir = File(root, "data").apply { mkdirs() }
 
@@ -26,6 +34,66 @@ class RobotPreviewRequestStoreTest {
     }
 
     @Test
+    fun failedStartOnlyRemovesItsOwnRequest() {
+        val cache = temporaryFolder.newFolder("cache")
+        val data = temporaryFolder.newFolder("data")
+
+        fun create() = RobotPreviewRequestStore.createBase(cache, "d2", data, 1, "Robot 1")
+
+        lateinit var started: PreviewLaunchRequest
+        runBlocking { launchPreviewRequest(cache, ::create) { started = it } }
+        lateinit var failed: PreviewLaunchRequest
+        val failure =
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking {
+                    launchPreviewRequest(cache, ::create) {
+                        failed = it
+                        error("No activity")
+                    }
+                }
+            }
+
+        assertEquals("No activity", failure.message)
+        assertFalse(failed.requestFile.parentFile!!.exists())
+        assertTrue(started.requestFile.isFile)
+        assertTrue(started.delete(cache))
+    }
+
+    @Test
+    fun cancellationBeforeTheUiReceivesTheRequestReleasesTheDirectory() {
+        val cache = temporaryFolder.newFolder("cache")
+        val data = temporaryFolder.newFolder("data")
+        lateinit var prepared: PreviewLaunchRequest
+        runBlocking {
+            launch {
+                launchPreviewRequest(
+                    cache,
+                    prepare = {
+                        prepared = RobotPreviewRequestStore.createBase(cache, "d1", data, 1, "Robot 1")
+                        cancel()
+                        prepared
+                    },
+                    start = { error("Cancelled preview must not launch") },
+                )
+            }.join()
+        }
+        assertFalse(prepared.requestFile.parentFile!!.exists())
+    }
+
+    @Test
+    fun missingBaseDataPathCannotDefaultToTheWorkingDirectory() {
+        val cache = temporaryFolder.newFolder("cache")
+        val data = temporaryFolder.newFolder("data")
+        val file = RobotPreviewRequestStore.createBase(cache, "d2", data, 1, "Robot 1").requestFile
+        val request = JSONObject(file.readText())
+        request.remove("data_dir")
+        file.writeText(request.toString())
+        assertThrows(IllegalArgumentException::class.java) {
+            RobotPreviewRequestStore.validateForLaunch(cache, file.path, "d2")
+        }
+    }
+
+    @Test
     fun baseRobotBrowserIsAvailableFromCoreDataFiles() {
         assertEquals("d1", RobotPreviewRequestStore.baseGameForFile("DESCENT.HOG"))
         assertEquals("d1", RobotPreviewRequestStore.baseGameForFile("descent.pig"))
@@ -36,12 +104,12 @@ class RobotPreviewRequestStoreTest {
 
     @Test
     fun requestRetainsRobotAndSourceLevelContext() {
-        val root = testRoot("create")
+        val root = temporaryFolder.root
         val cacheDir = File(root, "cache").apply { mkdirs() }
         val dataDir = File(root, "data").apply { mkdirs() }
         val level = File(dataDir, "preview.rl2").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val item = robotItem(60)
-        val row = levelRow(level.name, item)
+        val row = previewLevelRow(level.name, item)
         val target =
             LevelMetadataTarget(
                 displayName = level.name,
@@ -68,24 +136,28 @@ class RobotPreviewRequestStoreTest {
     @Test
     fun sourceLevelIsTheLevelThatContainsTheReplacement() {
         val wanted = robotItem(60)
-        val unrelated = levelRow("level1.rl2", robotItem(4))
-        val source = levelRow("level4.rl2", wanted)
+        val unrelated = previewLevelRow("level1.rl2", robotItem(4))
+        val source = previewLevelRow("level4.rl2", wanted)
 
-        assertEquals(source, RobotPreviewRequestStore.findSourceLevel(listOf(unrelated, source), wanted))
+        val failed = source.copy(levelFile = "failed.rl2", status = "failed")
+        val unnamed = source.copy(levelFile = "")
+        val candidates = listOf(unrelated, failed, unnamed, source)
+        assertEquals(source, RobotPreviewRequestStore.findSourceLevel(candidates, wanted))
+        assertEquals(listOf(unrelated, source), RobotPreviewRequestStore.navigationEntries(candidates).map { it.first })
     }
 
     @Test
     fun missionNavigationIsIndependentOfStartingRobotAndPreservesVariants() {
-        val root = testRoot("mission-navigation")
+        val root = temporaryFolder.root
         val cacheDir = File(root, "cache").apply { mkdirs() }
         val dataDir = File(root, "data").apply { mkdirs() }
         val level = File(dataDir, "early.rl2").apply { writeBytes(byteArrayOf(1)) }
         val earlyRobot = robotItem(4)
         val laterRobot = robotItem(60)
         val variant = earlyRobot.copy(fields = earlyRobot.fields.map { it.copy(mod = 300) })
-        val early = levelRow(level.name, earlyRobot)
-        val later = levelRow("later.rl2", laterRobot)
-        val variantLevel = levelRow("variant.rl2", variant)
+        val early = previewLevelRow(level.name, earlyRobot)
+        val later = previewLevelRow("later.rl2", laterRobot)
+        val variantLevel = previewLevelRow("variant.rl2", variant)
         val levels = listOf(early, later, early.copy(levelFile = "duplicate.rl2"), variantLevel)
         val target =
             LevelMetadataTarget(
@@ -128,52 +200,4 @@ class RobotPreviewRequestStoreTest {
                     ),
                 ),
         )
-
-    private fun levelRow(
-        levelFile: String,
-        item: LevelMetadataReplacementItem,
-    ) = LevelMetadataLevelRow(
-        levelNum = 1,
-        secret = false,
-        levelName = "Preview",
-        levelFile = levelFile,
-        robots = 0,
-        hostages = 0,
-        secrets = 0,
-        matcens = 0,
-        energyCenters = 0,
-        mineVolume = 0.0,
-        mineVolumeNormalized = 0.0,
-        mineVolumeText = "",
-        travelDistance = 0.0,
-        travelTimeSeconds = 0,
-        travelTimeText = "",
-        guidebotCount = 0,
-        guidebotPlaced = false,
-        guidebotAccessible = false,
-        guidebotPlacementNote = "",
-        guidebotNote = "",
-        routeStatus = "ok",
-        routeProblem = "",
-        routeNote = "",
-        routeSteps = emptyList(),
-        status = "ok",
-        problems = emptyList(),
-        notes = emptyList(),
-        replacementGroups =
-            listOf(
-                LevelMetadataReplacementGroup(
-                    kind = "robot_changes",
-                    label = "Robot changes",
-                    summary = "1 change",
-                    items = listOf(item),
-                ),
-            ),
-    )
-
-    private fun testRoot(name: String): File =
-        File("build/test-robot-preview-request/$name").absoluteFile.apply {
-            deleteRecursively()
-            mkdirs()
-        }
 }

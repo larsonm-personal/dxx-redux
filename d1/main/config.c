@@ -40,7 +40,7 @@ COPYRIGHT 1993-1998 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "android_graphics_safety.h"
 #define GRAPHICS_CONFIG_VALUE(key, value) android_graphics_safety_config_write_value(key, value)
 #include "playsave.h"
-#include "coop_save.h"
+#include "playsave_android_shared.h"
 #include "android_graphics_options.h"
 #include "auto_net.h"
 #endif
@@ -261,7 +261,7 @@ int ReadConfigFile()
 				p = strchr( GameCfg.LastPlayer, '\n');
 				if ( p ) *p = 0;
 #ifdef ANDROID
-				if (!strcmp(GameCfg.LastPlayer, COOP_AUTOSAVE_CALLSIGN))
+				if (!android_is_real_pilot_callsign(GameCfg.LastPlayer))
 					GameCfg.LastPlayer[0] = '\0';
 #endif
 			}

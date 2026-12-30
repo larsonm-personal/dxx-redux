@@ -549,23 +549,15 @@ int coop_validate_secret_travel(const coop_campaign_travel *travel)
 {
 #ifdef DXX_BUILD_DESCENT_II
 	coop_campaign destination = { 0 };
-	if (!travel || !(Game_mode & GM_MULTI_COOP) || EMULATING_D1 ||
-	    travel->source_level != Current_level_num || travel->source_generation != campaign_live.generation ||
-	    strcmp(travel->mission, Current_mission_filename)) return 0;
+	if (!(Game_mode & GM_MULTI_COOP) || EMULATING_D1 ||
+	    !coop_campaign_can_commit_travel(&campaign_live, travel) ||
+	    travel->source_level != Current_level_num || strcmp(travel->mission, Current_mission_filename)) return 0;
 	if (travel->action == COOP_CAMPAIGN_ENDGAME)
-		return coop_campaign_valid(&campaign_live) && Current_level_num < 0 &&
-		       !campaign_live.base_returnable && campaign_live.entered_from == Last_level &&
-		       !travel->destination.level && !travel->destination.state && !travel->destination.size && !travel->destination.data &&
-		       !travel->next.active_level && !travel->next.world_count;
-	if (!coop_campaign_valid(&travel->next) || !coop_campaign_worlds_valid(&travel->next)) return 0;
-	if (travel->action == COOP_CAMPAIGN_ENTER) {
-		if (!Netgame.AllowSecretWarps || travel->destination.level >= 0 || travel->destination.level < Last_secret_level) return 0;
-	} else if (travel->action == COOP_CAMPAIGN_RETURN) {
-		if (!campaign_live.base_returnable || travel->destination.level != campaign_live.entered_from) return 0;
-	} else if (travel->action == COOP_CAMPAIGN_ADVANCE) {
-		if (campaign_live.base_returnable || campaign_live.entered_from >= Last_level ||
-		    travel->destination.level != campaign_live.entered_from + 1 || travel->destination.size) return 0;
-	} else return 0;
+		return campaign_live.entered_from == Last_level;
+	if (travel->action == COOP_CAMPAIGN_ENTER &&
+	    (!Netgame.AllowSecretWarps || travel->destination.level < Last_secret_level)) return 0;
+	if (travel->action == COOP_CAMPAIGN_ADVANCE && campaign_live.entered_from >= Last_level) return 0;
+	if (!coop_campaign_worlds_valid(&travel->next)) return 0;
 	/* Validate the detached destination with the same nonrecursive raw-save
 	 * checks as dormant worlds, before acknowledging the prepared campaign */
 	memcpy(destination.mission, travel->mission, sizeof(destination.mission));
@@ -853,9 +845,9 @@ void coop_restore_status_failed(void)
 #endif
 }
 
-const char *coop_restore_status_message(int *is_error)
+const char *coop_restore_status_message(int *is_error, int *download_percent)
 {
-	const char *transfer = multi_save_transfer_status(NULL);
+	const char *transfer = multi_save_transfer_status(download_percent);
 	if (transfer) {
 		if (is_error) *is_error = 0;
 		return transfer;
@@ -1976,28 +1968,6 @@ static uint32_t coop_progress_inventory_checksum(const void *data, size_t size)
 	return hash;
 }
 
-static int coop_progress_inventory_publish(const char *temporary,
-                                           const char *filename)
-{
-	char backup[PATH_MAX];
-	int had_prior;
-
-	if (snprintf(backup, sizeof(backup), "%s.bak", filename) >= (int) sizeof(backup))
-		return 0;
-	PHYSFS_delete(backup);
-	had_prior = PHYSFSX_exists(filename, 0);
-	if (had_prior && !PHYSFSX_rename(filename, backup))
-		return 0;
-	if (!PHYSFSX_rename(temporary, filename)) {
-		if (had_prior)
-			PHYSFSX_rename(backup, filename);
-		return 0;
-	}
-	if (had_prior)
-		PHYSFS_delete(backup);
-	return 1;
-}
-
 static void coop_write_progress_inventory(void)
 {
 	char scoped_inventory[PATH_MAX];
@@ -2059,7 +2029,7 @@ static void coop_write_progress_inventory_file(const char *filename)
 	write_ok = write_ok && (!recovery_count || PHYSFS_write(fp, recovery, sizeof(*recovery), recovery_count) == recovery_count);
 	write_ok = write_ok && PHYSFS_flush(fp);
 	write_ok = PHYSFS_close(fp) && write_ok;
-	if (!write_ok || !coop_progress_inventory_publish(temporary, filename)) {
+	if (!write_ok || !state_android_publish_single_file(temporary, filename)) {
 		PHYSFS_delete(temporary);
 		con_printf(CON_URGENT, "coop_save: failed to publish progress inventory\n");
 		return;

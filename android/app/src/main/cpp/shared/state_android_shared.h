@@ -42,6 +42,8 @@ void state_android_restore_music_source_from_meta(const android_save_meta_disk *
 void state_android_restore_matcen_mode_from_meta(const android_save_meta_disk *meta);
 void state_android_restore_player_flight_state(void);
 void state_android_prepare_modal_error_background(const char *reason);
+/* Publish a closed staged file and restore the previous file on rename failure. */
+int state_android_publish_single_file(const char *temporary, const char *filename);
 int state_android_save_to_path(const char *filename, const char *desc,
                                int save_kind, int blank_thumbnail);
 int state_save_to_memory(rewind_memory_buffer *buffer, const char *desc,

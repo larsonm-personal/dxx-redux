@@ -102,7 +102,7 @@ Java_com_dxxredux_app_MainActivity_nativeSetSurface(JNIEnv *env, jobject thiz, j
 }
 
 JNIEXPORT void JNICALL
-Java_com_dxxredux_app_LevelPreviewActivity_nativeSetSurfaceSize(JNIEnv *env, jobject thiz, jint width, jint height)
+Java_com_dxxredux_app_PreviewActivity_nativeSetSurfaceSize(JNIEnv *env, jobject thiz, jint width, jint height)
 {
 	(void) env;
 	(void) thiz;
@@ -110,22 +110,7 @@ Java_com_dxxredux_app_LevelPreviewActivity_nativeSetSurfaceSize(JNIEnv *env, job
 }
 
 JNIEXPORT void JNICALL
-Java_com_dxxredux_app_LevelPreviewActivity_nativeSetSurface(JNIEnv *env, jobject thiz, jobject surface)
-{
-	(void) thiz;
-	android_set_surface(env, surface);
-}
-
-JNIEXPORT void JNICALL
-Java_com_dxxredux_app_RobotPreviewActivity_nativeSetSurfaceSize(JNIEnv *env, jobject thiz, jint width, jint height)
-{
-	(void) env;
-	(void) thiz;
-	android_set_surface_size(width, height);
-}
-
-JNIEXPORT void JNICALL
-Java_com_dxxredux_app_RobotPreviewActivity_nativeSetSurface(JNIEnv *env, jobject thiz, jobject surface)
+Java_com_dxxredux_app_PreviewActivity_nativeSetSurface(JNIEnv *env, jobject thiz, jobject surface)
 {
 	(void) thiz;
 	android_set_surface(env, surface);

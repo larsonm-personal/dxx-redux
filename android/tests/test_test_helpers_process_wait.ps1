@@ -63,6 +63,9 @@ if (-not (Test-AutomationResultRunId -Result $legacyResult -ExpectedRunId "")) {
     throw 'Legacy uncorrelated result was rejected'
 }
 
+if ((Get-TestStatusFromExitCode -ExitCode $null) -ne 'FAIL') {
+    throw 'An unavailable exit code must fail the test'
+}
 $expectedStatuses = @{
     "0:False:False" = "PASS"
     "1:False:False" = "FAIL"

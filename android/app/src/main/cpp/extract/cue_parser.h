@@ -64,6 +64,7 @@ typedef struct {
  * cue_text     : NUL-terminated CUE sheet contents
  * bin_sizes    : array of BIN file sizes in bytes, indexed by file_index.
  *                Used to compute the last track's sector count in each file.
+ *                Known sizes must end on a complete sector boundary.
  *                May be NULL (sector counts left as 0 for last-in-file tracks).
  * num_bin_sizes: number of entries in bin_sizes
  * out          : receives the parsed disc structure

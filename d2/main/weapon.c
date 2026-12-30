@@ -1059,66 +1059,63 @@ int	Seismic_tremor_volume;
 
 int	Seismic_sound = SOUND_SEISMIC_DISTURBANCE_START;
 
-//	If a smega missile been detonated, rock the mine!
+static void start_seismic_sound(void)
+{
+	if (Seismic_sound_playing)
+		return;
+
+	digi_play_sample_looping(Seismic_sound, F1_0, -1, -1);
+	Seismic_sound_playing = 1;
+	// FX RNG: sound only, this just jitters seismic rumble cadence
+	Next_seismic_sound_time = GameTime64 + d_rand_fx()/2;
+}
+
+static void apply_seismic_tremor(fix64 intensity)
+{
+	fix scale, rx, rz;
+	const int strength = intensity < 1 ? 1 : intensity > 16 ? 16 : (int)intensity;
+
+	Seismic_tremor_volume += strength;
+	if (!d_tick_step)
+		return;
+
+	// SIM RNG: these rolls directly shake player and buddy physics
+	scale = 3*F1_0/16 + (F1_0*(16-strength))/32;
+	rx = fixmul(d_rand() - 16384, scale);
+	rz = fixmul(d_rand() - 16384, scale);
+	ConsoleObject->mtype.phys_info.rotvel.x += rx;
+	ConsoleObject->mtype.phys_info.rotvel.z += rz;
+
+	//	Shake the buddy!
+	if (Buddy_objnum != -1) {
+		Objects[Buddy_objnum].mtype.phys_info.rotvel.x += rx*4;
+		Objects[Buddy_objnum].mtype.phys_info.rotvel.z += rz*4;
+	}
+	//	Shake a guided missile!
+	Seismic_tremor_magnitude += rx;
+}
+
+//	If a smega missile has been detonated, rock the mine!
 //	This should be called every frame.
 //	Maybe this should affect all robots, being called when they get their physics done.
 void rock_the_mine_frame(void)
 {
-	int	i;
+	int i;
 
-	for (i=0; i<MAX_SMEGA_DETONATES; i++) {
-
-		if (Smega_detonate_times[i] != 0) {
-			fix	delta_time = GameTime64 - Smega_detonate_times[i];
-
-			if (!Seismic_sound_playing) {
-				digi_play_sample_looping(Seismic_sound, F1_0, -1, -1);
-				Seismic_sound_playing = 1;
-				// FX RNG: sound only, this just jitters seismic rumble cadence
-				Next_seismic_sound_time = GameTime64 + d_rand_fx()/2;
-			}
-
-			if (delta_time < SMEGA_SHAKE_TIME) {
-
-				//	Control center destroyed, rock the player's ship.
-				int	fc, rx, rz;
-				// -- fc = abs(delta_time - SMEGA_SHAKE_TIME/2);
-				//	Changed 10/23/95 to make decreasing for super mega missile.
-				fc = (SMEGA_SHAKE_TIME - delta_time)/2;
-				fc /= SMEGA_SHAKE_TIME/32;
-				if (fc > 16)
-					fc = 16;
-
-				if (fc == 0)
-					fc = 1;
-
-				Seismic_tremor_volume += fc;
-
-				if (d_tick_step)
-				{
-					// SIM RNG: these rolls directly shake player and buddy physics
-					rx = fixmul(d_rand() - 16384, 3*F1_0/16 + (F1_0*(16-fc))/32);
-					rz = fixmul(d_rand() - 16384, 3*F1_0/16 + (F1_0*(16-fc))/32);
-
-					ConsoleObject->mtype.phys_info.rotvel.x += rx;
-					ConsoleObject->mtype.phys_info.rotvel.z += rz;
-
-					//	Shake the buddy!
-					if (Buddy_objnum != -1) {
-						Objects[Buddy_objnum].mtype.phys_info.rotvel.x += rx*4;
-						Objects[Buddy_objnum].mtype.phys_info.rotvel.z += rz*4;
-					}
-					//	Shake a guided missile!
-					Seismic_tremor_magnitude += rx;
-				}
-
-			} else
-				Smega_detonate_times[i] = 0;
-
+	for (i = 0; i < MAX_SMEGA_DETONATES; ++i) {
+		fix64 elapsed;
+		if (!Smega_detonate_times[i])
+			continue;
+		elapsed = GameTime64 - Smega_detonate_times[i];
+		if (elapsed >= SMEGA_SHAKE_TIME) {
+			Smega_detonate_times[i] = 0;
+			continue;
 		}
-	}
 
-	//	Hook in the rumble sound effect here.
+		start_seismic_sound();
+		//	Changed 10/23/95 to make decreasing for super mega missile.
+		apply_seismic_tremor((SMEGA_SHAKE_TIME - elapsed) / (SMEGA_SHAKE_TIME / 16));
+	}
 }
 
 extern	int	Level_shake_frequency, Level_shake_duration;
@@ -1126,7 +1123,6 @@ extern	int	Level_shake_frequency, Level_shake_duration;
 extern void multi_send_seismic (fix64,fix64);
 #endif
 
-#define	SEISMIC_DISTURBANCE_DURATION	(F1_0*5)
 fix64	Seismic_disturbance_start_time = 0, Seismic_disturbance_end_time;
 
 // Absolute timestamps retain the original zero-inactive convention
@@ -1184,12 +1180,7 @@ int start_seismic_disturbance(void)
 	if (rval) {
 		Seismic_disturbance_start_time = GameTime64;
 		Seismic_disturbance_end_time = GameTime64 + Level_shake_duration;
-		if (!Seismic_sound_playing) {
-			digi_play_sample_looping(Seismic_sound, F1_0, -1, -1);
-			Seismic_sound_playing = 1;
-			// FX RNG: sound only, this just jitters seismic rumble cadence
-			Next_seismic_sound_time = GameTime64 + d_rand_fx()/2;
-		}
+		start_seismic_sound();
 
 #ifdef NETWORK
 		if (Game_mode & GM_MULTI)
@@ -1200,46 +1191,20 @@ int start_seismic_disturbance(void)
 	return rval;
 }
 
-void seismic_disturbance_frame(void)
+static void seismic_disturbance_frame(void)
 {
-	if (Level_shake_frequency) {
-		if (((Seismic_disturbance_start_time < GameTime64) && (Seismic_disturbance_end_time > GameTime64)) || start_seismic_disturbance()) {
-			fix	delta_time;
-			int	fc, rx, rz;
+	fix64 elapsed, duration;
 
-			delta_time = GameTime64 - Seismic_disturbance_start_time;
+	if (!Level_shake_frequency)
+		return;
+	if ((GameTime64 <= Seismic_disturbance_start_time || GameTime64 >= Seismic_disturbance_end_time) &&
+	    !start_seismic_disturbance())
+		return;
 
-			fc = abs(delta_time - (Seismic_disturbance_end_time - Seismic_disturbance_start_time)/2);
-			fc /= F1_0/16;
-			if (fc > 16)
-				fc = 16;
-
-			if (fc == 0)
-				fc = 1;
-
-			Seismic_tremor_volume += fc;
-
-			if (d_tick_step)
-			{
-				// SIM RNG: these rolls directly shake player physics
-				rx = fixmul(d_rand() - 16384, 3*F1_0/16 + (F1_0*(16-fc))/32);
-				rz = fixmul(d_rand() - 16384, 3*F1_0/16 + (F1_0*(16-fc))/32);
-
-				ConsoleObject->mtype.phys_info.rotvel.x += rx;
-				ConsoleObject->mtype.phys_info.rotvel.z += rz;
-
-				//	Shake the buddy!
-				if (Buddy_objnum != -1) {
-					Objects[Buddy_objnum].mtype.phys_info.rotvel.x += rx*4;
-					Objects[Buddy_objnum].mtype.phys_info.rotvel.z += rz*4;
-				}
-				//	Shake a guided missile!
-				Seismic_tremor_magnitude += rx;
-			}
-		}
-	}
+	elapsed = GameTime64 - Seismic_disturbance_start_time;
+	duration = Seismic_disturbance_end_time - Seismic_disturbance_start_time;
+	apply_seismic_tremor(llabs(elapsed - duration/2) / (F1_0/16));
 }
-
 
 //	Call this when a smega detonates to start the process of rocking the mine.
 void smega_rock_stuff(void)

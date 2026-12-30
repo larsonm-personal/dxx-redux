@@ -1,5 +1,7 @@
 package com.dxxredux.app
 
+import android.content.ContentResolver
+import android.net.Uri
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -29,6 +31,12 @@ data class AudioTagMetadata(
     val metadata_truncated: Boolean = false,
     val properties: List<AudioTagProperty> = emptyList(),
 )
+
+// Keep the linked file open until the native path-based reader has finished
+internal fun <T> ContentResolver.withAudioFile(
+    uri: Uri,
+    read: (File) -> T,
+): T? = openFileDescriptor(uri, "r")?.use { descriptor -> read(File("/proc/self/fd/${descriptor.fd}")) }
 
 object AudioTagMetadataBridge {
     private val json = Json { ignoreUnknownKeys = true }

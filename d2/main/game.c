@@ -786,10 +786,6 @@ fix Last_afterburner_charge = 0;
 int	Ab_scale = 4;
 
 //	------------------------------------------------------------------------------------
-#ifdef NETWORK
-extern void multi_send_sound_function (char,char);
-#endif
-
 void do_afterburner_stuff(void)
 {
 #ifdef DXX_XL_RUNTIME
@@ -1725,8 +1721,9 @@ int game_handler(window *wind, d_event *event, void *data)
 #endif
 					restore_game_menus();
 			input_demo_record_reset_input_phase();
+			// The window is already unlinked and longjmp skips window_close's final free
+			d_free(wind);
 			longjmp(LeaveEvents, 0);
-			break;
 
 		default:
 			break;

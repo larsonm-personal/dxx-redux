@@ -10,7 +10,6 @@ import android.view.View
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,12 +18,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.mutableIntStateOf
@@ -47,11 +43,13 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Job
@@ -111,12 +109,14 @@ private fun moveActionButtonSelection(
     return row * ACTION_BUTTON_COLUMNS + column
 }
 
-private fun actionButtonModifier(selected: Boolean): Modifier =
-    if (selected) {
-        Modifier.border(3.dp, tvFocusBorderColor, actionButtonHighlightShape)
-    } else {
-        Modifier
-    }
+@Composable
+private fun Modifier.actionButtonHighlight(selected: Boolean): Modifier {
+    if (!selected) return this
+    // The mapping grid handles D-pad navigation itself, so Compose focus does not scroll it
+    val requester = remember { BringIntoViewRequester() }
+    LaunchedEffect(requester) { requester.bringIntoView() }
+    return bringIntoViewRequester(requester).border(3.dp, tvFocusBorderColor, actionButtonHighlightShape)
+}
 
 private fun refreshAxisIndicesForControl(controlId: String?): Pair<Set<Int>, Set<Int>> =
     when (controlId) {
@@ -130,24 +130,6 @@ private fun refreshAxisIndicesForControl(controlId: String?): Pair<Set<Int>, Set
         "DUp", "DDown" -> emptySet<Int>() to setOf(1)
         else -> emptySet<Int>() to emptySet()
     }
-
-// Result from StickPickerDialog including axis-as-buttons mode.
-private data class StickPickerResult(
-    val xFunc: String? = null,
-    val yFunc: String? = null,
-    val xResponse: ControllerAxisResponse,
-    val yResponse: ControllerAxisResponse,
-    val xInvert: Boolean = false,
-    val yInvert: Boolean = false,
-    val xButtonMode: Boolean = false,
-    val yButtonMode: Boolean = false,
-    val xNegFunc: String? = null,
-    val xPosFunc: String? = null,
-    val yNegFunc: String? = null,
-    val yPosFunc: String? = null,
-)
-
-// ── Abbreviations for on-canvas labels ──────────────────────────────────────
 
 private fun abbreviate(label: String): String =
     when (label) {
@@ -302,14 +284,12 @@ internal fun ControllerConfigPage(
     // Touch/dialog state
     val controlBounds = remember { mutableMapOf<String, Rect>() }
     var selectedControl by draft.state("selectedControl") { mutableStateOf<String?>(null) }
-    var showButtonPicker by draft.state("showButtonPicker") { mutableStateOf(false) }
-    var showStickPicker by draft.state("showStickPicker") { mutableStateOf(false) }
-    var showDpadPicker by draft.state("showDpadPicker") { mutableStateOf(false) }
     var showSlotDialog by draft.state("showSlotDialog") { mutableStateOf(false) }
     var showControllerPresetPicker by draft.state("showControllerPresetPicker") { mutableStateOf(false) }
     var showRawInputs by draft.state("showRawInputs") { mutableStateOf(false) }
     var showExitPrompt by remember { mutableStateOf(false) }
     var selectedActionButtonIndex by draft.state("selectedActionButtonIndex") { mutableIntStateOf(0) }
+    val highlightedAction = if (actionButtonHighlightVisible) selectedActionButtonIndex else -1
     SideEffect { onActionSelectionChanged(selectedActionButtonIndex) }
     LaunchedEffect(sectionTarget) {
         selectedActionButtonIndex =
@@ -397,7 +377,7 @@ internal fun ControllerConfigPage(
     val effectiveDpadAxes = floatArrayOf(hatX, hatY)
 
     LaunchedEffect(axisGeneration) {
-        if (showButtonPicker || showStickPicker || showDpadPicker) {
+        if (selectedControl != null) {
             logPickerState(
                 "live axisGen=$axisGeneration sel=${selectedControl ?: "<none>"} " +
                     "axes=[${"%.3f".format(
@@ -425,11 +405,6 @@ internal fun ControllerConfigPage(
                 )},${"%.3f".format(rx)},${"%.3f".format(ry)},${"%.3f".format(lt)},${"%.3f".format(rt)}]",
         )
         selectedControl = controlId
-        when {
-            controlId == "LS" || controlId == "RS" -> showStickPicker = true
-            controlId in DPAD_CONTROLS -> showDpadPicker = true
-            else -> showButtonPicker = true
-        }
         requestFreshAxisSample(controlId)
     }
 
@@ -471,7 +446,7 @@ internal fun ControllerConfigPage(
     val windowFocused by rememberUpdatedState(LocalWindowInfo.current.isWindowFocused)
 
     val pickerOpen =
-        showButtonPicker || showStickPicker || showDpadPicker || showRawInputs ||
+        selectedControl != null || showRawInputs ||
             showSlotDialog || showControllerPresetPicker || showExitPrompt
     val pickerOpenState by rememberUpdatedState(pickerOpen)
 
@@ -487,7 +462,7 @@ internal fun ControllerConfigPage(
     fun saveSelection() {
         try {
             controllerSlots =
-                ControllerConfigSlotRepository.saveActiveConfig(
+                ControllerConfigSlotRepository.saveActive(
                     context,
                     currentControllerConfigState(),
                     gameVariant,
@@ -511,7 +486,7 @@ internal fun ControllerConfigPage(
 
     fun exportSelection() {
         controllerSlots =
-            ControllerConfigSlotRepository.saveActiveConfig(
+            ControllerConfigSlotRepository.saveActive(
                 context,
                 currentControllerConfigState(),
                 gameVariant,
@@ -659,41 +634,8 @@ internal fun ControllerConfigPage(
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     // ── Unassigned functions (computed once, used in both layouts) ──
-    val assignedBtnFuncs =
-        bindings.entries
-            .filter { it.key in BUTTON_CONTROLS }
-            .map { it.value }
-            .toSet()
-    val assignedAxisFuncs =
-        bindings.entries
-            .filter { it.key in AXIS_CONTROLS }
-            .map { it.value }
-            .toSet()
-    val assignedDpadFuncs =
-        bindings.entries
-            .filter { it.key in DPAD_CONTROLS }
-            .map { it.value }
-            .toSet()
-    val allAssignedBtnLike = assignedBtnFuncs + assignedDpadFuncs
-    val coveredByAxis = assignedAxisFuncs.flatMap { AXIS_COVERS_BUTTONS[it].orEmpty() }.toSet()
-    val d2OnlyFilter: (String) -> Boolean =
-        if (gameVariant == "d1") {
-            { it !in TouchBindings.D2_ONLY_BUTTON_LABELS }
-        } else {
-            { true }
-        }
-    val unassignedBtns =
-        BUTTON_FUNCTIONS.filter { it !in allAssignedBtnLike && it !in coveredByAxis && d2OnlyFilter(it) }
-    val coveredByButtons =
-        AXIS_FUNCTIONS
-            .filter { af ->
-                val btns = AXIS_COVERS_BUTTONS[af]
-                btns != null && btns.all { it in allAssignedBtnLike }
-            }.toSet()
-    val unassignedAxes = AXIS_FUNCTIONS.filter { it !in assignedAxisFuncs && it !in coveredByButtons }
-    val allUnassigned = (unassignedBtns + unassignedAxes).distinct()
-
-    // ── Reusable composable blocks ──
+    val assigned = remember(bindings.toMap()) { ControllerAssignments(bindings) }
+    val allUnassigned = remember(assigned, gameVariant) { assigned.unassigned(gameVariant) }
 
     val controllerCanvas: @Composable (Modifier) -> Unit = { sizeModifier ->
         val textMeasurer = rememberTextMeasurer()
@@ -933,13 +875,14 @@ internal fun ControllerConfigPage(
             drawLabel(textMeasurer, "L1", l1X + bumperW / 2f, l1Y + bumperH + scale * 0.012f, scale)
             bindings["L1"]?.let {
                 val c = if (l1Pressed) cActive else cAssignLabel
-                drawFuncLabelRightAligned(
+                drawFuncLabel(
                     textMeasurer,
                     abbreviate(it),
                     l1X - scale * 0.01f,
                     l1Y + bumperH / 2f,
                     scale,
                     c,
+                    align = TextAlign.Right,
                 )
             }
 
@@ -959,13 +902,14 @@ internal fun ControllerConfigPage(
             drawLabel(textMeasurer, "LT", l2X + triggerW / 2f, l2Y - scale * 0.02f, scale)
             bindings["LT"]?.let {
                 val c = if (lt > 0.1f) cActive else cAssignLabel
-                drawFuncLabelRightAligned(
+                drawFuncLabel(
                     textMeasurer,
                     abbreviate(it),
                     l2X - scale * 0.01f,
                     l2Y + triggerH / 2f,
                     scale,
                     c,
+                    align = TextAlign.Right,
                 )
             }
 
@@ -1116,24 +1060,26 @@ internal fun ControllerConfigPage(
                         }
 
                         "B" -> {
-                            drawFuncLabelLeftAligned(
+                            drawFuncLabel(
                                 textMeasurer,
                                 abbr,
                                 fb.cx + btnR + scale * 0.01f,
                                 fb.cy,
                                 scale,
                                 c,
+                                align = TextAlign.Left,
                             )
                         }
 
                         "X" -> {
-                            drawFuncLabelRightAligned(
+                            drawFuncLabel(
                                 textMeasurer,
                                 abbr,
                                 fb.cx - btnR - scale * 0.01f,
                                 fb.cy,
                                 scale,
                                 c,
+                                align = TextAlign.Right,
                             )
                         }
 
@@ -1185,13 +1131,14 @@ internal fun ControllerConfigPage(
             drawLabel(textMeasurer, "R1", r1X + bumperW / 2f, r1Y + bumperH + scale * 0.012f, scale)
             bindings["R1"]?.let {
                 val c = if (r1Pressed) cActive else cAssignLabel
-                drawFuncLabelLeftAligned(
+                drawFuncLabel(
                     textMeasurer,
                     abbreviate(it),
                     r1X + bumperW + scale * 0.01f,
                     r1Y + bumperH / 2f,
                     scale,
                     c,
+                    align = TextAlign.Left,
                 )
             }
 
@@ -1209,13 +1156,14 @@ internal fun ControllerConfigPage(
             drawLabel(textMeasurer, "RT", r2X + triggerW / 2f, r2Y - scale * 0.02f, scale)
             bindings["RT"]?.let {
                 val c = if (rt > 0.1f) cActive else cAssignLabel
-                drawFuncLabelLeftAligned(
+                drawFuncLabel(
                     textMeasurer,
                     abbreviate(it),
                     r2X + triggerW + scale * 0.01f,
                     r2Y + triggerH / 2f,
                     scale,
                     c,
+                    align = TextAlign.Left,
                 )
             }
 
@@ -1236,22 +1184,24 @@ internal fun ControllerConfigPage(
                     Rect(buttonX - pad, buttonY - pad, buttonX + bumperW + pad, buttonY + bumperH + pad)
                 bindings[control]?.let { function ->
                     if (control == "L2") {
-                        drawFuncLabelRightAligned(
+                        drawFuncLabel(
                             textMeasurer,
                             abbreviate(function),
                             buttonX - scale * 0.01f,
                             buttonY + bumperH / 2f,
                             scale,
                             cAssignLabel,
+                            align = TextAlign.Right,
                         )
                     } else {
-                        drawFuncLabelLeftAligned(
+                        drawFuncLabel(
                             textMeasurer,
                             abbreviate(function),
                             buttonX + bumperW + scale * 0.01f,
                             buttonY + bumperH / 2f,
                             scale,
                             cAssignLabel,
+                            align = TextAlign.Left,
                         )
                     }
                 }
@@ -1535,7 +1485,7 @@ internal fun ControllerConfigPage(
                     Modifier
                         .weight(1f)
                         .height(36.dp)
-                        .then(actionButtonModifier(actionButtonHighlightVisible && selectedActionButtonIndex == 0))
+                        .actionButtonHighlight(highlightedAction == 0)
                         .settingsSectionTarget(SettingsSections.CONTROLLER_SLOTS, sectionTarget)
                         .focusProperties { canFocus = sectionTarget == SettingsSections.CONTROLLER_SLOTS },
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
@@ -1551,7 +1501,7 @@ internal fun ControllerConfigPage(
                     Modifier
                         .weight(1f)
                         .height(36.dp)
-                        .then(actionButtonModifier(actionButtonHighlightVisible && selectedActionButtonIndex == 1))
+                        .actionButtonHighlight(highlightedAction == 1)
                         .settingsSectionTarget(SettingsSections.CONTROLLER_PRESETS, sectionTarget)
                         .focusProperties { canFocus = sectionTarget == SettingsSections.CONTROLLER_PRESETS },
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
@@ -1574,10 +1524,9 @@ internal fun ControllerConfigPage(
                 },
                 modifier =
                     Modifier
-                        .weight(
-                            1f,
-                        ).height(38.dp)
-                        .then(actionButtonModifier(actionButtonHighlightVisible && selectedActionButtonIndex == 2))
+                        .weight(1f)
+                        .height(38.dp)
+                        .actionButtonHighlight(highlightedAction == 2)
                         .settingsSectionTarget(SettingsSections.CONTROLLER_EXPORT, sectionTarget)
                         .focusProperties { canFocus = sectionTarget == SettingsSections.CONTROLLER_EXPORT },
             ) {
@@ -1590,10 +1539,9 @@ internal fun ControllerConfigPage(
                 },
                 modifier =
                     Modifier
-                        .weight(
-                            1f,
-                        ).height(38.dp)
-                        .then(actionButtonModifier(actionButtonHighlightVisible && selectedActionButtonIndex == 3))
+                        .weight(1f)
+                        .height(38.dp)
+                        .actionButtonHighlight(highlightedAction == 3)
                         .settingsSectionTarget(SettingsSections.CONTROLLER_IMPORT, sectionTarget)
                         .focusProperties { canFocus = sectionTarget == SettingsSections.CONTROLLER_IMPORT },
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
@@ -1616,14 +1564,10 @@ internal fun ControllerConfigPage(
                 },
                 modifier =
                     Modifier
-                        .weight(
-                            1f,
-                        ).height(36.dp)
-                        .then(actionButtonModifier(actionButtonHighlightVisible && selectedActionButtonIndex == 4))
-                        .focusProperties {
-                            canFocus =
-                                false
-                        },
+                        .weight(1f)
+                        .height(36.dp)
+                        .actionButtonHighlight(highlightedAction == 4)
+                        .focusProperties { canFocus = false },
             ) {
                 Text("Cancel", fontSize = 13.sp)
             }
@@ -1634,14 +1578,10 @@ internal fun ControllerConfigPage(
                 },
                 modifier =
                     Modifier
-                        .weight(
-                            1f,
-                        ).height(36.dp)
-                        .then(actionButtonModifier(actionButtonHighlightVisible && selectedActionButtonIndex == 5))
-                        .focusProperties {
-                            canFocus =
-                                false
-                        },
+                        .weight(1f)
+                        .height(36.dp)
+                        .actionButtonHighlight(highlightedAction == 5)
+                        .focusProperties { canFocus = false },
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 colors =
                     ButtonDefaults.buttonColors(
@@ -1672,7 +1612,7 @@ internal fun ControllerConfigPage(
                 Modifier
                     .fillMaxWidth()
                     .height(36.dp)
-                    .then(actionButtonModifier(actionButtonHighlightVisible && selectedActionButtonIndex in 6..7))
+                    .actionButtonHighlight(highlightedAction in 6..7)
                     .settingsSectionTarget(SettingsSections.CONTROLLER_RAW, sectionTarget)
                     .focusProperties { canFocus = sectionTarget == SettingsSections.CONTROLLER_RAW },
         ) { Text("Raw inputs", fontSize = 12.sp) }
@@ -1681,14 +1621,6 @@ internal fun ControllerConfigPage(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((column, control) in controls.withIndex()) {
                     val selectionIndex = 8 + rowIndex * 2 + column
-                    val bringIntoView = remember { BringIntoViewRequester() }
-                    LaunchedEffect(selectedActionButtonIndex, actionButtonHighlightVisible) {
-                        if (actionButtonHighlightVisible &&
-                            selectedActionButtonIndex == selectionIndex
-                        ) {
-                            bringIntoView.bringIntoView()
-                        }
-                    }
                     OutlinedButton(
                         onClick = {
                             selectedActionButtonIndex = selectionIndex
@@ -1697,12 +1629,8 @@ internal fun ControllerConfigPage(
                         modifier =
                             Modifier
                                 .weight(1f)
-                                .bringIntoViewRequester(bringIntoView)
-                                .then(
-                                    actionButtonModifier(
-                                        actionButtonHighlightVisible && selectedActionButtonIndex == selectionIndex,
-                                    ),
-                                ).focusProperties { canFocus = false },
+                                .actionButtonHighlight(highlightedAction == selectionIndex)
+                                .focusProperties { canFocus = false },
                     ) {
                         Text("$control: ${bindings[control] ?: "None"}", fontSize = 11.sp)
                     }
@@ -1751,7 +1679,7 @@ internal fun ControllerConfigPage(
                     ) {
                         infoWithRawInputs()
                     }
-                    ScrollArrows(rightScroll)
+                    SharedScrollArrows(rightScroll)
                 }
             }
         } else {
@@ -1843,29 +1771,6 @@ internal fun ControllerConfigPage(
         )
     }
 
-    val assignedButtonFuncs =
-        bindings.entries
-            .filter {
-                it.key in BUTTON_CONTROLS ||
-                    it.key in DPAD_CONTROLS ||
-                    it.key.endsWith("_neg") ||
-                    it.key.endsWith("_pos")
-            }.map { it.value }
-            .toSet() +
-            bindings.entries
-                .filter { it.key in AXIS_CONTROLS }
-                .flatMap { AXIS_COVERS_BUTTONS[it.value].orEmpty() }
-    val assignedAxisFuncsForDialog =
-        bindings.entries
-            .filter { it.key in AXIS_CONTROLS }
-            .map { it.value }
-            .toSet()
-    val assignedDpadFuncsForDialog =
-        bindings.entries
-            .filter { it.key in DPAD_CONTROLS }
-            .map { it.value }
-            .toSet()
-
     if (showRawInputs) {
         AlertDialog(
             onDismissRequest = { showRawInputs = false },
@@ -1888,187 +1793,54 @@ internal fun ControllerConfigPage(
         )
     }
 
-    if (showButtonPicker && selectedControl != null) {
-        val isTrigger = selectedControl in listOf("LT", "RT", "BRAKE", "GAS")
-        val axisKey = selectedControl?.takeIf { isTrigger }
-        val axisVal = axisKey?.let { effectiveAxes[AXIS_CONTROLS.getValue(it)] }
-        ButtonFunctionPickerDialog(
-            controlLabel = selectedControl!!,
-            currentFunc = bindings[selectedControl!!],
-            assignedFunctions = assignedButtonFuncs,
-            gameVariant = gameVariant,
-            liveUpdateToken = axisGeneration,
-            axisValue = axisVal,
-            threshold = axisKey?.let { thresholdForDialog(it, buttonMode = true, thresholds) },
-            onThresholdChange = axisKey?.let { key -> { v: Int -> thresholds[key] = v } },
-            axisResponse = axisKey?.let { axisResponses[it] ?: defaultControllerAxisResponse(bindings[it]) },
-            onAxisResponseChange = axisKey?.let { key -> { v: ControllerAxisResponse -> axisResponses[key] = v } },
-            axisFunctions = if (isTrigger) TRIGGER_HALF_AXIS_OPTIONS else emptyList(),
-            onDialogGenericMotionEvent = onDialogGenericMotionEvent,
-            onDialogViewChanged = onDialogViewChanged,
-            onSelect = { funcLabel ->
-                val dismissedControl = selectedControl
-                axisKey?.let { key ->
-                    axisResponses[key] =
-                        controllerResponseAfterMappingChange(
-                            bindings[key],
-                            funcLabel,
-                            axisResponses[key] ?: defaultControllerAxisResponse(bindings[key]),
-                        )
-                }
-                assignButtonFunction(bindings, selectedControl!!, funcLabel)
-                showButtonPicker = false
-                selectedControl = null
-                requestFreshAxisSample(dismissedControl)
-            },
-            onDismiss = {
-                val dismissedControl = selectedControl
-                showButtonPicker = false
-                selectedControl = null
-                requestFreshAxisSample(dismissedControl)
-            },
-        )
+    val control = selectedControl ?: return
+
+    fun closePicker() {
+        selectedControl = null
+        requestFreshAxisSample(control)
     }
 
-    if (showStickPicker && selectedControl != null) {
-        val xKey = "${selectedControl}_X"
-        val yKey = "${selectedControl}_Y"
-        val xNegKey = "${xKey}_neg"
-        val xPosKey = "${xKey}_pos"
-        val yNegKey = "${yKey}_neg"
-        val yPosKey = "${yKey}_pos"
-        val xIsButtonMode = xNegKey in bindings || xPosKey in bindings
-        val yIsButtonMode = yNegKey in bindings || yPosKey in bindings
+    val config = currentControllerConfigState()
+    if (control == "LS" || control == "RS") {
         StickPickerDialog(
-            stickLabel = if (selectedControl == "LS") "Left Stick" else "Right Stick",
-            currentXFunc = bindings[xKey],
-            currentYFunc = bindings[yKey],
-            currentXInvert = xKey in inverts,
-            currentYInvert = yKey in inverts,
-            currentXButtonMode = xIsButtonMode,
-            currentYButtonMode = yIsButtonMode,
-            currentXNegFunc = bindings[xNegKey],
-            currentXPosFunc = bindings[xPosKey],
-            currentYNegFunc = bindings[yNegKey],
-            currentYPosFunc = bindings[yPosKey],
-            assignedFunctions = assignedAxisFuncsForDialog,
-            assignedButtonFunctions = assignedButtonFuncs,
+            stick = control,
+            initialX = config.axisBinding("${control}_X"),
+            initialY = config.axisBinding("${control}_Y"),
+            assigned = assigned,
             gameVariant = gameVariant,
-            liveUpdateToken = axisGeneration,
-            xAxisValue = if (selectedControl == "LS") lx else rx,
-            yAxisValue = if (selectedControl == "LS") ly else ry,
-            xThreshold = thresholdForDialog(xKey, xIsButtonMode, thresholds),
-            yThreshold = thresholdForDialog(yKey, yIsButtonMode, thresholds),
-            onXThresholdChange = { v -> thresholds[xKey] = v },
-            onYThresholdChange = { v -> thresholds[yKey] = v },
-            xResponse = axisResponses[xKey] ?: defaultControllerAxisResponse(bindings[xKey]),
-            yResponse = axisResponses[yKey] ?: defaultControllerAxisResponse(bindings[yKey]),
+            xAxisValue = if (control == "LS") lx else rx,
+            yAxisValue = if (control == "LS") ly else ry,
             onDialogGenericMotionEvent = onDialogGenericMotionEvent,
             onDialogViewChanged = onDialogViewChanged,
-            onConfirm = { result ->
-                val dismissedControl = selectedControl
-                // Clear all axis and axis-button bindings for this stick
-                bindings.remove(xKey)
-                bindings.remove(yKey)
-                bindings.remove(xNegKey)
-                bindings.remove(xPosKey)
-                bindings.remove(yNegKey)
-                bindings.remove(yPosKey)
-                inverts.remove(xKey)
-                inverts.remove(yKey)
-                if (result.xButtonMode) {
-                    result.xNegFunc?.let { bindings[xNegKey] = it }
-                    result.xPosFunc?.let { bindings[xPosKey] = it }
-                } else {
-                    result.xFunc?.let { assignAxisFunction(bindings, xKey, it) }
-                    axisResponses[xKey] = result.xResponse
-                    if (result.xInvert) inverts.add(xKey)
-                }
-                if (result.yButtonMode) {
-                    result.yNegFunc?.let { bindings[yNegKey] = it }
-                    result.yPosFunc?.let { bindings[yPosKey] = it }
-                } else {
-                    result.yFunc?.let { assignAxisFunction(bindings, yKey, it) }
-                    axisResponses[yKey] = result.yResponse
-                    if (result.yInvert) inverts.add(yKey)
-                }
-                showStickPicker = false
-                selectedControl = null
-                requestFreshAxisSample(dismissedControl)
+            onConfirm = { x, y ->
+                loadControllerConfigState(config.withAxisBindings(x, y))
+                closePicker()
             },
-            onDismiss = {
-                val dismissedControl = selectedControl
-                showStickPicker = false
-                selectedControl = null
-                requestFreshAxisSample(dismissedControl)
-            },
+            onDismiss = ::closePicker,
         )
-    }
-
-    if (showDpadPicker && selectedControl != null) {
-        DpadFunctionPickerDialog(
-            directionLabel =
-                when (selectedControl) {
-                    "DUp" -> "D-Pad Up"
-                    "DDown" -> "D-Pad Down"
-                    "DLeft" -> "D-Pad Left"
-                    "DRight" -> "D-Pad Right"
-                    else -> selectedControl!!
-                },
-            currentFunc = bindings[selectedControl!!],
-            assignedFunctions = assignedDpadFuncsForDialog,
+    } else {
+        val isDpad = control in DPAD_CONTROLS
+        val trigger = if (control in AXIS_CONTROLS) config.axisBinding(control) else null
+        FunctionPickerDialog(
+            controlLabel = if (isDpad) "D-Pad ${control.drop(1)}" else control,
+            currentFunc = bindings[control],
+            assignedFunctions = if (isDpad) assigned.dpad else assigned.buttons,
             gameVariant = gameVariant,
+            dpad = isDpad,
+            trigger = trigger,
+            axisValue = trigger?.let { effectiveAxes[AXIS_CONTROLS.getValue(control)] } ?: 0f,
+            onDialogGenericMotionEvent = if (isDpad) null else onDialogGenericMotionEvent,
             onDialogViewChanged = onDialogViewChanged,
-            onSelect = { funcLabel ->
-                val dismissedControl = selectedControl
-                assignDpadFunction(bindings, selectedControl!!, funcLabel)
-                showDpadPicker = false
-                selectedControl = null
-                requestFreshAxisSample(dismissedControl)
+            onSelect = { action, edited ->
+                if (edited == null) {
+                    bindings.assignControllerAction(control, action)
+                } else {
+                    loadControllerConfigState(config.withAxisBindings(edited.select(action)))
+                }
+                closePicker()
             },
-            onDismiss = {
-                val dismissedControl = selectedControl
-                showDpadPicker = false
-                selectedControl = null
-                requestFreshAxisSample(dismissedControl)
-            },
+            onDismiss = ::closePicker,
         )
-    }
-}
-
-// ── Scroll Indicators ───────────────────────────────────────────────────────
-
-@Composable
-private fun BoxScope.ScrollArrows(scrollState: ScrollState) {
-    if (scrollState.canScrollBackward) {
-        Surface(
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            shadowElevation = 2.dp,
-        ) {
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowUp,
-                contentDescription = "Scroll up",
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-    if (scrollState.canScrollForward) {
-        Surface(
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            shadowElevation = 2.dp,
-        ) {
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = "Scroll down",
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
     }
 }
 
@@ -2105,204 +1877,154 @@ private fun DialogGenericMotionBridge(
 }
 
 @Composable
-private fun ButtonFunctionPickerDialog(
+private fun FunctionChoice(
+    action: String?,
+    current: String?,
+    assigned: Set<String>,
+    d2Only: Boolean = false,
+    onSelect: (String?) -> Unit,
+) {
+    val selected = action == current
+    Row(
+        modifier = Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton) { onSelect(action) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null, modifier = Modifier.size(PICKER_RADIO_SIZE))
+        Spacer(Modifier.width(PICKER_RADIO_GAP))
+        Text(
+            if (d2Only) "$action (D2 only)" else action ?: "None",
+            fontSize = PICKER_FONT_SIZE,
+            fontStyle = if (d2Only) FontStyle.Italic else FontStyle.Normal,
+            color =
+                when {
+                    action == null -> Color.Gray
+                    d2Only -> Color(0xFF999999)
+                    !selected && action !in assigned -> Color(0xFFEF5350)
+                    else -> Color.Unspecified
+                },
+        )
+    }
+}
+
+@Composable
+private fun AxisThresholdEditor(
+    binding: AxisBinding,
+    axisValue: Float,
+    trigger: Boolean,
+    buttonMode: Boolean,
+    onChange: (AxisBinding) -> Unit,
+) {
+    val label = if (buttonMode) "Threshold" else "Dead zone"
+    AxisThresholdBar(axisValue, binding.threshold)
+    Spacer(Modifier.height(6.dp))
+    Text(
+        "$label: ${binding.threshold}%",
+        fontSize = if (trigger) 12.sp else 11.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
+    Slider(
+        value = binding.threshold.toFloat(),
+        onValueChange = { onChange(binding.copy(threshold = it.roundToInt())) },
+        valueRange = if (buttonMode) 5f..95f else 0f..95f,
+        steps = if (buttonMode) 17 else 18,
+        modifier = Modifier.fillMaxWidth().tvFocusBorder(),
+    )
+    if (!buttonMode) {
+        Spacer(Modifier.height(6.dp))
+        ControllerResponseEditor(binding.response, binding.threshold, axisValue, trigger) {
+            onChange(binding.copy(response = it))
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+}
+
+@Composable
+private fun FunctionPickerDialog(
     controlLabel: String,
     currentFunc: String?,
-    assignedFunctions: Set<String> = emptySet(),
-    gameVariant: String = "d2",
-    liveUpdateToken: Int = 0,
-    axisValue: Float? = null,
-    threshold: Int? = null,
-    onThresholdChange: ((Int) -> Unit)? = null,
-    axisResponse: ControllerAxisResponse? = null,
-    onAxisResponseChange: ((ControllerAxisResponse) -> Unit)? = null,
-    axisFunctions: List<String> = emptyList(),
+    assignedFunctions: Set<String>,
+    gameVariant: String,
+    dpad: Boolean = false,
+    trigger: AxisBinding? = null,
+    axisValue: Float = 0f,
     onDialogGenericMotionEvent: ((View, MotionEvent) -> Boolean)? = null,
     onDialogViewChanged: (View?) -> Unit = {},
-    onSelect: (String?) -> Unit,
+    onSelect: (String?, AxisBinding?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    @Suppress("UNUSED_EXPRESSION")
-    liveUpdateToken
-    var showExtra by remember { mutableStateOf(false) }
+    val draft = rememberSettingsEditorDraft("controller.button.$controlLabel")
+    var edited by draft.state("trigger") { mutableStateOf(trigger) }
+    var showExtra by draft.state("extra") { mutableStateOf(false) }
+    val isAxisFunc = currentFunc in AXIS_KC_INDEX || currentFunc in HALF_AXIS_MAP
+    var showAxisFunctions by draft.state("showAxes") { mutableStateOf(isAxisFunc) }
     val dismissFocus = remember { FocusRequester() }
     val saveFocus = remember { FocusRequester() }
-    val footerFocus = if (currentFunc != null) saveFocus else dismissFocus
-    val isD1 = gameVariant == "d1"
-    val funcList =
-        if (showExtra) {
-            TouchBindings.META_BUTTON_LABELS.values.toList()
-        } else {
-            BUTTON_FUNCTIONS
+    val canConfirm = currentFunc != null && !dpad
+    val options =
+        when {
+            showExtra -> TouchBindings.META_BUTTON_LABELS.values
+            dpad -> DPAD_FUNCTIONS
+            else -> BUTTON_FUNCTIONS
         }
-    val isAxisFunc = currentFunc != null && (currentFunc in AXIS_KC_INDEX || currentFunc in HALF_AXIS_MAP)
-    var showAxisFunctions by remember { mutableStateOf(isAxisFunc) }
-    val usesDeadZone = isAxisFunc
-    val thresholdLabel = if (usesDeadZone) "Dead zone" else "Threshold"
-    val thresholdRange = if (usesDeadZone) 0f..95f else 5f..95f
-    val thresholdSteps = if (usesDeadZone) 18 else 17
+    val d2Only = if (showExtra) TouchBindings.D2_ONLY_META_LABELS else TouchBindings.D2_ONLY_BUTTON_LABELS
+
+    fun choose(action: String?) = onSelect(action, edited)
 
     AlertDialog(
-        modifier = Modifier.repeatVerticalDpadFocus(footerFocus),
+        modifier = Modifier.repeatVerticalDpadFocus(if (canConfirm) saveFocus else dismissFocus),
         onDismissRequest = onDismiss,
         title = { Text("Assign: $controlLabel") },
         text = {
             DialogGenericMotionBridge(onDialogGenericMotionEvent, onDialogViewChanged)
-            val btnScrollState = rememberScrollState()
+            val scroll = rememberScrollState()
             Box(modifier = Modifier.heightIn(max = 400.dp)) {
-                Column(modifier = Modifier.fillMaxWidth().verticalScroll(btnScrollState)) {
-                    if (threshold != null) {
-                        AxisThresholdBar(axisValue ?: 0f, threshold)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "$thresholdLabel: $threshold%",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Slider(
-                            value = threshold.toFloat(),
-                            onValueChange = { onThresholdChange?.invoke(it.roundToInt()) },
-                            valueRange = thresholdRange,
-                            steps = thresholdSteps,
-                            modifier = Modifier.fillMaxWidth().tvFocusBorder(),
-                        )
-                        Spacer(Modifier.height(8.dp))
+                Column(modifier = Modifier.fillMaxWidth().verticalScroll(scroll)) {
+                    edited?.let { binding ->
+                        AxisThresholdEditor(
+                            binding,
+                            axisValue,
+                            trigger = true,
+                            buttonMode = !isAxisFunc,
+                        ) { edited = it }
                     }
-                    if (axisResponse != null && onAxisResponseChange != null && usesDeadZone) {
-                        ControllerResponseEditor(
-                            axisResponse,
-                            threshold ?: 0,
-                            axisValue ?: 0f,
-                            true,
-                            onAxisResponseChange,
-                        )
-                        Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = { showExtra = !showExtra }) {
+                        Text(if (showExtra) "Standard" else "Extra", fontSize = PICKER_FONT_SIZE)
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(onClick = { showExtra = !showExtra }) {
-                            Text(
-                                if (showExtra) "Standard" else "Extra",
-                                fontSize = PICKER_FONT_SIZE,
-                            )
-                        }
-                    }
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelect(null) },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = currentFunc == null,
-                            onClick = { onSelect(null) },
-                            modifier = Modifier.size(PICKER_RADIO_SIZE),
-                        )
-                        Spacer(Modifier.width(PICKER_RADIO_GAP))
-                        Text("None", color = Color.Gray, fontSize = PICKER_FONT_SIZE)
-                    }
-                    // Single-direction axis options (for triggers)
-                    if (axisFunctions.isNotEmpty()) {
+                    FunctionChoice(null, currentFunc, assignedFunctions, onSelect = ::choose)
+                    if (trigger != null) {
                         TextButton(onClick = { showAxisFunctions = !showAxisFunctions }) {
                             Text(
                                 if (showAxisFunctions) "Hide axis functions" else "Axis functions",
                                 fontSize = PICKER_FONT_SIZE,
                             )
                         }
-                    }
-                    if (showAxisFunctions && axisFunctions.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Single-Direction Axis",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(vertical = 2.dp),
-                        )
-                        for (func in axisFunctions) {
-                            val isAssigned = func in assignedFunctions && func != currentFunc
-                            Row(
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onSelect(func) },
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(
-                                    selected = isAxisFunc && currentFunc == func,
-                                    onClick = { onSelect(func) },
-                                    modifier = Modifier.size(PICKER_RADIO_SIZE),
-                                )
-                                Spacer(Modifier.width(PICKER_RADIO_GAP))
-                                Text(
-                                    func,
-                                    fontSize = PICKER_FONT_SIZE,
-                                    color =
-                                        if (!isAssigned && func != currentFunc) {
-                                            Color(0xFFEF5350)
-                                        } else {
-                                            Color.Unspecified
-                                        },
-                                )
+                        if (showAxisFunctions) {
+                            PickerSectionLabel("Single-Direction Axis")
+                            for (action in TRIGGER_HALF_AXIS_OPTIONS) {
+                                FunctionChoice(action, currentFunc, assignedFunctions, onSelect = ::choose)
                             }
+                            PickerSectionLabel("Button Functions")
                         }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Button Functions",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(vertical = 2.dp),
-                        )
                     }
-                    for (func in funcList) {
-                        val isAssigned = func in assignedFunctions && func != currentFunc
-                        val isD2Only =
-                            isD1 &&
-                                if (showExtra) {
-                                    func in TouchBindings.D2_ONLY_META_LABELS
-                                } else {
-                                    func in TouchBindings.D2_ONLY_BUTTON_LABELS
-                                }
-                        val displayText = if (isD2Only) "$func (D2 only)" else func
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onSelect(func) },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = !isAxisFunc && currentFunc == func,
-                                onClick = { onSelect(func) },
-                                modifier = Modifier.size(PICKER_RADIO_SIZE),
-                            )
-                            Spacer(Modifier.width(PICKER_RADIO_GAP))
-                            Text(
-                                displayText,
-                                fontSize = PICKER_FONT_SIZE,
-                                fontStyle = if (isD2Only) FontStyle.Italic else FontStyle.Normal,
-                                color =
-                                    if (isD2Only) {
-                                        Color(0xFF999999)
-                                    } else if (!isAssigned && func != currentFunc) {
-                                        Color(0xFFEF5350)
-                                    } else {
-                                        Color.Unspecified
-                                    },
-                            )
-                        }
+                    for (action in options) {
+                        FunctionChoice(
+                            action,
+                            currentFunc,
+                            assignedFunctions,
+                            gameVariant == "d1" && action in d2Only,
+                            ::choose,
+                        )
                     }
                 }
-                ScrollArrows(btnScrollState)
+                SharedScrollArrows(scroll)
             }
         },
         confirmButton = {
-            if (currentFunc != null) {
-                TextButton(onClick = onDismiss, modifier = Modifier.focusRequester(saveFocus)) { Text("Done") }
+            if (canConfirm) {
+                TextButton(
+                    onClick = { choose(currentFunc) },
+                    modifier = Modifier.focusRequester(saveFocus),
+                ) { Text("Done") }
             }
         },
         dismissButton = {
@@ -2312,296 +2034,97 @@ private fun ButtonFunctionPickerDialog(
 }
 
 @Composable
+private fun PickerSectionLabel(label: String) {
+    Spacer(Modifier.height(4.dp))
+    Text(
+        label,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(vertical = 2.dp),
+    )
+}
+
+@Composable
 private fun StickPickerDialog(
-    stickLabel: String,
-    currentXFunc: String?,
-    currentYFunc: String?,
-    currentXInvert: Boolean,
-    currentYInvert: Boolean,
-    currentXButtonMode: Boolean = false,
-    currentYButtonMode: Boolean = false,
-    currentXNegFunc: String? = null,
-    currentXPosFunc: String? = null,
-    currentYNegFunc: String? = null,
-    currentYPosFunc: String? = null,
-    assignedFunctions: Set<String> = emptySet(),
-    assignedButtonFunctions: Set<String> = emptySet(),
-    gameVariant: String = "d2",
-    liveUpdateToken: Int = 0,
-    xAxisValue: Float = 0f,
-    yAxisValue: Float = 0f,
-    xThreshold: Int = DEFAULT_AXIS_THRESHOLD,
-    yThreshold: Int = DEFAULT_AXIS_THRESHOLD,
-    onXThresholdChange: ((Int) -> Unit)? = null,
-    onYThresholdChange: ((Int) -> Unit)? = null,
-    xResponse: ControllerAxisResponse = ControllerAxisResponse(),
-    yResponse: ControllerAxisResponse = ControllerAxisResponse(),
-    onDialogGenericMotionEvent: ((View, MotionEvent) -> Boolean)? = null,
-    onDialogViewChanged: (View?) -> Unit = {},
-    onConfirm: (StickPickerResult) -> Unit,
+    stick: String,
+    initialX: AxisBinding,
+    initialY: AxisBinding,
+    assigned: ControllerAssignments,
+    gameVariant: String,
+    xAxisValue: Float,
+    yAxisValue: Float,
+    onDialogGenericMotionEvent: ((View, MotionEvent) -> Boolean)?,
+    onDialogViewChanged: (View?) -> Unit,
+    onConfirm: (AxisBinding, AxisBinding) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val draft = rememberSettingsEditorDraft("controller.stick")
-    @Suppress("UNUSED_EXPRESSION")
-    liveUpdateToken
+    val draft = rememberSettingsEditorDraft("controller.stick.$stick")
+    var x by draft.state("x") { mutableStateOf(initialX) }
+    var y by draft.state("y") { mutableStateOf(initialY) }
     val confirmFocus = remember { FocusRequester() }
-    val dismissFocus = remember { FocusRequester() }
-    var selectedX by draft.state("selectedX") { mutableStateOf(currentXFunc) }
-    var selectedXResponse by draft.state("selectedXResponse") { mutableStateOf(xResponse) }
-    var selectedY by draft.state("selectedY") { mutableStateOf(currentYFunc) }
-    var selectedYResponse by draft.state("selectedYResponse") { mutableStateOf(yResponse) }
-    var invertX by draft.state("invertX") { mutableStateOf(currentXInvert) }
-    var invertY by draft.state("invertY") { mutableStateOf(currentYInvert) }
-    var xButtonMode by draft.state("xButtonMode") { mutableStateOf(currentXButtonMode) }
-    var yButtonMode by draft.state("yButtonMode") { mutableStateOf(currentYButtonMode) }
-    var xNegFunc by draft.state("xNegFunc") { mutableStateOf(currentXNegFunc) }
-    var xPosFunc by draft.state("xPosFunc") { mutableStateOf(currentXPosFunc) }
-    var yNegFunc by draft.state("yNegFunc") { mutableStateOf(currentYNegFunc) }
-    var yPosFunc by draft.state("yPosFunc") { mutableStateOf(currentYPosFunc) }
-    val xHasBinding = if (xButtonMode) xNegFunc != null || xPosFunc != null else selectedX != null
-    val yHasBinding = if (yButtonMode) yNegFunc != null || yPosFunc != null else selectedY != null
-    val confirmLabel = if (xHasBinding && yHasBinding) "Save" else "OK"
-
-    @Composable
-    fun AxisThresholdEditor(
-        label: String,
-        threshold: Int,
-        buttonMode: Boolean,
-        axisValue: Float,
-        onThresholdChange: ((Int) -> Unit)?,
-    ) {
-        onThresholdChange ?: return
-        val valueRange = if (buttonMode) 5f..95f else 0f..95f
-        val steps = if (buttonMode) 17 else 18
-
-        AxisThresholdBar(axisValue, threshold)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "$label: $threshold%",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Slider(
-            value = threshold.toFloat(),
-            onValueChange = { onThresholdChange(it.roundToInt()) },
-            valueRange = valueRange,
-            steps = steps,
-            modifier = Modifier.fillMaxWidth().tvFocusBorder(),
-        )
-    }
-
-    LaunchedEffect(xButtonMode) {
-        onXThresholdChange ?: return@LaunchedEffect
-        if (xButtonMode && xThreshold == DEFAULT_STICK_DEAD_ZONE) {
-            onXThresholdChange(DEFAULT_AXIS_THRESHOLD)
-        } else if (!xButtonMode && xThreshold == DEFAULT_AXIS_THRESHOLD) {
-            onXThresholdChange(DEFAULT_STICK_DEAD_ZONE)
-        }
-    }
-    LaunchedEffect(yButtonMode) {
-        onYThresholdChange ?: return@LaunchedEffect
-        if (yButtonMode && yThreshold == DEFAULT_STICK_DEAD_ZONE) {
-            onYThresholdChange(DEFAULT_AXIS_THRESHOLD)
-        } else if (!yButtonMode && yThreshold == DEFAULT_AXIS_THRESHOLD) {
-            onYThresholdChange(DEFAULT_STICK_DEAD_ZONE)
-        }
-    }
-
     AlertDialog(
         modifier = Modifier.repeatVerticalDpadFocus(confirmFocus),
         onDismissRequest = onDismiss,
-        title = { Text(stickLabel) },
+        title = { Text(if (stick == "LS") "Left Stick" else "Right Stick") },
         text = {
             DialogGenericMotionBridge(onDialogGenericMotionEvent, onDialogViewChanged)
-            val stickScrollState = rememberScrollState()
+            val scroll = rememberScrollState()
             Box(modifier = Modifier.heightIn(max = 450.dp)) {
-                Column(modifier = Modifier.fillMaxWidth().verticalScroll(stickScrollState)) {
-                    // -- X Axis --
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "X Axis (left/right)",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    AxisThresholdEditor(
-                        label = if (xButtonMode) "Threshold" else "Dead zone",
-                        threshold = xThreshold,
-                        buttonMode = xButtonMode,
-                        axisValue = xAxisValue,
-                        onThresholdChange = onXThresholdChange,
-                    )
-                    if (!xButtonMode) {
-                        Spacer(Modifier.height(6.dp))
-                        ControllerResponseEditor(
-                            selectedXResponse,
-                            xThreshold,
-                            xAxisValue,
-                            false,
-                        ) { selectedXResponse = it }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = xButtonMode,
-                            onCheckedChange = { checked ->
-                                xButtonMode = checked
-                                onXThresholdChange?.let { thresholdChange ->
-                                    if (checked) {
-                                        thresholdChange(DEFAULT_AXIS_THRESHOLD)
-                                    } else {
-                                        thresholdChange(DEFAULT_STICK_DEAD_ZONE)
-                                    }
-                                }
-                            },
-                        )
-                        Text("Use as buttons", fontSize = 12.sp)
-                        if (!xButtonMode) {
-                            Spacer(Modifier.weight(1f))
-                            Checkbox(checked = invertX, onCheckedChange = { invertX = it })
-                            Text("Invert", fontSize = 12.sp)
-                        }
-                    }
-                    if (xButtonMode) {
-                        AxisButtonPicker(
-                            "Left (single direction)",
-                            xNegFunc,
-                            assignedButtonFunctions,
-                            gameVariant,
-                        ) {
-                            xNegFunc = it
-                        }
-                        AxisButtonPicker(
-                            "Right (single direction)",
-                            xPosFunc,
-                            assignedButtonFunctions,
-                            gameVariant,
-                        ) {
-                            xPosFunc = it
-                        }
-                    } else {
-                        AxisFunctionRadioGroup(
-                            selected = selectedX,
-                            assignedFunctions = assignedFunctions,
-                            onSelect = {
-                                selectedXResponse =
-                                    controllerResponseAfterMappingChange(
-                                        selectedX,
-                                        it,
-                                        selectedXResponse,
-                                    )
-                                selectedX = it
-                            },
-                        )
-                    }
+                Column(modifier = Modifier.fillMaxWidth().verticalScroll(scroll)) {
+                    StickAxisEditor(x, xAxisValue, assigned, gameVariant) { x = it }
                     Spacer(Modifier.height(8.dp))
-
-                    // -- Y Axis --
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "Y Axis (up/down)",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    AxisThresholdEditor(
-                        label = if (yButtonMode) "Threshold" else "Dead zone",
-                        threshold = yThreshold,
-                        buttonMode = yButtonMode,
-                        axisValue = yAxisValue,
-                        onThresholdChange = onYThresholdChange,
-                    )
-                    if (!yButtonMode) {
-                        Spacer(Modifier.height(6.dp))
-                        ControllerResponseEditor(
-                            selectedYResponse,
-                            yThreshold,
-                            yAxisValue,
-                            false,
-                        ) { selectedYResponse = it }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = yButtonMode,
-                            onCheckedChange = { checked ->
-                                yButtonMode = checked
-                                onYThresholdChange?.let { thresholdChange ->
-                                    if (checked) {
-                                        thresholdChange(DEFAULT_AXIS_THRESHOLD)
-                                    } else {
-                                        thresholdChange(DEFAULT_STICK_DEAD_ZONE)
-                                    }
-                                }
-                            },
-                        )
-                        Text("Use as buttons", fontSize = 12.sp)
-                        if (!yButtonMode) {
-                            Spacer(Modifier.weight(1f))
-                            Checkbox(checked = invertY, onCheckedChange = { invertY = it })
-                            Text("Invert", fontSize = 12.sp)
-                        }
-                    }
-                    if (yButtonMode) {
-                        AxisButtonPicker("Up (single direction)", yNegFunc, assignedButtonFunctions, gameVariant) {
-                            yNegFunc = it
-                        }
-                        AxisButtonPicker(
-                            "Down (single direction)",
-                            yPosFunc,
-                            assignedButtonFunctions,
-                            gameVariant,
-                        ) {
-                            yPosFunc = it
-                        }
-                    } else {
-                        AxisFunctionRadioGroup(
-                            selected = selectedY,
-                            assignedFunctions = assignedFunctions,
-                            onSelect = {
-                                selectedYResponse =
-                                    controllerResponseAfterMappingChange(
-                                        selectedY,
-                                        it,
-                                        selectedYResponse,
-                                    )
-                                selectedY = it
-                            },
-                        )
-                    }
+                    StickAxisEditor(y, yAxisValue, assigned, gameVariant) { y = it }
                 }
-                ScrollArrows(stickScrollState)
+                SharedScrollArrows(scroll)
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
-                    onConfirm(
-                        StickPickerResult(
-                            xFunc = if (xButtonMode) null else selectedX,
-                            xResponse = selectedXResponse,
-                            yFunc = if (yButtonMode) null else selectedY,
-                            yResponse = selectedYResponse,
-                            xInvert = invertX,
-                            yInvert = invertY,
-                            xButtonMode = xButtonMode,
-                            yButtonMode = yButtonMode,
-                            xNegFunc = xNegFunc,
-                            xPosFunc = xPosFunc,
-                            yNegFunc = yNegFunc,
-                            yPosFunc = yPosFunc,
-                        ),
-                    )
-                },
-                modifier = Modifier.focusRequester(confirmFocus),
-            ) { Text(confirmLabel) }
+            TextButton(onClick = { onConfirm(x, y) }, modifier = Modifier.focusRequester(confirmFocus)) {
+                Text(if (x.hasBinding && y.hasBinding) "Save" else "OK")
+            }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.focusRequester(dismissFocus)) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
+}
+
+@Composable
+private fun StickAxisEditor(
+    binding: AxisBinding,
+    axisValue: Float,
+    assigned: ControllerAssignments,
+    gameVariant: String,
+    onChange: (AxisBinding) -> Unit,
+) {
+    val horizontal = binding.control.endsWith("_X")
+    Text(if (horizontal) "X Axis (left/right)" else "Y Axis (up/down)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+    AxisThresholdEditor(binding, axisValue, trigger = false, buttonMode = binding.buttonMode, onChange = onChange)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = binding.buttonMode, onCheckedChange = { onChange(binding.useButtons(it)) })
+        Text("Use as buttons", fontSize = 12.sp)
+        if (!binding.buttonMode) {
+            Spacer(Modifier.weight(1f))
+            Checkbox(checked = binding.inverted, onCheckedChange = { onChange(binding.copy(inverted = it)) })
+            Text("Invert", fontSize = 12.sp)
+        }
+    }
+    if (binding.buttonMode) {
+        val negative = if (horizontal) "Left" else "Up"
+        val positive = if (horizontal) "Right" else "Down"
+        AxisButtonPicker("$negative (single direction)", binding.negative, assigned.buttons, gameVariant) {
+            onChange(binding.copy(negative = it))
+        }
+        AxisButtonPicker("$positive (single direction)", binding.positive, assigned.buttons, gameVariant) {
+            onChange(binding.copy(positive = it))
+        }
+    } else {
+        FunctionChoice(null, binding.function, assigned.axes) { onChange(binding.select(it)) }
+        for (action in AXIS_FUNCTIONS) {
+            FunctionChoice(action, binding.function, assigned.axes) { onChange(binding.select(it)) }
+        }
+    }
 }
 
 // Compact function picker for axis-as-buttons within StickPickerDialog
@@ -2609,9 +2132,8 @@ private fun StickPickerDialog(
 private fun AxisButtonPicker(
     label: String,
     currentFunc: String?,
-    assignedFunctions: Set<String> = emptySet(),
-    gameVariant: String = "d2",
-    onDialogViewChanged: (View?) -> Unit = {},
+    assignedFunctions: Set<String>,
+    gameVariant: String,
     onSelect: (String?) -> Unit,
 ) {
     var showPicker by remember { mutableStateOf(false) }
@@ -2629,13 +2151,12 @@ private fun AxisButtonPicker(
         }
     }
     if (showPicker) {
-        ButtonFunctionPickerDialog(
+        FunctionPickerDialog(
             controlLabel = label,
             currentFunc = currentFunc,
             assignedFunctions = assignedFunctions,
             gameVariant = gameVariant,
-            onDialogViewChanged = onDialogViewChanged,
-            onSelect = { func ->
+            onSelect = { func, _ ->
                 onSelect(func)
                 showPicker = false
             },
@@ -2643,161 +2164,6 @@ private fun AxisButtonPicker(
         )
     }
 }
-
-@Composable
-private fun AxisFunctionRadioGroup(
-    selected: String?,
-    assignedFunctions: Set<String> = emptySet(),
-    onSelect: (String?) -> Unit,
-) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clickable { onSelect(null) },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(
-            selected = selected == null,
-            onClick = { onSelect(null) },
-            modifier = Modifier.size(PICKER_RADIO_SIZE),
-        )
-        Spacer(Modifier.width(PICKER_RADIO_GAP))
-        Text("None", color = Color.Gray, fontSize = PICKER_FONT_SIZE)
-    }
-    for (func in AXIS_FUNCTIONS) {
-        val isAssigned = func in assignedFunctions && func != selected
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelect(func) },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RadioButton(
-                selected = selected == func,
-                onClick = { onSelect(func) },
-                modifier = Modifier.size(PICKER_RADIO_SIZE),
-            )
-            Spacer(Modifier.width(PICKER_RADIO_GAP))
-            Text(
-                func,
-                fontSize = PICKER_FONT_SIZE,
-                color =
-                    if (!isAssigned && func != selected) {
-                        Color(0xFFEF5350)
-                    } else {
-                        Color.Unspecified
-                    },
-            )
-        }
-    }
-}
-
-@Composable
-private fun DpadFunctionPickerDialog(
-    directionLabel: String,
-    currentFunc: String?,
-    assignedFunctions: Set<String> = emptySet(),
-    gameVariant: String = "d2",
-    onDialogViewChanged: (View?) -> Unit = {},
-    onSelect: (String?) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var showExtra by remember { mutableStateOf(false) }
-    val isD1 = gameVariant == "d1"
-    val funcList =
-        if (showExtra) {
-            TouchBindings.META_BUTTON_LABELS.values.toList()
-        } else {
-            KB_FUNCTIONS
-        }
-
-    AlertDialog(
-        modifier = Modifier.repeatVerticalDpadFocus(),
-        onDismissRequest = onDismiss,
-        title = { Text("Assign: $directionLabel") },
-        text = {
-            DialogGenericMotionBridge(onDialogViewChanged = onDialogViewChanged)
-            val dpadScrollState = rememberScrollState()
-            Box(modifier = Modifier.heightIn(max = 400.dp)) {
-                Column(modifier = Modifier.fillMaxWidth().verticalScroll(dpadScrollState)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(onClick = { showExtra = !showExtra }) {
-                            Text(
-                                if (showExtra) "Standard" else "Extra",
-                                fontSize = PICKER_FONT_SIZE,
-                            )
-                        }
-                    }
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelect(null) },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = currentFunc == null,
-                            onClick = { onSelect(null) },
-                            modifier = Modifier.size(PICKER_RADIO_SIZE),
-                        )
-                        Spacer(Modifier.width(PICKER_RADIO_GAP))
-                        Text("None", color = Color.Gray, fontSize = PICKER_FONT_SIZE)
-                    }
-                    for (func in funcList) {
-                        val isAssigned = func in assignedFunctions && func != currentFunc
-                        val isD2Only =
-                            isD1 &&
-                                if (showExtra) {
-                                    func in TouchBindings.D2_ONLY_META_LABELS
-                                } else {
-                                    func in TouchBindings.D2_ONLY_BUTTON_LABELS
-                                }
-                        val displayText = if (isD2Only) "$func (D2 only)" else func
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onSelect(func) },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = currentFunc == func,
-                                onClick = { onSelect(func) },
-                                modifier = Modifier.size(PICKER_RADIO_SIZE),
-                            )
-                            Spacer(Modifier.width(PICKER_RADIO_GAP))
-                            Text(
-                                displayText,
-                                fontSize = PICKER_FONT_SIZE,
-                                fontStyle = if (isD2Only) FontStyle.Italic else FontStyle.Normal,
-                                color =
-                                    if (isD2Only) {
-                                        Color(0xFF999999)
-                                    } else if (!isAssigned && func != currentFunc) {
-                                        Color(0xFFEF5350)
-                                    } else {
-                                        Color.Unspecified
-                                    },
-                            )
-                        }
-                    }
-                }
-                ScrollArrows(dpadScrollState)
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
-}
-
-// ── Threshold Bar ───────────────────────────────────────────────────────────
 
 @Composable
 private fun AxisThresholdBar(
@@ -2958,64 +2324,19 @@ private fun DrawScope.drawLabel(
 private fun DrawScope.drawFuncLabel(
     textMeasurer: androidx.compose.ui.text.TextMeasurer,
     text: String,
-    cx: Float,
+    x: Float,
     cy: Float,
     scale: Float,
     color: Color = cAssignLabel,
+    align: TextAlign = TextAlign.Center,
 ) {
-    val style =
-        TextStyle(
-            color = color,
-            fontSize = (scale * 0.017f).sp,
-            fontWeight = FontWeight.Normal,
-        )
+    val style = TextStyle(color = color, fontSize = (scale * 0.017f).sp, fontWeight = FontWeight.Normal)
     val result = textMeasurer.measure(text, style)
-    drawText(
-        textLayoutResult = result,
-        topLeft = Offset(cx - result.size.width / 2f, cy - result.size.height / 2f),
-    )
-}
-
-// Right edge at x=rightX, vertically centered at cy
-private fun DrawScope.drawFuncLabelRightAligned(
-    textMeasurer: androidx.compose.ui.text.TextMeasurer,
-    text: String,
-    rightX: Float,
-    cy: Float,
-    scale: Float,
-    color: Color = cAssignLabel,
-) {
-    val style =
-        TextStyle(
-            color = color,
-            fontSize = (scale * 0.017f).sp,
-            fontWeight = FontWeight.Normal,
-        )
-    val result = textMeasurer.measure(text, style)
-    drawText(
-        textLayoutResult = result,
-        topLeft = Offset(rightX - result.size.width, cy - result.size.height / 2f),
-    )
-}
-
-// Left edge at x=leftX, vertically centered at cy
-private fun DrawScope.drawFuncLabelLeftAligned(
-    textMeasurer: androidx.compose.ui.text.TextMeasurer,
-    text: String,
-    leftX: Float,
-    cy: Float,
-    scale: Float,
-    color: Color = cAssignLabel,
-) {
-    val style =
-        TextStyle(
-            color = color,
-            fontSize = (scale * 0.017f).sp,
-            fontWeight = FontWeight.Normal,
-        )
-    val result = textMeasurer.measure(text, style)
-    drawText(
-        textLayoutResult = result,
-        topLeft = Offset(leftX, cy - result.size.height / 2f),
-    )
+    val left =
+        when (align) {
+            TextAlign.Left -> x
+            TextAlign.Right -> x - result.size.width
+            else -> x - result.size.width / 2f
+        }
+    drawText(textLayoutResult = result, topLeft = Offset(left, cy - result.size.height / 2f))
 }

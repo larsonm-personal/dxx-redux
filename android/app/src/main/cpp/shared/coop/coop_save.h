@@ -260,6 +260,7 @@ void coop_disarm_auto_restore(void);
 void coop_restore_status_waiting(void);
 void coop_restore_status_complete(void);
 void coop_restore_status_failed(void);
-const char *coop_restore_status_message(int *is_error);
+/* The download percentage is -1 when no progress bar is needed. */
+const char *coop_restore_status_message(int *is_error, int *download_percent);
 
 #endif /* COOP_SAVE_H */

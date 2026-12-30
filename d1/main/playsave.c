@@ -49,11 +49,11 @@ COPYRIGHT 1993-1998 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "args.h"
 #ifdef ANDROID
 #include "auto_net.h"
-#include "coop_save.h"
+#include "android_gamepad_config.h"
+#include "playsave_android_shared.h"
+#include "ignorecase.h"
 #include "playsave_layout.h"
 #include "playsave_text.h"
-#include "songs.h"
-#include "songs_android_shared.h"
 #endif
 
 //version 5  ->  6: added new highest level information
@@ -72,47 +72,6 @@ saved_game_sw saved_games[N_SAVE_SLOTS];
 extern void InitWeaponOrdering();
 void read_observer_setting(int obs_mode, char* line, char* word);
 
-#ifdef ANDROID
-static const char *android_music_plx_source(void)
-{
-	switch (GameCfg.MusicType) {
-		case MUSIC_TYPE_BUILTIN:
-			return android_music_get_prefer_mission_soundtrack() ? "mission" : "midi";
-		case MUSIC_TYPE_CUSTOM:
-			return "files";
-		case MUSIC_TYPE_REDBOOK:
-		default:
-			return "cd";
-	}
-}
-
-static void android_apply_music_source(const char *source)
-{
-	if (!d_strnicmp(source, "mission", 7)) {
-		GameCfg.MusicType = MUSIC_TYPE_BUILTIN;
-		android_music_set_prefer_mission_soundtrack(1);
-	} else if (!d_strnicmp(source, "files", 5)) {
-		GameCfg.MusicType = MUSIC_TYPE_CUSTOM;
-		android_music_set_prefer_mission_soundtrack(0);
-	} else if (!d_strnicmp(source, "midi", 4)) {
-		GameCfg.MusicType = MUSIC_TYPE_BUILTIN;
-		android_music_set_prefer_mission_soundtrack(0);
-	} else if (!d_strnicmp(source, "cd", 2)) {
-		GameCfg.MusicType = MUSIC_TYPE_REDBOOK;
-		android_music_set_prefer_mission_soundtrack(0);
-	}
-}
-
-static int android_clamp_int(int value, int min_value, int max_value)
-{
-	if (value < min_value)
-		return min_value;
-	if (value > max_value)
-		return max_value;
-	return value;
-}
-#endif
-
 int new_player_config()
 {
 	int i=0;
@@ -122,7 +81,11 @@ int new_player_config()
 
 	InitWeaponOrdering (); //setup default weapon priorities
 	PlayerCfg.ControlType=0; // Assume keyboard
+#ifdef __ANDROID__
+	android_default_key_settings(PlayerCfg.KeySettings[0], PlayerCfg.KeySettings[1], PlayerCfg.KeySettings[2]);
+#else
 	memcpy(PlayerCfg.KeySettings, DefaultKeySettings, sizeof(DefaultKeySettings));
+#endif
 	memcpy(PlayerCfg.KeySettingsD1X, DefaultKeySettingsD1X, sizeof(DefaultKeySettingsD1X));
 	kc_set_controls();
 
@@ -317,30 +280,7 @@ int read_player_d1x(char *filename)
 		}
 #ifdef ANDROID
 		else if (strstr(word,"MUSIC"))
-		{
-			d_free(word);
-			PHYSFSX_fgets(line,50,f);
-			word=splitword(line,'=');
-			d_strupr(word);
-
-			while(!strstr(word,"END") && !PHYSFS_eof(f))
-			{
-				if(!strcmp(word,"SOURCE"))
-					android_apply_music_source(line);
-				if(!strcmp(word,"PREFERMISSION"))
-					android_music_set_prefer_mission_soundtrack(atoi(line) ? 1 : 0);
-				if(!strcmp(word,"PLAYORDER"))
-					GameCfg.CMLevelMusicPlayOrder = android_clamp_int(atoi(line), 0, 2);
-				if(!strcmp(word,"VOLUME")) {
-					GameCfg.MusicVolume = (ubyte)android_clamp_int(atoi(line), 0, 8);
-					songs_set_volume(GameCfg.MusicVolume);
-				}
-				d_free(word);
-				PHYSFSX_fgets(line,50,f);
-				word=splitword(line,'=');
-				d_strupr(word);
-			}
-		}
+			playsave_android_read_music_section(f);
 #endif
 		else if (strstr(word,"JOYSTICK"))
 		{
@@ -1106,12 +1046,7 @@ int write_player_d1x(char *filename)
 		PHYSFSX_printf(fout,"dynlightcolor=%i\n",PlayerCfg.DynLightColor);
 		PHYSFSX_printf(fout,"[end]\n");
 #ifdef ANDROID
-		PHYSFSX_printf(fout,"[music]\n");
-		PHYSFSX_printf(fout,"source=%s\n", android_music_plx_source());
-		PHYSFSX_printf(fout,"prefermission=%i\n", android_music_get_prefer_mission_soundtrack());
-		PHYSFSX_printf(fout,"playorder=%i\n", GameCfg.CMLevelMusicPlayOrder);
-		PHYSFSX_printf(fout,"volume=%i\n", GameCfg.MusicVolume);
-		PHYSFSX_printf(fout,"[end]\n");
+		playsave_android_write_music_section(fout);
 #endif
 		PHYSFSX_printf(fout,"[plx version]\n");
 		PHYSFSX_printf(fout,"plx version=%s\n", VERSION);
@@ -1142,6 +1077,10 @@ int read_player_file()
 
 	memset(filename, '\0', PATH_MAX);
 	snprintf(filename, PATH_MAX, GameArg.SysUsePlayersDir? "Players/%.8s.plr" : "%.8s.plr", Players[Player_num].callsign);
+#ifdef ANDROID
+	// Use the spelling the pilot menu found, including mixed-case extensions
+	PHYSFSEXT_locateCorrectCase(filename);
+#endif
 	if (!PHYSFSX_exists(filename,0))
 		return ENOENT;
 
@@ -1312,10 +1251,7 @@ int read_player_file()
 	strcat(filename, ".plx");
 	read_player_d1x(filename);
 	#ifdef __ANDROID__
-	{
-		extern int android_reload_live_gamepad_config(void);
-		android_reload_live_gamepad_config();
-	}
+	android_reload_live_gamepad_config();
 	#endif
 	kc_set_controls();
 
@@ -1330,27 +1266,6 @@ int read_player_file()
 }
 
 #ifdef ANDROID
-static int plr_filename_is_selectable(const char *filename)
-{
-	const char *base, *dot;
-	size_t callsign_len;
-
-	if (!filename || !filename[0])
-		return 0;
-	base = strrchr(filename, '/');
-	base = base ? base + 1 : filename;
-	dot = strrchr(base, '.');
-	if (!dot || dot == base || d_stricmp(dot, ".plr") || strchr(base, '.') != dot)
-		return 0;
-	callsign_len = (size_t)(dot - base);
-	if (callsign_len > CALLSIGN_LEN)
-		return 0;
-	if (callsign_len == strlen(COOP_AUTOSAVE_CALLSIGN) &&
-	    !d_strnicmp(base, COOP_AUTOSAVE_CALLSIGN, (int)callsign_len))
-		return 0;
-	return 1;
-}
-
 int plr_is_selectable(const char *filename)
 {
 	PHYSFS_file *file;
@@ -1359,7 +1274,7 @@ int plr_is_selectable(const char *filename)
 	int saved_game_version, player_struct_version, n_highest;
 	long min_size;
 
-	if (!plr_filename_is_selectable(filename) || !PHYSFSX_exists(filename, 0))
+	if (!android_pilot_filename_is_selectable(filename))
 		return 0;
 
 	file = PHYSFSX_openReadBuffered(filename);
@@ -1516,9 +1431,15 @@ static int write_player_file_for_callsign(const char *callsign)
 
 	memset(filename, '\0', PATH_MAX);
 	snprintf(filename, PATH_MAX, GameArg.SysUsePlayersDir? "Players/%.8s.plx" : "%.8s.plx", callsign);
+#ifdef ANDROID
+	PHYSFSEXT_locateCorrectCase(filename);
+#endif
 	write_player_d1x(filename);
 
 	snprintf(filename, PATH_MAX, GameArg.SysUsePlayersDir? "Players/%.8s.plr" : "%.8s.plr", callsign);
+#ifdef ANDROID
+	PHYSFSEXT_locateCorrectCase(filename);
+#endif
 	file = PHYSFSX_openWriteBuffered(filename);
 
 	if (!file)
@@ -1600,16 +1521,6 @@ static int write_player_file_for_callsign(const char *callsign)
 	return errno_ret;
 }
 
-#ifdef __ANDROID__
-static int android_should_mirror_player_file(const char *callsign)
-{
-	return auto_net_is_transient_callsign(callsign) &&
-	       GameCfg.LastPlayer[0] &&
-	       d_stricmp(GameCfg.LastPlayer, callsign) &&
-	       d_stricmp(GameCfg.LastPlayer, COOP_AUTOSAVE_CALLSIGN);
-}
-#endif
-
 //write out player's saved games.  returns errno (0 == no error)
 int write_player_file()
 {
@@ -1623,7 +1534,7 @@ int write_player_file()
 	errno_ret = write_player_file_for_callsign(callsign);
 
 #ifdef __ANDROID__
-	if (errno_ret == EZERO && android_should_mirror_player_file(callsign))
+	if (errno_ret == EZERO && auto_net_should_mirror_player_file(callsign))
 		(void) write_player_file_for_callsign(GameCfg.LastPlayer);
 #endif
 
@@ -1838,8 +1749,6 @@ int write_netgame_settings_file(const char *filename, netgame_info *ng, int no_n
 }
 
 #ifdef ANDROID
-#include "playsave_android_shared.h"
-
 /*
  * Binary-patch keyboard, joystick, mouse settings and control_type in a
  * D1 .plr file on disk (outside PhysFS).
@@ -1966,34 +1875,13 @@ int plr_patch_autoleveling(const char *path, int auto_leveling)
  */
 int plx_read_cockpit_mode(const char *path, int *cockpit_mode)
 {
-	FILE *f = fopen(path, "r");
-	char line[256];
-	int in_cockpit = 0;
-
-	if (!f) return 0;
-
-	while (fgets(line, sizeof(line), f)) {
-		if (!in_cockpit) {
-			if (!d_strnicmp(line, "[cockpit]", 9))
-				in_cockpit = 1;
-			continue;
-		}
-		if (!d_strnicmp(line, "[end]", 5))
-			break;
-		if (!d_strnicmp(line, "mode=", 5)) {
-			int mode = atoi(line + 5);
-			if (!cockpit_mode_is_persistable(mode)) {
-				fclose(f);
-				return 0;
-			}
-			*cockpit_mode = mode;
-			fclose(f);
-			return 1;
-		}
-	}
-
-	fclose(f);
-	return 0;
+	int mode;
+	const struct playsave_text_field field = {"mode=", &mode, atoi};
+	if (!playsave_text_read_section(path, "[cockpit]", &field, 1) ||
+	    !cockpit_mode_is_persistable(mode))
+		return 0;
+	*cockpit_mode = mode;
+	return 1;
 }
 
 /*

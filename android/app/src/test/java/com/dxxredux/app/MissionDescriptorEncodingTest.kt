@@ -4,7 +4,9 @@ import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.charset.Charset
@@ -12,6 +14,8 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class MissionDescriptorEncodingTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun decodesUtf8AndWindows1252IdenticallyAcrossInspectionBackends() {
         val expectedName = "Caf\u00e9 \u00c9dition"
@@ -38,9 +42,7 @@ class MissionDescriptorEncodingTest {
 
     @Test
     fun directDescriptorDetailsUseTheSameLegacyDecoder() {
-        val setDir = File("build/test-mission-descriptor-legacy-details").absoluteFile
-        setDir.deleteRecursively()
-        setDir.mkdirs()
+        val setDir = temporaryFolder.newFolder()
         File(setDir, "legacy.mn2").writeBytes(
             "name = Caf\u00e9 \u00c9dition\nauthor = Andr\u00e9\nnum_levels = 1\nlevel01.rl2\n"
                 .toByteArray(Charset.forName("windows-1252")),
@@ -68,11 +70,19 @@ class MissionDescriptorEncodingTest {
             for (kept in 1 until encoded.size) {
                 assertEquals(
                     "Caf\u00e9 ",
-                    MissionZip.decodeLegacyText(prefix + encoded.copyOf(kept), truncated = true),
+                    decodeLegacyText(prefix + encoded.copyOf(kept), truncated = true),
                 )
             }
-            assertEquals("Caf\u00e9 $character", MissionZip.decodeLegacyText(prefix + encoded, truncated = true))
+            assertEquals("Caf\u00e9 $character", decodeLegacyText(prefix + encoded, truncated = true))
         }
+    }
+
+    @Test
+    fun malformedTextBeforeATruncatedCharacterStillUsesLegacyEncoding() {
+        val bytes = byteArrayOf(0xe9.toByte(), 0x20, 0xf0.toByte(), 0x9f.toByte())
+        assertEquals("\u00e9 \u00f0\u0178", decodeLegacyText(bytes, truncated = true))
+        assertEquals("\u00e9", decodeLegacyText(byteArrayOf(0xe9.toByte())))
+        assertEquals("", decodeLegacyText(byteArrayOf()))
     }
 
     @Test
@@ -91,13 +101,13 @@ class MissionDescriptorEncodingTest {
     fun malformedUtf8FallsBackWithoutReplacementCharacters() {
         val malformed = "name = Bad ".toByteArray() + byteArrayOf(0xc3.toByte(), 0x28) + "\n".toByteArray()
 
-        val decoded = MissionZip.decodeLegacyText(malformed)
+        val decoded = decodeLegacyText(malformed)
 
         assertEquals("name = Bad \u00c3(\n", decoded)
         assertFalse('\uFFFD' in decoded)
     }
 
-    private fun inspectThroughEveryBackend(descriptor: ByteArray): List<GameFileFormats.MissionDescriptor> {
+    private fun inspectThroughEveryBackend(descriptor: ByteArray): List<ParsedMissionDescriptor> {
         val entries =
             listOf(
                 "legacy.hog" to hogBytes("level01.rl2"),
@@ -114,7 +124,7 @@ class MissionDescriptorEncodingTest {
     }
 
     private fun writeZip(entries: List<Pair<String, ByteArray>>): File {
-        val archive = File.createTempFile("mission-encoding", ".zip").apply { deleteOnExit() }
+        val archive = temporaryFolder.newFolder().resolve("legacy.zip")
         ZipOutputStream(archive.outputStream()).use { zip ->
             for ((name, bytes) in entries) {
                 zip.putNextEntry(ZipEntry(name))
@@ -126,7 +136,7 @@ class MissionDescriptorEncodingTest {
     }
 
     private fun writeSevenZip(entries: List<Pair<String, ByteArray>>): File {
-        val archive = File.createTempFile("mission-encoding", ".7z").apply { deleteOnExit() }
+        val archive = temporaryFolder.newFolder().resolve("legacy.7z")
         SevenZOutputFile(archive).use { sevenZip ->
             for ((name, bytes) in entries) {
                 val entry =
@@ -143,7 +153,7 @@ class MissionDescriptorEncodingTest {
     }
 
     private fun inspectExtracted(entries: List<Pair<String, ByteArray>>): MissionZip.ScanResult? {
-        val root = File("build/test-mission-encoding/${System.nanoTime()}").absoluteFile.apply { mkdirs() }
+        val root = temporaryFolder.newFolder()
         val files =
             entries.map { (name, bytes) ->
                 File(root, name).writeBytes(bytes)

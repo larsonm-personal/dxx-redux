@@ -7,9 +7,18 @@ Run from the repository root. Cleanup is unattended: eligible artifacts are remo
 .\android\clean-workspace.ps1
 # Fast emergency cleanup: all temporary workspace files, without build scans
 .\android\clean-workspace.ps1 -TemporaryOnly
+# Preview two specific scratch paths, including the contents of the named directory
+.\android\clean-workspace.ps1 -TemporaryOnly -TemporaryPaths 'temp/old.log','android/temp/finished' -Preview
 # Preserve a current run and stop when the repository volume has enough space
 .\android\clean-workspace.ps1 -TemporaryOnly -ExcludePaths temp/full_validation/run_20261016 -TargetFreeSpaceGB 100
 ```
+
+`-TemporaryPaths` limits `-TemporaryOnly` to literal files and directories
+below this checkout. Pass absolute or repository-relative paths. The normal
+scratch rules still apply, including protection for linked directories, Git
+files, locks and excluded paths. Add `-PreserveEmulatorWorkspaces` to protect
+emulator data. An empty selection is rejected. Preview first, then repeat
+without `-Preview` to remove the selected artifacts.
 
 `-ExcludePaths` accepts repository-relative or absolute paths below this checkout.
 It preserves the complete named subtree, including ignored files, and still

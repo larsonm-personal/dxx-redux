@@ -16,7 +16,7 @@ class FileSetContentManagerTest {
     @Test
     fun realVertigoInventory() {
         val setDir = temporaryFolder.newFolder("real-vertigo")
-        val source = File("../../game_data/extracted/VERTIGO")
+        val source = gameDataFixtures.resolve("extracted/VERTIGO")
         org.junit.Assume.assumeTrue("Local retail Vertigo fixture is unavailable", source.isDirectory)
         for (name in listOf("D2X.HOG", "D2X.MN2")) source.resolve("MISSIONS/$name").copyTo(File(setDir, name))
         for (name in listOf("D2X-H.MVL", "D2X-L.MVL")) source.resolve(name).copyTo(File(setDir, name))
@@ -44,8 +44,9 @@ class FileSetContentManagerTest {
         File(setDir, "d2x.mn2").writeText("zname = Vertigo\nnum_levels = 1\nfirst.rl2\n")
         File(setDir, "first.rl2").writeText("level")
         val manager = FileSetContentManager(setDir)
-        val mission = manager.reconcile().entries.single { it.displayName == "Vertigo" }
-        manager.move(mission.id, 0)
+        val entries = manager.reconcile().entries
+        val mission = entries.single { it.displayName == "Vertigo" }
+        manager.swapOrder(mission.id, entries.first().id)
         manager.setEnabled(mission.id, false)
 
         for (name in listOf("D2X-L.MVL", "d2x-h.mvl")) {
@@ -405,6 +406,32 @@ class FileSetContentManagerTest {
         assertTrue(repaired.enabled)
         assertEquals(0, repaired.order)
         assertTrue(File(setDir, "content_state.json").isFile)
+    }
+
+    @Test
+    fun reorderingDemosKeepsOtherContentInItsOriginalSlot() {
+        val setDir = temporaryFolder.newFolder("demo-order")
+        val manager = FileSetContentManager(setDir)
+        val demos = File(setDir, "demos")
+        File(demos, "one.dem").apply {
+            parentFile?.mkdirs()
+            writeText("one")
+        }
+        val first = manager.reconcile().entries.single()
+        File(setDir, "extra.hog").writeText("other")
+        val middle = manager.reconcile().entries.last()
+        File(demos, "two.dem").apply {
+            parentFile?.mkdirs()
+            writeText("two")
+        }
+        val last = manager.reconcile().entries.last()
+        assertEquals(listOf(first.id, middle.id, last.id), manager.listEntries().map { it.id })
+        manager.setEnabled(first.id, false)
+        manager.swapOrder(first.id, last.id)
+        manager.swapOrder(first.id, "missing")
+        val entries = FileSetContentManager(setDir).listEntries()
+        assertEquals(listOf(last.id, middle.id, first.id), entries.map { it.id })
+        assertEquals(listOf(true, true, false), entries.map { it.enabled })
     }
 
     @Test

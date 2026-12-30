@@ -6,9 +6,16 @@ import java.util.Locale
 
 internal const val MISSION_ZIP_MUSIC_NAMES_FILE = "mission_music_names.json"
 
+internal fun missionZipMusicDecodedName(
+    entry: MissionZipAudioFingerprintCache.Entry,
+    allowAcoustIdLookups: Boolean = false,
+): String? =
+    entry.localMatchName.usableTrackName()
+        ?: entry.acoustIdName.takeIf { allowAcoustIdLookups }.usableTrackName()
+        ?: entry.embeddedDisplayName.usableTrackName()
+
 internal object MissionZipMusicNames {
     private const val CACHE_DIR = ".mission_zip_music_names"
-    private const val PLACEHOLDER_NAME = "[unknown] - [untitled]"
     private const val SOURCE_IDENTITY_KEY = "sourceIdentity"
 
     fun cacheFile(
@@ -102,7 +109,8 @@ internal object MissionZipMusicNames {
         val claimedPaths = mutableSetOf<String>()
         return buildList {
             for (track in catalog.sources.flatMap { it.tracks }) {
-                val name = entries[track.id]?.bestName(allowAcoustIdLookups) ?: continue
+                val entry = entries[track.id] ?: continue
+                val name = missionZipMusicDecodedName(entry, allowAcoustIdLookups) ?: continue
                 val paths =
                     track.exactPaths().filter {
                         claimedPaths.add(it.lowercase(Locale.US))
@@ -112,12 +120,6 @@ internal object MissionZipMusicNames {
             }
         }
     }
-
-    private fun MissionZipAudioFingerprintCache.Entry.bestName(allowAcoustIdLookups: Boolean): String? =
-        (localMatchName ?: acoustIdName.takeIf { allowAcoustIdLookups })
-            ?.trim()
-            ?.takeIf { it.isNotBlank() && it != PLACEHOLDER_NAME }
-            ?: embeddedDisplayName.trim().takeIf { it.isNotBlank() }
 
     private fun MissionZipMusicTrack.exactPaths(): List<String> =
         (

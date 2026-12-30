@@ -40,8 +40,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -77,7 +75,8 @@ import com.dxxredux.app.multiplayer.MatchmakingService
 import com.dxxredux.app.multiplayer.MatchmakingStateHolder
 import com.dxxredux.app.multiplayer.MultiplayerResumePrefs
 import com.dxxredux.app.multiplayer.NetworkConstants
-import com.dxxredux.app.multiplayer.readCoopRestoreSlot
+import com.dxxredux.app.multiplayer.canLoadLevelInParallel
+import com.dxxredux.app.multiplayer.readCoopRestoreSelection
 import com.dxxredux.app.multiplayer.userLabel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -415,6 +414,7 @@ class SetupActivity : ComponentActivity() {
         val centerY: Float,
         val width: Float,
         val height: Float,
+        val clickNodeId: Int? = null,
     )
 
     private val automateSetupReceiver =
@@ -454,7 +454,7 @@ class SetupActivity : ComponentActivity() {
         game: String,
         scriptPath: String,
         startStep: Int,
-        resumeCandidate: ResumeSaveBridge.ResumeSaveCandidate? = null,
+        resumeCandidate: SaveSummary? = null,
         automationRunId: String = "",
     ) {
         runningGameProcessPid()?.let { pid ->
@@ -887,7 +887,7 @@ class SetupActivity : ComponentActivity() {
 
     private fun logResumeCandidateLaunch(
         event: String,
-        candidate: ResumeSaveBridge.ResumeSaveCandidate,
+        candidate: SaveSummary,
         resolvedPath: String?,
         resolvedCallsign: String?,
     ) {
@@ -907,7 +907,7 @@ class SetupActivity : ComponentActivity() {
         resumeOfferRefreshHandler.postDelayed(resumeOfferRefreshRunnable, PostResumeRefreshPolicy.DELAY_MS)
     }
 
-    internal fun prepareForLevelPreviewLaunch() {
+    internal fun onPreviewLaunched() {
         resumeOfferRefreshHandler.removeCallbacks(resumeOfferRefreshRunnable)
         LevelPreviewReturnRefreshGate.markLaunch()
     }
@@ -997,9 +997,13 @@ class SetupActivity : ComponentActivity() {
                     }
 
                     "write_default_config" -> {
+                        val game = intent.getStringExtra("game") ?: "d2"
                         runIo {
-                            File(filesDir, "controller_config.json").delete()
-                            writeDefaultControllerConfig()
+                            ControllerConfigSlotRepository.saveActive(
+                                applicationContext,
+                                loadDefaultControllerConfig(applicationContext),
+                                game,
+                            )
                         }
                     }
 
@@ -1607,15 +1611,21 @@ class SetupActivity : ComponentActivity() {
                                 )
                                 return@midiPlay
                             }
-                            check(MidiPreviewBridge.init(this@SetupActivity)) { "Could not load selected soundfont" }
                             val data = MidiPreviewBridge.readHogEntry(src.hog, track.filename)
                             if (data == null) {
                                 Log.w("DXX-Setup", "music_midi_play: failed to read ${track.filename} from ${src.hog}")
                                 return@midiPlay
                             }
-                            val isHmp = portableGameFilenameIdentity(track.filename).endsWith(".hmp")
-                            val sr = MidiPreviewBridge.getNativeSampleRate(this@SetupActivity)
-                            if (MidiPreviewBridge.startReserved(generation, data, isHmp, sr, src.hog, track.filename)) {
+                            val started =
+                                MidiPreviewBridge.start(
+                                    this@SetupActivity,
+                                    data,
+                                    GameFileFormats.isHmpExtension(GameFileFormats.extensionOf(track.filename)),
+                                    src.hog,
+                                    track.filename,
+                                    generation,
+                                )
+                            if (started) {
                                 Log.i("DXX-Setup", "music_midi_play: playing ${track.filename} from ${src.label}")
                             } else {
                                 Log.e(
@@ -1662,67 +1672,7 @@ class SetupActivity : ComponentActivity() {
                                 )
                                 return@cdPlay
                             }
-                            val cuePath = resolveCdAudioSourceFile(filesDir, src.cuePath).absolutePath
-                            val localBinPaths = resolveCdPreviewLocalBinPaths(filesDir, src)
-                            val safBinUris = src.binContentUris.filterNot(::isLocalCdContentPath)
-                            val sr = CdPreviewBridge.getNativeSampleRate(this@SetupActivity)
-                            val ok =
-                                if (localBinPaths != null) {
-                                    if (localBinPaths.size == 1) {
-                                        CdPreviewBridge.startReserved(
-                                            generation,
-                                            localBinPaths.first(),
-                                            cuePath,
-                                            trkIdx,
-                                            sr,
-                                        )
-                                    } else {
-                                        CdPreviewBridge.startMultiReserved(
-                                            generation,
-                                            localBinPaths,
-                                            cuePath,
-                                            trkIdx,
-                                            sr,
-                                        )
-                                    }
-                                } else if (safBinUris.isNotEmpty()) {
-                                    val openedPfds = mutableListOf<android.os.ParcelFileDescriptor>()
-                                    try {
-                                        safBinUris.forEach { uriStr ->
-                                            val pfd = contentResolver.openFileDescriptor(Uri.parse(uriStr), "r")
-                                            if (pfd == null) {
-                                                throw java.io.IOException("Could not open BIN URI: $uriStr")
-                                            }
-                                            openedPfds.add(pfd)
-                                        }
-                                        if (openedPfds.size == 1) {
-                                            CdPreviewBridge.startFdReserved(
-                                                generation,
-                                                openedPfds.first().fd,
-                                                cuePath,
-                                                trkIdx,
-                                                sr,
-                                            )
-                                        } else {
-                                            CdPreviewBridge.startMultiFdReserved(
-                                                generation,
-                                                openedPfds.map { it.fd }.toIntArray(),
-                                                cuePath,
-                                                trkIdx,
-                                                sr,
-                                            )
-                                        }
-                                    } finally {
-                                        openedPfds.forEach { pfd ->
-                                            try {
-                                                pfd.close()
-                                            } catch (_: Exception) {
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    false
-                                }
+                            val ok = CdPreviewBridge.start(this@SetupActivity, src, trkIdx, generation)
                             Log.i("DXX-Setup", "music_cd_play: source=${src.discLabel} track=$trkIdx ok=$ok")
                         }
                     }
@@ -2231,30 +2181,19 @@ class SetupActivity : ComponentActivity() {
                             }
                         // Dismiss soft keyboard first -- it can cover buttons
                         this@SetupActivity.dismissKeyboard()
-                        // Launch coroutine so we can scroll if needed
-                        kotlinx.coroutines.MainScope().launch {
+                        lifecycleScope.launch {
                             // Brief delay after keyboard dismiss for layout to settle
-                            kotlinx.coroutines.delay(200)
-                            var scrollAttempts = 0
-                            var resetToTop = false
-                            val deadline = System.currentTimeMillis() + 5000
+                            delay(200)
+                            val started = SystemClock.elapsedRealtime()
+                            var misses = 0
                             while (true) {
-                                if (this@SetupActivity.performAccessibilityClick(text)) {
+                                if (performAccessibilityClick(text)) {
                                     Log.i("DXX-MP", "tap_button: tapped \"$text\"")
                                     return@launch
                                 }
-                                if (System.currentTimeMillis() > deadline) break
-                                if (!resetToTop) {
-                                    this@SetupActivity.scrollToTop()
-                                    resetToTop = true
-                                    kotlinx.coroutines.delay(300)
-                                } else if (scrollAttempts < 5) {
-                                    this@SetupActivity.scrollDown()
-                                    scrollAttempts++
-                                    kotlinx.coroutines.delay(400)
-                                } else {
-                                    kotlinx.coroutines.delay(500)
-                                }
+                                val remaining = 5000L - (SystemClock.elapsedRealtime() - started)
+                                if (remaining <= 0) break
+                                scrollForButton(misses++, maxScrolls = 5, remainingMs = remaining)
                             }
                             val available =
                                 this@SetupActivity
@@ -2871,25 +2810,17 @@ class SetupActivity : ComponentActivity() {
             mpIntent.putExtra("mp_is_lan", true)
             mpIntent.putExtra(LanHostAddresses.EXTRA_ADDRESS, LanHostAddresses.preferred(this))
         }
-        MultiplayerResumePrefs.saveLaunch(this, info, launchCallsign, MatchmakingStateHolder.state.value)
-        val coopRestoreSlot =
-            if (info.isHost && info.mode == "coop") {
-                readCoopRestoreSlot(filesDir, info.game) ?: -1
-            } else {
-                -1
-            }
-        // Initial LAN co-op only; a host restoring a save retains serialized admission
-        mpIntent.putExtra(
-            "mp_parallel_level_load",
-            info.isLan && info.mode == "coop" && !info.hostObserver && coopRestoreSlot < 0,
-        )
+        val restore =
+            if (info.isHost && info.mode == "coop") readCoopRestoreSelection(filesDir, info.game) else null
+        MultiplayerResumePrefs.saveLaunch(this, info, launchCallsign, MatchmakingStateHolder.state.value, restore)
+        mpIntent.putExtra("mp_parallel_level_load", info.canLoadLevelInParallel(restore))
         val mpRole = if (info.isHost) "host" else "join"
         val mpTransport = if (info.isLan) "lan" else "matchmaking"
         CoopDesyncLog.log(
             "mp launch: role=$mpRole transport=$mpTransport " +
                 "game=${info.game} mission=${info.mission} mode=${info.mode} " +
                 "level=${info.levelNum} diff=${info.difficulty} " +
-                "max=${info.maxPlayers} callsign=$launchCallsign restore_slot=$coopRestoreSlot",
+                "max=${info.maxPlayers} callsign=$launchCallsign restore_slot=${restore?.slot ?: -1}",
         )
         // Clear gameLaunchInfo after consumption to prevent stale re-launches
         MatchmakingStateHolder.update { it.copy(gameLaunchInfo = null) }
@@ -3147,7 +3078,7 @@ class SetupActivity : ComponentActivity() {
     }
 
     private fun writeInitialGameConfig() {
-        writeDefaultControllerConfig()
+        ControllerConfigSlotRepository.ensureActiveConfig(applicationContext)
         // Check all config paths -- don't overwrite if any exist (user has a config)
         val cfgPaths = mutableListOf(File(filesDir, "descent.cfg"))
         for (sub in listOf("d1x-redux", "d2x-redux")) {
@@ -3221,9 +3152,7 @@ class SetupActivity : ComponentActivity() {
         if (full == half) return
 
         val stored = prefs.getString("render_resolution", null)
-        val cfg =
-            readConfigValue(filesDir, "ResolutionX")
-                ?.let { w -> readConfigValue(filesDir, "ResolutionY")?.let { h -> "${w}x$h" } }
+        val cfg = readConfigResolution(filesDir)
         if (cfg != half || (stored != null && stored != half)) return
 
         updateDescentCfgResolution(filesDir, full)
@@ -3233,25 +3162,6 @@ class SetupActivity : ComponentActivity() {
             .putBoolean("render_resolution_default_full_migrated", true)
             .apply()
         Log.i("DXX-Setup", "Migrated legacy default render resolution from $half to $full")
-    }
-
-    /**
-     * Write controller_config.json from bundled defaults if it doesn't exist
-     * or if its version is older than CONTROLLER_CONFIG_VERSION.
-     */
-    private fun writeDefaultControllerConfig() {
-        val file = File(filesDir, "controller_config.json")
-        if (file.exists()) {
-            try {
-                val json = org.json.JSONObject(file.readText())
-                if (isNativeControllerConfigValid(json)) return
-            } catch (_: Exception) {
-                // corrupt, regenerate
-            }
-        }
-        val bindings = loadDefaultBindings(applicationContext)
-        saveConfig(applicationContext, bindings, emptySet())
-        Log.i("DXX-Setup", "Wrote default controller config (version $CONTROLLER_CONFIG_VERSION)")
     }
 
     override fun onResume() {
@@ -3506,7 +3416,7 @@ private fun SetupScreen(
     onInvitationScanned: (String) -> Unit,
     onLeaveGameForLanJoin: () -> Unit,
     onPickedImportConsumed: () -> Unit,
-    onLaunchGame: (String, ResumeSaveBridge.ResumeSaveCandidate?) -> Unit,
+    onLaunchGame: (String, SaveSummary?) -> Unit,
     onPlayInputDemo: (StagedInputDemo) -> Unit,
     onMultiplayerLaunch: (com.dxxredux.app.multiplayer.GameLaunchInfo) -> Unit,
     onMultiplayerLaunchRequested: (String) -> Unit,
@@ -3570,30 +3480,29 @@ private fun SetupScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val gamePrefs = remember { context.getSharedPreferences("dxx_prefs", Context.MODE_PRIVATE) }
     val resumeOfferPrefEnabled = gamePrefs.getBoolean(PREF_SHOW_RESUME_OFFER, true)
-    val resumeSaveOptions by produceState<ResumeSaveBridge.ResumeSaveOptions?>(
+    val resumeSaveOptions by produceState<ResumeSaveOptions?>(
         initialValue = null,
         refreshTrigger,
         focusResumeTrigger,
         gameRunning,
         resumeOfferPrefEnabled,
     ) {
-        value = ResumeSaveBridge.findOptions(filesDir)
-        if (value == null && !gameRunning) {
-            repeat(20) {
-                delay(500L)
-                value = ResumeSaveBridge.findOptions(filesDir)
-                if (value != null) {
-                    return@produceState
-                }
+        value = null
+        if (!gameRunning) {
+            // A returning game may still be publishing its exit save
+            for (attempt in 0..20) {
+                if (attempt > 0) delay(500L)
+                value = withContext(Dispatchers.IO) { ResumeSaveBridge.findOptions(filesDir) }
+                if (value != null) break
             }
         }
     }
 
-    fun resumeCandidateReady(candidate: ResumeSaveBridge.ResumeSaveCandidate?): Boolean =
+    fun resumeCandidateReady(candidate: SaveSummary?): Boolean =
         candidate != null && ((candidate.game == "d1" && d1RequiredOk) || (candidate.game != "d1" && d2RequiredOk))
     val availableResumeOptions =
         resumeSaveOptions?.let { options ->
-            ResumeSaveBridge.ResumeSaveOptions(
+            ResumeSaveOptions(
                 latestOverall = options.latestOverall?.takeIf { resumeCandidateReady(it) },
                 highestProgress = options.highestProgress?.takeIf { resumeCandidateReady(it) },
                 lastExit = options.lastExit?.takeIf { resumeCandidateReady(it) },
@@ -3601,17 +3510,11 @@ private fun SetupScreen(
                 lastMinimize = options.lastMinimize?.takeIf { resumeCandidateReady(it) },
             )
         }
-    val resumeCandidate =
-        availableResumeOptions?.latestOverall
-    val resumeOfferKey = resumeCandidate?.let { "${it.path}|${it.saveTimeUnixSeconds}" }
+    val resumeCandidate = availableResumeOptions?.latestOverall
     var saveExplorerPanelExpanded by remember(refreshTrigger) {
         mutableStateOf(gamePrefs.getBoolean(PREF_SAVE_EXPLORER_PANEL_EXPANDED, resumeOfferPrefEnabled))
     }
-    val showResumeArea =
-        !gameRunning &&
-            !isHashing &&
-            resumeCandidate != null &&
-            resumeOfferKey != null
+    val showResumeArea = !gameRunning && !isHashing && resumeCandidate != null
     val showResumePanel = showResumeArea && saveExplorerPanelExpanded
 
     fun setSaveExplorerPanelExpanded(expanded: Boolean) {
@@ -4355,19 +4258,7 @@ private fun SetupScreen(
     val destinationSaver =
         Saver<LauncherDestination, String>(
             save = { route ->
-                // Process recreation must never reopen a deferred editor with a missing draft
-                if (route in
-                    setOf(
-                        LauncherDestination.CONTROLLER_MAPPING,
-                        LauncherDestination.TOUCH_EDITOR,
-                        LauncherDestination.GAME_PREFERENCES,
-                        LauncherDestination.AUTOSELECT,
-                    )
-                ) {
-                    LauncherDestination.SETTINGS.name
-                } else {
-                    route.name
-                }
+                if (route.hasEditorDraft) LauncherDestination.SETTINGS.name else route.name
             },
             restore = LauncherDestination::valueOf,
         )
@@ -4377,14 +4268,7 @@ private fun SetupScreen(
     val backStackSaver =
         Saver<ArrayList<String>, ArrayList<String>>(
             save = { stack ->
-                if (destination in
-                    setOf(
-                        LauncherDestination.CONTROLLER_MAPPING,
-                        LauncherDestination.TOUCH_EDITOR,
-                        LauncherDestination.GAME_PREFERENCES,
-                        LauncherDestination.AUTOSELECT,
-                    )
-                ) {
+                if (destination.hasEditorDraft) {
                     arrayListOf(LauncherDestination.HOME.name)
                 } else {
                     stack
@@ -4430,14 +4314,7 @@ private fun SetupScreen(
         .collectAsState()
     val joinMatchmaking by MatchmakingStateHolder.state.collectAsState()
     val joinConflict = gameRunning || lanHosting || lanJoined != null || joinMatchmaking.currentLobby != null
-    val editorOpen =
-        destination in
-            setOf(
-                LauncherDestination.CONTROLLER_MAPPING,
-                LauncherDestination.TOUCH_EDITOR,
-                LauncherDestination.GAME_PREFERENCES,
-                LauncherDestination.AUTOSELECT,
-            )
+    val editorOpen = destination.hasEditorDraft
     LaunchedEffect(lanJoinRequest?.id, joinConflict, editorOpen) {
         if (lanJoinRequest != null && !joinConflict) {
             if (editorOpen) {
@@ -4828,10 +4705,6 @@ private fun SetupScreen(
                     )
                 }
 
-                val resumeThumbnail =
-                    remember(resumeOfferKey) {
-                        resumeCandidate?.let { decodeResumeSaveThumbnail(it) }
-                    }
                 val resumePanel: (@Composable () -> Unit)? =
                     resumeCandidate?.let { candidate ->
                         {
@@ -4848,7 +4721,6 @@ private fun SetupScreen(
                             ) {
                                 ResumeSavePanel(
                                     candidate = candidate,
-                                    thumbnail = resumeThumbnail,
                                     onLoad = {
                                         selectedGame = candidate.game
                                         gamePrefs.edit().putString("selected_game", candidate.game).apply()
@@ -5106,25 +4978,30 @@ private fun SetupScreen(
                             audioImportTotal = 0L
                             scope.launch {
                                 val imported =
-                                    importAudioFiles(
-                                        context,
-                                        filesDir,
-                                        audioCustomMgr,
-                                        newName,
-                                        uris,
-                                        targetSetId,
-                                        copyToStorage,
-                                    ) { label, copied, total ->
-                                        mainHandler.post {
-                                            audioImportLabel = label
-                                            audioImportBytes = copied
-                                            audioImportTotal = total
+                                    try {
+                                        importAudioFiles(
+                                            context,
+                                            audioCustomMgr,
+                                            newName,
+                                            uris,
+                                            targetSetId,
+                                            copyToStorage,
+                                        ) { label, copied, total ->
+                                            mainHandler.post {
+                                                audioImportLabel = label
+                                                audioImportBytes = copied
+                                                audioImportTotal = total
+                                            }
                                         }
+                                    } catch (e: InsufficientStorageException) {
+                                        importStatus = ImportStorageGuard.messageForFailure(e)
+                                        false
+                                    } finally {
+                                        audioImporting = false
+                                        audioImportLabel = ""
+                                        audioImportBytes = 0L
+                                        audioImportTotal = 0L
                                     }
-                                audioImporting = false
-                                audioImportLabel = ""
-                                audioImportBytes = 0L
-                                audioImportTotal = 0L
                                 if (imported) {
                                     context
                                         .getSharedPreferences("dxx_prefs", Context.MODE_PRIVATE)
@@ -5327,48 +5204,9 @@ private fun SetupScreen(
                         )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
-                    // -- Stale temp cleanup notification --------
-                    if (filesContent && cleanedTmpFiles.isNotEmpty()) {
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 8.dp)
-                                    .background(
-                                        MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        shape = RoundedCornerShape(6.dp),
-                                    ).padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "Cleaned up stale temporary import files:",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                cleanedTmpFiles.take(8).forEach { name ->
-                                    Text(
-                                        "  - $name",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                                if (cleanedTmpFiles.size > 8) {
-                                    Text(
-                                        "  - and ${cleanedTmpFiles.size - 8} more",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            }
-                            TextButton(
-                                onClick = { cleanedTmpFiles = emptyList() },
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                modifier = Modifier.height(24.dp),
-                            ) {
-                                Text("x", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                            }
+                    if (filesContent) {
+                        ImportCleanupNotice("Cleaned up stale temporary import files:", cleanedTmpFiles, maxNames = 8) {
+                            cleanedTmpFiles = emptyList()
                         }
                     }
 
@@ -5409,83 +5247,17 @@ private fun SetupScreen(
                         }
                     }
 
-                    // -- Pruned audio sources notification --------
-                    if (filesContent && prunedSourceNames.isNotEmpty()) {
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 8.dp)
-                                    .background(
-                                        MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        shape = RoundedCornerShape(6.dp),
-                                    ).padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "Removed stale audio sources (files no longer present):",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                prunedSourceNames.forEach { name ->
-                                    Text(
-                                        "  - $name",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            }
-                            TextButton(
-                                onClick = { prunedSourceNames = emptyList() },
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                modifier = Modifier.height(24.dp),
-                            ) {
-                                Text("\u2717", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                    }
-
-                    // -- Pruned game data notification -----------
-                    if (filesContent && prunedDataFiles.isNotEmpty()) {
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 8.dp)
-                                    .background(
-                                        MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        shape = RoundedCornerShape(6.dp),
-                                    ).padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "Cleaned up stale file references:",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                prunedDataFiles.forEach { name ->
-                                    Text(
-                                        "  - $name",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            }
-                            TextButton(
-                                onClick = { prunedDataFiles = emptyList() },
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                modifier = Modifier.height(24.dp),
-                            ) {
-                                Text("\u2717", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                    }
-
                     if (filesContent) {
+                        ImportCleanupNotice(
+                            "Removed stale audio sources (files no longer present):",
+                            prunedSourceNames,
+                        ) {
+                            prunedSourceNames = emptyList()
+                        }
+                        ImportCleanupNotice("Cleaned up stale file references:", prunedDataFiles) {
+                            prunedDataFiles = emptyList()
+                        }
+
                         // -- Active set indicator ----------------------
                         SettingsTargetSection(SettingsSections.FILES_SETS, sectionTarget) {
                             Row(
@@ -5541,7 +5313,7 @@ private fun SetupScreen(
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     )
                                     Text(
-                                        text = "${demo.description} (${formatSize(demo.sizeBytes)})",
+                                        text = "${demo.description} (${formatBinarySize(demo.sizeBytes)})",
                                         fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     )
@@ -5886,25 +5658,7 @@ private fun SetupScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.height(4.dp))
-                            if (missionArchiveProgressTotal > 0L) {
-                                val archivePct =
-                                    (
-                                        missionArchiveProgressBytes.toFloat() /
-                                            missionArchiveProgressTotal.toFloat()
-                                    ).coerceIn(0f, 1f)
-                                LinearProgressIndicator(
-                                    progress = { archivePct },
-                                    modifier = Modifier.fillMaxWidth().height(4.dp),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = MaterialTheme.colorScheme.primaryContainer,
-                                )
-                            } else {
-                                LinearProgressIndicator(
-                                    modifier = Modifier.fillMaxWidth().height(4.dp),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = MaterialTheme.colorScheme.primaryContainer,
-                                )
-                            }
+                            ArchiveProgress(missionArchiveProgressBytes, missionArchiveProgressTotal)
                         }
                     } else if (importStatus.isNotEmpty()) {
                         val cachedLevelPack = importStatus.contains("cached for faster launches", ignoreCase = true)
@@ -5966,27 +5720,7 @@ private fun SetupScreen(
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
-                                if (zipProgressTotal > 0L) {
-                                    val archivePct =
-                                        (zipProgressBytes.toFloat() / zipProgressTotal.toFloat()).coerceIn(0f, 1f)
-                                    Text(
-                                        "${(archivePct * 100f).toInt()}%",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    )
-                                    LinearProgressIndicator(
-                                        progress = { archivePct },
-                                        modifier = Modifier.fillMaxWidth().height(4.dp),
-                                        color = MaterialTheme.colorScheme.primary,
-                                        trackColor = MaterialTheme.colorScheme.primaryContainer,
-                                    )
-                                } else {
-                                    LinearProgressIndicator(
-                                        modifier = Modifier.fillMaxWidth().height(4.dp),
-                                        color = MaterialTheme.colorScheme.primary,
-                                        trackColor = MaterialTheme.colorScheme.primaryContainer,
-                                    )
-                                }
+                                ArchiveProgress(zipProgressBytes, zipProgressTotal, showPercentage = true)
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))
@@ -6248,20 +5982,24 @@ private fun SetupScreen(
 
                             Spacer(modifier = Modifier.height(16.dp))
                         }
-                        MusicInfoSection(
-                            filesDir = filesDir,
-                            setDir = setDir,
-                            refreshTrigger = refreshTrigger,
-                            hasMidiSource = d2RequiredOk || d1RequiredOk,
-                        )
-
-                        Spacer(modifier = Modifier.height(16.dp))
-                        SettingsTargetSection(SettingsSections.FILES_MODS, sectionTarget) {
-                            ModsSection(
+                        // Remembered selections and pending actions belong to one file set
+                        key(setDir.absolutePath) {
+                            MusicInfoSection(
                                 filesDir = filesDir,
                                 setDir = setDir,
                                 refreshTrigger = refreshTrigger,
+                                hasMidiSource = d2RequiredOk || d1RequiredOk,
                             )
+
+                            Spacer(modifier = Modifier.height(16.dp))
+                            SettingsTargetSection(SettingsSections.FILES_MODS, sectionTarget) {
+                                ModsSection(
+                                    filesDir = filesDir,
+                                    setDir = setDir,
+                                    refreshTrigger = refreshTrigger,
+                                    onAudioChanged = onRefresh,
+                                )
+                            }
                         }
                         SettingsTargetSection(SettingsSections.FILES_CLEANUP, sectionTarget) {
                             Text("Import and cleanup status", style = MaterialTheme.typography.titleMedium)
@@ -6293,15 +6031,74 @@ private fun SetupScreen(
                         if (destination == LauncherDestination.HOME) resumePanel?.invoke()
                         if (destination != LauncherDestination.ABOUT) filesPane()
                     }
-                    SetupScrollArrows(homeScroll)
+                    SharedScrollArrows(homeScroll)
                 }
             }
         }
     }
 }
 
-/** Format byte size as human-readable (KB, MB, GB). */
-private fun formatSize(bytes: Long): String = formatBinarySize(bytes)
+@Composable
+private fun ImportCleanupNotice(
+    title: String,
+    names: List<String>,
+    maxNames: Int = names.size,
+    onDismiss: () -> Unit,
+) {
+    if (names.isEmpty()) return
+    val color = MaterialTheme.colorScheme.onSurface
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(6.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = color)
+            val shown = minOf(names.size, maxNames)
+            for (index in 0 until shown) {
+                Text("  - ${names[index]}", fontSize = 11.sp, color = color)
+            }
+            if (names.size > shown) {
+                Text("  - and ${names.size - shown} more", fontSize = 11.sp, color = color)
+            }
+        }
+        TextButton(
+            onClick = onDismiss,
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+            modifier = Modifier.height(24.dp).semantics { contentDescription = "Dismiss cleanup notice" },
+        ) {
+            Text("\u2717", fontSize = 12.sp, color = color)
+        }
+    }
+}
+
+@Composable
+private fun ArchiveProgress(
+    completed: Long,
+    total: Long,
+    showPercentage: Boolean = false,
+) {
+    val bar = Modifier.fillMaxWidth().height(4.dp)
+    val colors = MaterialTheme.colorScheme
+    if (total <= 0L) {
+        LinearProgressIndicator(modifier = bar, color = colors.primary, trackColor = colors.primaryContainer)
+        return
+    }
+    val fraction = (completed.toFloat() / total).coerceIn(0f, 1f)
+    if (showPercentage) {
+        Text("${(fraction * 100f).toInt()}%", fontSize = 11.sp, color = colors.onSecondaryContainer)
+    }
+    LinearProgressIndicator(
+        progress = { fraction },
+        modifier = bar,
+        color = colors.primary,
+        trackColor = colors.primaryContainer,
+    )
+}
 
 internal fun formatMissionArchiveProgressAmount(
     label: String,
@@ -6311,7 +6108,7 @@ internal fun formatMissionArchiveProgressAmount(
     if (missionArchiveProgressUsesCounts(label)) {
         "$done / $total"
     } else {
-        "${formatSize(done)} / ${formatSize(total)}"
+        "${formatBinarySize(done)} / ${formatBinarySize(total)}"
     }
 
 private fun missionArchiveProgressUsesCounts(label: String): Boolean =

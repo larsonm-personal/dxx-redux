@@ -344,6 +344,7 @@ void multi_send_decloak(void);
 void multi_send_invuln(void);
 void multi_send_create_powerup(int powerup_type, int segnum, int objnum, const vms_vector *pos, const vms_vector *velocity);
 void multi_send_play_sound(int sound_num, fix volume);
+void multi_send_sound_function(ubyte whichfunc, ubyte sound);
 void multi_send_audio_taunt(int taunt_num);
 void multi_send_score(void);
 void multi_send_trigger(int trigger);

@@ -8,29 +8,25 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.io.Closeable
 import java.io.File
+import java.io.FileNotFoundException
 import java.security.MessageDigest
 
 // Filter AcoustID placeholder names where both artist and title are unknown
-private fun isPlaceholderName(name: String): Boolean = name == "[unknown] - [untitled]"
+internal fun String?.usableTrackName(): String? =
+    this?.trim()?.takeIf { it.isNotEmpty() && it != "[unknown] - [untitled]" }
 
 internal fun fingerprintTrackName(track: JSONObject): String? {
-    val trackNumber = track.optInt("track", 0)
-    val fallback = trackNumber.takeIf { it > 0 }?.let { "Track $it" }
-    val maintainedName = track.optString("name").trim().takeIf { it.isNotEmpty() }
-    val tracklistName =
-        track
-            .optString("tracklist_name")
-            .trim()
-            .takeIf { track.optString("name_source") == "tracklist" && it.isNotEmpty() }
-    val acoustidCandidate = track.optString("acoustid_name").trim().takeIf { it.isNotEmpty() }
-    val acoustidName =
-        maintainedName?.let { sourceName ->
-            acoustidCandidate?.takeIf { AcoustIdLabelPolicy.labelsAgree(sourceName, it) }
-        } ?: acoustidCandidate.takeIf { maintainedName == null }
-    return (tracklistName ?: acoustidName ?: maintainedName ?: fallback)
-        ?.takeUnless(::isPlaceholderName)
-        ?: fallback
+    if (track.optString("name_source") == "tracklist") {
+        track.optString("tracklist_name").usableTrackName()?.let { return it }
+    }
+    val maintained = track.optString("name").usableTrackName()
+    val identified = track.optString("acoustid_name").usableTrackName()
+    if (identified != null && (maintained == null || AcoustIdLabelPolicy.labelsAgree(maintained, identified))) {
+        return identified
+    }
+    return maintained ?: track.optInt("track", 0).takeIf { it > 0 }?.let { "Track $it" }
 }
 
 internal data class FingerprintMatchingConfig(
@@ -101,6 +97,37 @@ internal fun flattenFingerprintDatabase(
     return flattened.toString()
 }
 
+/** Each FILE in a CUE owns a consecutive group of tracks. Keep only its image open
+ * and report progress over audio tracks, including any that could not be identified
+ */
+internal fun <T : Closeable> identifyDiscAudio(
+    tracks: List<DiscImportBridge.CueTrack>,
+    onProgress: ((current: Int, total: Int) -> Unit)?,
+    openImage: (Int) -> T?,
+    identify: (T, DiscImportBridge.CueTrack) -> String?,
+): Map<Int, String> {
+    val audio = tracks.filter { it.isAudio }
+    val names = mutableMapOf<Int, String>()
+    var current = 0
+    for ((index, group) in audio.groupBy { it.fileIndex }) {
+        val image =
+            try {
+                openImage(index)
+            } catch (_: FileNotFoundException) {
+                null
+            }
+        image.use { file ->
+            for (track in group) {
+                ++current
+                onProgress?.invoke(current, audio.size)
+                if (file == null) continue
+                names[track.trackNum] = identify(file, track) ?: continue
+            }
+        }
+    }
+    return names
+}
+
 /**
  * JNI bridge for Chromaprint audio fingerprinting.
  *
@@ -117,11 +144,13 @@ object FingerprintBridge {
 
     private var dbLoaded = false
 
+    @androidx.annotation.Keep
     data class FingerprintResult(
         val encoded: String,
         val durationMs: Int,
     )
 
+    @androidx.annotation.Keep
     data class MatchResult(
         val confidence: Float,
         val name: String,
@@ -232,48 +261,14 @@ object FingerprintBridge {
 
     // ── Fingerprinting ────────────────────────────────────────────
 
-    /**
-     * Fingerprint a CD-DA audio track from a BIN file.
-     * Opens the file by path, passes the fd to native code.
-     */
-    fun fingerprintDiscTrack(
-        binPath: String,
-        startSector: Int,
-        numSectors: Int,
-    ): FingerprintResult? {
-        val pfd =
-            ParcelFileDescriptor.open(
-                File(binPath),
-                ParcelFileDescriptor.MODE_READ_ONLY,
-            )
-        return try {
-            val raw = nativeFingerprintDiscTrack(pfd.fd, startSector, numSectors) ?: return null
-            parseFingerprintResult(raw)
-        } finally {
-            pfd.close()
-        }
-    }
-
-    /**
-     * Fingerprint a CD-DA audio track using an already-open file descriptor.
-     * Used for SAF-referenced BIN files where File() access may not work.
-     */
+    /** The descriptor stays open and its read position is preserved */
     fun fingerprintDiscTrackFd(
         fd: Int,
         startSector: Int,
         numSectors: Int,
-    ): FingerprintResult? {
-        val raw = nativeFingerprintDiscTrack(fd, startSector, numSectors) ?: return null
-        return parseFingerprintResult(raw)
-    }
+    ): FingerprintResult? = nativeFingerprintDiscTrack(fd, startSector, numSectors)
 
-    /**
-     * Fingerprint an audio file (MP3/OGG/FLAC).
-     */
-    fun fingerprintAudioFile(path: String): FingerprintResult? {
-        val raw = nativeFingerprintAudioFile(path) ?: return null
-        return parseFingerprintResult(raw)
-    }
+    fun fingerprintAudioFile(path: String): FingerprintResult? = nativeFingerprintAudioFile(path)
 
     /**
      * Match a fingerprint against the loaded database.
@@ -295,171 +290,43 @@ object FingerprintBridge {
     fun fingerprintAndMatch(
         resolver: ContentResolver,
         uri: Uri,
-    ): MatchResult? {
-        val pfd = resolver.openFileDescriptor(uri, "r") ?: return null
-        return try {
-            val fdPath = "/proc/self/fd/${pfd.fd}"
-            nativeFingerprintAndMatch(fdPath)
-        } finally {
-            pfd.close()
-        }
-    }
+    ): MatchResult? = resolver.withAudioFile(uri) { nativeFingerprintAndMatch(it.path) }
 
-    /**
-     * Fingerprint all audio tracks in a disc and match them against the DB.
-     * Returns map of 1-based track number -> matched name.
-     */
-    fun fingerprintAndMatchDisc(
-        context: Context,
-        binPath: String,
-        tracks: List<DiscImportBridge.CueTrack>,
-        onProgress: ((current: Int, total: Int) -> Unit)? = null,
-    ): Map<Int, String> {
-        ensureDbLoaded(context)
-        val names = mutableMapOf<Int, String>()
-        val audioTracks = tracks.filter { it.isAudio }
-        audioTracks.forEachIndexed { idx, track ->
-            onProgress?.invoke(idx + 1, audioTracks.size)
-            val fp = fingerprintDiscTrack(binPath, track.startSector, track.numSectors)
-            if (fp != null) {
-                val match = matchFingerprint(fp.encoded, fp.durationMs)
-                if (match != null) {
-                    names[track.trackNum] = match.name
-                    Log.i(TAG, "Track ${track.trackNum}: ${match.name} (${match.confidence})")
-                }
-            }
-        }
-        return names
-    }
-
-    /**
-     * Fingerprint all audio tracks in a multi-file local disc image.
-     * Opens each referenced image once and picks the fd referenced by track.fileIndex.
-     */
     fun fingerprintAndMatchDisc(
         context: Context,
         binPaths: List<String>,
         tracks: List<DiscImportBridge.CueTrack>,
         onProgress: ((current: Int, total: Int) -> Unit)? = null,
-    ): Map<Int, String> {
-        ensureDbLoaded(context)
-        if (binPaths.isEmpty()) return emptyMap()
-        val pfds = mutableListOf<ParcelFileDescriptor>()
-        return try {
-            binPaths.forEach { binPath ->
-                val pfd = ParcelFileDescriptor.open(File(binPath), ParcelFileDescriptor.MODE_READ_ONLY)
-                pfds.add(pfd)
-            }
-            val names = mutableMapOf<Int, String>()
-            val audioTracks = tracks.filter { it.isAudio }
-            audioTracks.forEachIndexed { idx, track ->
-                onProgress?.invoke(idx + 1, audioTracks.size)
-                val pfd = pfds.getOrNull(track.fileIndex)
-                if (pfd == null) {
-                    Log.w(TAG, "Track ${track.trackNum}: missing local image for fileIndex=${track.fileIndex}")
-                    return@forEachIndexed
-                }
-                val fp = fingerprintDiscTrackFd(pfd.fd, track.startSector, track.numSectors)
-                if (fp != null) {
-                    val match = matchFingerprint(fp.encoded, fp.durationMs)
-                    if (match != null) {
-                        names[track.trackNum] = match.name
-                        Log.i(TAG, "Track ${track.trackNum}: ${match.name} (${match.confidence})")
-                    }
-                }
-            }
-            names
-        } finally {
-            pfds.forEach { pfd ->
-                pfd.close()
-            }
+    ): Map<Int, String> =
+        matchDisc(context, tracks, onProgress) { index ->
+            binPaths.getOrNull(index)?.let { ParcelFileDescriptor.open(File(it), ParcelFileDescriptor.MODE_READ_ONLY) }
         }
-    }
 
-    /**
-     * Fingerprint all audio tracks in a disc using a SAF content URI.
-     * Opens the BIN file via ContentResolver and uses the fd for each track.
-     */
-    fun fingerprintAndMatchDisc(
-        context: Context,
-        resolver: ContentResolver,
-        binUri: Uri,
-        tracks: List<DiscImportBridge.CueTrack>,
-        onProgress: ((current: Int, total: Int) -> Unit)? = null,
-    ): Map<Int, String> {
-        ensureDbLoaded(context)
-        val pfd = resolver.openFileDescriptor(binUri, "r") ?: return emptyMap()
-        return try {
-            val names = mutableMapOf<Int, String>()
-            val audioTracks = tracks.filter { it.isAudio }
-            audioTracks.forEachIndexed { idx, track ->
-                onProgress?.invoke(idx + 1, audioTracks.size)
-                val fp = fingerprintDiscTrackFd(pfd.fd, track.startSector, track.numSectors)
-                if (fp != null) {
-                    val match = matchFingerprint(fp.encoded, fp.durationMs)
-                    if (match != null) {
-                        names[track.trackNum] = match.name
-                        Log.i(TAG, "Track ${track.trackNum}: ${match.name} (${match.confidence})")
-                    }
-                }
-            }
-            names
-        } finally {
-            pfd.close()
-        }
-    }
-
-    /**
-     * Fingerprint all audio tracks in a multi-BIN disc using SAF content URIs.
-     * Opens each BIN once and picks the fd referenced by track.fileIndex.
-     */
     fun fingerprintAndMatchDisc(
         context: Context,
         resolver: ContentResolver,
         binUris: List<Uri>,
         tracks: List<DiscImportBridge.CueTrack>,
         onProgress: ((current: Int, total: Int) -> Unit)? = null,
+    ): Map<Int, String> =
+        matchDisc(context, tracks, onProgress) { index ->
+            binUris.getOrNull(index)?.let { resolver.openFileDescriptor(it, "r") }
+        }
+
+    private fun matchDisc(
+        context: Context,
+        tracks: List<DiscImportBridge.CueTrack>,
+        onProgress: ((Int, Int) -> Unit)?,
+        openImage: (Int) -> ParcelFileDescriptor?,
     ): Map<Int, String> {
         ensureDbLoaded(context)
-        if (binUris.isEmpty()) return emptyMap()
-        val pfds = mutableListOf<ParcelFileDescriptor>()
-        return try {
-            binUris.forEach { uri ->
-                val pfd = resolver.openFileDescriptor(uri, "r") ?: return emptyMap()
-                pfds.add(pfd)
-            }
-            val names = mutableMapOf<Int, String>()
-            val audioTracks = tracks.filter { it.isAudio }
-            audioTracks.forEachIndexed { idx, track ->
-                onProgress?.invoke(idx + 1, audioTracks.size)
-                val pfd = pfds.getOrNull(track.fileIndex)
-                if (pfd == null) {
-                    Log.w(TAG, "Track ${track.trackNum}: missing BIN for fileIndex=${track.fileIndex}")
-                    return@forEachIndexed
-                }
-                val fp = fingerprintDiscTrackFd(pfd.fd, track.startSector, track.numSectors)
-                if (fp != null) {
-                    val match = matchFingerprint(fp.encoded, fp.durationMs)
-                    if (match != null) {
-                        names[track.trackNum] = match.name
-                        Log.i(TAG, "Track ${track.trackNum}: ${match.name} (${match.confidence})")
-                    }
-                }
-            }
-            names
-        } finally {
-            pfds.forEach { pfd ->
-                pfd.close()
-            }
+        return identifyDiscAudio(tracks, onProgress, openImage) { file, track ->
+            val fp =
+                fingerprintDiscTrackFd(file.fd, track.startSector, track.numSectors) ?: return@identifyDiscAudio null
+            val match = matchFingerprint(fp.encoded, fp.durationMs) ?: return@identifyDiscAudio null
+            Log.i(TAG, "Track ${track.trackNum}: ${match.name} (${match.confidence})")
+            match.name
         }
-    }
-
-    // ── Helpers ───────────────────────────────────────────────────
-
-    private fun parseFingerprintResult(raw: String): FingerprintResult? {
-        val parts = raw.split("|", limit = 2)
-        if (parts.size != 2) return null
-        return FingerprintResult(parts[0], parts[1].toIntOrNull() ?: return null)
     }
 
     /**
@@ -491,13 +358,13 @@ object FingerprintBridge {
 
     private external fun nativeLoadFingerprintDb(jsonData: String): Int
 
-    private external fun nativeFingerprintAudioFile(filePath: String): String?
+    private external fun nativeFingerprintAudioFile(filePath: String): FingerprintResult?
 
     private external fun nativeFingerprintDiscTrack(
         binFd: Int,
         startSector: Int,
         numSectors: Int,
-    ): String?
+    ): FingerprintResult?
 
     private external fun nativeMatchFingerprint(
         encodedFp: String,

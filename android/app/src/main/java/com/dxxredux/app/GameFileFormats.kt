@@ -36,32 +36,6 @@ object GameFileFormats {
     const val MISSION_ZIP_DOCUMENTATION = "documentation"
     const val MISSION_ZIP_OTHER = "other"
 
-    data class MissionDescriptor(
-        val path: String,
-        val name: String?,
-        val type: String?,
-        val author: String?,
-        val editor: String?,
-        val levelNames: List<String>,
-        val secretLevelNames: List<String>,
-        val secretLevelOrigins: List<Int>,
-        val declaredLevelCount: Int?,
-        val declaredSecretLevelCount: Int?,
-        val assetReferences: Map<String, String>,
-        val game: String,
-        val modeFlags: Set<String> = emptySet(),
-        val valid: Boolean = true,
-        val problem: String? = null,
-    ) {
-        val displayName: String
-            get() =
-                name?.takeIf {
-                    it.isNotBlank()
-                } ?: path
-                    .substringAfterLast('/')
-                    .substringBeforeLast('.')
-    }
-
     private data class FormatInfo(
         val label: String,
         val roleLabel: String = label,
@@ -423,6 +397,9 @@ object GameFileFormats {
 
     fun isSoundReplacement(filename: String): Boolean = formats[extensionOf(filename)]?.soundReplacement == true
 
+    fun isHmpExtension(extension: String): Boolean =
+        extension.equals("hmp", ignoreCase = true) || extension.equals("hmq", ignoreCase = true)
+
     fun isMusicFile(filename: String): Boolean = formats[extensionOf(filename)]?.music == true
 
     fun isDocumentation(filename: String): Boolean = PackageDocuments.isReadmeCandidate(filename)
@@ -480,30 +457,6 @@ object GameFileFormats {
                 }
             }
         }
-    }
-
-    fun parseMissionDescriptor(
-        path: String,
-        text: String,
-    ): MissionDescriptor {
-        val parsed = MissionDescriptorPolicy.parse(path, text)
-        return MissionDescriptor(
-            path = parsed.path,
-            name = parsed.name,
-            type = parsed.type,
-            author = parsed.author,
-            editor = parsed.editor,
-            levelNames = parsed.levelNames,
-            secretLevelNames = parsed.secretLevelNames,
-            secretLevelOrigins = parsed.secretLevelOrigins,
-            declaredLevelCount = parsed.declaredLevelCount,
-            declaredSecretLevelCount = parsed.declaredSecretLevelCount,
-            assetReferences = parsed.assetReferences,
-            game = parsed.game,
-            modeFlags = parsed.modeFlags,
-            valid = parsed.valid,
-            problem = parsed.problem,
-        )
     }
 
     private fun lowerFirst(text: String): String =

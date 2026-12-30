@@ -13,43 +13,7 @@ static void test_authored_matcen(const char *directory, const char *extra, const
 	const char *game_name = "d1", *archive = "/descent.hog";
 #endif
 	std::vector<char> mission_name(mission, mission + std::strlen(mission) + 1);
-	const std::string hog = std::string(directory) + archive;
-	require(PHYSFS_mount(directory, nullptr, 1) && PHYSFS_mount(hog.c_str(), nullptr, 1), "mount authored mission base resources");
-	require(PHYSFS_mount(extra, nullptr, 0), "mount authored extra mission stage");
-	char error[256] = "";
-	require(input_demo_configure_startup_fp_environment(error, sizeof(error)), error);
-	Game_mode = GM_NORMAL;
-	GameArg.SndNoSound = GameArg.SndNoMusic = 1;
-	GameArg.SysInputDemoNoRender = 1;
-	GameCfg.AspectX = 4;
-	GameCfg.AspectY = 3;
-	Game_screen_mode = SM(640, 480);
-	load_text();
-	require(init_headless_audio(), "initialize station fixture without video");
-	char palette[] = "palette.256";
-	gr_use_palette_table(palette);
-	gamedata_init();
-	require(std::atexit([] { digi_close(); gamedata_close(); }) == 0, "register native game-data cleanup");
-	texmerge_init(10);
-#ifdef DXX_BUILD_DESCENT_II
-	d1_in_d2_init_startup_bitmaps();
-#endif
-	static grs_screen screen;
-	static unsigned char pixels[640 * 480];
-	grd_curscreen = &screen;
-	screen.sc_mode = Game_screen_mode;
-	screen.sc_w = 640;
-	screen.sc_h = 480;
-	screen.sc_aspect = F1_0;
-	gr_init_canvas(&screen.sc_canvas, pixels, BM_LINEAR, 640, 480);
-	gr_set_current_canvas(nullptr);
-	Screen_mode = SCREEN_GAME;
-	init_game();
-	new_player_config();
-	require(load_mission_by_name(mission_name.data()), "load authored mission");
-	Player_num = 0;
-	N_players = 1;
-	std::strcpy(Players[0].callsign, "stations");
+	init_matcen_fixture(directory, archive, mission_name.data(), extra);
 
 	auto load = [&]() {
 		Difficulty_level = difficulty;
@@ -238,7 +202,7 @@ static void test_authored_matcen(const char *directory, const char *extra, const
 					const auto &before = round["before_dispatch"]["centers"][c], &after = round["after_dispatch"]["centers"][c];
 					require(after["activation_count"].get<int>() == before["activation_count"].get<int>() + expect_activation, "ordered observed links activate each unique target once while lives permit");
 					require(after["lives"].get<int>() == before["lives"].get<int>() - (expect_activation && !unlimited_lives), "native lifecycle preserves D2 highest-difficulty life exception");
-					require(after["enabled"].get<int>() == expect_activation, "native lifecycle activation or exhaustion matches available lives");
+					require(after["enabled"].get<int>() == (expect_activation ? 1 : 0), "native lifecycle activation or exhaustion matches available lives");
 				}
 				const json after_lights = lights();
 				json activation_lights = json::array();

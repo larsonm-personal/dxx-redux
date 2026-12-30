@@ -2,11 +2,15 @@ package com.dxxredux.app
 
 import android.content.Context
 import android.media.AudioManager
-import android.media.MediaPlayer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
 import android.view.KeyEvent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -25,8 +29,18 @@ internal suspend fun testPreviewMediaControls(
     val bin = File(scratch, "test.bin")
     val cue = File(scratch, "test.cue")
     withContext(Dispatchers.IO) {
-        bin.outputStream().use { output -> repeat(45 * 75) { output.write(ByteArray(2352)) } }
+        val sector = ByteArray(2352)
+        bin.outputStream().use { output -> repeat(45 * 75) { output.write(sector) } }
         cue.writeText("FILE \"test.bin\" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n")
+        ParcelFileDescriptor.open(bin, ParcelFileDescriptor.MODE_READ_ONLY).use { file ->
+            val pos = Os.lseek(file.fileDescriptor, 37L, OsConstants.SEEK_SET)
+            val track = checkNotNull(FingerprintBridge.fingerprintDiscTrackFd(file.fd, 75, 10 * 75))
+            check(track.encoded.isNotEmpty() && track.durationMs == 10_000)
+            check(FingerprintBridge.fingerprintDiscTrackFd(file.fd, 44 * 75, 2 * 75) == null)
+            check(Os.lseek(file.fileDescriptor, 0L, OsConstants.SEEK_CUR) == pos)
+        }
+        val audio = checkNotNull(FingerprintBridge.fingerprintAudioFile(audioFile.absolutePath))
+        check(audio.encoded.isNotEmpty() && audio.durationMs > 0)
         check(MidiPreviewBridge.init(context)) { "MIDI renderer initialization failed" }
     }
     val midi =
@@ -61,88 +75,28 @@ internal suspend fun testPreviewMediaControls(
                     data.write(events)
                 }
             }.toByteArray()
-    var filePlayer: MediaPlayer? = null
+    val disc =
+        AudioSourceManager.AudioSource(
+            id = "test",
+            cuePath = cue.absolutePath,
+            binPaths = listOf(bin.absolutePath),
+            discLabel = "Test",
+            discId = "unknown",
+            trackCount = 1,
+            audioTrackCount = 1,
+            legacyDiscId = 0L,
+        )
     val players =
         listOf(
             "MIDI" to
-                PreviewTransport(
-                    snapshot = {
-                        MidiPreviewBridge.getState().let {
-                            nativePreviewSnapshot(
-                                it.state,
-                                it.positionMs,
-                                it.durationMs,
-                            )
-                        }
-                    },
-                    start = {
-                        if (MidiPreviewBridge.getState().state == -1) {
-                            MidiPreviewBridge.resume()
-                        } else {
-                            check(MidiPreviewBridge.start(midi, false, MidiPreviewBridge.getNativeSampleRate(context)))
-                        }
-                    },
-                    pause = { MidiPreviewBridge.pause() },
-                    stop = { MidiPreviewBridge.stop() },
-                    seek = { MidiPreviewBridge.seek(it.toFloat() / MidiPreviewBridge.getState().durationMs) },
-                ),
+                MidiPreviewBridge.transport { generation ->
+                    check(MidiPreviewBridge.start(context, midi, false, generation = generation))
+                },
             "CD" to
-                PreviewTransport(
-                    snapshot = {
-                        CdPreviewBridge.getState().let {
-                            nativePreviewSnapshot(
-                                it.state,
-                                it.positionMs,
-                                it.durationMs,
-                            )
-                        }
-                    },
-                    start = {
-                        if (CdPreviewBridge.getState().state == -1) {
-                            CdPreviewBridge.resume()
-                        } else {
-                            check(
-                                CdPreviewBridge.start(
-                                    bin.path,
-                                    cue.path,
-                                    1,
-                                    CdPreviewBridge.getNativeSampleRate(context),
-                                ),
-                            )
-                        }
-                    },
-                    pause = { CdPreviewBridge.pause() },
-                    stop = { CdPreviewBridge.stop() },
-                    seek = { CdPreviewBridge.seek(it.toFloat() / CdPreviewBridge.getState().durationMs) },
-                ),
-            "MP3" to
-                PreviewTransport(
-                    snapshot = {
-                        filePlayer?.let {
-                            PreviewSnapshot(
-                                if (it.isPlaying) PreviewStatus.PLAYING else PreviewStatus.PAUSED,
-                                it.currentPosition,
-                                it.duration,
-                            )
-                        } ?: PreviewSnapshot(PreviewStatus.STOPPED)
-                    },
-                    start = {
-                        if (filePlayer == null) {
-                            filePlayer =
-                                MediaPlayer().apply {
-                                    setDataSource(audioFile.path)
-                                    prepare()
-                                }
-                        }
-                        filePlayer!!.start()
-                    },
-                    pause = { filePlayer?.pause() },
-                    stop = {
-                        filePlayer?.release()
-                        filePlayer = null
-                    },
-                    seek = { filePlayer?.seekTo(it) },
-                ),
+                CdPreviewBridge.transport { generation ->
+                    check(CdPreviewBridge.start(context, disc, 1, generation))
+                },
+            "MP3" to AudioFilePreviewPlayer(context, Uri.fromFile(audioFile)).transport(),
         )
     val audio = context.getSystemService(AudioManager::class.java)
 
@@ -157,12 +111,39 @@ internal suspend fun testPreviewMediaControls(
     val missingBin = File(scratch, "absent-preview-track.bin")
     check(!missingFont.exists() && !missingBin.exists())
     check(!MidiPreviewBridge.validateSoundfont(missingFont.path))
-    check(MidiPreviewBridge.getState().state == MidiPreviewBridge.STATE_STOPPED)
+    check(MidiPreviewBridge.getState().status == PreviewStatus.STOPPED)
     check(!MidiPreviewBridge.seek(0.5f))
-    check(!CdPreviewBridge.start(missingBin.path, cue.path, 1, CdPreviewBridge.getNativeSampleRate(context)))
-    check(CdPreviewBridge.getState().state == CdPreviewBridge.STATE_STOPPED)
+    check(!CdPreviewBridge.start(context, disc.copy(binPaths = listOf(missingBin.path)), 1))
+    check(CdPreviewBridge.getState().status == PreviewStatus.STOPPED)
     check(!CdPreviewBridge.seek(0.5f))
     LauncherDebugLog.log("preview-media-test PASS rejected requests")
+
+    // A short local track followed by a linked one must keep the CUE file order
+    val intro = File(scratch, "intro.bin")
+    val mixedCue = File(scratch, "mixed.cue")
+    try {
+        withContext(Dispatchers.IO) {
+            intro.writeBytes(ByteArray(75 * 2352))
+            mixedCue.writeText(
+                "FILE \"intro.bin\" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n" +
+                    "FILE \"test.bin\" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n",
+            )
+            val mixed =
+                disc.copy(
+                    cuePath = mixedCue.absolutePath,
+                    binPaths = emptyList(),
+                    binContentUris = listOf(intro.path, Uri.fromFile(bin).toString()),
+                    trackCount = 2,
+                    audioTrackCount = 2,
+                )
+            check(CdPreviewBridge.start(context, mixed, 2))
+            check(CdPreviewBridge.getState().durationMs == 45_000) { "Wrong BIN used for track 2" }
+        }
+    } finally {
+        CdPreviewBridge.stop()
+        intro.delete()
+        mixedCue.delete()
+    }
 
     for ((name, player) in players) {
         val media = LauncherPreviewMediaSession(context, "Test $name") { player }
@@ -173,7 +154,7 @@ internal suspend fun testPreviewMediaControls(
         ) {
             repeat(40) {
                 media.refresh()
-                if (condition(player.snapshot())) return
+                if (condition(media.playback) && player.snapshot().status == media.playback.status) return
                 delay(100)
             }
             error("$name $label: ${player.snapshot()}")
@@ -211,6 +192,23 @@ internal suspend fun testPreviewMediaControls(
             media.foreground = false
             media.play()
             check(player.snapshot().status == PreviewStatus.STOPPED) { "$name restarted outside launcher" }
+            // Native playback is shared. A retired dialog can be disposed after the next one starts
+            media.foreground = true
+            media.play()
+            expect("restart") { it.status == PreviewStatus.PLAYING }
+            val next = LauncherPreviewMediaSession(context, "Next $name") { player }
+            try {
+                next.play()
+                withTimeout(4_000) {
+                    while (player.snapshot().status == PreviewStatus.LOADING) delay(20)
+                }
+                next.refresh()
+                check(next.playback.status == PreviewStatus.PLAYING) { "$name replacement did not start" }
+                media.release()
+                check(player.snapshot().status == PreviewStatus.PLAYING) { "$name stopped by the old dialog" }
+            } finally {
+                next.release()
+            }
             LauncherDebugLog.log("preview-media-test PASS $name")
         } finally {
             media.release()

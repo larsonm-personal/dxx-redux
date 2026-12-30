@@ -233,14 +233,14 @@ int bald_guy_load( char * filename, grs_bitmap * bmp,int bitmap_type ,ubyte * pa
 	return PCX_ERROR_NONE;
 
 bald_memory_error:
-	d_free(row_data);
 	d_free(bguy_data);
 	if (allocated)
 		gr_free_bitmap_data(bmp);
 	return PCX_ERROR_MEMORY;
 
 bald_reading_error:
-	d_free(row_data);
+	if (row_data)
+		d_free(row_data);
 	d_free(bguy_data);
 	if (allocated)
 		gr_free_bitmap_data(bmp);
@@ -336,7 +336,8 @@ memory_error:
 	return PCX_ERROR_MEMORY;
 
 reading_error:
-	d_free(row_data);
+	if (row_data)
+		d_free(row_data);
 	if (allocated)
 		gr_free_bitmap_data(bmp);
 	PHYSFS_close(PCXfile);

@@ -4,8 +4,9 @@ import android.app.Instrumentation
 import com.dxxredux.app.lobby.D1EngineQuery
 import com.dxxredux.app.lobby.D2EngineQuery
 import com.dxxredux.app.lobby.EngineQuery
+import com.dxxredux.app.lobby.LanLobbyAnnounce
 import com.dxxredux.app.lobby.LobbyService
-import com.dxxredux.app.lobby.buildAnnounce
+import com.dxxredux.app.lobby.toAnnouncePacket
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -123,7 +124,8 @@ internal class EngineQueryChecks(
                             continue
                         }
                         if (!String(p.data, 0, p.length).contains("QUERY")) continue
-                        val response = buildAnnounce("preferred", "Host", game, actual.mission, "coop", 1, 4)
+                        val response =
+                            LanLobbyAnnounce("preferred", "Host", game, actual.mission, "coop", 1, 4).toAnnouncePacket()
                         lobby.send(DatagramPacket(response, response.size, InetAddress.getByName("127.0.0.1"), 42400))
                     }
                 }

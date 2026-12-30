@@ -5,7 +5,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.CRC32
@@ -13,6 +15,8 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class MissionZipMusicExtractedPreviewTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun largeExtractedDxaSupportsMusicDiscoveryAndPreview() {
         verifyLargeDxaMusic(archiveBacked = false)
@@ -24,8 +28,7 @@ class MissionZipMusicExtractedPreviewTest {
     }
 
     private fun verifyLargeDxaMusic(archiveBacked: Boolean) {
-        val root = File("build/test-mission-zip-music-extracted-preview/large-$archiveBacked").absoluteFile
-        root.mkdirs()
+        val root = temporaryFolder.root
         val dxa = File(root, "ewithin.dxa")
         val audio = byteArrayOf(1, 2, 3, 4)
         val midi = byteArrayOf(5, 6, 7, 8)
@@ -91,9 +94,7 @@ class MissionZipMusicExtractedPreviewTest {
 
     @Test
     fun extractedCatalogKeepsOriginalSongListIdentityInsteadOfGeneratedAlias() {
-        val root = File("build/test-mission-zip-music-extracted-preview/song-list-identity").absoluteFile
-        root.deleteRecursively()
-        root.mkdirs()
+        val root = temporaryFolder.root
         val original = File(root, "obsidian.sng").apply { writeText("game01.hmp\n") }
         val generated = File(root, "descent.sng").apply { writeText("game01.hmp\n") }
         val record =
@@ -118,9 +119,7 @@ class MissionZipMusicExtractedPreviewTest {
 
     @Test
     fun extractedDirectoryCatalogStagesDxaTrackReferencedByPath() {
-        val filesDir = File("build/test-mission-zip-music-extracted-preview").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.root
         val root = File(filesDir, "mods/.extracted_mission_zips/PathMusic.7z")
         val missionsDir = File(root, "missions").apply { mkdirs() }
         val trackBytes = byteArrayOf(1, 2, 3, 4, 5)
@@ -165,8 +164,7 @@ class MissionZipMusicExtractedPreviewTest {
 
     @Test
     fun sameNamedExtractedDirectoriesWithSameMetadataHaveDistinctContentIdentity() {
-        val filesDir = File("build/test-mission-zip-music-extracted-preview/same-name").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.root
         val first = extractedRecord(File(filesDir, "first/Mission.7z"), byteArrayOf(1, 2, 3, 4))
         val second = extractedRecord(File(filesDir, "second/Mission.7z"), byteArrayOf(4, 3, 2, 1))
         val fixedMtime = 1_781_012_345_000L
@@ -205,8 +203,7 @@ class MissionZipMusicExtractedPreviewTest {
 
     @Test
     fun malformedOptionalDxaDoesNotHideIndependentExtractedMusic() {
-        val root = File("build/test-mission-zip-music-extracted-preview/malformed/Mission.7z").absoluteFile
-        root.deleteRecursively()
+        val root = temporaryFolder.newFolder("Mission.7z")
         val missionsDir = File(root, "missions").apply { mkdirs() }
         val malformed = File(missionsDir, "broken.dxa").apply { writeText("not a zip") }
         val playable = File(missionsDir, "level01.ogg").apply { writeBytes(byteArrayOf(1, 2, 3)) }

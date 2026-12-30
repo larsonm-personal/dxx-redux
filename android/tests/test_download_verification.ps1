@@ -76,7 +76,7 @@ try {
     } 'extracted tree mutation is rejected'
 
     $cmake = Join-Path $repoRoot 'android\app\src\main\cpp\extract\CMakeLists.txt'
-    Assert-Contains $cmake 'dxx_verified_fetchcontent_declare\(chromaprint\s+CHROMAPRINT\)' `
+    Assert-Contains $cmake 'dxx_verified_source_tree\(chromaprint\s+CHROMAPRINT\)' `
         'Chromaprint uses the centralized verified dependency declaration'
     Assert-Contains (Join-Path $repoRoot 'cmake\dxx-verified-dependencies.cmake') `
         'FetchContent_Declare\([^\)]*URL_HASH\s+"SHA256=\$\{dependency_sha256\}"' `

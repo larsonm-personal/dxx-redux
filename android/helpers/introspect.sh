@@ -11,138 +11,66 @@
 #   ./android/helpers/introspect.sh setup raw  # raw JSON from SetupActivity
 #   ./android/helpers/introspect.sh autolog    # dump automation step log (automation_log.jsonl)
 #   ./android/helpers/introspect.sh autoresult # dump automation result (automation_result.json)
+#   ./android/helpers/introspect.sh autoresult raw # print the stored result without formatting
 
 set -euo pipefail
 
-# Find adb: honour $ADB, then PATH, then common Windows SDK location
-if [[ -n "${ADB:-}" ]]; then
-    : # already set
-elif command -v adb &>/dev/null; then
-    ADB="adb"
-elif [[ -x "/mnt/c/local/android-sdk/platform-tools/adb.exe" ]]; then
-    ADB="/mnt/c/local/android-sdk/platform-tools/adb.exe"
-elif [[ -x "/c/local/android-sdk/platform-tools/adb.exe" ]]; then
-    ADB="/c/local/android-sdk/platform-tools/adb.exe"
-elif [[ -n "${LOCALAPPDATA:-}" && -x "${LOCALAPPDATA}/Android/Sdk/platform-tools/adb.exe" ]]; then
-    ADB="${LOCALAPPDATA}/Android/Sdk/platform-tools/adb.exe"
-else
-    echo "ERROR: adb not found. Set ADB= or add it to PATH" >&2
-    exit 1
-fi
+source "$(cd "$(dirname "$0")" && pwd)/adb.sh"
 
-PACKAGE="com.dxxredux.app"
-ACTION="com.dxxredux.INTROSPECT"
-
-# For non-setup modes, request a game-state dump
-JSON=""
-if [[ "${1:-}" != "setup" ]]; then
-    "$ADB" shell am broadcast -a "$ACTION" >/dev/null 2>&1 || {
-        echo "ERROR: broadcast failed - is the emulator running?" >&2
-        exit 1
-    }
-
-    # Wait for the game thread to write the file
-    sleep 1
-
-    # Read the JSON
-    JSON=$("$ADB" shell run-as "$PACKAGE" cat files/introspect.json 2>/dev/null) || {
-        echo "ERROR: Could not read introspect.json. Is the game running?" >&2
-        exit 1
-    }
-fi
-
-# Pick a formatter
-pretty_print() {
-    if command -v python3 &>/dev/null; then
-        python3 -m json.tool <<<"$1"
-    elif command -v jq &>/dev/null; then
-        jq . <<<"$1"
-    else
-        echo "$1"
-    fi
-}
-
-extract_key() {
-    local key="$1" json="$2"
-    if command -v python3 &>/dev/null; then
-        python3 -c "
-import json, sys
-d = json.loads(sys.stdin.read())
-v = d.get('$key')
-if v is None:
-    print('(not present in current state)')
-else:
-    print(json.dumps(v, indent=2))
-" <<<"$json"
-    elif command -v jq &>/dev/null; then
-        jq ".$key // \"(not present in current state)\"" <<<"$json"
-    else
-        echo "(install python3 or jq to extract fields)"
-        echo "$json"
-    fi
-}
-
-case "${1:-}" in
+mode=${1:-}
+case "$mode" in
+autolog) file=automation_log.jsonl ;;
+autoresult) file=automation_result.json ;;
 setup)
-    # Setup-screen introspection - different broadcast & file
-    "$ADB" shell am broadcast -a com.dxxredux.SETUP_INTROSPECT >/dev/null 2>&1 || {
-        echo "ERROR: broadcast failed - is the emulator running?" >&2
-        exit 1
-    }
+    file=setup_introspect.json
+    app_broadcast com.dxxredux.SETUP_INTROSPECT
     sleep 1
-    SJSON=$("$ADB" shell run-as "$PACKAGE" cat files/setup_introspect.json 2>/dev/null) || {
-        echo "ERROR: Could not read setup_introspect.json. Is SetupActivity visible?" >&2
-        exit 1
-    }
-    if [[ "${2:-}" == "raw" ]]; then
-        echo "$SJSON"
-    else
-        pretty_print "$SJSON"
-    fi
     ;;
-raw)
-    echo "$JSON"
+*)
+    file=introspect.json
+    app_broadcast com.dxxredux.INTROSPECT
+    sleep 1
     ;;
-menu)
-    extract_key menu "$JSON"
-    ;;
-player)
-    extract_key player "$JSON"
-    ;;
-position)
-    extract_key position "$JSON"
-    ;;
-console)
-    extract_key console "$JSON"
-    ;;
+esac
+json=$(app_file "$file") || {
+    echo "ERROR: Could not read $file for $PACKAGE" >&2
+    exit 1
+}
+
+case "$mode" in
+autolog | raw) printf '%s\n' "$json" ;;
 framebuffer)
-    echo "center: $(echo "$JSON" | grep -o '"framebuffer_sample":"[^"]*"' | head -1)"
-    echo "avg:    $(echo "$JSON" | grep -o '"framebuffer_avg":"[^"]*"' | head -1)"
+    echo "center: $(grep -om1 '"framebuffer_sample":"[^"]*"' <<<"$json")"
+    echo "avg:    $(grep -om1 '"framebuffer_avg":"[^"]*"' <<<"$json")"
     ;;
-autolog)
-    # Dump automation step log (file-based, no introspection needed)
-    ALOG=$("$ADB" shell run-as "$PACKAGE" cat files/automation_log.jsonl 2>/dev/null) || {
-        echo "ERROR: Could not read automation_log.jsonl" >&2
-        exit 1
-    }
-    echo "$ALOG"
-    ;;
-autoresult)
-    # Dump automation result (file-based, no introspection needed)
-    ARES=$("$ADB" shell run-as "$PACKAGE" cat files/automation_result.json 2>/dev/null) || {
-        echo "ERROR: Could not read automation_result.json" >&2
-        exit 1
-    }
-    if [[ "${2:-}" == "raw" ]]; then
-        echo "$ARES"
+menu | player | position | console)
+    if python=$(find_python3); then
+        "$python" -c '
+import json, sys
+value = json.load(sys.stdin).get(sys.argv[1])
+print("(not present in current state)" if value is None else json.dumps(value, indent=2))
+' "$mode" <<<"$json"
+    elif command -v jq &>/dev/null; then
+        jq --arg key "$mode" '.[$key] | if . == null then "(not present in current state)" else . end' <<<"$json"
     else
-        pretty_print "$ARES"
+        echo "(install python3 or jq to extract fields)" >&2
+        printf '%s\n' "$json"
     fi
     ;;
 *)
-    pretty_print "$JSON"
+    if [[ ${2:-} == raw ]]; then
+        printf '%s\n' "$json"
+    elif python=$(find_python3); then
+        "$python" -m json.tool <<<"$json"
+    elif command -v jq &>/dev/null; then
+        jq . <<<"$json"
+    else
+        printf '%s\n' "$json"
+    fi
     ;;
 esac
-echo ""
-echo "Press any key to exit..."
-read -r -n1 -s
+
+if [[ -t 0 && -t 1 && ${CALLED_FROM_SCRIPT:-0} != 1 ]]; then
+    printf '\nPress any key to exit...\n'
+    read -r -n1 -s
+fi
