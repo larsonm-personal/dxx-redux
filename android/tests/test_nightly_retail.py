@@ -28,6 +28,16 @@ ENV = {
 
 
 class RetailBoundaryTests(unittest.TestCase):
+    def assert_linked_log_ignored(self, row, root, log, target):
+        with self.subTest(log="symbolic link"):
+            try:
+                log.symlink_to(target)
+            except OSError as error:
+                if getattr(error, "winerror", None) == 1314:
+                    self.skipTest("Windows account cannot create symbolic links")
+                raise
+            self.assertFalse(retail.master_failure_diagnostics(row, root)["log_available"])
+
     def test_json_owner_failure_diagnostics_are_bounded_and_source_verified(self):
         owners = (
             "test_vertigo_level_metadata",
@@ -64,13 +74,11 @@ class RetailBoundaryTests(unittest.TestCase):
             self.assertNotIn("failed_step", retail.master_failure_diagnostics(row, root))
             log.unlink()
             self.assertFalse(retail.master_failure_diagnostics(row, root)["log_available"])
-            outside = root.parent / (root.name + "-outside.log")
-            try:
+            with tempfile.TemporaryDirectory() as other:
+                outside = Path(other) / "outside.log"
                 outside.write_text("FAIL at step 7/19: SECRET")
-                log.symlink_to(outside)
-                self.assertFalse(retail.master_failure_diagnostics(row, root)["log_available"])
-            finally:
-                outside.unlink()
+                self.assertFalse(retail.master_failure_diagnostics(dict(row, log=str(outside)), root)["log_available"])
+                self.assert_linked_log_ignored(row, root, log, outside)
         clean = retail.public_diagnostics(
             {
                 "master_diagnostics": {
@@ -374,11 +382,7 @@ $ADB = 'Fixture-Adb'
             self.assertNotIn("last_observed_stage", retail.master_failure_diagnostics(row, root))
             outside = root / "other.log"
             outside.write_text("XL_ANDROID_STAGE: jvm-tests\n")
-            try:
-                log.symlink_to(outside)
-            except OSError:
-                return  # Symlink creation may require elevated Windows privileges
-            self.assertFalse(retail.master_failure_diagnostics(row, root)["log_available"])
+            self.assert_linked_log_ignored(row, root, log, outside)
 
     def test_xl_android_public_stage_rejects_untrusted_values(self):
         row = {"id": "master:test_xl_original_assets"}
