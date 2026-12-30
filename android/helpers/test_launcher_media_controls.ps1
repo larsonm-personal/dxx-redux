@@ -6,12 +6,15 @@ param(
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'test_helpers.ps1')
-$repoRoot = Split-Path (Split-Path $PSScriptRoot)
 if (-not $AudioFile) {
-    $AudioFile = Join-Path $repoRoot "game_data/music/D1 macplay mp3/03 The Escape.mp3"
+    $root = Get-TestGameDataRoot -RepoRoot $script:REPO_ROOT
+    $AudioFile = Join-Path $root 'music/D1 macplay mp3/03 The Escape.mp3'
 }
-if (-not (Test-Path -LiteralPath $AudioFile)) { throw "Pass -AudioFile with an MP3 longer than 20 seconds" }
+if (-not (Test-Path -LiteralPath $AudioFile -PathType Leaf)) { throw "Pass -AudioFile with an MP3 longer than 20 seconds" }
 $previousSerial = $env:ANDROID_SERIAL
+$previousPackage = $env:DXX_TEST_PACKAGE
+$devicePath = $null
+$appPath = $null
 try {
     $Serial = Initialize-AndroidTestTarget -Serial $Serial
     Assert-IsolatedPhysicalTestApp
@@ -23,16 +26,21 @@ try {
         $installed = Adb-Timeout -AdbArgs @('install', '-r', '-t', $instrumentationApk) -Seconds 180
         if ($installed -notmatch 'Success') { throw 'Preview media instrumentation installation failed' }
     }
-    & $script:ADB -s $Serial push $AudioFile /data/local/tmp/preview-media-test.mp3
-    if ($LASTEXITCODE -ne 0) { throw "MP3 push failed" }
-    & $script:ADB -s $Serial shell run-as $script:PACKAGE mkdir -p files
-    & $script:ADB -s $Serial shell run-as $script:PACKAGE cp /data/local/tmp/preview-media-test.mp3 files/preview-media-test.mp3
+    $name = "preview-media-$([guid]::NewGuid().ToString('N')).mp3"
+    $devicePath = "/data/local/tmp/$name"
+    if (-not (Push-VerifiedDeviceFile -LocalPath $AudioFile -DevicePath $devicePath)) { throw 'MP3 push failed' }
+
+    # The older launcher script expects a fixed fixture name
+    if ($apiLevel -lt 33) { $name = 'preview-media-test.mp3' }
+    Adb -AdbArgs @('shell', 'run-as', $script:PACKAGE, 'mkdir', '-p', 'files') | Out-Null
+    & $script:ADB -s $Serial shell run-as $script:PACKAGE cp $devicePath "files/$name"
     if ($LASTEXITCODE -ne 0) { throw "MP3 staging failed" }
-    & $script:ADB -s $Serial logcat -c
+    $appPath = "files/$name"
+    Adb -AdbArgs @('logcat', '-c') | Out-Null
     if ($apiLevel -ge 33) {
         # Observe the exact global media-key recipient before the unchanged control assertions
         Adb-Timeout -AdbArgs @('shell', 'am', 'force-stop', $script:PACKAGE) -Seconds 15 | Out-Null
-        $result = Adb-Timeout -AdbArgs @('shell', 'am', 'instrument', '-w', '-e', 'suite', 'preview_media_controls',
+        $result = Adb-Timeout -AdbArgs @('shell', 'am', 'instrument', '-w', '-e', 'suite', 'preview_media_controls', '-e', 'audio_path', $name,
             "$($script:PACKAGE).test/com.dxxredux.app.RecoveryInstrumentation") -Seconds 180
         Write-Output $result
         $testExitCode = if ($result -match 'PASS: platform-routed MIDI, CD and MP3 preview controls' -and
@@ -60,8 +68,9 @@ try {
         }
     }
 } finally {
-    & $script:ADB -s $Serial shell run-as $script:PACKAGE rm -f files/preview-media-test.mp3
-    & $script:ADB -s $Serial shell rm -f /data/local/tmp/preview-media-test.mp3
-    if ($previousSerial) { $env:ANDROID_SERIAL = $previousSerial } else { Remove-Item Env:ANDROID_SERIAL -ErrorAction SilentlyContinue }
+    if ($appPath) { Adb -AdbArgs @('shell', 'run-as', $script:PACKAGE, 'rm', '-f', $appPath) | Out-Null }
+    if ($devicePath) { Adb -AdbArgs @('shell', 'rm', '-f', $devicePath) | Out-Null }
+    $env:ANDROID_SERIAL = $previousSerial
+    $env:DXX_TEST_PACKAGE = $previousPackage
 }
 exit $testExitCode
