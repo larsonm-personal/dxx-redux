@@ -17,6 +17,7 @@
 #include <array>
 #include <tuple>
 #include "shared/pilot_files.hpp"
+#include "shared/pilot_pref_transaction.h"
 #include <sys/stat.h>
 #include <android/log.h>
 
@@ -162,9 +163,13 @@ JNI_FUNC(nativeWriteAutoselect)(JNIEnv *env, jclass, jstring jfilesDir, jintArra
 	const pilot_files files(env, jfilesDir);
 	if (!files.complete)
 		return -1;
-	int total = 0;
+	const auto patch = [](const char *path, void *context) {
+		return static_cast<const weapon_orders *>(context)->write(path);
+	};
+	std::vector<pilot_pref_patch_target> targets;
 	for (const auto &path : order_files(files))
-		total += order.write(path.c_str());
+		targets.push_back({ path.c_str(), patch, &order });
+	const int total = pilot_pref_patch_transaction(targets.data(), targets.size());
 	LOGI("nativeWriteAutoselect: patched %d file(s) in %s", total, pilot_directory);
 	return total;
 }

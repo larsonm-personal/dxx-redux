@@ -9,6 +9,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.FileTime
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 
 class ConfigSlotRepositoryTest {
@@ -26,7 +29,10 @@ class ConfigSlotRepositoryTest {
                     requireNotNull(parentFile).mkdirs()
                     writeText("d2-old")
                 }
-            check(d1.setLastModified(120000L) && d2.setLastModified(100000L))
+            // Capture the precision available on the test filesystem
+            Files.setLastModifiedTime(d1.toPath(), FileTime.from(120000789123L, TimeUnit.NANOSECONDS))
+            val originalTime = Files.getLastModifiedTime(d1.toPath())
+            check(d2.setLastModified(100000L))
             val result =
                 writePilotPreferencesToAll(root) { game ->
                     if (game == "d1") {
@@ -40,7 +46,7 @@ class ConfigSlotRepositoryTest {
             assertEquals(-1, result)
             assertEquals("d1-old", d1.readText())
             assertEquals("d2-old", d2.readText())
-            assertEquals(120000L, d1.lastModified())
+            assertEquals(originalTime, Files.getLastModifiedTime(d1.toPath()))
             assertEquals(100000L, d2.lastModified())
 
             val calls = mutableListOf<String>()

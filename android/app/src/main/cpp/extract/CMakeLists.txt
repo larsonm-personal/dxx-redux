@@ -800,6 +800,7 @@ add_executable(
     ${CMAKE_CURRENT_SOURCE_DIR}/test_pilot_pref_transaction.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../shared/pilot_pref_transaction.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../shared/playsave_transaction.c)
+target_compile_features(test_pilot_pref_transaction PRIVATE cxx_std_17)
 target_include_directories(test_pilot_pref_transaction
                            PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../shared)
 if(MSVC)

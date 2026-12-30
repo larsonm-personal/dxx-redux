@@ -1534,7 +1534,7 @@ class SetupActivity : ComponentActivity() {
                         if (count >= 0) {
                             Log.i("DXX-Setup", "write_autoselect ($game): patched $count file(s)")
                         } else {
-                            Log.w("DXX-Setup", "write_autoselect ($game): invalid weapon order")
+                            Log.w("DXX-Setup", "write_autoselect ($game): could not save weapon order (result=$count)")
                         }
                     }
 

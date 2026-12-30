@@ -3,6 +3,7 @@ package com.dxxredux.app
 import android.content.Context
 import android.content.ContextWrapper
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
@@ -52,8 +53,10 @@ internal fun checkPilotFiles(context: Context) {
             check(!NativePilotPreferences.readOriginalHomingPrefs(game, root.path).enabled)
             // A malformed binary pilot must roll back any earlier options edits
             val before = options.readBytes()
+            check(options.setLastModified(100000L))
             check(NativePilotPreferences.writeEnginePrefs(game, root.path, 2, true, false, false, false) == -1)
             check(options.readBytes().contentEquals(before))
+            check(options.lastModified() == 100000L) { "$game pilot rollback changed the newest pilot" }
             check(other.delete())
             check(!NativePilotPreferences.readEnginePrefs(game, root.path).hasPotentialConflicts)
         }
@@ -77,6 +80,25 @@ internal fun checkPilotFiles(context: Context) {
         check(second.setLastModified(102000))
         check(orders.readAutoselect("d1", root.path).first() == 3)
         check(orders.writeAutoselect("d1", root.path, intArrayOf(4), secondary) == -1)
+        check(orders.readAutoselect("d1", root.path).first() == 3)
+
+        // D2 has a pilot but its binary file is empty. A failed edit must undo the D1 patches
+        val d2Primary = orders.parseWeaponEntries(orders.getPrimaryWeaponEntries("d2")).keys
+        val d2Secondary = orders.parseWeaponEntries(orders.getSecondaryWeaponEntries("d2")).keys
+        val combined =
+            JSONObject()
+                .put("type", "combined_config")
+                .put("version", 3)
+                .put("autoselect_d1", JSONArray((primary + secondary).toList()))
+                .put("autoselect_d2", JSONArray(d2Primary.toList() + d2Secondary))
+        val saved = second.readBytes()
+        val result =
+            runBlocking {
+                ConfigImportExport.importPrepared(privateContext, PreparedConfigImport(combined, "combined_config"))
+            }
+        check(result.contains("Could not apply autoselect settings for d2")) { result }
+        check(second.readBytes().contentEquals(saved))
+        check(first.lastModified() == 100000L && second.lastModified() == 102000L)
         check(orders.readAutoselect("d1", root.path).first() == 3)
     } finally {
         context.deleteSharedPreferences(root.name)

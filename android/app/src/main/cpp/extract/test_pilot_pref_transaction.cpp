@@ -1,6 +1,8 @@
 #include "pilot_pref_transaction.h"
 
+#include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <cstring>
 
 namespace
@@ -46,6 +48,13 @@ int main()
 	const char *second = "pilot-pref-transaction-2.tmp";
 	if (!write_fixture(first, "first-old") || !write_fixture(second, "second-old")) return 1;
 
+	namespace fs = std::filesystem;
+	const auto yesterday = fs::file_time_type::clock::now() - std::chrono::hours(24);
+	fs::last_write_time(first, yesterday);
+	fs::last_write_time(second, yesterday - std::chrono::hours(1));
+	const auto first_time = fs::last_write_time(first);
+	const auto second_time = fs::last_write_time(second);
+
 	patch_context first_patch{ "first-new", true };
 	patch_context failed_patch{ "second-new", false };
 	pilot_pref_patch_target failed_targets[] = {
@@ -54,6 +63,11 @@ int main()
 	};
 	if (pilot_pref_patch_transaction(failed_targets, 2) != -1 ||
 	    !contents_equal(first, "first-old") || !contents_equal(second, "second-old")) return 2;
+
+	if (fs::last_write_time(first) != first_time || fs::last_write_time(second) != second_time) {
+		std::fprintf(stderr, "Rollback changed the pilot timestamps used to select weapon order\n");
+		return 4;
+	}
 
 	patch_context second_patch{ "second-new", true };
 	pilot_pref_patch_target successful_targets[] = {
