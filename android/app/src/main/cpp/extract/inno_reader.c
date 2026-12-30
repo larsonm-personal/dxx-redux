@@ -2272,6 +2272,14 @@ static size_t next_output_step(inno_chunk_buffer_t *out)
 	return available < step ? available : step;
 }
 
+/* Only inno_extract_file reports completion, after checking and closing the output */
+static int chunk_progress_cancelled(inno_progress_fn progress, void *user,
+                                    const char *name, uint64_t done, uint64_t total)
+{
+	return progress && name && done > 0 && done < total &&
+	       progress(name, (long long) done, (long long) total, user);
+}
+
 static int buffer_zlib_chunk(inno_chunk_buffer_t *out, uint8_t *data, size_t size,
                              inno_progress_fn progress, void *user, const char *name)
 {
@@ -2291,8 +2299,8 @@ static int buffer_zlib_chunk(inno_chunk_buffer_t *out, uint8_t *data, size_t siz
 		zs.avail_out = (uInt) step;
 		const int zret = inflate(&zs, Z_NO_FLUSH);
 		out->size = zs.total_out;
-		if (progress && name && out->size - last_progress >= 1048576) {
-			if (progress(name, (long long) zs.total_in, (long long) size, user)) {
+		if (out->size - last_progress >= 1048576) {
+			if (chunk_progress_cancelled(progress, user, name, zs.total_in, size)) {
 				result = DXX_EXTRACT_CANCELLED;
 				break;
 			}
@@ -2321,8 +2329,8 @@ static int buffer_lzma_chunk(inno_chunk_buffer_t *out, inno_compress_method_t me
 	if (size < pos || init_chunk_lzma(&decoder, method, data) < 0)
 		return -1;
 	while (pos < size) {
-		if (progress && name && pos - last_progress >= 1048576) {
-			if (progress(name, (long long) pos, (long long) size, user)) {
+		if (pos - last_progress >= 1048576) {
+			if (chunk_progress_cancelled(progress, user, name, pos, size)) {
 				result = DXX_EXTRACT_CANCELLED;
 				break;
 			}
@@ -2898,14 +2906,8 @@ static int stream_chunk_file_range(inno_archive_t *arc,
 				return -1;
 			copy_start += want;
 			remaining -= want;
-			if (progress && fe->destination[0]) {
-				long long done = (long long) copied;
-				if (done > (long long) comp_size)
-					done = (long long) comp_size;
-				if (progress(fe->destination, done,
-				             (long long) comp_size, progress_data))
-					return DXX_EXTRACT_CANCELLED;
-			}
+			if (chunk_progress_cancelled(progress, progress_data, fe->destination, copied, comp_size))
+				return DXX_EXTRACT_CANCELLED;
 		}
 		return 0;
 	}
@@ -2951,10 +2953,9 @@ static int stream_chunk_file_range(inno_archive_t *arc,
 				inflateEnd(&zs);
 				return -1;
 			}
-			if (progress && fe->destination[0] &&
-			    (size_t) input.total_in - last_progress_in >= 1048576) {
-				if (progress(fe->destination, (long long) input.total_in,
-				             (long long) comp_size, progress_data)) {
+			if ((size_t) input.total_in - last_progress_in >= 1048576) {
+				if (chunk_progress_cancelled(progress, progress_data, fe->destination,
+				                             input.total_in, comp_size)) {
 					inflateEnd(&zs);
 					return DXX_EXTRACT_CANCELLED;
 				}
@@ -2996,10 +2997,9 @@ static int stream_chunk_file_range(inno_archive_t *arc,
 				result = -1;
 				break;
 			}
-			if (progress && fe->destination[0] &&
-			    input.total_in - last_progress >= 1048576) {
-				if (progress(fe->destination, (long long) input.total_in,
-				             (long long) comp_size, progress_data)) {
+			if (input.total_in - last_progress >= 1048576) {
+				if (chunk_progress_cancelled(progress, progress_data, fe->destination,
+				                             input.total_in, comp_size)) {
 					result = DXX_EXTRACT_CANCELLED;
 					break;
 				}
@@ -3220,9 +3220,9 @@ static int write_buffered_file(inno_archive_t *arc,
 			goto done;
 		}
 		written += n;
-		if (progress && !de->chunk_compressed && written - last_progress >= 1048576) {
-			if (progress(fe->destination, (long long) written,
-			             (long long) de->chunk_compressed_size, user_data)) {
+		if (!de->chunk_compressed && written - last_progress >= 1048576) {
+			if (chunk_progress_cancelled(progress, user_data, fe->destination,
+			                             written, de->chunk_compressed_size)) {
 				result = DXX_EXTRACT_CANCELLED;
 				goto done;
 			}
@@ -3280,6 +3280,15 @@ int inno_extract_file(inno_archive_t *arc, int file_index,
 		INNO_LOG("exe instruction filter not implemented (file %s)", fe->destination);
 		return -1;
 	}
+	if (!dxx_extract_entry_allowed(de->file_size, de->chunk_compressed_size) ||
+	    arc->extracted_files >= DXX_EXTRACT_MAX_ENTRIES)
+		return -1;
+
+	/* Measuring a Galaxy entry without a declared size also decodes its data */
+	const long long total = (long long) de->chunk_compressed_size;
+	if (progress && progress(fe->destination, 0, total, user_data))
+		return DXX_EXTRACT_CANCELLED;
+
 	if (fe->gog_galaxy && fe->external_size == 0) {
 		size_t measured_size = 0;
 		if (stream_gog_galaxy_file(arc, fe, de, NULL, NULL, NULL, &measured_size) < 0)
@@ -3290,18 +3299,12 @@ int inno_extract_file(inno_archive_t *arc, int file_index,
 	}
 	compressed_size = fe->gog_galaxy ? de->file_size : de->chunk_compressed_size;
 	if (!dxx_extract_entry_allowed(output_size, compressed_size) ||
-	    !dxx_extract_entry_allowed(de->file_size, de->chunk_compressed_size) ||
-	    arc->extracted_files >= DXX_EXTRACT_MAX_ENTRIES ||
 	    dxx_extract_add_bytes(&extracted_after, output_size,
 	                          DXX_EXTRACT_MAX_TOTAL_BYTES) < 0 ||
 	    !dxx_extract_has_free_space(output_path, output_size)) {
 		INNO_LOG("file exceeds extraction budget: %s", fe->destination);
 		return -1;
 	}
-
-	const long long total = (long long) de->chunk_compressed_size;
-	if (progress && progress(fe->destination, 0, total, user_data))
-		return DXX_EXTRACT_CANCELLED;
 
 	/* Keep the previous destination until all writes, checks and callbacks succeed */
 	char *temporary_path = NULL;

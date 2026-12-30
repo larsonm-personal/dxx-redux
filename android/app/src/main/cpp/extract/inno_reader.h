@@ -123,6 +123,7 @@ typedef struct {
 /* -- Progress callback (same signature as iso/sow modules) ------ */
 /*
  * Reports compressed-input progress. A nonzero return cancels extraction.
+ * The final callback runs once after validation and before replacing the destination.
  */
 typedef int (*inno_progress_fn)(const char *current_file,
                                 long long bytes_done,
