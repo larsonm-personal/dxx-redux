@@ -655,7 +655,8 @@ if(NOT DXX_EXTRACT_DEPENDENCY_LIGHT)
         NAME cd_sha1_cli_tests
         COMMAND
             ${CMAKE_COMMAND} "-DEXTRACT_CD=$<TARGET_FILE:extract_cd>"
-            "-DFINGERPRINT_CD=$<TARGET_FILE:fingerprint_cd>" -P
+            "-DFINGERPRINT_CD=$<TARGET_FILE:fingerprint_cd>"
+            "-DCUE_TEST=$<TARGET_FILE:test_cue_iso>" -P
             ${CMAKE_CURRENT_SOURCE_DIR}/test_cd_sha1.cmake)
 
 endif()

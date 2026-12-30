@@ -3610,8 +3610,20 @@ static void test_sector_count_edge_cases(void)
 
 int main(int argc, char *argv[])
 {
-	(void) argc;
-	(void) argv;
+	/* Reuse the same ISO records for the command-line extraction tests */
+	if (argc == 2 && strcmp(argv[1], "--write-cli-fixtures") == 0) {
+		const char *images[] = { "first.iso", "second.iso" };
+		const char *names[] = { "FIRST.HOG", "SECOND.HOG" };
+		for (int i = 0; i < 2; ++i) {
+			int sectors;
+			unsigned char *image = build_minimal_iso_image(
+			    names[i], (const unsigned char *) names[i], (int) strlen(names[i]), &sectors);
+			int result = write_exact_file(images[i], image, (size_t) sectors * USER_DATA_SIZE);
+			free(image);
+			if (result != 0) return 1;
+		}
+		return 0;
+	}
 
 	printf("Creating test fixtures in %s/\n", TEST_DIR);
 	mkdir_p(TEST_DIR);
