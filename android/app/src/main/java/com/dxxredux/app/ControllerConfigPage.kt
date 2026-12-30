@@ -1366,11 +1366,7 @@ internal fun ControllerConfigPage(
     }
 
     val infoAndButtons: @Composable ColumnScope.() -> Unit = {
-        val touchlessAndroid =
-            remember(context) {
-                !hasTouchscreen
-            }
-        val missingMenuBinding = touchlessAndroid && !hasControllerMenuBinding(bindings)
+        val missingMenuBinding = !hasTouchscreen && remember(assigned) { !hasControllerMenuBinding(bindings) }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,

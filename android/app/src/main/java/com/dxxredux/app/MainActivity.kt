@@ -1068,6 +1068,7 @@ class MainActivity :
     private lateinit var inputMixer: InputMixer
 
     private var mixerButtonMap = mapOf<Int, List<Int>>()
+    private lateinit var controllerAxisButtons: ControllerAxisButtons
 
     // â”€â”€ Left-edge fling detection (â†’ setup screen) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     private lateinit var edgeFlingDetector: android.view.GestureDetector
@@ -3937,6 +3938,7 @@ class MainActivity :
         controllerMapping = ControllerMapping(controllerConfig.bindings, controllerConfig.inverts)
         buttonMetaBindings = controllerMapping.meta
         mixerButtonMap = controllerMapping.mixerButtons(gameVariantId)
+        controllerAxisButtons = ControllerAxisButtons(controllerConfig.thresholds, mixerButtonMap, buttonMetaBindings)
         if (::touchOverlay.isInitialized) updateTouchOverlayLayout()
     }
 
@@ -4431,14 +4433,13 @@ class MainActivity :
             event.action == MotionEvent.ACTION_MOVE
         ) {
             readControllerAxes(event, rawAxisValues)
-            forEachControllerAxisButton(rawAxisValues, controllerConfig.thresholds) { button, active ->
-                val meta = buttonMetaBindings[button] ?: return@forEachControllerAxisButton
+            controllerAxisButtons.dispatchMeta(rawAxisValues) { meta, active ->
                 if (active) {
-                    controllerAxisMetaKeys.press(button, 0, false) {
+                    controllerAxisMetaKeys.press(meta, 0, false) {
                         { pressed -> dispatchMetaAction(meta, pressed) }
                     }
                 } else {
-                    controllerAxisMetaKeys.release(button)
+                    controllerAxisMetaKeys.release(meta)
                 }
             }
             if (gameSurfaceView.keyboardActive) {
@@ -4495,7 +4496,7 @@ class MainActivity :
                 controllerMenuAxes.reset { key, pressed -> dispatchDpad(key, if (pressed) 0 else 1) }
                 controllerMenuAxesActive = false
             }
-            mixControllerAxisButtons(inputMixer, rawAxisValues, controllerConfig.thresholds, mixerButtonMap)
+            controllerAxisButtons.mix(inputMixer, rawAxisValues)
             inputMixer.setAxes("ctrl", controllerAxes(rawAxisValues, controllerConfig, controllerMapping.combiners))
 
             // D-pad reported as HAT axes â†’ synthesize keyboard arrow keys

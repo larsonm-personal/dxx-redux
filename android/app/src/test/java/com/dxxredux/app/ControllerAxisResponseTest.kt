@@ -171,13 +171,14 @@ class ControllerAxisResponseTest {
         val mixer = InputMixer({ action, pressed -> changes += action to pressed }, { _, _, _ -> })
         val samples = FloatArray(CONTROLLER_SAMPLE_AXIS_COUNT)
         val buttons = mapOf(10 to listOf(5), 11 to listOf(6), 19 to listOf(7))
+        val inputs = ControllerAxisButtons(defaultThresholds().mapValues { 30 }, buttons)
         samples[0] = -0.31f
         samples[4] = 0.31f
-        mixControllerAxisButtons(mixer, samples, defaultThresholds().mapValues { 30 }, buttons)
+        inputs.mix(mixer, samples)
         assertEquals(listOf(5 to 1, 7 to 1), changes)
         changes.clear()
         samples.fill(0f)
-        mixControllerAxisButtons(mixer, samples, defaultThresholds().mapValues { 30 }, buttons)
+        inputs.mix(mixer, samples)
         assertEquals(listOf(5 to 0, 7 to 0), changes)
     }
 }

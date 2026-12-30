@@ -1,11 +1,36 @@
 package com.dxxredux.app
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ControllerBindingEditorTest {
+    @Test
+    fun importingAnAnalogStickIgnoresHiddenButtonsEverywhere() {
+        val json =
+            JSONObject(
+                """{"bindings":{"LS_X":"Turn L/R","LS_X_neg":"Menu","LS_X_pos":"Fire Primary","LS_Y_pos":"Fire Secondary"}}""",
+            )
+        val config = requireNotNull(HumanReadableConfig.humanJsonToControllerConfig(json).value)
+        assertFalse(config.axisBinding("LS_X").buttonMode)
+        assertTrue(config.axisBinding("LS_Y").buttonMode)
+        assertFalse(hasControllerMenuBinding(config.bindings))
+        val missing = ControllerAssignments(config.bindings).unassigned("d2")
+        assertTrue("Fire Primary" in missing)
+        assertFalse("Fire Secondary" in missing)
+        val edited = config.withAxisBindings(config.axisBinding("LS_X"), config.axisBinding("LS_Y"))
+        assertEquals(config, edited)
+        assertEquals(ControllerAxis(0), ControllerMapping(edited.bindings).axes["Turn L/R"])
+    }
+
+    @Test
+    fun unknownButtonsCannotSatisfyTheControllerOnlyMenuWarning() {
+        assertFalse(hasControllerMenuBinding(mapOf("Missing" to "Menu")))
+        assertTrue(hasControllerMenuBinding(mapOf("LS_X_neg" to "Menu")))
+    }
+
     @Test
     fun openingTheDialogKeepsExplicitThresholdsEvenAtTheOtherModesDefault() {
         val original =

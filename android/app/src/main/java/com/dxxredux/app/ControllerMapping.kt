@@ -31,6 +31,15 @@ private data class ButtonBinding(
     val secondary: Boolean,
 )
 
+// Old files can contain both a full stick assignment and buttons for its two directions
+internal fun activeControllerBindings(bindings: Map<String, String>): Map<String, String> =
+    bindings.filterKeys { control ->
+        if (!control.endsWith("_neg") && !control.endsWith("_pos")) return@filterKeys true
+        val axis = control.dropLast(4)
+        val function = bindings[axis]
+        axis !in AXIS_CONTROLS || (function !in AXIS_KC_INDEX && function !in HALF_AXIS_MAP)
+    }
+
 // The launcher, gameplay and touch hints must resolve the same sources even if a
 // JSON reader returns the bindings in a different order
 internal class ControllerMapping(
@@ -77,7 +86,7 @@ internal class ControllerMapping(
         val digital = mutableListOf<ButtonBinding>()
         val metaActions = mutableMapOf<Int, Int>()
         val keyAxes = mutableMapOf<Int, ControllerDirection>()
-        for ((control, action) in bindings.toSortedMap()) {
+        for ((control, action) in activeControllerBindings(bindings).toSortedMap()) {
             if (control in analogControls) continue
             val dpad = DPAD_CONTROLS[control]
             val direction = dpadDirections[action]
@@ -88,7 +97,7 @@ internal class ControllerMapping(
                 continue
             }
             val button = BUTTON_CONTROLS[control] ?: dpad
-            val number = button ?: axisButton(control, analogControls) ?: continue
+            val number = button ?: axisButton(control) ?: continue
             val metaId = TouchBindings.metaActionIdForLabel(action)
             if (metaId >= 0) {
                 metaActions[number] = metaId
@@ -134,14 +143,9 @@ internal class ControllerMapping(
     }
 }
 
-// An active analog assignment takes precedence over stale per-direction bindings
-private fun axisButton(
-    control: String,
-    analogControls: Set<String>,
-): Int? {
+private fun axisButton(control: String): Int? {
     val negative = control.endsWith("_neg")
     val axis = if (negative || control.endsWith("_pos")) control.dropLast(4) else control
-    if (axis in analogControls) return null
     val pair = AXIS_BUTTON_SDL[axis] ?: return null
     return if (negative) pair.first else pair.second
 }

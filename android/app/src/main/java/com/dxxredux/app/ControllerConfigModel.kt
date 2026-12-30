@@ -159,7 +159,7 @@ internal val DPAD_FUNCTIONS =
     )
 
 internal fun hasControllerMenuBinding(bindings: Map<String, String>): Boolean =
-    bindings.values.any { TouchBindings.metaActionIdForLabel(it) == TouchBindings.META_MENU_CYCLE }
+    TouchBindings.META_MENU_CYCLE in ControllerMapping(bindings).meta.values
 
 // Default axis-to-button activation threshold (percentage, 5-95).
 const val DEFAULT_AXIS_THRESHOLD = 30

@@ -355,10 +355,8 @@ object HumanReadableConfig {
                 return ParseResult(null, warnings)
             }
             val bindingsObj = json.getJSONObject("bindings")
-            val bindings = mutableMapOf<String, String>()
-            for (key in bindingsObj.keys()) {
-                bindings[key] = bindingsObj.getString(key)
-            }
+            val bindings =
+                activeControllerBindings(bindingsObj.keys().asSequence().associateWith(bindingsObj::getString))
             val inverts = mutableSetOf<String>()
             val invertsArr = json.optJSONArray("inverts")
             if (invertsArr != null) {
