@@ -8,6 +8,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 
 class AudioSourceManagerPersistenceTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
@@ -225,6 +226,32 @@ class AudioSourceManagerPersistenceTest {
             retainedUris = retained
         }
         assertEquals(setOf(tree), collectPersistedPermissionUrisToRelease(listOf(tree), removedUris, retainedUris))
+    }
+
+    @Test
+    fun startupDiscardsStalePlaylistWhenNoDiscCanBeOpened() {
+        val filesDir = temporaryFolder.root
+        val playlist = File(filesDir, "audio_playlist.json")
+        playlist.writeText("previous game")
+        val manager = AudioSourceManager(filesDir)
+        manager.prepareGamePlaylist(null)
+
+        assertFalse(playlist.exists())
+    }
+
+    @Test
+    fun invalidCueAtStartupDiscardsStalePlaylist() {
+        val filesDir = temporaryFolder.root
+        val manager = AudioSourceManager(filesDir)
+        manager.addSource(testDisc("empty"))
+        temporaryFolder.newFile("empty.cue")
+        temporaryFolder.newFile("empty.bin")
+        val playlist = temporaryFolder.newFile("audio_playlist.json")
+        playlist.writeText("previous game")
+
+        val error = runCatching { manager.prepareGamePlaylist(null) }.exceptionOrNull()
+        assertTrue(error is IOException)
+        assertFalse(playlist.exists())
     }
 
     @Test

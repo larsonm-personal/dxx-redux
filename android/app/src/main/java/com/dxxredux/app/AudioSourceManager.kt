@@ -206,6 +206,7 @@ class AudioSourceManager(
         File(directory?.let { File(it, ".content/audio") } ?: filesDir, SOURCES_FILE)
 
     private val sourcesFile = registryFor(setDir)
+    private val playlistFile = File(filesDir, PLAYLIST_FILE)
 
     @Volatile
     private var sources = AtomicFilePublication.transaction { readAvailableSources() }
@@ -276,7 +277,7 @@ class AudioSourceManager(
             check(!sourcesFile.exists() || sourcesFile.delete()) { "Could not clear $sourcesFile" }
             sources = emptyList()
             closeActivePfds()
-            File(filesDir, PLAYLIST_FILE).delete()
+            playlistFile.delete()
         } else {
             save(sources - removed.toSet())
         }
@@ -416,6 +417,19 @@ class AudioSourceManager(
         save(sources.map { it.copy(order = order.getValue(it.id)) })
     }
 
+    internal fun prepareGamePlaylist(resolver: ContentResolver?) {
+        // At startup an old playlist may point to a different file set or another
+        // process's descriptors. A failed in-game refresh must keep the live one
+        var ready = false
+        try {
+            ready = writePlaylist(resolver)
+        } finally {
+            if (!ready && playlistFile.isFile && !playlistFile.delete()) {
+                logInfo("Could not remove stale playlist")
+            }
+        }
+    }
+
     /**
      * Write audio_playlist.json for the C engine.
      *
@@ -423,7 +437,7 @@ class AudioSourceManager(
      * For SAF content URIs, opens file descriptors and writes /proc/self/fd paths.
      * Local filesystem paths are written directly. Call [closeActivePfds] after
      * the game exits to release opened SAF descriptors.
-     * Returns true if a playlist was written, false if legacy mode.
+     * Returns false without replacing the current playlist if no disc is playable.
      */
     fun writePlaylist(resolver: ContentResolver? = null): Boolean {
         val pending = mutableListOf<ParcelFileDescriptor>()
@@ -449,7 +463,7 @@ class AudioSourceManager(
             // The existing playlist can still refer to open descriptors until publication succeeds
             val handles = pending.toList()
             AtomicFilePublication.transaction {
-                AtomicFilePublication.writeUtf8(File(filesDir, PLAYLIST_FILE), playlist)
+                AtomicFilePublication.writeUtf8(playlistFile, playlist)
                 closeDescriptors(activePfds)
                 activePfds = handles
                 pending.clear()
@@ -460,6 +474,9 @@ class AudioSourceManager(
             closeDescriptors(pending)
         }
     }
+
+    internal fun hasPlayableDisc(context: Context): Boolean =
+        hasPlayableDisc { uri -> canAccessSafUri(context, Uri.parse(uri), useFileDescriptor = true) }
 
     internal fun hasPlayableDisc(canRead: (String) -> Boolean): Boolean =
         runCatching {

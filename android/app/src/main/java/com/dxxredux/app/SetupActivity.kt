@@ -803,7 +803,7 @@ class SetupActivity : ComponentActivity() {
                 }
             recordStep("pilot_music")
             if (musicPolicy.useCdTrackOrder &&
-                !AudioSourceManager(filesDir, activeSetDir).writePlaylist(contentResolver)
+                !AudioSourceManager(filesDir, activeSetDir).hasPlayableDisc(this)
             ) {
                 return complete("CD Audio is selected, but no enabled readable CD source is available")
             }

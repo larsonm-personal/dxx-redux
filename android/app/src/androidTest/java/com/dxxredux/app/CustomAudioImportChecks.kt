@@ -98,7 +98,9 @@ private fun checkCdPlaylistLinks(
         ),
     )
     try {
-        check(manager.writePlaylist(context.contentResolver))
+        check(manager.hasPlayableDisc(context))
+        check(!playlist.exists()) { "Launcher published process-local descriptors" }
+        manager.prepareGamePlaylist(context.contentResolver)
         val published = playlist.readText()
         val entry = JSONObject(published).getJSONArray("sources").getJSONObject(0)
         val descriptor = File(entry.getJSONArray("bins").getString(0))

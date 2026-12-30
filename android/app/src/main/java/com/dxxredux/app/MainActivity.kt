@@ -1207,12 +1207,11 @@ class MainActivity :
         // Sync C-side per-category enable flags with Kotlin prefs
         syncDebugLogPrefs()
 
-        // Rewrite audio playlist in the game process so SAF fds are valid.
-        // SetupActivity runs in the default process; this activity runs in
-        // :game.  PFDs opened there have fd numbers that don't exist here.
+        // Only the game process can supply its own /proc/self/fd paths.
+        // A restored game may select CD audio even when the current pilot uses MIDI
         playlistPreparation =
             startupScope.async(Dispatchers.IO) {
-                AudioSourceManager.forActiveSet(filesDir).writePlaylist(contentResolver)
+                AudioSourceManager.forActiveSet(filesDir).prepareGamePlaylist(contentResolver)
             }
         // Check for multiplayer auto-join/host from the matchmaking lobby
         val mpMode = intent.getStringExtra("mp_mode")

@@ -189,6 +189,14 @@ class AndroidAudioLifecycleTest(unittest.TestCase):
             r"nativeNextTrack\(\) != 0\) scheduleMusicStateRefresh\(\)",
         )
 
+    def test_linked_disc_descriptors_are_owned_by_the_game_process(self) -> None:
+        launch = kotlin_function_body(SETUP_ACTIVITY, "prepareGameLaunchFilesBlocking")
+        self.assertNotIn(".writePlaylist(", launch)
+        self.assertIn(".hasPlayableDisc(", launch)
+        self.assertIn(".prepareGamePlaylist(", kotlin_function_body(MAIN_ACTIVITY, "onCreate"))
+        startup = kotlin_function_body(MAIN_ACTIVITY, "surfaceCreated")
+        require_order(self, startup, "playlistPreparation?.await()", "startGame()")
+
     def test_save_music_source_overrides_pilot_and_replays_matching_source(self) -> None:
         for game in ("d1", "d2"):
             state = (REPO_ROOT / game / "main/state.c").read_text(encoding="utf-8")
