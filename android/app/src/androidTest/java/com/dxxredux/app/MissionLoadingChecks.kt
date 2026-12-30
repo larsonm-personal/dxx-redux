@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import com.dxxredux.app.multiplayer.CreateGameDialog
 import com.dxxredux.app.multiplayer.MissionCatalog
@@ -93,14 +94,13 @@ internal class MissionLoadingChecks(
         val release = CountDownLatch(1)
         val calls = AtomicInteger()
         val cancelled = CountDownLatch(1)
-        val failNext =
-            java.util.concurrent.atomic
-                .AtomicBoolean(false)
+        val dismissed = CountDownLatch(1)
         try {
             instrumentation.runOnMainSync {
                 activity.setContent {
                     MaterialTheme {
                         if (visible.value) {
+                            DisposableEffect(Unit) { onDispose { dismissed.countDown() } }
                             CreateGameDialog(
                                 title = "Host LAN Game",
                                 confirmLabel = "Host",
@@ -111,12 +111,17 @@ internal class MissionLoadingChecks(
                                 },
                                 loadCatalog = { context, game ->
                                     check(Looper.myLooper() != Looper.getMainLooper()) { "Catalog loaded on UI thread" }
-                                    if (calls.incrementAndGet() == 1) {
-                                        opened.countDown()
-                                        check(release.await(15, TimeUnit.SECONDS)) { "Fixture was never released" }
+                                    when (calls.incrementAndGet()) {
+                                        1 -> {
+                                            opened.countDown()
+                                            check(release.await(15, TimeUnit.SECONDS)) { "Fixture was never released" }
+                                            currentCoroutineContext().ensureActive()
+                                        }
+
+                                        2 -> {
+                                            error("Injected catalog read failure")
+                                        }
                                     }
-                                    currentCoroutineContext().ensureActive()
-                                    if (failNext.getAndSet(false)) error("Injected catalog read failure")
                                     MissionCatalog.load(context, game)
                                 },
                             )
@@ -131,9 +136,9 @@ internal class MissionLoadingChecks(
             check(heartbeat.await(1, TimeUnit.SECONDS)) { "Blocked catalog scan froze UI" }
             click("Cancel")
             check(cancelled.await(1, TimeUnit.SECONDS)) { "Cancel blocked on catalog scan" }
-            waitFor("Dialog did not dismiss") { textNode("Host LAN Game") == null }
+            // The active accessibility window can disappear before Compose cancels the first loader
+            check(dismissed.await(5, TimeUnit.SECONDS)) { "Dialog did not dismiss" }
             release.countDown()
-            failNext.set(true)
             instrumentation.runOnMainSync { visible.value = true }
             waitFor("Catalog failure was not visible") { textNode("Could not load missions") != null }
             click("Retry")
