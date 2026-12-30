@@ -1118,7 +1118,7 @@ private fun MissionZipMusicDialog(
                     GameFileFormats.isHmpExtension(track.extension),
                     track.sourceRelativeName,
                 ) ?: return@withContext null
-            if (direct.text_events.isNotEmpty() || track.extension != "hmp") return@withContext direct
+            if (direct.text_events.isNotEmpty()) return@withContext direct
             val peer = MissionZipMusic.midiMetadataPeer(catalog, track) ?: return@withContext direct
             val peerBytes = stageManager.readMidiTrackBytes(catalog, peer) ?: return@withContext direct
             MidiMetadataBridge
@@ -1133,7 +1133,6 @@ private fun MissionZipMusicDialog(
     suspend fun identifyTrack(track: MissionZipMusicTrack): MissionZipAudioFingerprintCache.Entry? =
         withContext(Dispatchers.IO) {
             try {
-                stageManager.cleanupOldFiles()
                 val staged = stageManager.stageCompressedAudioTrack(catalog, track) ?: return@withContext null
                 fingerprintCache.identifyLocal(context, catalog, track, staged)
             } catch (e: InsufficientStorageException) {
@@ -1501,7 +1500,6 @@ private fun MissionZipMusicDialog(
                                                 val staged =
                                                     try {
                                                         withContext(Dispatchers.IO) {
-                                                            stageManager.cleanupOldFiles()
                                                             stageManager.stageCompressedAudioTrack(catalog, track)
                                                         }
                                                     } catch (e: InsufficientStorageException) {

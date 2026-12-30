@@ -869,7 +869,6 @@ internal class RouteMetadataPrecomputeCoordinator(
             val result =
                 withContext(kotlinx.coroutines.Dispatchers.IO) {
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    stageManager.cleanupOldFiles()
                     val staged =
                         stageManager.stageCompressedAudioTrack(job.catalog, track)
                             ?: error("Could not stage audio track")

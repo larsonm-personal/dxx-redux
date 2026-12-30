@@ -1,12 +1,12 @@
 package com.dxxredux.app
 
+import com.dxxredux.app.GameFileFormats.extensionOf
+import com.dxxredux.app.GameFileFormats.leafName
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.Locale
-import java.util.zip.ZipInputStream
 
 data class MissionZipMusicCatalog(
     val archivePath: String,
@@ -130,7 +130,7 @@ object MissionZipMusic {
                         for (entry in archive.entries) {
                             catalogBudget.visit(entry.path)
                             if (entry.isDirectory) continue
-                            val normalized = normalizePath(entry.path)
+                            val normalized = normalizeArchivePath(entry.path)
                             try {
                                 when (extensionOf(normalized)) {
                                     "sng" -> {
@@ -228,7 +228,7 @@ object MissionZipMusic {
                     )
                 for (file in record.files) {
                     if (file.entryPath.isBlank()) continue
-                    val relativePath = normalizePath(file.relativePath)
+                    val relativePath = normalizeArchivePath(file.relativePath)
                     val diskFile = File(record.rootDir, relativePath.replace('/', File.separatorChar))
                     if (!diskFile.isFile) continue
                     catalogBudget.visit(relativePath)
@@ -253,7 +253,7 @@ object MissionZipMusic {
                                     relativePath,
                                     references,
                                 )
-                                val entryPath = normalizePath(file.entryPath)
+                                val entryPath = normalizeArchivePath(file.entryPath)
                                 if (references.isNotEmpty()) {
                                     catalogBudget.retain(entryPath, entryPath)
                                     songLists +=
@@ -320,7 +320,7 @@ object MissionZipMusic {
         catalog: MissionZipMusicCatalog,
         path: String,
     ): MissionZipMusicSongList? {
-        val normalized = normalizePath(path)
+        val normalized = normalizeArchivePath(path)
         return catalog.songLists.singleOrNull { it.archiveEntryPath.equals(normalized, ignoreCase = true) }
     }
 
@@ -333,10 +333,10 @@ object MissionZipMusic {
                 .flatMap { it.tracks }
                 .filter { it.playable }
                 .distinctBy { it.id }
-        val byName = playableTracks.groupBy { normalizePath(it.sourceRelativeName).lowercase(Locale.US) }
+        val byName = playableTracks.groupBy { normalizeArchivePath(it.sourceRelativeName).lowercase(Locale.US) }
         val byLeaf = playableTracks.groupBy { leafName(it.sourceRelativeName).lowercase(Locale.US) }
         return songList.references.mapIndexed { index, reference ->
-            val normalized = normalizePath(reference)
+            val normalized = normalizeArchivePath(reference)
             val exactMatches = byName[normalized.lowercase(Locale.US)].orEmpty()
             val resolved =
                 exactMatches.singleOrNull()
@@ -369,12 +369,12 @@ object MissionZipMusic {
         if (!track.extension.equals("hmp", ignoreCase = true)) return null
         val source =
             catalog.sources.singleOrNull { candidate -> candidate.tracks.any { it.id == track.id } } ?: return null
-        val normalizedName = normalizePath(track.sourceRelativeName)
+        val normalizedName = normalizeArchivePath(track.sourceRelativeName)
         val stem = normalizedName.substringBeforeLast('.', normalizedName)
         return source.tracks
             .filter { candidate ->
                 candidate.extension.equals("mid", ignoreCase = true) &&
-                    normalizePath(candidate.sourceRelativeName)
+                    normalizeArchivePath(candidate.sourceRelativeName)
                         .substringBeforeLast('.', candidate.sourceRelativeName)
                         .equals(stem, ignoreCase = true)
             }.singleOrNull()
@@ -434,7 +434,7 @@ object MissionZipMusic {
                 }.distinctBy { it.first.lowercase(Locale.US) }
                 .sortedBy { it.first.lowercase(Locale.US) }
                 .forEach { (path, file) ->
-                    add(normalizePath(path))
+                    add(normalizeArchivePath(path))
                     addFile(file)
                 }
         }
@@ -455,114 +455,46 @@ object MissionZipMusic {
                 containerPath = archiveEntryPath,
                 catalogBudget = catalogBudget,
             )
-        // A DXA can contain a full soundtrack; its source limit is separate from the ZIP preamble limit
-        withStagedZip(input, maxSourceBytes = ExtractionLimits.MAX_ENTRY_BYTES) { zip, _ ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                catalogBudget.visit("$archiveEntryPath:${entry.name}")
-                entryBudget.registerEntry(
-                    if (entry.isDirectory) 0 else entry.size,
-                    if (entry.isDirectory) 0 else entry.compressedSize,
-                    entry.name,
-                )
-                if (!entry.isDirectory) {
-                    val nestedPath = normalizePath(entry.name)
-                    val extension = extensionOf(nestedPath)
-                    var songListBytes: ByteArray? = null
-                    var nestedHog: MissionZipMusicSource? = null
-                    var actualSize = 0L
-                    when (extension) {
-                        "sng" -> {
-                            songListBytes =
-                                zip.readBytesBounded(
+        withDxaArchive(input) { archive ->
+            for (entry in archive.entries) {
+                catalogBudget.visit("$archiveEntryPath:${entry.path}")
+                if (entry.isDirectory) continue
+                val nestedPath = normalizeArchivePath(entry.path)
+                when (extensionOf(nestedPath)) {
+                    "sng" -> {
+                        val bytes =
+                            archive.readDxaEntry(entry, entryBudget) {
+                                it.readBytesBounded(
                                     ExtractionLimits.MAX_DESCRIPTOR_BYTES,
                                     nestedPath,
-                                    entryBudget,
-                                    entry.compressedSize,
-                                    expectedSizeBytes = entry.size,
+                                    expectedSizeBytes = entry.sizeBytes,
                                 )
-                            actualSize = songListBytes.size.toLong()
-                        }
-
-                        in PLAYABLE_EXTENSIONS -> {
-                            actualSize =
-                                zip.copyToBounded(DISCARD_OUTPUT, entryBudget, entry.compressedSize, nestedPath)
-                        }
-
-                        "hog" -> {
-                            val counted =
-                                object : java.io.FilterInputStream(zip) {
-                                    var bytes = 0L
-
-                                    override fun read(): Int {
-                                        val value = super.read()
-                                        if (value >= 0) account(1)
-                                        return value
-                                    }
-
-                                    override fun read(
-                                        buffer: ByteArray,
-                                        offset: Int,
-                                        length: Int,
-                                    ): Int {
-                                        val count = `in`.read(buffer, offset, length)
-                                        if (count > 0) account(count)
-                                        return count
-                                    }
-
-                                    private fun account(count: Int) {
-                                        bytes += count
-                                        entryBudget.accountActual(count, bytes, entry.compressedSize, nestedPath)
-                                    }
-
-                                    override fun close() = Unit
-                                }
-                            nestedHog =
-                                scanHog(
-                                    archiveEntryPath,
-                                    counted,
-                                    nestedPath,
-                                    sourceFilePath,
-                                    catalogBudget,
-                                )
-                            actualSize = counted.bytes
-                        }
+                            }
+                        builder.addSongList(archiveEntryPath, parseSongListReferences(bytes.toString(Charsets.UTF_8)))
                     }
-                    zip.closeEntry()
-                    if (extension in PLAYABLE_EXTENSIONS || extension == "sng" || extension == "hog") {
-                        if (entry.size < 0 || entry.size != actualSize) {
-                            throw IOException("$nestedPath has inconsistent expanded size")
-                        }
-                        entryBudget.validateExpansion(actualSize, entry.compressedSize, nestedPath)
-                    }
-                    when (extension) {
-                        "sng" -> {
-                            builder.addSongList(
-                                archiveEntryPath,
-                                parseSongListReferences(checkNotNull(songListBytes).toString(Charsets.UTF_8)),
-                            )
-                        }
 
-                        in PLAYABLE_EXTENSIONS -> {
-                            builder.addPlayable(
-                                archiveEntryPath = archiveEntryPath,
-                                nestedEntryPath = nestedPath,
-                                hogEntryName = null,
-                                name = leafName(nestedPath),
-                                sourceRelativeName = nestedPath,
-                                sizeBytes = actualSize,
-                                sourceFilePath = sourceFilePath,
-                            )
-                        }
-
-                        "hog" -> {
-                            nestedHog?.tracks?.forEach(builder::addTrack)
-                        }
+                    "hog" -> {
+                        val hog =
+                            archive.readDxaEntry(entry, entryBudget) {
+                                scanHog(archiveEntryPath, it, nestedPath, sourceFilePath, catalogBudget)
+                            }
+                        hog?.tracks?.forEach(builder::addTrack)
                     }
-                } else {
-                    zip.closeEntry()
+
+                    in PLAYABLE_EXTENSIONS -> {
+                        // Check the entire track before advertising it, without retaining its data
+                        archive.readDxaEntry(entry, entryBudget) { }
+                        builder.addPlayable(
+                            archiveEntryPath = archiveEntryPath,
+                            nestedEntryPath = nestedPath,
+                            hogEntryName = null,
+                            name = leafName(nestedPath),
+                            sourceRelativeName = nestedPath,
+                            sizeBytes = entry.sizeBytes,
+                            sourceFilePath = sourceFilePath,
+                        )
+                    }
                 }
-                entry = zip.nextEntry
             }
         }
         return builder.build()
@@ -661,7 +593,7 @@ object MissionZipMusic {
                         listOf(id, archiveEntryPath, nestedEntryPath.orEmpty(), hogEntryName.orEmpty(), name)
                             .joinToString(":"),
                     displayName = name,
-                    sourceRelativeName = normalizePath(sourceRelativeName),
+                    sourceRelativeName = normalizeArchivePath(sourceRelativeName),
                     archiveEntryPath = archiveEntryPath,
                     nestedEntryPath = nestedEntryPath,
                     hogEntryName = hogEntryName,
@@ -714,7 +646,7 @@ object MissionZipMusic {
                                 playable.id,
                                 reference.name,
                             )
-                            playable.copy(displayName = normalizePath(reference.name))
+                            playable.copy(displayName = normalizeArchivePath(reference.name))
                         } else {
                             playable
                         }
@@ -786,21 +718,69 @@ object MissionZipMusic {
             maxEntryBytes = ExtractionLimits.MAX_DESCRIPTOR_BYTES,
             maxTotalBytes = ExtractionLimits.MAX_METADATA_BYTES,
         )
+}
 
-    private val DISCARD_OUTPUT =
-        object : OutputStream() {
-            override fun write(value: Int) = Unit
+// A DXA is a ZIP inside the mission archive. Catalog and preview use the same names and sizes
+internal fun <T> withDxaArchive(
+    input: InputStream,
+    read: (ReadableArchiveFile) -> T,
+): T =
+    withStagedZipFile(input, maxSourceBytes = ExtractionLimits.MAX_ENTRY_BYTES, allowDeflate64 = true) { file, _ ->
+        ArchiveFiles.open(file).use(read)
+    }
 
-            override fun write(
-                bytes: ByteArray,
-                offset: Int,
-                length: Int,
-            ) = Unit
+internal fun <T> ReadableArchiveFile.readDxaEntry(
+    entry: ArchiveFileEntry,
+    budget: ExtractionBudget,
+    read: (InputStream) -> T,
+): T {
+    val compressedSize = entry.compressedSizeBytes ?: -1L
+    budget.registerEntry(entry.sizeBytes, compressedSize, entry.path)
+    return openInputStream(entry).use { input ->
+        val stream = MusicEntryInputStream(input, budget, entry.path, compressedSize)
+        val result = read(stream)
+        stream.finish(entry.sizeBytes)
+        result
+    }
+}
+
+internal class MusicEntryInputStream(
+    private val input: InputStream,
+    private val budget: ExtractionBudget,
+    private val label: String,
+    private val compressedSize: Long,
+) : InputStream() {
+    private var entryBytes = 0L
+
+    override fun read(): Int {
+        val value = input.read()
+        if (value >= 0) account(1)
+        return value
+    }
+
+    override fun read(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+    ): Int {
+        val count = input.read(bytes, offset, length)
+        if (count > 0) account(count)
+        return count
+    }
+
+    fun finish(size: Long) {
+        if (entryBytes < size) {
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (read(buffer) > 0) {
+                // Validate the complete entry even when only listing a track
+            }
         }
+        if (entryBytes != size || read() != -1) throw IOException("$label has inconsistent expanded size")
+        budget.validateExpansion(entryBytes, compressedSize, label)
+    }
 
-    private fun extensionOf(path: String): String = path.substringAfterLast('.', "").lowercase(Locale.US)
-
-    private fun leafName(path: String): String = path.substringAfterLast('/').substringAfterLast('\\')
-
-    private fun normalizePath(path: String): String = path.replace('\\', '/').trim('/')
+    private fun account(count: Int) {
+        entryBytes += count
+        budget.accountActual(count, entryBytes, compressedSize, label)
+    }
 }
