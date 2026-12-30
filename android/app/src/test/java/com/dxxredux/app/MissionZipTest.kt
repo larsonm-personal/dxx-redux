@@ -16,6 +16,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.nio.charset.Charset
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -47,6 +48,8 @@ class MissionZipTest {
         }
         val scan = requireNotNull(MissionZip.inspect(archive))
         assertEquals("Legacy", scan.mission.displayName)
+        assertTrue(archive.inputStream().use { MissionZip.isImportCandidate(it, directory) })
+        assertEquals(scan, archive.inputStream().use { MissionZip.inspect(it) })
         assertEquals("zip", scan.archiveFormat)
         assertEquals("extracted_bundle", scan.importMode)
         val record = MissionZipExtractionStore(directory).ensureExtracted(archive.name, archive, scan)
@@ -387,6 +390,26 @@ class MissionZipTest {
         assertEquals("README.txt", scan.readme!!.name)
         assertTrue(scan.constituents.all { it.compressedSizeBytes == null })
         assertEquals("7z readme", MissionZip.readTextFile(sevenZipFile, scan.readme!!.path).text)
+    }
+
+    @Test
+    fun legacyMissionFolderNamesMatchInThePickerAndOnDisk() {
+        for (charset in listOf(Charset.forName("IBM437"), Charsets.UTF_8)) {
+            val archive = temporaryFolder.newMissionArchive()
+            val path = "caf\u00e9/cafe.mn2"
+            ZipOutputStream(archive.outputStream(), charset).use { zip ->
+                zip.putNextEntry(ZipEntry(path))
+                zip.write("name = Cafe\nnum_levels = 1\ncafe.rl2\n".toByteArray())
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("caf\u00e9/cafe.hog"))
+                zip.write(hogBytes("cafe.rl2"))
+                zip.closeEntry()
+            }
+            assertTrue(archive.inputStream().use { MissionZip.isImportCandidate(it) })
+            val picked = requireNotNull(archive.inputStream().use { MissionZip.inspect(it) })
+            assertEquals(path, picked.mission.path)
+            assertEquals(picked, MissionZip.inspect(archive))
+        }
     }
 
     @Test

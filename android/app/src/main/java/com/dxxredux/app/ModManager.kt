@@ -753,21 +753,21 @@ class ModManager(
         onProgress: (LauncherCopyProgress) -> Unit = {},
     ): ModInfo? =
         try {
-            ZipFile(source).use { zip ->
-                val child = selectNestedPreferredMissionZip(zip) ?: return null
-                val safeName = launcherLeafNameOf(child.name).replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            ArchiveFiles.open(source).use { zip ->
+                val child = MissionZip.preferredNestedZip(zip) ?: return null
+                val safeName = child.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
                 val dest = File(modsDir, safeName)
                 val temporary =
                     AtomicFilePublication.uniqueSibling(dest, "nested-import.${dest.extension.ifBlank { "zip" }}")
                 try {
                     LauncherFileCopy.copyInputToFile(
                         dest = temporary,
-                        expectedBytes = child.size.coerceAtLeast(0),
+                        expectedBytes = child.sizeBytes,
                         label = "Extracting preferred level pack from archive: $safeName",
                         maxBytes = ExtractionLimits.MAX_ZIP_SOURCE_BYTES,
                         onProgress = onProgress,
                     ) {
-                        zip.getInputStream(child)
+                        zip.openInputStream(child)
                     }
                     onProgress(LauncherCopyProgress("Inspecting level pack: $safeName", 0L, 0L))
                     val scan = MissionZip.inspect(temporary) ?: return null
@@ -791,28 +791,10 @@ class ModManager(
 
     private fun nestedPreferredChildSize(source: File): Long? =
         try {
-            ZipFile(source).use { zip ->
-                selectNestedPreferredMissionZip(zip)?.size?.coerceAtLeast(0)
-            }
+            ArchiveFiles.open(source).use { zip -> MissionZip.preferredNestedZip(zip)?.sizeBytes }
         } catch (_: Exception) {
             null
         }
-
-    private fun selectNestedPreferredMissionZip(zip: ZipFile): java.util.zip.ZipEntry? {
-        val children = mutableListOf<java.util.zip.ZipEntry>()
-        val entries = zip.entries()
-        while (entries.hasMoreElements()) {
-            val entry = entries.nextElement()
-            if (entry.isDirectory) continue
-            val leaf = launcherLeafNameOf(entry.name)
-            if (GameFileFormats.extensionOf(leaf) == "zip") children += entry
-        }
-        val choice =
-            selectPreferredMissionVariant(children) { child ->
-                missionVariantForArchiveFilename(launcherLeafNameOf(child.name))
-            }
-        return choice?.value?.takeIf { choice.preference.supportedByRedux }
-    }
 
     // Always start from display order, even when a saved manifest contains tied or sparse ranks
     private fun saveInOrder(

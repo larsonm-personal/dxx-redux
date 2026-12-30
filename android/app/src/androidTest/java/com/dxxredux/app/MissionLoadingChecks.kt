@@ -13,9 +13,14 @@ import com.dxxredux.app.multiplayer.CreateGameDialog
 import com.dxxredux.app.multiplayer.MissionCatalog
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.io.File
+import java.nio.charset.Charset
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 internal class MissionLoadingChecks(
     private val instrumentation: Instrumentation,
@@ -50,7 +55,32 @@ internal class MissionLoadingChecks(
         }
     }
 
+    private fun checkMissionImport() {
+        val root = File(instrumentation.targetContext.cacheDir, "mission-check-${UUID.randomUUID()}")
+        check(root.mkdir())
+        try {
+            val source = File(root, "level.zip")
+            ZipOutputStream(source.outputStream(), Charset.forName("IBM437")).use { zip ->
+                zip.putNextEntry(ZipEntry("caf\u00e9/level.mn2"))
+                zip.write("name = Cafe\nnum_levels = 1\nlevel.rl2\n".toByteArray())
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("caf\u00e9/level.rl2"))
+                zip.write(1)
+                zip.closeEntry()
+            }
+            check(source.inputStream().use { MissionZip.isImportCandidate(it, root) })
+            val manager = ModManager(root)
+            val imported = checkNotNull(manager.importMissionZipFileMovingSource(source))
+            check(!source.exists() && imported.displayName == "Cafe")
+            val file = ModManager(root).modFile(imported.filename)
+            check(MissionZip.inspect(file)?.mission?.path == "caf\u00e9/level.mn2")
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     fun run() {
+        checkMissionImport()
         val activity =
             instrumentation.startActivitySync(
                 Intent(

@@ -1,10 +1,12 @@
 package com.dxxredux.app
 
+import org.apache.commons.compress.archivers.zip.ZipMethod
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 import java.io.RandomAccessFile
 import java.nio.charset.Charset
+import java.util.zip.ZipEntry
 import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 
@@ -19,22 +21,34 @@ private const val ZIP64_SENTINEL_16 = 0xffff
 private const val ZIP64_SENTINEL_32 = 0xffffffffL
 private const val ZIP_SUPPORTED_FLAGS = 0x080e
 
-// Own the temporary file for exactly as long as the reader needs its ZIP stream
+// ZIP readers honor a per-entry UTF-8 flag and otherwise use the original DOS code page
+internal val legacyZipCharset: Charset = Charset.forName("IBM437")
+
 internal inline fun <T> withStagedZip(
     input: InputStream,
     stagingDirectory: File? = null,
     maxSourceBytes: Long = ExtractionLimits.MAX_ZIP_SOURCE_BYTES,
     read: (ZipInputStream, Long) -> T,
+): T =
+    withStagedZipFile(input, stagingDirectory, maxSourceBytes) { staged, firstLocalHeader ->
+        FileInputStream(staged).use { file ->
+            file.channel.position(firstLocalHeader)
+            ZipInputStream(file, legacyZipCharset).use { zip -> read(zip, staged.length()) }
+        }
+    }
+
+// A one-shot stream needs its trailing directory checked before either reader starts
+internal inline fun <T> withStagedZipFile(
+    input: InputStream,
+    stagingDirectory: File? = null,
+    maxSourceBytes: Long = ExtractionLimits.MAX_ZIP_SOURCE_BYTES,
+    allowDeflate64: Boolean = false,
+    read: (File, Long) -> T,
 ): T {
     val staged = File.createTempFile("dxx-zip-", ".tmp", stagingDirectory)
     try {
-        val sourceBytes = stageBoundedZip(input, staged, maxSourceBytes)
-        val firstLocalHeader = validateZipAndFindFirstLocalHeader(staged)
-        return FileInputStream(staged).use { file ->
-            file.channel.position(firstLocalHeader)
-            // Legacy ZIP names use CP437. ZipInputStream honors the per-entry UTF-8 flag
-            ZipInputStream(file, Charset.forName("IBM437")).use { zip -> read(zip, sourceBytes) }
-        }
+        stageBoundedZip(input, staged, maxSourceBytes)
+        return read(staged, validateZipAndFindFirstLocalHeader(staged, allowDeflate64))
     } finally {
         staged.delete()
     }
@@ -44,8 +58,7 @@ private fun stageBoundedZip(
     input: InputStream,
     staged: File,
     maxSourceBytes: Long,
-): Long {
-    // A one-shot stream cannot prove its trailing central directory before it is staged
+) {
     require(maxSourceBytes > 0L) { "ZIP source limit must be positive" }
     val buffer = ByteArray(64 * 1024)
     var total = 0L
@@ -64,10 +77,12 @@ private fun stageBoundedZip(
             }
         }
     }
-    return total
 }
 
-private fun validateZipAndFindFirstLocalHeader(staged: File): Long =
+private fun validateZipAndFindFirstLocalHeader(
+    staged: File,
+    allowDeflate64: Boolean,
+): Long =
     RandomAccessFile(staged, "r").use { archive ->
         val eocdOffset = findEocd(archive)
         archive.seek(eocdOffset + 4)
@@ -112,7 +127,7 @@ private fun validateZipAndFindFirstLocalHeader(staged: File): Long =
             val entryDisk = archive.readU16()
             archive.skipBytes(6)
             val localOffset = archive.readU32()
-            validateZipEntryFields(flags, method, nameLength, entryDisk, localOffset, compressedSize)
+            validateZipEntryFields(flags, method, nameLength, entryDisk, localOffset, compressedSize, allowDeflate64)
             val next = Math.addExact(cursor, ZIP_CENTRAL_HEADER_BYTES + nameLength + extraLength + entryCommentLength)
             if (next > eocdOffset) throw ZipException("ZIP central entry exceeds its directory")
             val centralName = ByteArray(nameLength)
@@ -161,8 +176,12 @@ private fun validateZipEntryFields(
     diskNumber: Int,
     localOffset: Long,
     compressedSize: Long,
+    allowDeflate64: Boolean,
 ) {
-    if (flags and ZIP_SUPPORTED_FLAGS.inv() != 0 || method !in setOf(0, 8)) {
+    val supported =
+        method == ZipEntry.STORED || method == ZipEntry.DEFLATED ||
+            (allowDeflate64 && method == ZipMethod.ENHANCED_DEFLATED.code)
+    if (flags and ZIP_SUPPORTED_FLAGS.inv() != 0 || !supported) {
         throw ZipException("ZIP entry uses unsupported flags or compression")
     }
     if (nameLength == 0 || diskNumber != 0 || localOffset == ZIP64_SENTINEL_32 ||

@@ -196,7 +196,7 @@ private fun zipFileEntry(
 private class ZipReadableArchive(
     file: File,
 ) : ReadableArchiveFile {
-    private val zip = ZipFile(file)
+    private val zip = ZipFile(file, legacyZipCharset)
     override val format: String = "zip"
     override val entries: List<ArchiveFileEntry> =
         try {
@@ -204,8 +204,11 @@ private class ZipReadableArchive(
                 zip
                     .entries()
                     .asSequence()
-                    .map { entry -> zipFileEntry(entry, budget) }
-                    .toList()
+                    .map { entry ->
+                        // Some ZIP readers expose the directory but only reject the entry when opened
+                        if (entry.method == ZipMethod.ENHANCED_DEFLATED.code) throw ZipException("Deflate64 entry")
+                        zipFileEntry(entry, budget)
+                    }.toList()
             }
         } catch (error: Exception) {
             zip.close()
@@ -223,7 +226,11 @@ private class Deflate64ReadableArchive(
 ) : ReadableArchiveFile {
     private val zip =
         try {
-            CommonsZipFile.builder().setFile(file).get()
+            CommonsZipFile
+                .builder()
+                .setFile(file)
+                .setCharset(legacyZipCharset)
+                .get()
         } catch (_: IOException) {
             throw originalError
         }
