@@ -8,7 +8,12 @@ import com.dxxredux.app.lobby.buildPlayerList
 import com.dxxredux.app.multiplayer.GameLaunchInfo
 import com.dxxredux.app.multiplayer.MissionRequirement
 import com.dxxredux.app.multiplayer.NetworkConstants
+import com.dxxredux.app.multiplayer.readCoopAutosaveHistory
+import com.dxxredux.app.multiplayer.readCoopProgressAsEntry
+import com.dxxredux.app.multiplayer.readRestorableCoopSaves
 import org.json.JSONObject
+import java.io.File
+import java.util.UUID
 
 /** Exercise the real lobby service across migration and host-to-client role changes */
 internal class CoopSessionChecks(
@@ -23,7 +28,48 @@ internal class CoopSessionChecks(
             .invoke(LobbyService, json, "192.0.2.1")
     }
 
+    private fun checkCoopHistory() {
+        val root = File(instrumentation.targetContext.cacheDir, "coop-history-${UUID.randomUUID()}")
+        check(root.mkdir())
+        try {
+            val game = root.resolve("d1x-redux")
+            val firstStrike = game.resolve("Players/save_sets/coop/default")
+            check(firstStrike.mkdirs())
+            val history =
+                """
+                [
+                  {"mission":"", "client_ids":["local"], "slot":6, "level":4, "timestamp":20},
+                  {"mission":"", "client_ids":["local"], "slot":5, "level":2, "timestamp":10}
+                ]
+                """.trimIndent()
+            val recent = game.resolve("coop_autosave_history.json")
+            recent.writeText(history)
+            firstStrike.resolve(recent.name).writeText(history)
+            // Only test presence here. The compatibility fixture exercises the save decoder
+            val older = firstStrike.resolve("coopsave.mg5")
+            older.writeText("older")
+            val newer = firstStrike.resolve("coopsave.mg6")
+            newer.writeText("newer")
+            check(readCoopAutosaveHistory(root, "d1", "local").map { it.slot } == listOf(6, 5))
+            check(newer.delete())
+            check(readCoopAutosaveHistory(root, "d1", "local").map { it.slot } == listOf(5)) {
+                "Recently deleted slots must not hide the remaining save"
+            }
+            recent.writeText("""[{"mission":"other", "client_ids":["local"], "slot":5, "level":6}]""")
+            firstStrike.resolve("coop_progress.json").writeText(
+                """{"mission":"", "client_ids":["local"], "last_completed_level":2}""",
+            )
+            check(readRestorableCoopSaves(root, "d1", "", "local").single().slot == 5)
+            check(readCoopProgressAsEntry(root, "d1", "", "local")?.level == 2)
+            check(older.delete())
+            check(readRestorableCoopSaves(root, "d1", "", "local").isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     fun run() {
+        checkCoopHistory()
         LobbyService.stopDiscovery()
         try {
             LobbyService.startDiscovery(instrumentation.targetContext, "FormerHost")

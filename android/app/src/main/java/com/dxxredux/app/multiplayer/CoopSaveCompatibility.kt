@@ -34,6 +34,16 @@ internal object CoopSaveCompatibility {
         mission: String?,
     ): String? = readCoopRestoreSelection(filesDir, game)?.let { selectionWarning(filesDir, game, mission, it) }
 
+    // Leave the mission directory and slot naming rules in the engine
+    fun slotFile(
+        root: File,
+        mission: String,
+        slot: Int,
+    ): File? {
+        if (!nativeAvailable) return null
+        return File(nativeSlotPath(root.path, mission, slot))
+    }
+
     private fun selectedPath(
         filesDir: File,
         game: String,
@@ -45,7 +55,7 @@ internal object CoopSaveCompatibility {
             return coopLevelStarts(root, mission.orEmpty()).firstOrNull { it.id == selection.checkpointId }?.file
         }
         val slot = selection.slot ?: return null
-        val path = File(nativeSlotPath(root.path, mission.orEmpty(), slot)).canonicalFile
+        val path = slotFile(root, mission.orEmpty(), slot)?.canonicalFile ?: return null
         return path.takeIf { it.path.startsWith(root.path + File.separator) }
     }
 

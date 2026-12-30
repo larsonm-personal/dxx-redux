@@ -283,9 +283,14 @@ class MultiplayerResumePrefsTest {
             [
               {"mission":"", "client_ids":["peer","local"], "slot":3, "level":4, "timestamp":10, "callsigns":["Miner","Wing"]},
               null,
-              {"mission":"mine", "client_ids":["peer"], "slot":4, "timestamp":30},
-              {"mission":"Mine", "client_ids":["local"], "slot":5, "timestamp":20},
-              {"mission":"Mine", "slot":6, "timestamp":40}
+              {"mission":"mine", "client_ids":["peer"], "slot":4, "level":1, "timestamp":30},
+              {"mission":"Mine", "client_ids":["local"], "slot":5, "level":1, "timestamp":20},
+              {"mission":"Mine", "client_ids":["local"], "slot":8, "level":0, "timestamp":90},
+              {"mission":"Mine", "client_ids":["local"], "slot":4.2, "level":7, "timestamp":80},
+              {"mission":"Mine", "client_ids":["local"], "slot":12, "level":5, "timestamp":70},
+              {"mission":"Mine", "client_ids":["local"], "level":6, "timestamp":60},
+              {"mission":"Mine", "client_ids":["local"], "slot":7, "level":1, "type":"checkpoint"},
+              {"mission":"Mine", "slot":6, "level":1, "timestamp":40}
             ]
             """.trimIndent(),
         )

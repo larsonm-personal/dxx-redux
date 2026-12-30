@@ -50,6 +50,19 @@ private fun JSONObject.strings(
     return List(values.length()) { values.optString(it, fallback) }
 }
 
+private fun coopSidecar(
+    directory: File,
+    mission: String?,
+    name: String,
+): File {
+    // The root copy is the recent list. Each mission keeps its own copy beside its slots
+    if (mission != null) {
+        val scoped = CoopSaveCompatibility.slotFile(directory, mission, 0)?.resolveSibling(name)
+        if (scoped?.isFile == true) return scoped
+    }
+    return File(directory, name)
+}
+
 /** Omit the mission filter only for the recent-games list. An empty string is the D1 built-in mission. */
 internal fun readCoopAutosaveHistory(
     filesDir: File,
@@ -57,7 +70,8 @@ internal fun readCoopAutosaveHistory(
     myClientId: String,
     mission: String? = null,
 ): List<CoopSaveEntry> {
-    val file = File(coopGameDirectory(filesDir, game), "coop_autosave_history.json")
+    val directory = coopGameDirectory(filesDir, game)
+    val file = coopSidecar(directory, mission, "coop_autosave_history.json")
     if (!file.isFile) return emptyList()
     val history =
         try {
@@ -68,19 +82,23 @@ internal fun readCoopAutosaveHistory(
     return (0 until history.length())
         .mapNotNull { index ->
             val save = history.optJSONObject(index) ?: return@mapNotNull null
-            val savedMission = save.optString("mission", "")
+            val savedMission = save.opt("mission") as? String ?: return@mapNotNull null
             if (mission != null && !savedMission.equals(mission, ignoreCase = true)) return@mapNotNull null
             val clientIds = save.strings("client_ids")
             if (myClientId !in clientIds) return@mapNotNull null
+            val slot = save.saveSlot() ?: return@mapNotNull null
+            val level = save.opt("level") as? Int ?: return@mapNotNull null
+            if (level == 0 || save.optString("type", "full_save") != "full_save") return@mapNotNull null
+            // Deleting a save leaves its history in place. Without the engine we can only show the warning
+            if (CoopSaveCompatibility.slotFile(directory, savedMission, slot)?.isFile == false) return@mapNotNull null
             CoopSaveEntry(
-                slot = save.optInt("slot", -1),
-                level = save.optInt("level", 0),
+                slot = slot,
+                level = level,
                 timestamp = save.optLong("timestamp", 0),
                 numPlayers = save.optInt("num_players", 0),
                 callsigns = save.strings("callsigns", "?"),
                 clientIds = clientIds,
                 levelTimeSeconds = save.optInt("level_time_seconds", 0),
-                type = save.optString("type", "full_save"),
                 totalScore = save.optInt("total_score", 0),
                 mission = savedMission,
                 game = game,
@@ -260,7 +278,7 @@ internal fun readCoopProgressAsEntry(
     mission: String,
     myClientId: String,
 ): CoopSaveEntry? {
-    val file = File(coopGameDirectory(filesDir, game), "coop_progress.json")
+    val file = coopSidecar(coopGameDirectory(filesDir, game), mission, "coop_progress.json")
     if (!file.isFile) return null
     return try {
         val json = JSONObject(file.readText())
