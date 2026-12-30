@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.zip.ZipFile;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 // Runs with the installed APK and real Android KeyEvent codecs via app_process
@@ -52,7 +53,10 @@ public final class TouchLayoutFormatProbe
 					int count;
 					while ((count = reader.read(buffer)) >= 0) text.append(buffer, 0, count);
 				}
-				TouchLayout layout = parse(new JSONObject(text.toString()));
+				JSONObject preset = new JSONObject(text.toString());
+				String original = preset.toString();
+				TouchLayout layout = parse(preset);
+				check(original.equals(preset.toString()), "Import rewrote the named preset");
 				roundTrip(layout);
 				check(Math.abs(layout.getGyro().getDeadzoneX() - 0.2293578f) < 0.000001f, "Yaw deadzone changed");
 				check(Math.abs(layout.getGyro().getDeadzoneY() - 0.2293578f) < 0.000001f, "Roll deadzone changed");
@@ -66,6 +70,13 @@ public final class TouchLayoutFormatProbe
 					List<Integer> bindings = new ArrayList<>();
 					for (RadialSegment segment : guide.getSegments()) bindings.add(segment.getBinding());
 					check(bindings.contains(TouchBindings.META_GUIDE_NEXT_GOAL) && bindings.contains(TouchBindings.META_GUIDE_WARP_TO_ME) && bindings.contains(TouchBindings.META_GUIDE_FIND_UNEXPLORED) && bindings.contains(TouchBindings.META_GUIDE_FIND_SECRET) && !bindings.contains(TouchBindings.META_GUIDE_RELEASE_CONTROL), "Guide actions changed");
+					preset.getJSONObject("gyro").put("refAzimuth", 1.25).put("refPitch", -0.5).put("refRoll", 0.75);
+					JSONObject region = new JSONObject().put("id", "edge").put("invert", true).put("axis", TouchBindings.INSTANCE.axisToName(TouchBindings.AXIS_SLIDE_UD));
+					preset.put("axisRegions", new JSONArray().put(region));
+					TouchLayout edited = parse(preset);
+					check(edited.getAxisRegions().get(0).getInvert(), "Lost inverted axis region");
+					check(Float.valueOf(-0.5f).equals(edited.getGyro().getRefPitch()), "Lost gyro reference");
+					roundTrip(edited);
 				}
 				System.out.println(name + ": internal, readable, and slot round trips passed");
 			}

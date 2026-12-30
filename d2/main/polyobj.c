@@ -421,10 +421,10 @@ void free_polygon_models()
 {
 	int i;
 
-	for (i=0;i<N_polygon_models;i++) {
-		free_model(&Polygon_models[i]);
-	}
-
+	for (i = 0; i < N_polygon_models; ++i)
+		if (Polygon_models[i].model_data)
+			free_model(&Polygon_models[i]);
+	init_polygon_models();
 }
 
 void polyobj_find_min_max(polymodel *pm)

@@ -55,7 +55,7 @@ $child.WaitForExit()
         $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
         $start.UseShellExecute = $false
         $start.WorkingDirectory = $checkout
-        Set-HeadlessProcessArguments -StartInfo $start -Arguments @('-NoProfile', '-Command', "& './android/run-code-quality.ps1'")
+        Set-CompatibleProcessArguments -StartInfo $start -Arguments @('-NoProfile', '-Command', "& './android/run-code-quality.ps1'")
         $process = [Diagnostics.Process]::Start($start)
         $children += $process
         $deadline = [DateTime]::UtcNow.AddSeconds(20)
@@ -79,6 +79,9 @@ $child.WaitForExit()
     foreach ($process in $children[2..3]) { if ($process.HasExited) { throw 'Cleanup stopped a sibling checkout process' } }
     Write-Host 'Formatter preview, relative invocation, identity, checkout isolation and descendant cleanup passed'
 } finally {
+    # The worker waits for its child. Stop the child first so it can release
+    # the checkout directory before we wait for the worker and remove it.
+    [array]::Reverse($children)
     foreach ($process in $children) {
         Stop-RegressionChildProcess -Process $process
         $process.Dispose()

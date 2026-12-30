@@ -218,7 +218,8 @@ memory_error:
 	return PCX_ERROR_MEMORY;
 
 reading_error:
-	d_free(row_data);
+	if (row_data)
+		d_free(row_data);
 	if (allocated)
 		gr_free_bitmap_data(bmp);
 	return PCX_ERROR_READING;

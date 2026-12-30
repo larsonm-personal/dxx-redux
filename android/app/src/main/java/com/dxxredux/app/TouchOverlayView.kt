@@ -1797,11 +1797,7 @@ class TouchOverlayView
                 (!automapActive || automapTouchButtonVisible(binding))
 
         private fun touchBindingAllowedInCurrentMode(binding: Int): Boolean {
-            if (gameVariant == "d1" &&
-                (binding in TouchBindings.D2_ONLY_BUTTONS || binding in TouchBindings.D2_ONLY_META_ACTIONS)
-            ) {
-                return false
-            }
+            if (gameVariant == "d1" && binding in TouchBindings.D2_ONLY_BINDINGS) return false
             return stickBindingVisibleInCurrentMode(binding)
         }
 

@@ -29,6 +29,20 @@ class FileSetContentCatalogTest {
     }
 
     @Test
+    fun looseLegacyMissionKeepsItsTitleAndReferencedFiles() {
+        val root = temporaryFolder.newFolder("missions")
+        val mission = "name = Caf\u00e9\nbriefing = d\u00e9but.tex\nnum_levels = 1\none.rl2\n"
+        File(root, "legacy.mn2").writeBytes(mission.toByteArray(charset("windows-1252")))
+        File(root, "d\u00e9but.tex").writeText("Briefing")
+        File(root, "one.rl2").writeText("Level")
+
+        val entry = FileSetContentCatalog.scan(root).single { it.kind == FileSetContentCatalog.KIND_LOOSE_MISSION }
+
+        assertEquals("Caf\u00e9", entry.displayName)
+        assertEquals(setOf("legacy.mn2", "d\u00e9but.tex", "one.rl2"), entry.files.map { it.name }.toSet())
+    }
+
+    @Test
     fun groupsDescriptorDependenciesAndOwnsEveryManagedFileOnce() {
         val setDir = temporaryFolder.newFolder("default")
         File(setDir, "descent2.hog").writeText("base")

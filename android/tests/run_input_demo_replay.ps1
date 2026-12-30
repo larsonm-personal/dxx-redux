@@ -1891,7 +1891,7 @@ try {
         $startInfo.RedirectStandardError = $true
         $startInfo.CreateNoWindow = $true
     }
-    Set-HeadlessProcessArguments -StartInfo $startInfo -Arguments $launchArgs
+    Set-CompatibleProcessArguments -StartInfo $startInfo -Arguments $launchArgs
 
     $replayStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $missingActualResult = $false

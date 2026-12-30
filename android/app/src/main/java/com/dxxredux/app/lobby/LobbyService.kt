@@ -1466,54 +1466,19 @@ object LobbyService {
             }
         }
         if (nsdOnlyForTest && !nsdReply && lobbyId !in nsdConfirmed) return
+        val announce = announceFromJson(json, lobbyId, senderAddr)
         val isNew = !lobbies.containsKey(lobbyId)
         if (isNew) {
+            val source =
+                if (json.optBoolean("query_reply")) "query-reply" else json.optString("trace_strategy", "unspecified")
             NetLog.log(
                 "LAN",
-                "Discovered lobby $lobbyId from $senderAddr (${json.optString(
-                    "callsign",
-                    "?",
-                )} ${json.optString("game", "?")}/${json.optString("mission", "?")}) " +
-                    "source=${if (json.optBoolean(
-                            "query_reply",
-                        )
-                    ) {
-                        "query-reply"
-                    } else {
-                        json.optString("trace_strategy", "unspecified")
-                    }} " +
-                    "status=${json.optString(
-                        "status",
-                        "lobby",
-                    )} port=${json.optInt("host_port", NetworkConstants.ENGINE_PORT)}",
+                "Discovered lobby $lobbyId from $senderAddr " +
+                    "(${announce.callsign} ${announce.game}/${announce.mission}) " +
+                    "source=$source status=${announce.status} port=${announce.hostPort}",
             )
         }
         Log.i(TAG, "handleAnnounce: ${if (isNew) "NEW" else "update"} lobby=$lobbyId from $senderAddr")
-
-        val announce =
-            LanLobbyAnnounce(
-                lobbyId = lobbyId,
-                callsign = json.optString("callsign", "Unknown"),
-                game = json.optString("game", "d2"),
-                mission = json.optString("mission", ""),
-                mode = json.optString("mode", ""),
-                playerCount = json.optInt("player_count", 1),
-                maxPlayers = json.optInt("max_players", 4),
-                hostAddress = senderAddr,
-                build = json.optString("build", ""),
-                status = json.optString("status", "lobby"),
-                difficulty = json.optInt("difficulty", -1),
-                levelNum = json.optInt("level_num", -1),
-                hostPort = json.optInt("host_port", NetworkConstants.ENGINE_PORT),
-                hostClientId = json.optString("host_client_id", "").takeIf { it.isNotBlank() },
-                restrictNonCoopFovToBase = json.optBoolean("restrict_noncoop_fov_to_base", false),
-                stockVisualsEnforced = json.optBoolean(VisualReplacementPolicy.STOCK_VISUALS_ENFORCED, false),
-                omittedVisualModCount = json.optInt(VisualReplacementPolicy.OMITTED_VISUAL_MOD_COUNT, 0),
-                omittedVisualTextureCount = json.optInt(VisualReplacementPolicy.OMITTED_VISUAL_TEXTURE_COUNT, 0),
-                omittedVisualModNames = VisualReplacementPolicy.namesFromJson(json),
-                saveCompatibilityWarning = json.optString("save_compatibility_warning").takeIf { it.isNotBlank() },
-                missionRequirement = missionRequirementFromJson(json.optJSONObject("mission_requirement")),
-            )
         lobbies[lobbyId] = DiscoveredLobby(announce = announce)
         publishLobbies()
         // Track host liveness: ANNOUNCE from the host of our joined lobby
@@ -2569,29 +2534,7 @@ object LobbyService {
                 NetLog.log("LAN", "Discovery unicast peer added address=$senderAddr")
             }
         }
-        val data =
-            buildAnnounce(
-                lobbyId = lid,
-                callsign = hostCallsign,
-                game = hostedGame,
-                mission = hostedMission,
-                mode = hostedMode,
-                playerCount = _hostedLobbyPlayers.value.size,
-                maxPlayers = hostedMaxPlayers,
-                status = if (gameStarted) "in_game" else "lobby",
-                difficulty = inGameDifficulty,
-                levelNum = inGameLevelNum,
-                hostPort = hostedHostPort,
-                hostClientId = localClientId,
-                restrictNonCoopFovToBase = hostedRestrictNonCoopFovToBase,
-                stockVisualsEnforced = hostedStockVisualsEnforced,
-                omittedVisualModCount = hostedOmittedVisualModCount,
-                omittedVisualTextureCount = hostedOmittedVisualTextureCount,
-                omittedVisualModNames = hostedOmittedVisualModNames,
-                missionRequirement = hostedMissionRequirement,
-                saveCompatibilityWarning = hostSaveCompatibilityWarning(),
-                queryReply = true,
-            )
+        val data = hostedAnnouncement(lid, queryReply = true)
         sendTo(discoveryQueryReply(data, query), senderAddr)
         Log.i(TAG, "handleQuery: sent ANNOUNCE to $senderAddr for lobby $lid")
     }
@@ -2749,30 +2692,37 @@ object LobbyService {
             }
     }
 
+    private fun hostedAnnouncement(
+        lobbyId: String,
+        queryReply: Boolean,
+    ): ByteArray =
+        LanLobbyAnnounce(
+            lobbyId = lobbyId,
+            callsign = hostCallsign,
+            game = hostedGame,
+            mission = hostedMission,
+            mode = hostedMode,
+            playerCount = _hostedLobbyPlayers.value.size,
+            maxPlayers = hostedMaxPlayers,
+            status = if (gameStarted) "in_game" else "lobby",
+            difficulty = inGameDifficulty,
+            levelNum = inGameLevelNum,
+            hostPort = hostedHostPort,
+            hostClientId = localClientId,
+            restrictNonCoopFovToBase = hostedRestrictNonCoopFovToBase,
+            stockVisualsEnforced = hostedStockVisualsEnforced,
+            omittedVisualModCount = hostedOmittedVisualModCount,
+            omittedVisualTextureCount = hostedOmittedVisualTextureCount,
+            omittedVisualModNames = hostedOmittedVisualModNames,
+            // Include the mission details only in a direct reply.
+            missionRequirement = if (queryReply) hostedMissionRequirement else null,
+            saveCompatibilityWarning = hostSaveCompatibilityWarning(),
+        ).toAnnouncePacket(queryReply)
+
     @Synchronized
     private fun broadcastAnnounce() {
         val lid = hostedLobbyId ?: return
-        val data =
-            buildAnnounce(
-                lobbyId = lid,
-                callsign = hostCallsign,
-                game = hostedGame,
-                mission = hostedMission,
-                mode = hostedMode,
-                playerCount = _hostedLobbyPlayers.value.size,
-                maxPlayers = hostedMaxPlayers,
-                status = if (gameStarted) "in_game" else "lobby",
-                difficulty = inGameDifficulty,
-                levelNum = inGameLevelNum,
-                hostPort = hostedHostPort,
-                hostClientId = localClientId,
-                restrictNonCoopFovToBase = hostedRestrictNonCoopFovToBase,
-                stockVisualsEnforced = hostedStockVisualsEnforced,
-                omittedVisualModCount = hostedOmittedVisualModCount,
-                omittedVisualTextureCount = hostedOmittedVisualTextureCount,
-                omittedVisualModNames = hostedOmittedVisualModNames,
-                saveCompatibilityWarning = hostSaveCompatibilityWarning(),
-            )
+        val data = hostedAnnouncement(lid, queryReply = false)
         sendBroadcast(data)
         val now = android.os.SystemClock.elapsedRealtime()
         discoveryPeers.entries.removeAll { now - it.value >= DISCOVERY_PEER_EXPIRY_MS }

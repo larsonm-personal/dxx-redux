@@ -766,71 +766,86 @@ static int check_checksum_extraction(inno_archive_t *arc, const char *label,
 	return 0;
 }
 
-static int check_galaxy_checksum_order(void)
+static void init_range_archive(inno_archive_t *arc, inno_file_entry_t *entry,
+                               inno_data_entry_t *data, int fd,
+                               uint64_t source_size)
 {
-	static const uint8_t inner_zlib[] = {
-		0x78, 0x01, 0x01, 0x05, 0x00, 0xfa, 0xff, 0x68,
-		0x65, 0x6c, 0x6c, 0x6f, 0x06, 0x2c, 0x02, 0x15
-	};
+	memset(arc, 0, sizeof(*arc));
+	memset(entry, 0, sizeof(*entry));
+	memset(data, 0, sizeof(*data));
+	arc->fd = fd;
+	arc->source_size = source_size;
+	arc->compression = INNO_COMPRESS_STORED;
+	arc->file_count = 1;
+	arc->files = entry;
+	arc->data_entry_count = 1;
+	arc->data_entries = data;
+	strcpy(arc->files[0].destination, "range.bin");
+	data->checksum_type = INNO_CHECKSUM_SHA1;
+}
+
+/* Make one zlb chunk for the buffered and streaming test cases. */
+static int open_test_chunk(inno_archive_t *arc, inno_file_entry_t *entry,
+                           inno_data_entry_t *data, const char *path,
+                           inno_compress_method_t method,
+                           const uint8_t *payload, size_t size)
+{
+	const uint8_t magic[4] = { 'z', 'l', 'b', 0x1a };
+	FILE *source = fopen(path, "wb");
+	if (!source) return -1;
+	int failed = fwrite(magic, 1, sizeof(magic), source) != sizeof(magic) ||
+	             fwrite(payload, 1, size, source) != size;
+	if (fclose(source) != 0) failed = 1;
+	int fd = failed ? -1 : OPEN_RB(path);
+	if (fd < 0) {
+		remove(path);
+		return -1;
+	}
+
+	init_range_archive(arc, entry, data, fd, sizeof(magic) + size);
+	arc->compression = method;
+	data->chunk_compressed = method != INNO_COMPRESS_STORED;
+	data->chunk_compressed_size = size;
+	return 0;
+}
+
+static int check_galaxy_chunk(inno_compress_method_t method, const uint8_t *chunk,
+                              size_t chunk_size, size_t inner_size)
+{
 	static const uint8_t inner_sha1[20] = {
 		0x0f, 0xf3, 0x23, 0xed, 0x08, 0x89, 0x69, 0xe7, 0x0c, 0xd0,
 		0x93, 0x1c, 0x7f, 0xde, 0xf1, 0x5e, 0x25, 0x93, 0xc3, 0xa5
 	};
 	const char *source_path = "test_gog_fd_galaxy_source.tmp";
 	const char *output_path = "test_gog_fd_galaxy_output.tmp";
-	remove(source_path);
-	remove(output_path);
-	FILE *source = fopen(source_path, "wb");
-	if (!source) return 1;
-	const uint8_t magic[4] = { 'z', 'l', 'b', 0x1a };
-	int source_failed = fwrite(magic, 1, sizeof(magic), source) != sizeof(magic) ||
-	                    fwrite(inner_zlib, 1, sizeof(inner_zlib), source) != sizeof(inner_zlib);
-	if (fclose(source) != 0) source_failed = 1;
-	if (source_failed) {
-		remove(source_path);
-		return 1;
-	}
-
 	inno_archive_t arc;
 	inno_data_entry_t data;
 	inno_file_entry_t entry;
-	memset(&arc, 0, sizeof(arc));
-	memset(&data, 0, sizeof(data));
-	memset(&entry, 0, sizeof(entry));
-	arc.fd = OPEN_RB(source_path);
-	if (arc.fd < 0) {
-		remove(source_path);
+	remove(output_path);
+	if (open_test_chunk(&arc, &entry, &data, source_path, method, chunk, chunk_size) < 0)
 		return 1;
-	}
-	arc.compression = INNO_COMPRESS_STORED;
-	arc.source_size = sizeof(magic) + sizeof(inner_zlib);
-	arc.file_count = 1;
-	arc.files = &entry;
-	arc.data_entry_count = 1;
-	arc.data_entries = &data;
-	strcpy(arc.files[0].destination, "galaxy.bin");
-	arc.files[0].external_size = 0;
-	arc.files[0].gog_galaxy = 1;
-	data.file_size = sizeof(inner_zlib);
-	data.chunk_compressed_size = sizeof(inner_zlib);
-	data.checksum_type = INNO_CHECKSUM_SHA1;
+
+	strcpy(entry.destination, "galaxy.bin");
+	entry.gog_galaxy = 1;
+	data.file_size = inner_size;
 	memcpy(data.checksum, inner_sha1, sizeof(inner_sha1));
 
 	int failures = 0;
 	if (inno_extract_file(&arc, 0, output_path, NULL, NULL) < 0) {
 		fprintf(stderr, "synthetic Galaxy checksum extraction failed\n");
 		failures++;
-	} else {
-		uint8_t output[5];
-		FILE *file = fopen(output_path, "rb");
-		if (!file || fread(output, 1, sizeof(output), file) != sizeof(output) ||
-		    memcmp(output, "hello", sizeof(output)) != 0) {
-			fprintf(stderr, "synthetic Galaxy output mismatch\n");
-			failures++;
-		}
-		if (file) fclose(file);
+	} else if (!file_equals(output_path, "hello", 5)) {
+		fprintf(stderr, "synthetic Galaxy output mismatch\n");
+		failures++;
 	}
-	remove(output_path);
+	/* A late size mismatch must preserve the last successfully published file */
+	arc.files[0].external_size = 6;
+	if (inno_extract_file(&arc, 0, output_path, NULL, NULL) == 0 ||
+	    !file_equals(output_path, "hello", 5) ||
+	    arc.extracted_files != 1 || arc.extracted_bytes != 5) {
+		fprintf(stderr, "Galaxy size mismatch changed the previous file or accounting\n");
+		failures++;
+	}
 	arc.files[0].external_size = 5;
 	if (inno_extract_file(&arc, 0, output_path, NULL, NULL) < 0) {
 		fprintf(stderr, "synthetic sized Galaxy extraction failed\n");
@@ -849,22 +864,31 @@ static int check_galaxy_checksum_order(void)
 	return failures ? 1 : 0;
 }
 
-static void init_range_archive(inno_archive_t *arc, inno_file_entry_t *entry,
-                               inno_data_entry_t *data, int fd,
-                               uint64_t source_size)
+static int check_galaxy_checksum_order(void)
 {
-	memset(arc, 0, sizeof(*arc));
-	memset(entry, 0, sizeof(*entry));
-	memset(data, 0, sizeof(*data));
-	arc->fd = fd;
-	arc->source_size = source_size;
-	arc->compression = INNO_COMPRESS_STORED;
-	arc->file_count = 1;
-	arc->files = entry;
-	arc->data_entry_count = 1;
-	arc->data_entries = data;
-	strcpy(arc->files[0].destination, "range.bin");
-	data->checksum_type = INNO_CHECKSUM_SHA1;
+	static const uint8_t inner_zlib[] = {
+		0x78, 0x01, 0x01, 0x05, 0x00, 0xfa, 0xff, 0x68,
+		0x65, 0x6c, 0x6c, 0x6f, 0x06, 0x2c, 0x02, 0x15
+	};
+	/* Same inner stream wrapped in raw LZMA with a 4 KiB dictionary,
+	 * prefixed by the Inno properties for each codec. */
+	static const uint8_t lzma1[] = {
+		0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x6c, 0x0a,
+		0x00, 0x7d, 0x49, 0xe6, 0x4d, 0x34, 0x25, 0x10, 0xcc, 0xaa,
+		0x0b, 0x3b, 0xa4, 0x94, 0x54, 0xbf, 0xff, 0xfe, 0xb7, 0x80,
+		0x00
+	};
+	static const uint8_t lzma2[] = {
+		0x00, 0x01, 0x00, 0x0f, 0x78, 0x01, 0x01, 0x05, 0x00, 0xfa,
+		0xff, 0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x06, 0x2c, 0x02, 0x15,
+		0x00
+	};
+
+	int failures = check_galaxy_chunk(INNO_COMPRESS_STORED, inner_zlib,
+	                                  sizeof(inner_zlib), sizeof(inner_zlib));
+	failures += check_galaxy_chunk(INNO_COMPRESS_LZMA1, lzma1, sizeof(lzma1), sizeof(inner_zlib));
+	failures += check_galaxy_chunk(INNO_COMPRESS_LZMA2, lzma2, sizeof(lzma2), sizeof(inner_zlib));
+	return failures;
 }
 
 static int expect_range_failure(inno_archive_t *arc, const char *output_path,
@@ -901,6 +925,73 @@ static int cancel_after_decode_starts(const char *current_file,
 	(void) bytes_total;
 	(*calls)++;
 	return bytes_done > 0;
+}
+
+static int cancel_chunk(inno_compress_method_t method, const uint8_t *payload,
+                        size_t payload_size, size_t file_size, size_t expected_work)
+{
+	const char *source = "test_gog_fd_cancel_source.tmp";
+	const char *output = "test_gog_fd_cancel_output.tmp";
+	inno_archive_t arc;
+	inno_data_entry_t data;
+	inno_file_entry_t entry;
+	int calls = 0;
+	remove(output);
+	if (open_test_chunk(&arc, &entry, &data, source, method, payload, payload_size) < 0)
+		return 1;
+	data.file_size = file_size;
+	int result = inno_extract_file(&arc, 0, output, cancel_after_decode_starts, &calls);
+	int failed = result != DXX_EXTRACT_CANCELLED || calls != 2 || file_exists(output) ||
+	             inno_test_decode_work_bytes(&arc) != expected_work;
+	if (failed)
+		fprintf(stderr, "decode-work cancellation failed for method %d at %llu bytes\n",
+		        method, (unsigned long long) inno_test_decode_work_bytes(&arc));
+	CLOSE_FD(arc.fd);
+	remove(source);
+	remove(output);
+	return failed;
+}
+
+static int check_large_chunk_cancellation(void)
+{
+	const size_t block = 65536;
+	const size_t blocks = 32;
+	const size_t size = blocks * block;
+	uint8_t *plain = (uint8_t *) malloc(size);
+	uLongf capacity = compressBound((uLong) size);
+	const size_t lzma2_size = size + 3 * blocks + 2;
+	uint8_t *payload = (uint8_t *) malloc(capacity > lzma2_size ? capacity : lzma2_size);
+	int failures = 0;
+	if (!plain || !payload) {
+		free(plain);
+		free(payload);
+		return 1;
+	}
+
+	inno_test_set_decode_work_limit(size);
+	memset(plain, 'C', size);
+	if (compress2(payload, &capacity, plain, (uLong) size, Z_BEST_SPEED) != Z_OK)
+		failures++;
+	else
+		failures += cancel_chunk(INNO_COMPRESS_ZLIB, payload, capacity, size, size);
+	free(plain);
+
+	/* LZMA2 stored blocks exercise buffer growth for a 4-byte file in a
+	 * 2 MiB chunk. The first progress callback should stop at 1 MiB. */
+	size_t pos = 0;
+	payload[pos++] = 0; /* 4 KiB dictionary */
+	for (size_t i = 0; i < blocks; ++i) {
+		payload[pos++] = i ? 2 : 1; /* reset dictionary on the first block */
+		payload[pos++] = 0xff;
+		payload[pos++] = 0xff; /* block size minus one */
+		memset(payload + pos, 'C', block);
+		pos += block;
+	}
+	payload[pos++] = 0;
+	failures += cancel_chunk(INNO_COMPRESS_LZMA2, payload, pos, 4, size / 2);
+	free(payload);
+	inno_test_set_decode_work_limit(0);
+	return failures;
 }
 
 static int check_decode_work_budget(void)
@@ -945,38 +1036,19 @@ static int check_decode_work_budget(void)
 		inno_test_set_decode_work_limit(0);
 		return 1;
 	}
-	remove(source_path);
 	remove(output_path);
-	FILE *source = fopen(source_path, "wb");
-	int write_failed = !source;
-	if (!write_failed)
-		write_failed =
-		    fwrite(magic, 1, sizeof(magic), source) != sizeof(magic) ||
-		    fwrite(compressed, 1, compressed_size, source) != compressed_size;
-	if (source && fclose(source) != 0) write_failed = 1;
-	if (write_failed) {
+	if (open_test_chunk(&arc, aliases, data, source_path, INNO_COMPRESS_ZLIB,
+	                    compressed, compressed_size) < 0) {
 		free(aliases);
 		inno_test_set_decode_work_limit(0);
-		remove(source_path);
 		return 1;
 	}
-	memset(&arc, 0, sizeof(arc));
-	memset(data, 0, sizeof(data));
-	arc.fd = OPEN_RB(source_path);
-	arc.source_size = sizeof(magic) + compressed_size;
-	arc.compression = INNO_COMPRESS_ZLIB;
 	arc.file_count = 4096;
-	arc.files = aliases;
-	arc.data_entry_count = 1;
-	arc.data_entries = data;
 	for (uint32_t i = 0; i < arc.file_count; i++) {
 		strcpy(aliases[i].destination, "alias.bin");
 		aliases[i].location = 0;
 	}
-	data[0].chunk_compressed = 1;
-	data[0].chunk_compressed_size = compressed_size;
 	data[0].file_size = 4;
-	data[0].checksum_type = INNO_CHECKSUM_SHA1;
 	memcpy(data[0].checksum, abcd_sha1, sizeof(abcd_sha1));
 	inno_test_set_decode_work_limit(sizeof(plain));
 	if (arc.fd < 0 ||
@@ -1010,8 +1082,8 @@ static int check_decode_work_budget(void)
 		inno_test_set_decode_work_limit(0);
 		return 1;
 	}
-	source = fopen(source_path, "wb");
-	write_failed = !source;
+	FILE *source = fopen(source_path, "wb");
+	int write_failed = !source;
 	if (!write_failed)
 		write_failed =
 		    fwrite(magic, 1, sizeof(magic), source) != sizeof(magic) ||
@@ -1061,65 +1133,7 @@ static int check_decode_work_budget(void)
 	remove(source_path);
 	remove(output_path);
 
-	{
-		const size_t cancel_size = 2u * 1024u * 1024u;
-		uint8_t *cancel_plain = (uint8_t *) malloc(cancel_size);
-		uLongf cancel_capacity = compressBound((uLong) cancel_size);
-		uint8_t *cancel_compressed =
-		    (uint8_t *) malloc((size_t) cancel_capacity);
-		if (!cancel_plain || !cancel_compressed) {
-			free(cancel_plain);
-			free(cancel_compressed);
-			inno_test_set_decode_work_limit(0);
-			return 1;
-		}
-		memset(cancel_plain, 'C', cancel_size);
-		if (compress2(cancel_compressed, &cancel_capacity, cancel_plain,
-		              (uLong) cancel_size, Z_BEST_SPEED) != Z_OK) {
-			free(cancel_plain);
-			free(cancel_compressed);
-			inno_test_set_decode_work_limit(0);
-			return 1;
-		}
-		source = fopen(source_path, "wb");
-		write_failed = !source;
-		if (!write_failed)
-			write_failed =
-			    fwrite(magic, 1, sizeof(magic), source) != sizeof(magic) ||
-			    fwrite(cancel_compressed, 1, cancel_capacity, source) !=
-			        cancel_capacity;
-		if (source && fclose(source) != 0) write_failed = 1;
-		if (write_failed) {
-			free(cancel_plain);
-			free(cancel_compressed);
-			inno_test_set_decode_work_limit(0);
-			remove(source_path);
-			return 1;
-		}
-		inno_file_entry_t cancel_entry;
-		inno_data_entry_t cancel_data;
-		init_range_archive(&arc, &cancel_entry, &cancel_data,
-		                   OPEN_RB(source_path), 4 + cancel_capacity);
-		arc.compression = INNO_COMPRESS_ZLIB;
-		cancel_data.chunk_compressed = 1;
-		cancel_data.chunk_compressed_size = cancel_capacity;
-		cancel_data.file_size = cancel_size;
-		inno_test_set_decode_work_limit(cancel_size);
-		int progress_calls = 0;
-		int cancel_result = inno_extract_file(
-		    &arc, 0, output_path, cancel_after_decode_starts, &progress_calls);
-		if (cancel_result != DXX_EXTRACT_CANCELLED || progress_calls < 2 ||
-		    file_exists(output_path) ||
-		    inno_test_decode_work_bytes(&arc) != cancel_size) {
-			fprintf(stderr, "decode-work cancellation accounting failed\n");
-			failures++;
-		}
-		if (arc.fd >= 0) CLOSE_FD(arc.fd);
-		free(cancel_plain);
-		free(cancel_compressed);
-		remove(source_path);
-		remove(output_path);
-	}
+	failures += check_large_chunk_cancellation();
 
 	inno_test_set_decode_work_limit(sizeof(plain));
 	memset(&arc, 0, sizeof(arc));
@@ -1208,30 +1222,14 @@ static int run_buffered_decoder_case(inno_compress_method_t method,
                                      int should_succeed,
                                      const char *case_name)
 {
-	const uint8_t magic[4] = { 'z', 'l', 'b', 0x1a };
 	const char *source_path = "test_gog_fd_decoder_source.tmp";
 	const char *output_path = "test_gog_fd_decoder_output.tmp";
-	remove(source_path);
-	remove(output_path);
-	FILE *source = fopen(source_path, "wb");
-	if (!source) return 1;
-	int write_failed = fwrite(magic, 1, sizeof(magic), source) != sizeof(magic) ||
-	                   fwrite(compressed, 1, compressed_size, source) != compressed_size;
-	if (fclose(source) != 0) write_failed = 1;
-	int fd = write_failed ? -1 : OPEN_RB(source_path);
-	if (fd < 0) {
-		remove(source_path);
-		return 1;
-	}
-
 	inno_archive_t arc;
 	inno_file_entry_t entry;
 	inno_data_entry_t data;
-	init_range_archive(&arc, &entry, &data, fd,
-	                   sizeof(magic) + compressed_size);
-	arc.compression = method;
-	data.chunk_compressed = 1;
-	data.chunk_compressed_size = compressed_size;
+	remove(output_path);
+	if (open_test_chunk(&arc, &entry, &data, source_path, method, compressed, compressed_size) < 0)
+		return 1;
 	data.file_offset = file_offset;
 	data.file_size = 4;
 	memcpy(data.checksum, checksum, 20);
@@ -1242,7 +1240,7 @@ static int run_buffered_decoder_case(inno_compress_method_t method,
 	                 : result == 0 || file_exists(output_path);
 	if (failed)
 		fprintf(stderr, "buffered decoder case failed: %s\n", case_name);
-	CLOSE_FD(fd);
+	CLOSE_FD(arc.fd);
 	remove(source_path);
 	remove(output_path);
 	return failed;
@@ -1433,11 +1431,19 @@ static int check_chunk_range_boundaries(void)
 		fprintf(stderr, "exact stored chunk boundary failed\n");
 		failures++;
 	}
-	remove(output_path);
+	/* This small stored file reports progress only at the start and at completion */
 	data.file_offset = 0;
 	data.file_size = 4;
 	data.checksum_type = INNO_CHECKSUM_MD5;
 	memcpy(data.checksum, exact_md5, sizeof(exact_md5));
+	int progress_calls = 0;
+	if (inno_extract_file(&arc, 0, output_path, cancel_after_decode_starts, &progress_calls) !=
+	        DXX_EXTRACT_CANCELLED ||
+	    progress_calls != 2 || !file_equals(output_path, "bcd", 3) ||
+	    arc.extracted_files != 1 || arc.extracted_bytes != 3) {
+		fprintf(stderr, "cancellation at completion changed the previous file or accounting\n");
+		failures++;
+	}
 	if (inno_extract_file(&arc, 0, output_path, NULL, NULL) < 0 ||
 	    !file_equals(output_path, "abcd", 4)) {
 		fprintf(stderr, "valid MD5 extraction failed\n");

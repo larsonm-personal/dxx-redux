@@ -4,12 +4,14 @@
 
 #include <string.h>
 
-#include "key.h"
+#include "android_menu_navigation.h"
 #include "text.h"
 #include "timer.h"
 
 #define ANDROID_PILOT_DELETE_HOLD_TIME ((F1_0 * 3) / 5)
-#define ANDROID_LISTBOX_HOLD_NONE      (-1)
+enum { ANDROID_LISTBOX_HOLD_NONE = -1,
+	   ANDROID_LISTBOX_HOLD_MOUSE,
+	   ANDROID_LISTBOX_HOLD_JOY_A };
 
 typedef struct android_pilot_listbox_hold_state {
 	listbox *lb;
@@ -80,17 +82,10 @@ static int android_pilot_listbox_delete_current(
     int (*listbox_callback)(listbox *lb, d_event *event, void *userdata),
     void *userdata)
 {
-	struct {
-		event_type type;
-		int keycode;
-	} ke;
-
+	android_menu_key_event key = { EVENT_KEY_COMMAND, KEY_CTRLED + KEY_D };
 	if (!listbox_callback)
 		return 0;
-
-	ke.type = EVENT_KEY_COMMAND;
-	ke.keycode = KEY_CTRLED + KEY_D;
-	return (*listbox_callback)(lb, (d_event *) &ke, userdata);
+	return (*listbox_callback)(lb, (d_event *) &key, userdata);
 }
 
 static int android_pilot_listbox_send_enter(
@@ -99,14 +94,8 @@ static int android_pilot_listbox_send_enter(
                                listbox *lb),
     listbox *lb)
 {
-	struct {
-		event_type type;
-		int keycode;
-	} ke;
-
-	ke.type = EVENT_KEY_COMMAND;
-	ke.keycode = KEY_ENTER;
-	return listbox_key_command(wind, (d_event *) &ke, lb);
+	android_menu_key_event key = { EVENT_KEY_COMMAND, KEY_ENTER };
+	return listbox_key_command(wind, (d_event *) &key, lb);
 }
 
 static int android_pilot_listbox_start_hold(listbox *lb, const char *title,
@@ -213,23 +202,13 @@ int android_pilot_listbox_mouse_up(
 	return 0;
 }
 
-int android_pilot_listbox_joy_button_down(
-    listbox *lb, const char *title, int nitems, int item, struct window *wind,
-    int button,
-    int (*listbox_key_command)(struct window *wind, d_event *event,
-                               listbox *lb))
+int android_pilot_listbox_joy_a_down(listbox *lb, const char *title, int nitems, int item)
 {
-	if (button != ANDROID_LISTBOX_HOLD_JOY_A)
-		return 0;
-
-	(void) wind;
-	(void) listbox_key_command;
-	return android_pilot_listbox_start_hold(lb, title, nitems, item, button);
+	return android_pilot_listbox_start_hold(lb, title, nitems, item, ANDROID_LISTBOX_HOLD_JOY_A);
 }
 
-int android_pilot_listbox_joy_button_up(
+int android_pilot_listbox_joy_a_up(
     listbox *lb, const char *title, int nitems, int item, struct window *wind,
-    int button,
     int (*listbox_key_command)(struct window *wind, d_event *event,
                                listbox *lb),
     int (*listbox_callback)(listbox *lb, d_event *event, void *userdata),
@@ -238,9 +217,7 @@ int android_pilot_listbox_joy_button_up(
 	int held_item;
 	int delete_item;
 
-	if (button != ANDROID_LISTBOX_HOLD_JOY_A)
-		return 0;
-
+	const int button = ANDROID_LISTBOX_HOLD_JOY_A;
 	if (android_pilot_listbox_suppressed_release_matches(lb, button)) {
 		android_pilot_listbox_reset_suppressed_release();
 		return 1;

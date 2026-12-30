@@ -456,7 +456,7 @@ object MissionZipMusic {
                 catalogBudget = catalogBudget,
             )
         // A DXA can contain a full soundtrack; its source limit is separate from the ZIP preamble limit
-        openZipInputStreamSkippingPreamble(input, maxSourceBytes = ExtractionLimits.MAX_ENTRY_BYTES).use { zip ->
+        withStagedZip(input, maxSourceBytes = ExtractionLimits.MAX_ENTRY_BYTES) { zip, _ ->
             var entry = zip.nextEntry
             while (entry != null) {
                 catalogBudget.visit("$archiveEntryPath:${entry.name}")

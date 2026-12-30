@@ -1,9 +1,9 @@
 package com.dxxredux.app
 
+import java.io.File
 import java.nio.ByteBuffer
-import java.nio.charset.CharacterCodingException
+import java.nio.CharBuffer
 import java.nio.charset.Charset
-import java.nio.charset.CodingErrorAction
 import java.util.Locale
 
 data class ParsedMissionDescriptor(
@@ -27,18 +27,27 @@ data class ParsedMissionDescriptor(
         get() = name?.takeIf { it.isNotBlank() } ?: path.substringAfterLast('/').substringBeforeLast('.')
 }
 
+/** Decode mission text as UTF-8 with a Windows-1252 fallback for older releases */
+fun decodeLegacyText(
+    bytes: ByteArray,
+    truncated: Boolean = false,
+): String {
+    // A preview can end in the middle of a character. In streaming mode the
+    // decoder leaves that suffix unread and still reports malformed input
+    val chars = CharBuffer.allocate(bytes.size)
+    val result = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes), chars, !truncated)
+    if (result.isError) return bytes.toString(Charset.forName("windows-1252"))
+    chars.flip()
+    return chars.toString()
+}
+
 object MissionDescriptorPolicy {
-    fun decode(bytes: ByteArray): String =
-        try {
-            Charsets.UTF_8
-                .newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes))
-                .toString()
-        } catch (_: CharacterCodingException) {
-            bytes.toString(Charset.forName("windows-1252"))
-        }
+    fun parse(file: File): ParsedMissionDescriptor = parse(file.name, file.readBytes())
+
+    fun parse(
+        path: String,
+        bytes: ByteArray,
+    ): ParsedMissionDescriptor = parse(path, decodeLegacyText(bytes))
 
     fun parse(
         path: String,

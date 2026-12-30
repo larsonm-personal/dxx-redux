@@ -3,6 +3,7 @@ package com.dxxredux.app
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.system.Os
 import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
@@ -102,8 +103,6 @@ class LauncherScriptExecutor(
 
     companion object {
         private const val TAG = "DXX-LauncherScript"
-        private const val LEVEL_PREVIEW_SMOKE_SELECTION_FILE = "level_preview_smoke_selection.json"
-        private const val ROBOT_PREVIEW_SMOKE_SELECTION_FILE = "robot_preview_smoke_selection.json"
     }
 
     /** Pending game launch set by tap_button with launches_game=true.
@@ -140,7 +139,7 @@ class LauncherScriptExecutor(
     ) {
         scriptPath = path
         running = true
-        startTimeMs = System.currentTimeMillis()
+        startTimeMs = SystemClock.elapsedRealtime()
 
         currentStep = startStep
         totalSteps = 0
@@ -219,22 +218,20 @@ class LauncherScriptExecutor(
 
                 "wait_for" -> {
                     val field = step.optString("field", "")
-                    val value = step.optString("value", "")
+                    val value = step.opt("value") ?: ""
+                    val expect = JSONObject().put(field, value)
                     val timeoutMs = step.optLong("timeout_ms", 0)
-                    val deadline = if (timeoutMs > 0) System.currentTimeMillis() + timeoutMs else 0L
+                    val started = SystemClock.elapsedRealtime()
                     Log.i(TAG, "Waiting for $field = $value (timeout=${timeoutMs}ms)")
 
                     while (true) {
-                        if (checkSetupCondition(field, value)) {
-                            Log.i(TAG, "Condition met: $field = $value")
-                            break
-                        }
-                        if (deadline > 0 && System.currentTimeMillis() > deadline) {
-                            val reason = "TIMEOUT waiting for $field = $value (after ${timeoutMs}ms)"
-                            fail(reason)
+                        val mismatch = runSetupAssertions(expect) ?: break
+                        val elapsed = SystemClock.elapsedRealtime() - started
+                        if (timeoutMs > 0 && elapsed >= timeoutMs) {
+                            fail("TIMEOUT waiting for $field = $value (after ${timeoutMs}ms): $mismatch")
                             return
                         }
-                        delay(1000)
+                        delay(if (timeoutMs > 0) minOf(1000L, timeoutMs - elapsed) else 1000L)
                     }
                     currentStep++
                 }
@@ -628,7 +625,7 @@ class LauncherScriptExecutor(
                         }
                         if (result.status == "ok") {
                             result.levels
-                                .filter { it.status == "ok" && it.levelFile.isNotBlank() }
+                                .filter { it.isPreviewable() }
                                 .filter { !step.has("level_num") || it.levelNum == step.getInt("level_num") }
                                 .forEach { row -> candidates += target to row }
                         }
@@ -637,27 +634,19 @@ class LauncherScriptExecutor(
                         fail("launch_random_level_preview: no previewable levels for $label")
                         return
                     }
-                    val selected = candidates[Random(seed).nextInt(candidates.size)]
-                    val launchRequest =
-                        withContext(Dispatchers.IO) {
-                            LevelPreviewRequestStore.create(context.cacheDir, selected.first, selected.second)
-                        }
-                    writeLevelPreviewSmokeSelection(
-                        seed = seed,
-                        label = label,
-                        candidateCount = candidates.size,
-                        target = selected.first,
-                        row = selected.second,
-                        request = launchRequest,
-                    )
+                    val (target, row) = candidates[Random(seed).nextInt(candidates.size)]
+                    val selection =
+                        previewSelection(seed, label, target, row)
+                            .put("candidate_level_count", candidates.size)
+                            .put("mission_name", target.missionName.orEmpty())
+                            .put("mission_filename", target.missionFilename.orEmpty())
+                            .put("secret", row.secret)
                     Log.i(
                         TAG,
-                        "Launching seeded level preview: seed=$seed source=${selected.first.displayName} " +
-                            "level=${selected.second.levelNum} file=${selected.second.levelFile}",
+                        "Launching seeded level preview: seed=$seed source=${target.displayName} " +
+                            "level=${row.levelNum} file=${row.levelFile}",
                     )
-                    currentStep++
-                    activity.prepareForLevelPreviewLaunch()
-                    activity.startActivity(LevelPreviewActivity.createIntent(context, launchRequest))
+                    launchPreview(selection) { LevelPreviewRequestStore.create(context.cacheDir, target, row) }
                 }
 
                 "launch_random_robot_preview" -> {
@@ -677,11 +666,8 @@ class LauncherScriptExecutor(
                         .forEach { target ->
                             val result = LevelMetadataAnalyzer.analyze(context, target)
                             if (result.status == "ok") {
-                                result.levels.forEach { row ->
-                                    row.replacementGroups
-                                        .flatMap { it.items }
-                                        .filter { it.kind == "robot" && it.number >= 0 }
-                                        .forEach { item -> candidates += Triple(target, row, item) }
+                                RobotPreviewRequestStore.navigationEntries(result.levels).forEach { (row, item) ->
+                                    candidates += Triple(target, row, item)
                                 }
                             }
                         }
@@ -689,34 +675,23 @@ class LauncherScriptExecutor(
                         fail("launch_random_robot_preview: no changed robots for $label")
                         return
                     }
-                    val selected = candidates[Random(seed).nextInt(candidates.size)]
-                    val robotNames = RobotNameCatalog.load(context, selected.first.game)
-                    val robotLabel =
-                        RobotNameCatalog.displayName(
-                            robotNames,
-                            selected.third.number,
-                            selected.third.label,
-                        )
-                    val launchRequest =
-                        withContext(Dispatchers.IO) {
-                            RobotPreviewRequestStore.create(
-                                context.cacheDir,
-                                selected.first,
-                                selected.second,
-                                selected.third,
-                                robotLabel,
-                                candidates.filter { it.first == selected.first }.map { it.second }.distinct(),
-                            )
-                        }
-                    writeRobotPreviewSmokeSelection(seed, label, candidates.size, selected, launchRequest, robotLabel)
+                    val (target, row, robot) = candidates[Random(seed).nextInt(candidates.size)]
+                    val robotNames = RobotNameCatalog.load(context, target.game)
+                    val robotLabel = RobotNameCatalog.displayName(robotNames, robot.number, robot.label)
+                    val selection =
+                        previewSelection(seed, label, target, row)
+                            .put("candidate_robot_count", candidates.size)
+                            .put("robot_number", robot.number)
+                            .put("robot_label", robotLabel)
                     Log.i(
                         TAG,
-                        "Launching seeded robot preview: seed=$seed source=${selected.first.displayName} " +
-                            "level=${selected.second.levelNum} robot=${selected.third.number}",
+                        "Launching seeded robot preview: seed=$seed source=${target.displayName} " +
+                            "level=${row.levelNum} robot=${robot.number}",
                     )
-                    currentStep++
-                    activity.prepareForLevelPreviewLaunch()
-                    activity.startActivity(RobotPreviewActivity.createIntent(context, launchRequest))
+                    launchPreview(selection) {
+                        val levels = candidates.filter { it.first == target }.map { it.second }.distinct()
+                        RobotPreviewRequestStore.create(context.cacheDir, target, row, robot, robotLabel, levels)
+                    }
                 }
 
                 "launch_base_robot_preview" -> {
@@ -730,21 +705,17 @@ class LauncherScriptExecutor(
                     val robotLabel = RobotNameCatalog.displayName(robots, robotNumber, "Robot $robotNumber")
                     val fileSetManager = FileSetManager(context.filesDir)
                     val dataDir = fileSetManager.getSetDir(fileSetManager.getActive())
-                    val launchRequest =
-                        withContext(Dispatchers.IO) {
-                            RobotPreviewRequestStore.createBase(
-                                context.cacheDir,
-                                game,
-                                dataDir,
-                                robotNumber,
-                                robotLabel,
-                            )
-                        }
-                    writeBaseRobotPreviewSmokeSelection(game, robotNumber, robotLabel, launchRequest)
+                    val selection =
+                        JSONObject()
+                            .put("source", "base_game")
+                            .put("level_num", 0)
+                            .put("level_file", "")
+                            .put("robot_number", robotNumber)
+                            .put("robot_label", robotLabel)
                     Log.i(TAG, "Launching base robot preview: game=$game robot=$robotNumber")
-                    currentStep++
-                    activity.prepareForLevelPreviewLaunch()
-                    activity.startActivity(RobotPreviewActivity.createIntent(context, launchRequest))
+                    launchPreview(selection) {
+                        RobotPreviewRequestStore.createBase(context.cacheDir, game, dataDir, robotNumber, robotLabel)
+                    }
                 }
 
                 "scroll" -> {
@@ -759,59 +730,18 @@ class LauncherScriptExecutor(
                 }
 
                 "tap_button" -> {
-                    val text = step.optString("text", "")
-                    val exact = step.optBoolean("exact", false)
                     val launchesGame = step.optBoolean("launches_game", false)
-                    val postDelay = step.optLong("post_delay_ms", 300)
                     val timeoutMs = step.optLong("timeout_ms", if (launchesGame) 30000 else 10000)
-                    if (text.isEmpty()) {
-                        fail("tap_button: missing 'text' field")
-                        return
-                    }
-                    // Poll for the button to appear AND be enabled.
-                    // If not found, scroll down -- the button may be off-screen.
-                    // If found but disabled, keep polling (Compose may be recomposing
-                    // after file detection or import).
-                    val deadline = System.currentTimeMillis() + timeoutMs
-                    var button: SetupActivity.ButtonInfo? = null
-                    var scrollAttempts = 0
-                    var resetToTop = false
-                    while (true) {
-                        button = activity.findButtonByText(text, exact)
-                        if (button != null && button.enabled) break
-                        if (System.currentTimeMillis() > deadline) {
-                            if (button != null && !button.enabled) {
-                                fail("tap_button: button \"${button.text}\" is disabled")
-                            } else {
-                                val available =
-                                    activity
-                                        .collectAccessibleButtons()
-                                        .joinToString(", ") { "\"${it.text}\"" }
-                                fail("tap_button: no button matching \"$text\" (available: $available)")
-                            }
-                            return
-                        }
-                        if (button == null && !resetToTop) {
-                            activity.scrollToTop()
-                            resetToTop = true
-                            delay(300)
-                        } else if (button == null && scrollAttempts < 20) {
-                            activity.scrollDown()
-                            scrollAttempts++
-                            delay(400)
-                        } else {
-                            delay(500)
-                        }
-                    }
+                    val button = awaitScriptButton(action, step, timeoutMs, expectedEnabled = true) ?: return
                     Log.i(TAG, "TAP: \"${button.text}\" at (${button.centerX}, ${button.centerY})")
                     if (launchesGame) {
                         pendingGameLaunch = PendingGameLaunch(scriptPath, currentStep + 1, runId)
                     }
-                    if (!activity.performAccessibilityClick(button.text, exactOnly = true)) {
+                    if (!activity.performAccessibilityClick(button)) {
                         // Fallback to touch injection
                         activity.injectTapAt(button.centerX, button.centerY)
                     }
-                    delay(postDelay)
+                    delay(step.optLong("post_delay_ms", 300))
                     if (launchesGame) {
                         running = false
                         return // Suspend -- game launches via onClick -> onLaunchGame
@@ -820,49 +750,8 @@ class LauncherScriptExecutor(
                 }
 
                 "assert_button" -> {
-                    val text = step.optString("text", "")
-                    val exact = step.optBoolean("exact", false)
-                    val timeoutMs = step.optLong("timeout_ms", 10000)
-                    if (text.isEmpty()) {
-                        fail("assert_button: missing 'text' field")
-                        return
-                    }
-                    val expectEnabled = if (step.has("enabled")) step.optBoolean("enabled", true) else null
-                    val deadline = System.currentTimeMillis() + timeoutMs
-                    var button: SetupActivity.ButtonInfo? = null
-                    var scrollAttempts = 0
-                    var resetToTop = false
-                    while (true) {
-                        button = activity.findButtonByText(text, exact)
-                        if (button != null && (expectEnabled == null || button.enabled == expectEnabled)) {
-                            break
-                        }
-                        if (System.currentTimeMillis() > deadline) {
-                            if (button != null && expectEnabled != null && button.enabled != expectEnabled) {
-                                fail(
-                                    "assert_button: \"${button.text}\" enabled=${button.enabled} (expected $expectEnabled)",
-                                )
-                            } else {
-                                val available =
-                                    activity
-                                        .collectAccessibleButtons()
-                                        .joinToString(", ") { "\"${it.text}\"" }
-                                fail("assert_button: no button matching \"$text\" (available: $available)")
-                            }
-                            return
-                        }
-                        if (button == null && !resetToTop) {
-                            activity.scrollToTop()
-                            resetToTop = true
-                            delay(300)
-                        } else if (button == null && scrollAttempts < 20) {
-                            activity.scrollDown()
-                            scrollAttempts++
-                            delay(400)
-                        } else {
-                            delay(500)
-                        }
-                    }
+                    val expected = if (step.has("enabled")) step.optBoolean("enabled", true) else null
+                    val button = awaitScriptButton(action, step, step.optLong("timeout_ms", 10000), expected) ?: return
                     Log.i(TAG, "ASSERT_PASS: button \"${button.text}\" enabled=${button.enabled}")
                     currentStep++
                 }
@@ -878,6 +767,51 @@ class LauncherScriptExecutor(
         Log.i(TAG, "SCRIPT_RESULT: PASS ($totalSteps steps)")
         writeResult("PASS", null)
         running = false
+    }
+
+    private suspend fun awaitScriptButton(
+        action: String,
+        step: JSONObject,
+        timeoutMs: Long,
+        expectedEnabled: Boolean?,
+    ): SetupActivity.ButtonInfo? {
+        val text = step.optString("text", "")
+        val exact = step.optBoolean("exact", false)
+        if (text.isEmpty()) {
+            fail("$action: missing 'text' field")
+            return null
+        }
+        val started = SystemClock.elapsedRealtime()
+        var misses = 0
+        while (true) {
+            val buttons = activity.collectAccessibleButtons()
+            val button = buttons.findButtonByText(text, exact)
+            if (button != null && (expectedEnabled == null || button.enabled == expectedEnabled)) return button
+            val elapsed = SystemClock.elapsedRealtime() - started
+            if (elapsed >= timeoutMs) {
+                when {
+                    button == null -> {
+                        val available = buttons.joinToString(", ") { "\"${it.text}\"" }
+                        fail("$action: no button matching \"$text\" (available: $available)")
+                    }
+
+                    action == "tap_button" -> {
+                        fail("$action: button \"${button.text}\" is disabled")
+                    }
+
+                    else -> {
+                        fail("$action: \"${button.text}\" enabled=${button.enabled} (expected $expectedEnabled)")
+                    }
+                }
+                return null
+            }
+            // Scroll only for off-screen controls. A visible disabled button may still be recomposing
+            if (button == null) {
+                activity.scrollForButton(misses++, maxScrolls = 20, remainingMs = timeoutMs - elapsed)
+            } else {
+                delay(minOf(500L, timeoutMs - elapsed))
+            }
+        }
     }
 
     private suspend fun sendSetupCommand(
@@ -988,31 +922,7 @@ class LauncherScriptExecutor(
         )
     }
 
-    /** Check a field in setup_introspect.json. Triggers a fresh introspect first. */
-    private suspend fun checkSetupCondition(
-        field: String,
-        value: String,
-    ): Boolean {
-        // Trigger fresh introspection
-        val intent = Intent("com.dxxredux.SETUP_INTROSPECT")
-        intent.setPackage(context.packageName)
-        sendOrderedBroadcastAndWait(intent)
-
-        return withContext(Dispatchers.IO) {
-            val f = File(context.filesDir, "setup_introspect.json")
-            if (!f.exists()) return@withContext false
-            try {
-                val json = JSONObject(f.readText())
-                val actual = resolveJsonPath(json, field) ?: return@withContext false
-                actual.equals(value, ignoreCase = true)
-            } catch (e: Exception) {
-                Log.w(TAG, "Error reading setup_introspect: ${e.message}")
-                false
-            }
-        }
-    }
-
-    /** Run assertions against setup_introspect.json. Returns null on success, error on failure. */
+    /** Read a fresh launcher snapshot for both wait_for and assert, returning the first mismatch */
     private suspend fun runSetupAssertions(expect: JSONObject): String? {
         val intent = Intent("com.dxxredux.SETUP_INTROSPECT")
         intent.setPackage(context.packageName)
@@ -1256,7 +1166,7 @@ class LauncherScriptExecutor(
         val file = File(context.filesDir, "level_metadata_automation_$safeLabel.json")
         AtomicFilePublication.writeUtf8(
             file,
-            MissionMetadataProjection.formatMatcenRows(levelMetadataResultJson(result).toString(2)) + "\n",
+            MissionMetadataProjection.formatMatcenRows(result.automationJson().toString(2)) + "\n",
         )
     }
 
@@ -1269,225 +1179,15 @@ class LauncherScriptExecutor(
         val array = JSONArray()
         results.forEachIndexed { index, result ->
             val target = targets.getOrNull(index)
-            array.put(
-                levelMetadataResultJson(result)
-                    .apply {
-                        val missionDisplayName = target?.missionDisplayName.orEmpty()
-                        if (missionDisplayName.isNotBlank()) put("mission_name", missionDisplayName)
-                        val missionPath = target?.missionPath.orEmpty()
-                        if (missionPath.isNotBlank()) put("mission_path", missionPath)
-                    }.put("target_index", index),
-            )
+            val overrides =
+                MissionProjectionOverrides(
+                    missionName = target?.missionDisplayName.orEmpty(),
+                    missionPath = target?.missionPath.orEmpty(),
+                    targetIndex = index,
+                )
+            array.put(result.automationJson(overrides))
         }
         AtomicFilePublication.writeUtf8(file, MissionMetadataProjection.formatMatcenRows(array.toString(2)) + "\n")
-    }
-
-    private fun levelMetadataResultJson(result: LevelMetadataResult): JSONObject {
-        if (result.nativeJson.isNotBlank()) {
-            return JSONObject(MissionMetadataProjection.project(result.nativeJson))
-        }
-        val levels = JSONArray()
-        result.levels.forEach { row ->
-            val rowJson =
-                JSONObject()
-                    .put("level_num", row.levelNum)
-                    .put("secret", row.secret)
-                    .put("level_name", row.levelName)
-                    .put("level_file", row.levelFile)
-                    .put("segment_count", row.segmentCount)
-                    .put("wall_count", row.wallCount)
-                    .put("trigger_count", row.triggerCount)
-                    .put("object_count", row.objectCount)
-                    .put("texture_count", row.textureCount)
-                    .put("player_starts", row.playerStarts)
-                    .put("coop_only_starts", row.coopOnlyStarts)
-                    .put("powerups", row.powerups)
-                    .put("reactors", row.reactors)
-                    .put("robots", row.robots)
-                    .put("hostages", row.hostages)
-                    .put("secrets", row.secrets)
-                    .put("matcens", row.matcens)
-                    .put("energy_centers", row.energyCenters)
-                    .put("mine_volume", row.mineVolume)
-                    .put("mine_volume_normalized", row.mineVolumeNormalized)
-                    .put("mine_volume_text", row.mineVolumeText)
-                    .put("travel_distance", row.travelDistance)
-                    .put("travel_time_seconds", row.travelTimeSeconds)
-                    .put("travel_time_text", row.travelTimeText)
-                    .put("guidebot_count", row.guidebotCount)
-                    .put("guidebot_placed", row.guidebotPlaced)
-                    .put("guidebot_accessible", row.guidebotAccessible)
-                    .put("route_status", row.routeStatus)
-                    .put("route_required_key_mask", row.routeRequiredKeyMask)
-                    .put("route_completing_key_mask_set", row.routeCompletingKeyMaskSet)
-                    .put("route_steps", levelMetadataRouteStepsJson(row.routeSteps))
-                    .put("replacements", levelMetadataReplacementsJson(row.replacements))
-                    .put("replacement_groups", levelMetadataReplacementGroupsJson(row.replacementGroups))
-            if (row.guidebotPlacementNote.isNotBlank()) {
-                rowJson.put("guidebot_placement_note", row.guidebotPlacementNote)
-            }
-            if (row.guidebotNote.isNotBlank()) rowJson.put("guidebot_note", row.guidebotNote)
-            if (row.routeProblem.isNotBlank()) rowJson.put("route_problem", row.routeProblem)
-            if (row.routeNote.isNotBlank()) rowJson.put("route_note", row.routeNote)
-            if (row.problems.isNotEmpty()) rowJson.put("problems", JSONArray(row.problems))
-            val notes =
-                (row.notes + listOf(row.routeNote, row.guidebotPlacementNote, row.guidebotNote))
-                    .filter { it.isNotBlank() }
-                    .distinct()
-            if (notes.isNotEmpty()) rowJson.put("notes", JSONArray(notes))
-            if (row.status != "ok") rowJson.put("status", row.status)
-            levels.put(rowJson)
-        }
-        val json =
-            JSONObject()
-                .put("status", result.status)
-                .put("source", result.source)
-                .put("game", result.game)
-                .put("mission_name", result.missionName)
-                .put("mission_filename", result.missionFilename)
-                .apply {
-                    if (result.coopStarts.isNotBlank()) put("coop_starts", result.coopStarts)
-                    if (result.musicTracks.isNotEmpty()) {
-                        put(
-                            "track_names",
-                            levelMetadataTrackNamesJson(result.musicTracks),
-                        )
-                    }
-                }.put("level_count", result.levels.size)
-                .put("levels", levels)
-        result.missionIntent?.let { json.put("mission_intent", missionIntentJson(it)) }
-        if (result.problems.isNotEmpty()) json.put("problems", JSONArray(result.problems))
-        if (result.diagnostics.isNotEmpty()) json.put("diagnostics", JSONArray(result.diagnostics))
-        return json
-    }
-
-    private fun missionIntentJson(intent: MissionIntentSummary): JSONObject =
-        JSONObject()
-            .put("classification", intent.classification)
-            .put("rule", intent.rule)
-            .put("confidence", intent.confidence)
-            .put("reason", intent.reason)
-            .put(
-                "declarations",
-                JSONObject()
-                    .put("anarchy_only", intent.declarations.anarchyOnly)
-                    .put("normal", intent.declarations.normal)
-                    .put("coop", intent.declarations.coop)
-                    .put("anarchy", intent.declarations.anarchy)
-                    .put("robo_anarchy", intent.declarations.roboAnarchy)
-                    .put("capture_flag", intent.declarations.captureFlag)
-                    .put("hoard", intent.declarations.hoard),
-            ).put("normal_levels", intent.normalLevels)
-            .put("campaign_actor_levels", intent.campaignActorLevels)
-            .put("arena_like_levels", intent.arenaLikeLevels)
-            .put("solo_like_levels", intent.soloLikeLevels)
-            .put("player_start_min", intent.playerStartMin)
-            .put("player_start_max", intent.playerStartMax)
-            .put("coop_start_min", intent.coopStartMin)
-            .put("coop_start_max", intent.coopStartMax)
-            .put("robots", intent.robots)
-            .put("hostages", intent.hostages)
-            .put("matcens", intent.matcens)
-            .put("guidebots", intent.guidebots)
-            .put("powerups", intent.powerups)
-            .put("reactors", intent.reactors)
-
-    private fun levelMetadataRouteStepsJson(steps: List<LevelMetadataRouteStep>): JSONArray {
-        val array = JSONArray()
-        steps.forEach { step ->
-            val item =
-                JSONObject()
-                    .put("index", step.index)
-                    .put("kind", step.kind)
-            if (step.activationKind.isNotBlank()) item.put("activation_kind", step.activationKind)
-            if (step.requiredWeapon.isNotBlank()) item.put("required_weapon", step.requiredWeapon)
-            if (step.label.isNotBlank()) item.put("label", step.label)
-            if (step.seg >= 0) item.put("seg", step.seg)
-            if (step.side >= 0) item.put("side", step.side)
-            if (step.wall >= 0) item.put("wall", step.wall)
-            step.labelPosition?.let { pos ->
-                item.put(
-                    "label_pos",
-                    JSONObject()
-                        .put("x", pos.x)
-                        .put("y", pos.y)
-                        .put("z", pos.z),
-                )
-            }
-            if (step.distance > 0.0) item.put("distance", step.distance)
-            if (step.key.isNotBlank()) item.put("key", step.key)
-            if (!step.calculated) item.put("calculated", false)
-            if (step.canBeBypassed) item.put("can_be_bypassed", true)
-            if (step.keyCarrierObjnum >= 0) item.put("key_carrier_objnum", step.keyCarrierObjnum)
-            if (step.trigger >= 0) item.put("trigger", step.trigger)
-            if (step.triggerTypeId >= 0) item.put("trigger_type_id", step.triggerTypeId)
-            if (step.triggerType.isNotBlank()) item.put("trigger_type", step.triggerType)
-            if (step.opens.isNotEmpty()) {
-                val opens = JSONArray()
-                step.opens.forEach { open ->
-                    val openJson = JSONObject()
-                    if (open.seg >= 0) openJson.put("seg", open.seg)
-                    if (open.side >= 0) openJson.put("side", open.side)
-                    if (open.wall >= 0) openJson.put("wall", open.wall)
-                    opens.put(openJson)
-                }
-                item.put("opens", opens)
-            }
-            array.put(item)
-        }
-        return array
-    }
-
-    private fun levelMetadataReplacementsJson(replacements: List<LevelMetadataReplacement>): JSONArray {
-        val array = JSONArray()
-        replacements.forEach { replacement ->
-            array.put(
-                JSONObject()
-                    .put("kind", replacement.kind)
-                    .put("label", replacement.label)
-                    .put("base_game", replacement.baseGame)
-                    .put("mod", replacement.mod),
-            )
-        }
-        return array
-    }
-
-    private fun levelMetadataReplacementGroupsJson(groups: List<LevelMetadataReplacementGroup>): JSONArray {
-        val array = JSONArray()
-        groups.forEach { group ->
-            val items = JSONArray()
-            group.items.forEach { item ->
-                val fields = JSONArray()
-                item.fields.forEach { field ->
-                    fields.put(
-                        JSONObject()
-                            .put("kind", field.kind)
-                            .put("label", field.label)
-                            .put("base_game", field.baseGame)
-                            .put("mod", field.mod)
-                            .put("base_game_text", field.baseGameText)
-                            .put("mod_text", field.modText)
-                            .put("format", field.format),
-                    )
-                }
-                items.put(
-                    JSONObject()
-                        .put("kind", item.kind)
-                        .put("number", item.number)
-                        .put("label", item.label)
-                        .put("summary", item.summary)
-                        .put("fields", fields),
-                )
-            }
-            array.put(
-                JSONObject()
-                    .put("kind", group.kind)
-                    .put("label", group.label)
-                    .put("summary", group.summary)
-                    .put("items", items),
-            )
-        }
-        return array
     }
 
     private fun writeMissionZipImportAutomationResult(
@@ -1506,98 +1206,37 @@ class LauncherScriptExecutor(
         )
     }
 
-    private fun writeLevelPreviewSmokeSelection(
+    private fun previewSelection(
         seed: Long,
         label: String,
-        candidateCount: Int,
         target: LevelMetadataTarget,
         row: LevelMetadataLevelRow,
-        request: LevelPreviewLaunchRequest,
-    ) {
-        val output = File(context.filesDir, LEVEL_PREVIEW_SMOKE_SELECTION_FILE)
-        val temporary = File(context.filesDir, "$LEVEL_PREVIEW_SMOKE_SELECTION_FILE.tmp")
-        val json =
-            JSONObject()
-                .put("schema", "dxx-level-preview-smoke-selection-v1")
-                .put("seed", seed)
-                .put("label", label)
-                .put("candidate_level_count", candidateCount)
-                .put("source", target.displayName)
-                .put("game", target.game)
-                .put("mission_name", target.missionName.orEmpty())
-                .put("mission_filename", target.missionFilename.orEmpty())
-                .put("level_num", row.levelNum)
-                .put("secret", row.secret)
-                .put("level_name", row.levelName)
-                .put("level_file", row.levelFile)
-                .put(
-                    "request_id",
-                    request.requestFile.parentFile
-                        ?.name
-                        .orEmpty(),
-                )
-        temporary.writeText(json.toString(2) + "\n", Charsets.UTF_8)
-        Os.rename(temporary.absolutePath, output.absolutePath)
-    }
+    ) = JSONObject()
+        .put("seed", seed)
+        .put("label", label)
+        .put("source", target.displayName)
+        .put("level_num", row.levelNum)
+        .put("level_name", row.levelName)
+        .put("level_file", row.levelFile)
 
-    private fun writeRobotPreviewSmokeSelection(
-        seed: Long,
-        label: String,
-        candidateCount: Int,
-        selected: Triple<LevelMetadataTarget, LevelMetadataLevelRow, LevelMetadataReplacementItem>,
-        request: RobotPreviewLaunchRequest,
-        robotLabel: String,
+    private suspend fun launchPreview(
+        selection: JSONObject,
+        prepare: () -> PreviewLaunchRequest,
     ) {
-        val output = File(context.filesDir, ROBOT_PREVIEW_SMOKE_SELECTION_FILE)
-        val temporary = File(context.filesDir, "$ROBOT_PREVIEW_SMOKE_SELECTION_FILE.tmp")
-        val json =
-            JSONObject()
-                .put("schema", "dxx-robot-preview-smoke-selection-v1")
-                .put("seed", seed)
-                .put("label", label)
-                .put("candidate_robot_count", candidateCount)
-                .put("source", selected.first.displayName)
-                .put("game", selected.first.game)
-                .put("level_num", selected.second.levelNum)
-                .put("level_name", selected.second.levelName)
-                .put("level_file", selected.second.levelFile)
-                .put("robot_number", selected.third.number)
-                .put("robot_label", robotLabel)
-                .put(
-                    "request_id",
-                    request.requestFile.parentFile
-                        ?.name
-                        .orEmpty(),
-                )
-        temporary.writeText(json.toString(2) + "\n", Charsets.UTF_8)
-        Os.rename(temporary.absolutePath, output.absolutePath)
-    }
-
-    private fun writeBaseRobotPreviewSmokeSelection(
-        game: String,
-        robotNumber: Int,
-        robotLabel: String,
-        request: RobotPreviewLaunchRequest,
-    ) {
-        val output = File(context.filesDir, ROBOT_PREVIEW_SMOKE_SELECTION_FILE)
-        val temporary = File(context.filesDir, "$ROBOT_PREVIEW_SMOKE_SELECTION_FILE.tmp")
-        val json =
-            JSONObject()
-                .put("schema", "dxx-robot-preview-smoke-selection-v1")
-                .put("source", "base_game")
-                .put("game", game)
-                .put("level_num", 0)
-                .put("level_file", "")
-                .put("robot_number", robotNumber)
-                .put("robot_label", robotLabel)
-                .put(
-                    "request_id",
-                    request.requestFile.parentFile
-                        ?.name
-                        .orEmpty(),
-                )
-        temporary.writeText(json.toString(2) + "\n", Charsets.UTF_8)
-        Os.rename(temporary.absolutePath, output.absolutePath)
+        launchPreviewRequest(context.cacheDir, prepare) { request ->
+            withContext(Dispatchers.IO) {
+                val kind = request.store.kind
+                val output = File(context.filesDir, "${kind}_preview_smoke_selection.json")
+                selection
+                    .put("schema", "dxx-$kind-preview-smoke-selection-v1")
+                    .put("game", request.game)
+                    .put("request_id", requireNotNull(request.requestFile.parentFile).name)
+                AtomicFilePublication.writeUtf8(output, selection.toString(2) + "\n")
+            }
+            activity.startActivity(request.createIntent(context))
+            activity.onPreviewLaunched()
+            currentStep++
+        }
     }
 
     private fun modJson(mod: ModManager.ModInfo): JSONObject =
@@ -1702,7 +1341,7 @@ class LauncherScriptExecutor(
         result: String,
         reason: String?,
     ) {
-        val elapsed = System.currentTimeMillis() - startTimeMs
+        val elapsed = SystemClock.elapsedRealtime() - startTimeMs
         val f = File(context.filesDir, "automation_result.json")
         val json = JSONObject()
         json.put("result", result)
@@ -1723,33 +1362,3 @@ class LauncherScriptExecutor(
         File(context.filesDir, "automation_result.json.tmp").delete()
     }
 }
-
-internal fun levelMetadataTrackNamesJson(tracks: List<LevelMetadataMusicTrack>): JSONArray =
-    JSONArray().apply {
-        tracks.forEach { track ->
-            val parseStatus = track.metadata.parse_status
-            put(
-                JSONObject()
-                    .put("track", track.slotIndex)
-                    .put("name", track.resolvedName)
-                    .put("filename", track.filename)
-                    .put("format", track.format)
-                    .put(
-                        "length_s",
-                        if (track.durationMs >
-                            0
-                        ) {
-                            ((track.durationMs.toLong() + 500) / 1000).toInt()
-                        } else {
-                            0
-                        },
-                    ).apply {
-                        if (parseStatus != "ok" && parseStatus != "no_tags") {
-                            put("parse_status", parseStatus)
-                        } else if (track.durationMs <= 0) {
-                            put("parse_status", "duration_unavailable")
-                        }
-                    },
-            )
-        }
-    }

@@ -1,5 +1,6 @@
 package com.dxxredux.app
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -76,8 +77,6 @@ class ResumeSavePanelTest {
 
     @Test
     fun decodeThumbnailRejectsOldSizeMetadata() {
-        val oldThumbnailRgb6 = ByteArray(100 * 50 * 3) { 1 }
-
         assertNull(
             decodeResumeSaveThumbnail(
                 candidate(
@@ -86,10 +85,33 @@ class ResumeSavePanelTest {
                     hasThumbnail = true,
                     thumbnailWidth = 100,
                     thumbnailHeight = 50,
-                    thumbnailRgb6 = oldThumbnailRgb6,
                 ),
+                readRgb6 = { error("Do not read an unsupported image size") },
             ),
         )
+    }
+
+    @Test
+    fun missingAndIncompleteThumbnailsDoNotBlockTheSave() {
+        val save = candidate("auto_exit", 8, hasThumbnail = true, thumbnailWidth = 200, thumbnailHeight = 100)
+        assertNull(decodeResumeSaveThumbnail(save) { null })
+        assertNull(decodeResumeSaveThumbnail(save) { ByteArray(1) { 1 } })
+        assertNull(decodeResumeSaveThumbnail(save) { ByteArray(RESUME_SAVE_THUMBNAIL_RGB6_BYTES) })
+        assertNull(decodeResumeSaveThumbnail(save.copy(hasThumbnail = false)) { error("No image expected") })
+    }
+
+    @Test
+    fun summaryRoundTripsThroughResumeAndExplorerWithoutLoadingImages() {
+        val save = candidate("auto_exit", 8, hasThumbnail = true, thumbnailWidth = 200, thumbnailHeight = 100)
+        val json = save.toJson().put("loadable", true).put("save_kind_priority", 5)
+        val slot = SaveExplorerSlot.fromJson(json)
+        val options = ResumeSaveOptions.fromJson(JSONObject().put("latest_overall", json).put("last_exit", json))
+        assertEquals(save, options.latestOverall)
+        assertEquals(save, options.lastExit)
+        assertEquals(save, slot.toResumeCandidate())
+        assertEquals(5, slot.saveKindPriority)
+        assertNull(options.lastMinimize)
+        assertNull(slot.copy(loadable = false).toResumeCandidate())
     }
 
     @Test
@@ -102,7 +124,7 @@ class ResumeSavePanelTest {
 
         val rows =
             resumeSaveChoiceRows(
-                ResumeSaveBridge.ResumeSaveOptions(
+                ResumeSaveOptions(
                     latestOverall = latest,
                     highestProgress = highest,
                     lastExit = exit,
@@ -124,7 +146,7 @@ class ResumeSavePanelTest {
 
         val rows =
             resumeSaveChoiceRows(
-                ResumeSaveBridge.ResumeSaveOptions(
+                ResumeSaveOptions(
                     latestOverall = minimize,
                     highestProgress = null,
                     lastExit = null,
@@ -181,8 +203,7 @@ class ResumeSavePanelTest {
         hasThumbnail: Boolean = false,
         thumbnailWidth: Int = 0,
         thumbnailHeight: Int = 0,
-        thumbnailRgb6: ByteArray? = null,
-    ) = ResumeSaveBridge.ResumeSaveCandidate(
+    ) = SaveSummary(
         path = "/data/user/0/com.dxxredux.app/files/d2x-redux/Players/test.sg$slot",
         relativePath = "d2x-redux/Players/test.sg$slot",
         game = "d2",
@@ -204,6 +225,5 @@ class ResumeSavePanelTest {
         thumbnailWidth = thumbnailWidth,
         thumbnailHeight = thumbnailHeight,
         metadataBacked = true,
-        thumbnailRgb6 = thumbnailRgb6,
     )
 }

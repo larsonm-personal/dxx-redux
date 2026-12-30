@@ -59,7 +59,8 @@ object NativePilotPreferences {
         showBossHealthBar: Boolean,
         mapCheatsAccessible: Boolean,
         headlightActiveDefault: Boolean,
-        resetAutoselectOnlyOnce: Boolean = false,
+        resetAutoselectOnlyOnce: Boolean,
+        originalHoming: Int,
     ): Int
 
     @JvmStatic external fun nativeWriteEnginePrefsD2(
@@ -70,7 +71,8 @@ object NativePilotPreferences {
         showBossHealthBar: Boolean,
         mapCheatsAccessible: Boolean,
         headlightActiveDefault: Boolean,
-        resetAutoselectOnlyOnce: Boolean = false,
+        resetAutoselectOnlyOnce: Boolean,
+        originalHoming: Int,
     ): Int
 
     @JvmStatic external fun nativeReadVisualPrefsD1(filesDir: String): IntArray
@@ -132,6 +134,7 @@ object NativePilotPreferences {
             showBossHealthBar = raw.size < 5 || raw[4] != 0,
             headlightActiveDefault = raw.size >= 6 && raw[5] != 0,
             mapCheatsAccessible = raw.size < 7 || raw[6] != 0,
+            hasPotentialConflicts = raw.size >= 8 && raw[7] != 0,
         )
 
     private fun decodeVisualPrefs(raw: IntArray): VisualPrefs =
@@ -177,7 +180,6 @@ object NativePilotPreferences {
         filesDir: String,
     ): EnginePrefs =
         decodeEnginePrefs(if (game == "d1") nativeReadEnginePrefsD1(filesDir) else nativeReadEnginePrefsD2(filesDir))
-            .copy(hasPotentialConflicts = hasMultiplePilotIdentities(game, filesDir))
 
     fun readEnginePrefsForAll(
         preferredGame: String,
@@ -190,22 +192,6 @@ object NativePilotPreferences {
 
     private fun validCockpitMode(mode: Int): Boolean = mode == 0 || mode == 2 || mode == 3
 
-    private fun hasMultiplePilotIdentities(
-        game: String,
-        filesDir: String,
-    ): Boolean {
-        val gameDir = File(filesDir, if (game == "d1") "d1x-redux" else "d2x-redux")
-        val identities =
-            sequenceOf(gameDir, File(gameDir, "Players"))
-                .flatMap { it.listFiles().orEmpty().asSequence() }
-                .filter { it.isFile && it.extension.lowercase() in setOf("plr", "plx") }
-                .map { it.nameWithoutExtension.lowercase() }
-                .distinct()
-                .take(2)
-                .count()
-        return identities > 1
-    }
-
     fun writeEnginePrefs(
         game: String,
         filesDir: String,
@@ -216,8 +202,15 @@ object NativePilotPreferences {
         mapCheatsAccessible: Boolean,
         headlightActiveDefault: Boolean = false,
         resetAutoselectOnlyOnce: Boolean = false,
+        originalHoming: Boolean? = null,
     ): Int {
         if (!validCockpitMode(cockpitMode)) return -1
+        val homing =
+            when (originalHoming) {
+                null -> -1
+                false -> 0
+                true -> 1
+            }
         return if (game == "d1") {
             nativeWriteEnginePrefsD1(
                 filesDir,
@@ -228,6 +221,7 @@ object NativePilotPreferences {
                 mapCheatsAccessible,
                 headlightActiveDefault,
                 resetAutoselectOnlyOnce,
+                homing,
             )
         } else {
             nativeWriteEnginePrefsD2(
@@ -239,48 +233,9 @@ object NativePilotPreferences {
                 mapCheatsAccessible,
                 headlightActiveDefault,
                 resetAutoselectOnlyOnce,
+                homing,
             )
         }
-    }
-
-    fun writeEnginePrefsToAll(
-        filesDir: String,
-        cockpitMode: Int,
-        autoLeveling: Boolean,
-        showRobotHostageCounts: Boolean,
-        showBossHealthBar: Boolean,
-        mapCheatsAccessible: Boolean,
-        headlightActiveDefault: Boolean = false,
-        resetAutoselectOnlyOnce: Boolean = false,
-    ): Int {
-        if (!validCockpitMode(cockpitMode)) return -1
-        return writePilotPreferencesToAll(
-            File(filesDir),
-            writeD1 = {
-                nativeWriteEnginePrefsD1(
-                    filesDir,
-                    cockpitMode,
-                    autoLeveling,
-                    showRobotHostageCounts,
-                    showBossHealthBar,
-                    mapCheatsAccessible,
-                    headlightActiveDefault,
-                    resetAutoselectOnlyOnce,
-                )
-            },
-            writeD2 = {
-                nativeWriteEnginePrefsD2(
-                    filesDir,
-                    cockpitMode,
-                    autoLeveling,
-                    showRobotHostageCounts,
-                    showBossHealthBar,
-                    mapCheatsAccessible,
-                    headlightActiveDefault,
-                    resetAutoselectOnlyOnce,
-                )
-            },
-        )
     }
 
     fun writeEngineAndHomingPrefsToAll(
@@ -296,28 +251,20 @@ object NativePilotPreferences {
     ): Int {
         if (!validCockpitMode(cockpitMode)) return -1
 
-        fun writeGame(game: String): Int {
-            val engine =
-                writeEnginePrefs(
-                    game,
-                    filesDir,
-                    cockpitMode,
-                    autoLeveling,
-                    showRobotHostageCounts,
-                    showBossHealthBar,
-                    mapCheatsAccessible,
-                    headlightActiveDefault,
-                    resetAutoselectOnlyOnce,
-                )
-            if (engine < 0 || originalHoming == null) return engine
-            val homing = writeOriginalHomingPrefs(game, filesDir, originalHoming)
-            return if (homing < 0) -1 else maxOf(engine, homing)
+        return writePilotPreferencesToAll(File(filesDir)) { game ->
+            writeEnginePrefs(
+                game,
+                filesDir,
+                cockpitMode,
+                autoLeveling,
+                showRobotHostageCounts,
+                showBossHealthBar,
+                mapCheatsAccessible,
+                headlightActiveDefault,
+                resetAutoselectOnlyOnce,
+                originalHoming,
+            )
         }
-        return writePilotPreferencesToAll(
-            File(filesDir),
-            writeD1 = { writeGame("d1") },
-            writeD2 = { writeGame("d2") },
-        )
     }
 
     fun readVisualPrefs(
@@ -361,12 +308,7 @@ object NativePilotPreferences {
     fun writeOriginalHomingPrefsToAll(
         filesDir: String,
         enabled: Boolean,
-    ): Int =
-        writePilotPreferencesToAll(
-            File(filesDir),
-            writeD1 = { nativeWriteOriginalHomingPrefsD1(filesDir, enabled) },
-            writeD2 = { nativeWriteOriginalHomingPrefsD2(filesDir, enabled) },
-        )
+    ): Int = writePilotPreferencesToAll(File(filesDir)) { game -> writeOriginalHomingPrefs(game, filesDir, enabled) }
 
     fun readVisualPrefsForAll(
         preferredGame: String,
@@ -396,9 +338,7 @@ object NativePilotPreferences {
     ): Int =
         writePilotPreferencesToAll(
             File(filesDir),
-            writeD1 = { nativeWriteVisualPrefsD1(filesDir, alphaEffects, dynLightColor) },
-            writeD2 = { nativeWriteVisualPrefsD2(filesDir, alphaEffects, dynLightColor) },
-        )
+        ) { game -> writeVisualPrefs(game, filesDir, alphaEffects, dynLightColor) }
 
     fun readMusicPrefs(
         game: String,
@@ -447,30 +387,8 @@ object NativePilotPreferences {
         preferMissionSoundtrack: Boolean,
         playOrder: Int,
         volume: Int,
-    ): Int {
-        val sourceCode = musicSourceCode(source)
-        val validatedPlayOrder = playOrder.coerceIn(0, 2)
-        val validatedVolume = volume.coerceIn(0, 8)
-        return writePilotPreferencesToAll(
-            File(filesDir),
-            writeD1 = {
-                nativeWriteMusicPrefsD1(
-                    filesDir,
-                    sourceCode,
-                    preferMissionSoundtrack,
-                    validatedPlayOrder,
-                    validatedVolume,
-                )
-            },
-            writeD2 = {
-                nativeWriteMusicPrefsD2(
-                    filesDir,
-                    sourceCode,
-                    preferMissionSoundtrack,
-                    validatedPlayOrder,
-                    validatedVolume,
-                )
-            },
-        )
-    }
+    ): Int =
+        writePilotPreferencesToAll(File(filesDir)) { game ->
+            writeMusicPrefs(game, filesDir, source, preferMissionSoundtrack, playOrder, volume)
+        }
 }

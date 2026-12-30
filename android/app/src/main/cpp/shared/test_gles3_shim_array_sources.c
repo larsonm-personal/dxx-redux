@@ -43,6 +43,26 @@ static void test_interleaved_vbo_offsets(void)
 	CHECK(buffer == 17, "the caller VBO is preserved");
 }
 
+static void test_stream_ranges(void)
+{
+	struct gles3_shim_stream_range range;
+	int total = 0;
+
+	CHECK(gles3_shim_append_stream_range(6, 12, 36, &total, &range) &&
+	          range.offset == 0 && range.bytes == 192 && total == 192,
+	      "an interleaved run includes the last position, not trailing fields");
+	CHECK(gles3_shim_append_stream_range(3, 3, 0, &total, &range) &&
+	          range.offset == 192 && range.bytes == 9 && total == 201,
+	      "packed byte colors need no padding between vertices");
+	CHECK(gles3_shim_append_stream_range(1, 8, 36, &total, &range) &&
+	          range.offset == 204 && range.bytes == 8 && total == 212,
+	      "float coordinates start aligned and one vertex needs no stride");
+	CHECK(!gles3_shim_append_stream_range(INT_MAX, 8, 0, &total, &range) && total == 212,
+	      "an unrepresentable upload cannot wrap the stream size");
+	CHECK(!gles3_shim_append_stream_range(0, 8, 0, &total, &range) && total == 212,
+	      "an empty draw does not reserve stream space");
+}
+
 static void test_incompatible_sources(void)
 {
 	const struct gles3_shim_array_source mixed[] = {
@@ -66,6 +86,7 @@ static void test_incompatible_sources(void)
 int main(void)
 {
 	test_client_arrays();
+	test_stream_ranges();
 	test_interleaved_vbo_offsets();
 	test_incompatible_sources();
 	if (failures) {

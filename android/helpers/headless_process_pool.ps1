@@ -17,32 +17,13 @@ function Get-HeadlessProcessWorkerCount {
     return [Math]::Max(1, [Math]::Min($workers, $ItemCount))
 }
 
-function Set-HeadlessProcessArguments {
-    param(
-        [Parameter(Mandatory)][Diagnostics.ProcessStartInfo]$StartInfo,
-        [Parameter(Mandatory)][string[]]$Arguments
-    )
-
-    if ($null -ne $StartInfo.ArgumentList) {
-        foreach ($argument in $Arguments) { $StartInfo.ArgumentList.Add($argument) }
-        return
-    }
-    $StartInfo.Arguments = @($Arguments | ForEach-Object {
-            $argument = [string]$_
-            if ($argument.Length -gt 0 -and $argument -notmatch '[\s"]') { return $argument }
-            $escaped = [regex]::Replace($argument, '(\\*)"', '$1$1\"')
-            $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
-            '"' + $escaped + '"'
-        }) -join ' '
-}
-
 function Start-HeadlessProcessPoolItem {
     param([Parameter(Mandatory)]$Task)
 
     Initialize-RegressionProcessLifetime
     $startInfo = [Diagnostics.ProcessStartInfo]::new()
     $startInfo.FileName = [string]$Task.FilePath
-    Set-HeadlessProcessArguments -StartInfo $startInfo -Arguments @($Task.Arguments)
+    Set-CompatibleProcessArguments -StartInfo $startInfo -Arguments @($Task.Arguments)
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true
     # Native workers emit UTF-8 JSON; hidden Windows parents may use an OEM code page

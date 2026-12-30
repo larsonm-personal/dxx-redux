@@ -14,7 +14,22 @@ class ControllerTouchCoverageTest {
     private fun coverage(
         bindings: Map<String, String>,
         inputs: ControllerInputAvailability = available,
-    ) = controllerTouchCoverage(bindings, emptySet(), inputs, "d2")
+    ) = controllerTouchCoverage(ControllerMapping(bindings), inputs, "d2")
+
+    @Test
+    fun onlyAvailableDirectionsCountAndStaleAxisButtonsDoNotHideTouchActions() {
+        val bindings =
+            mapOf(
+                "DUp" to "Pitch Forward",
+                "DDown" to "Pitch Backward",
+                "LS_X" to "Turn L/R",
+                "LS_X_pos" to "Fire Primary",
+            )
+        val buttons = setOf(DPAD_CONTROLS.getValue("DUp"), AXIS_BUTTON_SDL.getValue("LS_X").second)
+        val coverage = coverage(bindings, ControllerInputAvailability(connected = true, buttons = buttons))
+        assertEquals(setOf("Pitch U/D" to false), coverage.directions)
+        assertFalse(TouchBindings.BTN_FIRE_PRIMARY in coverage.actions)
+    }
 
     private val stick =
         AnalogStickControl(
@@ -128,11 +143,30 @@ class ControllerTouchCoverageTest {
         assertFalse(("Throttle" to true) in half.directions)
         val both = coverage(mapOf("RT" to "Accelerate", "LT" to "Reverse"), inputs)
         assertTrue(both.directions.containsAll(setOf("Throttle" to false, "Throttle" to true)))
-        val inverted = controllerTouchCoverage(mapOf("RT" to "Throttle"), setOf("RT"), inputs, "d2")
+        val inverted = controllerTouchCoverage(ControllerMapping(mapOf("RT" to "Throttle"), setOf("RT")), inputs, "d2")
         assertEquals(setOf("Throttle" to false), inverted.directions)
         // A configured but disconnected full axis wins engine assignment over a half-axis combiner
         val overridden = coverage(mapOf("LS_Y" to "Throttle", "RT" to "Accelerate"), inputs)
         assertFalse(("Throttle" to true) in overridden.directions)
+    }
+
+    @Test
+    fun d1FiltersUnavailableActionsButKeepsMenuShortcuts() {
+        val flare = layout.buttons.single()
+        val menu = flare.copy(binding = TouchBindings.META_GUIDE_BOT_MENU)
+        val custom =
+            layout.copy(
+                buttons =
+                    listOf(
+                        flare,
+                        flare.copy(binding = TouchBindings.BTN_HEADLIGHT),
+                        flare.copy(binding = TouchBindings.META_GUIDE_FIND_ENERGY),
+                        menu,
+                    ),
+            )
+        val connected = coverage(emptyMap())
+        assertEquals(listOf(flare, menu), controllerFilteredTouchLayout(custom, connected, "d1").buttons)
+        assertEquals(custom, controllerFilteredTouchLayout(custom, connected, "d2"))
     }
 
     @Test

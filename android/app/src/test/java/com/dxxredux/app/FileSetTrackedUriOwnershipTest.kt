@@ -3,14 +3,17 @@ package com.dxxredux.app
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class FileSetTrackedUriOwnershipTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun setOwnershipIncludesBaseCdAndCustomMusicUrisWithoutRevokingSharedTrees() {
-        val filesDir = File("build/test-file-set-tracked-uri-ownership").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.root
         val importRoot = File(filesDir, "imported")
         val fileSets = FileSetManager(filesDir, importRoot)
         val setA = fileSets.createSet("a")
@@ -33,14 +36,7 @@ class FileSetTrackedUriOwnershipTest {
                 legacyDiscId = 0L,
                 binContentUris = listOf(sharedBin),
             )
-        AudioSourceManager::class.java.getDeclaredField("sources").apply {
-            isAccessible = true
-            set(audio, mutableListOf(source))
-        }
-        AudioSourceManager::class.java.getDeclaredMethod("save").apply {
-            isAccessible = true
-            invoke(audio)
-        }
+        audio.addSource(source)
         CustomAudioSetManager(filesDir, setB).addSet(
             CustomAudioSetManager.AudioSet(
                 id = "shared-music",

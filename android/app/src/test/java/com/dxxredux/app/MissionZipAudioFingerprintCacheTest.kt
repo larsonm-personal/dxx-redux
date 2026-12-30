@@ -4,13 +4,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 
 class MissionZipAudioFingerprintCacheTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun cachedResultSurvivesArchivePathChange() {
         val filesDir = testDir("path-change/files")
@@ -376,24 +380,16 @@ class MissionZipAudioFingerprintCacheTest {
             playable = true,
         )
 
-    private fun testDir(path: String): File =
-        File("build/test-mission-zip-fingerprint-cache/$path")
-            .absoluteFile
-            .also {
-                it.deleteRecursively()
-                it.mkdirs()
-            }
+    private fun testDir(path: String): File = File(temporaryFolder.root, path).apply { mkdirs() }
 
     private fun testArchive(
         path: String,
         bytes: ByteArray,
     ): File =
-        File("build/test-mission-zip-fingerprint-cache/$path")
-            .absoluteFile
-            .also {
-                it.parentFile?.mkdirs()
-                it.writeBytes(bytes)
-            }
+        File(temporaryFolder.root, path).also {
+            it.parentFile?.mkdirs()
+            it.writeBytes(bytes)
+        }
 
     private fun sha256(file: File): String =
         MessageDigest

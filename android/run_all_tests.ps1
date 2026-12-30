@@ -1969,22 +1969,6 @@ function Invoke-SuitePreflight {
     return $true
 }
 
-function ConvertTo-ArgumentText {
-    param([string[]]$Arguments)
-
-    if (-not $Arguments -or $Arguments.Count -eq 0) {
-        return ""
-    }
-
-    return ($Arguments | ForEach-Object {
-            if ($_ -match '[\s"]') {
-                '"' + ($_ -replace '"', '\"') + '"'
-            } else {
-                $_
-            }
-        }) -join ' '
-}
-
 $reportSidecarLogsByTestName = @{
     test_double_launch = "test_double_launch_result.txt"
     test_lan           = "lan_test_log.txt"
@@ -2270,13 +2254,7 @@ function Invoke-SingleTest {
         }
     }
 
-    $quotedScript = if ($psScript -match '[\s"]') {
-        '"' + ($psScript -replace '"', '\"') + '"'
-    } else {
-        $psScript
-    }
-    $argumentText = ConvertTo-ArgumentText -Arguments $psArguments
-    $processArguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $quotedScript $argumentText"
+    $processArguments = Get-TestScriptArgumentText -ScriptPath $psScript -Arguments $psArguments
     $stderrFile = "$logFile.stderr.tmp"
     Remove-Item -LiteralPath $logFile, $stderrFile -Force -ErrorAction SilentlyContinue
 
@@ -2286,6 +2264,7 @@ function Invoke-SingleTest {
     $stderr = ""
     $powerSession = $null
     $attemptedTests = $false
+    $proc = $null
     try {
         if ($Test.Requires -eq 'emulator') {
             # Shareware owners replace the disposable default set; restore retail prerequisites between owners
@@ -2307,6 +2286,8 @@ function Invoke-SingleTest {
         else { $startArguments.NoNewWindow = $true }
         $proc = Start-Process @startArguments
         $attemptedTests = $true
+        # Windows PowerShell loses ExitCode if the process handle is first opened after exit.
+        if ($PSVersionTable.PSEdition -eq 'Desktop') { $null = $proc.Handle }
 
         if (-not $proc.WaitForExit($testTimeout * 1000)) {
             $timedOut = $true
@@ -2317,7 +2298,6 @@ function Invoke-SingleTest {
             $exitCode = $proc.ExitCode
         }
 
-        $proc.Dispose()
         $stdout = Read-SharedProcessOutput -Path $logFile
         $stderr = Read-SharedProcessOutput -Path $stderrFile
         $stderrMerged = -not $stderr -or (Add-SharedProcessOutput -Path $logFile -Text $stderr)
@@ -2341,6 +2321,7 @@ function Invoke-SingleTest {
         Add-SharedProcessOutput -Path $logFile -Text "EXCEPTION: $_" | Out-Null
         Write-Host "  EXCEPTION: $_" -ForegroundColor Red
     } finally {
+        if ($proc) { $proc.Dispose() }
         Stop-AndroidTestPowerSession -Session $powerSession
         $script:activePowerSession = $null
     }
@@ -2349,9 +2330,8 @@ function Invoke-SingleTest {
     $script:completedTestSeconds += $sw.Elapsed.TotalSeconds
     $elapsed = $sw.Elapsed.ToString($(if ($sw.Elapsed.TotalHours -ge 1) { "hh\:mm\:ss" } else { "mm\:ss" }))
 
-    $skipMarker = [regex]::Match("$stdout`n$stderr", '(?m)^RESULT:\s*SKIP(?:\s*\((?<reason>[^\r\n]*)\))?')
-    $skipDeclared = $skipMarker.Success
-    $status = Get-TestStatusFromExitCode -ExitCode $exitCode -TimedOut $timedOut -SkipDeclared $skipDeclared
+    $outcome = Get-TestProcessOutcome -ExitCode $exitCode -TimedOut $timedOut -Stdout $stdout -Stderr $stderr
+    $status = $outcome.Status
     $color = switch ($status) {
         "PASS" { "Green" }
         "SKIP" { [void]($script:skipCount++); "DarkYellow" }
@@ -2373,9 +2353,7 @@ function Invoke-SingleTest {
     $result = @{
         Name = $name; Type = $Test.Type; Status = $status
         ExitCode = $exitCode; Elapsed = $elapsed; LogFile = $logFile; Notes = $notes; AttemptedTests = $attemptedTests
-        Reason = if ($status -eq "SKIP" -and $skipMarker.Groups["reason"].Success) {
-            $skipMarker.Groups["reason"].Value
-        } else { "" }
+        Reason = $outcome.Reason
     }
     $script:results += $result
     Save-SuiteTestEvidence -Test $Test -Result $result -StartedUtc $testStartedUtc -SourceSha256 $sourceSha256

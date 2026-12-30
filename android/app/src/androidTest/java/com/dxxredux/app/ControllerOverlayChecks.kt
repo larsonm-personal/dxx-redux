@@ -51,19 +51,71 @@ internal class ControllerOverlayChecks(
         }
     }
 
+    private fun dispatchTouch(
+        view: View,
+        action: Int,
+        x: Float,
+        y: Float,
+    ): Boolean {
+        val now = SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(now, now, action, x, y, 0)
+        return try {
+            view.dispatchTouchEvent(event)
+        } finally {
+            event.recycle()
+        }
+    }
+
     private fun touch(
-        view: TouchOverlayView,
+        view: View,
         action: Int,
         x: Float,
         y: Float,
     ) {
-        val now = SystemClock.uptimeMillis()
-        val event = MotionEvent.obtain(now, now, action, x, y, 0)
-        try {
-            check(view.dispatchTouchEvent(event)) { "Overlay did not consume touch action $action" }
-        } finally {
-            event.recycle()
-        }
+        check(dispatchTouch(view, action, x, y)) { "Overlay did not consume touch action $action" }
+    }
+
+    private fun checkMultiplayerButtons() {
+        val context = instrumentation.targetContext
+        var accepted = 0
+        val accept =
+            AcceptJoinButtonView(context).apply {
+                setOnClickListener { accepted++ }
+                layout(0, 0, 1000, 600)
+            }
+        check(!dispatchTouch(accept, MotionEvent.ACTION_DOWN, 500f, 30f))
+        accept.callsign = "First"
+        touch(accept, MotionEvent.ACTION_DOWN, 500f, 30f)
+        accept.callsign = "Second"
+        dispatchTouch(accept, MotionEvent.ACTION_UP, 500f, 30f)
+        check(accepted == 0) { "A tap for one player accepted a different player" }
+
+        touch(accept, MotionEvent.ACTION_DOWN, 500f, 30f)
+        accept.callsign = "Second"
+        touch(accept, MotionEvent.ACTION_UP, 500f, 30f)
+        check(accepted == 1)
+        touch(accept, MotionEvent.ACTION_DOWN, 500f, 30f)
+        accept.callsign = ""
+        accept.callsign = "Second"
+        dispatchTouch(accept, MotionEvent.ACTION_UP, 500f, 30f)
+        check(accepted == 1)
+
+        var started = 0
+        val start =
+            StartGameButtonView(context).apply {
+                setOnClickListener { started++ }
+                layout(0, 0, 1000, 600)
+            }
+        check(!dispatchTouch(start, MotionEvent.ACTION_DOWN, 0f, 0f))
+        touch(start, MotionEvent.ACTION_DOWN, 500f, 555f)
+        touch(start, MotionEvent.ACTION_CANCEL, 500f, 555f)
+        dispatchTouch(start, MotionEvent.ACTION_UP, 500f, 555f)
+        touch(start, MotionEvent.ACTION_DOWN, 500f, 555f)
+        touch(start, MotionEvent.ACTION_UP, 0f, 0f)
+        check(started == 0)
+        touch(start, MotionEvent.ACTION_DOWN, 500f, 555f)
+        touch(start, MotionEvent.ACTION_UP, 500f, 555f)
+        check(started == 1)
     }
 
     private fun tap(
@@ -85,7 +137,11 @@ internal class ControllerOverlayChecks(
 
     fun run() {
         val context = instrumentation.targetContext
-        onMain { checkMusicVolumeTouches(context) }
+        checkPilotFiles(context)
+        onMain {
+            checkMultiplayerButtons()
+            checkMusicVolumeTouches(context)
+        }
         val files = listOf("touch_layout.json", "touch_layout_slots.json").map { File(context.filesDir, it) }
         val snapshots = files.associateWith { if (it.exists()) it.readBytes() else null }
         val controllerLayout =
@@ -269,7 +325,7 @@ internal class ControllerOverlayChecks(
         val presets = TouchLayoutRepository.loadBundledPresets(context)
         val full = presets.first { it.name == DEFAULT_TOUCH_PRESET_NAME }
         val menus = presets.first { isControllerMenuOnlyTouchLayout(it) }
-        val bindings = loadDefaultBindings(context)
+        val bindings = loadDefaultControllerConfig(context).bindings
         val available =
             ControllerInputAvailability(
                 connected = true,
@@ -277,7 +333,7 @@ internal class ControllerOverlayChecks(
                 axes = AXIS_CONTROLS.values.associateWith { setOf(false, true) },
             )
         for (game in listOf("d1", "d2")) {
-            val covered = controllerTouchCoverage(bindings, emptySet(), available, game)
+            val covered = controllerTouchCoverage(ControllerMapping(bindings), available, game)
             val filtered = effectiveTouchOverlayLayout(full, menus, true, true, covered, game)
             check(filtered.sticks.isEmpty()) { "$game: default sticks not covered" }
             check(

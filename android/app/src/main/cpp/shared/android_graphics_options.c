@@ -17,6 +17,7 @@
 #include "graphics_config_transaction.h"
 #include "palette.h"
 #include "playsave.h"
+#include "playsave_android_shared.h"
 #include "render.h"
 
 static int clamp_bool(int value)

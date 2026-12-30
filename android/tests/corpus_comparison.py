@@ -15,6 +15,7 @@ import subprocess
 import sys
 
 from nightly_regression_catalog import baselines, stage_archives
+from guidebot_routing_catalog import checkout_exclusions, digest as file_hash, level_rows
 from nightly_regression_corpus import _metadata_baseline, freeze_oracles, require_unchanged_oracles
 from retail_ci_assets import baseline as retail_baseline, inventory as retail_inventory
 
@@ -36,11 +37,6 @@ def write(path, value):
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
-
-
-def file_hash(path):
-    with Path(path).open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def config():
@@ -94,6 +90,9 @@ def headers(document, excluded=("levels",)):
 
 
 def manifest(base, candidate, settings):
+    exclusions = checkout_exclusions(base)
+    if exclusions != checkout_exclusions(candidate):
+        raise ValueError("Routing exclusion editions differ between checkouts")
     retail = [retail_inventory(repo / "game_data/retail-ci", retail_baseline(ROOT)) for repo in (base, candidate)]
     if (
         any(item["matches_tested_edition"] is not True for item in retail)
@@ -113,10 +112,6 @@ def manifest(base, candidate, settings):
             simulation.exists() and simulation.read_bytes() != other_simulation.read_bytes()
         ):
             raise ValueError("Committed simulation references differ")
-        if simulation.exists():
-            for identity, level in levels(read(simulation)).items():
-                if level.get("route_input_sha256"):
-                    route_duplicates.setdefault(level["route_input_sha256"], []).append(relative + "|" + identity)
         archive = next(
             (left.with_suffix(ext) for ext in (".zip", ".7z", ".rar") if left.with_suffix(ext).is_file()), None
         )
@@ -125,7 +120,19 @@ def manifest(base, candidate, settings):
         if archive and file_hash(right.with_suffix(archive.suffix)) != archive_hash:
             raise ValueError("Staged archive bytes differ")
         shard = min(range(len(loads)), key=lambda index: loads[index])
-        expected = levels(read(left))
+        document = read(left)
+        expected = levels(document)
+        rejected = {}
+        excluded = exclusions.get(relative.casefold(), {})
+        for key, row in level_rows(document):
+            if key in excluded:
+                identity = f"{key[0]}|{row['level_num']}|{row['level_file']}"
+                rejected[identity] = excluded[key]
+                del expected[identity]
+        if simulation.exists():
+            for identity, level in levels(read(simulation)).items():
+                if identity not in rejected and level.get("route_input_sha256"):
+                    route_duplicates.setdefault(level["route_input_sha256"], []).append(relative + "|" + identity)
         available = builtin or archive is not None
         if available:
             loads[shard] += len(expected)
@@ -133,6 +140,7 @@ def manifest(base, candidate, settings):
             {
                 "baseline": relative,
                 "levels": sorted(expected),
+                "excluded_levels": rejected,
                 "metadata_sha256": file_hash(left),
                 "simulation_sha256": file_hash(simulation) if simulation.exists() else None,
                 "archive_sha256": archive_hash,
@@ -260,18 +268,20 @@ def collect(repo, entry, settings, work, evidence):
     route_summary = route / "summary.json"
     summary = read(route_summary) if route_summary.is_file() else {}
     result["selection"] = summary.get("selected_work_items", [])
+    excluded = entry.get("excluded_levels", {})
+    excluded_work = {relative + "|" + key for key in excluded}
     if (
         summary.get("write_regression") is not False
         or summary.get("changed_files")
-        or set(result["selection"]) != {relative + "|" + key for key in entry["levels"]}
+        or set(result["selection"]) - excluded_work != {relative + "|" + key for key in entry["levels"]}
     ):
         result["incomplete"] = "selection_or_oracle_contract_changed"
     result_file = route / "results" / baseline.with_suffix(".simulation.json").name
     if result_file.is_file():
         simulation = read(result_file)
-        result["levels"] = levels(simulation)
+        result["levels"] = {key: row for key, row in levels(simulation).items() if key not in excluded}
         # Aggregate status/counts describe other levels; compare canonical headers per target
-        result["simulation_headers"] = headers(simulation, ("levels", "status", "level_counts"))
+        result["simulation_headers"] = headers(simulation, ("levels", "status", "level_counts", "excluded_levels"))
         write(evidence / "simulation.json", simulation)
     for identity in entry["levels"]:
         safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", relative + "|" + identity)
@@ -307,8 +317,8 @@ def collect(repo, entry, settings, work, evidence):
 
 def compare(entry, before, after):
     rows = []
-    identities = sorted(set(entry["levels"]) | set(before.get("levels", {})) | set(after.get("levels", {})))
-    for identity in identities:
+    identities = set(entry["levels"]) | set(before.get("levels", {})) | set(after.get("levels", {}))
+    for identity in sorted(identities.difference(entry.get("excluded_levels", {}))):
         target = identity.split("|", 1)[0]
         simulation_headers = [side.get("simulation_headers", {}).get(target) for side in (before, after)]
         metadata_headers = [side.get("metadata_headers", {}).get(target) for side in (before, after)]
@@ -469,6 +479,13 @@ def aggregate(root, settings):
         raise ValueError("Result ledger omitted catalog levels")
     if len({r["identity"] for r in rows}) != len(rows):
         raise ValueError("Duplicate result identity")
+    excluded = {
+        entry["baseline"] + "|" + key: reason
+        for entry in manifests[0]["entries"]
+        for key, reason in entry.get("excluded_levels", {}).items()
+    }
+    if any(row["identity"] in excluded for row in rows):
+        raise ValueError("A reviewed routing exclusion entered the result ledger")
     counts = {
         kind: sum(r["classification"] == kind for r in rows)
         for kind in ("unchanged", "changed", "improvement", "regression", "nondeterministic", "uncovered", "incomplete")
@@ -476,6 +493,7 @@ def aggregate(root, settings):
     result = {
         "settings": settings,
         "counts": counts,
+        "excluded_levels": excluded,
         "qualification": "manual_review_required",
         "all_catalog_covered": not counts["uncovered"] and not counts["incomplete"],
         "metadata_changes": sum(bool(r.get("metadata_changed")) for r in rows),
@@ -519,4 +537,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

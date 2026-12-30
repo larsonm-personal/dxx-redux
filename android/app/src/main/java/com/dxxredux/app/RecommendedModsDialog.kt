@@ -154,7 +154,7 @@ internal fun RecommendedModsDialog(
                         )
                     }
                 }
-                SetupScrollArrows(scrollState)
+                SharedScrollArrows(scrollState)
             }
         },
     )

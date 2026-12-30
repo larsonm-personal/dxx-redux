@@ -1,8 +1,6 @@
 #ifndef COOP_RESTORE_HUD_H
 #define COOP_RESTORE_HUD_H
 
-#include "../multi_save_transfer_progress.h"
-
 /* Called with GAME_FONT and the HUD canvas, like the adjacent status text */
 static void coop_restore_draw_download_bar(const char *message, int y, int percent)
 {

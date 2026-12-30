@@ -3,15 +3,11 @@ package com.dxxredux.app
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.os.Handler
-import android.os.Looper
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.View
 import org.json.JSONObject
 
 internal enum class VideoInfoControllerAction {
@@ -165,9 +161,9 @@ internal fun videoInfoMultiplierText(
  *
  * Toggle via admin tray (ADMIN_VIDEO_INFO).
  */
-class VideoInfoOverlay(
+internal class VideoInfoOverlay(
     context: Context,
-) : View(context) {
+) : PollingOverlay(context, POLL_INTERVAL_MS) {
     /** Provider that calls nativeGetVideoStats(). */
     var statsProvider: (() -> IntArray?)? = null
     var texturePackProvider: (() -> String?)? = null
@@ -185,51 +181,50 @@ class VideoInfoOverlay(
     /** Queued or trial values, so polling cannot undo edits before the candidate is applied */
     var queuedGraphicsProvider: (() -> Map<String, Int>)? = null
 
-    private val handler = Handler(Looper.getMainLooper())
-    private var polling = false
-    private var resumePollingAfterSuspend = false
+    // Indices match android_overlay_capture_video in jni_main.c
+    private var snapshot = IntArray(VIDEO_STATE_SIZE)
+    private val fps: Int get() = snapshot[0]
+    private val totalLoaded: Int get() = snapshot[1]
+    private val hiresCount: Int get() = snapshot[2]
+    private val maxHiresW: Int get() = snapshot[3]
+    private val maxHiresH: Int get() = snapshot[4]
+    private val glMaxTexSize: Int get() = snapshot[5]
+    private val texMemoryKb: Int get() = snapshot[6]
+    private val renderW: Int get() = snapshot[7]
+    private val renderH: Int get() = snapshot[8]
+    private val displayW: Int get() = snapshot[9]
+    private val displayH: Int get() = snapshot[10]
+    private val frameTimeUs: Int get() = snapshot[11]
+    private val frameTimeAvg: Int get() = snapshot[12]
+    private val frameTimeMax: Int get() = snapshot[13]
+    private val texBinds: Int get() = snapshot[14]
+    private val texBindReuse: Int get() = snapshot[15]
+    private val drawPolys: Int get() = snapshot[16]
+    private val cacheTimeMs: Int get() = snapshot[17]
+    private val gpuTimeUs: Int get() = snapshot[22]
+    private val gpuTimerAvailable: Int get() = snapshot[23]
+    private val shaderSwitches: Int get() = snapshot[24]
+    private val maskDraws: Int get() = snapshot[25]
+    private val colorDepth: Int get() = snapshot[26]
+    private val swapTimeUs: Int get() = snapshot[32]
+    private val resolveTimeUs: Int get() = snapshot[33]
+    private val glErrorTimeUs: Int get() = snapshot[34]
+    private val cacheKtxMs: Int get() = snapshot[35]
+    private val cachePngMs: Int get() = snapshot[36]
+    private val cacheUploadMs: Int get() = snapshot[37]
+    private val cacheMaskMs: Int get() = snapshot[38]
+    private val msaaEffective: Int get() = snapshot[39]
 
-    // Cached stats from last poll
-    private var fps = 0
-    private var totalLoaded = 0
-    private var hiresCount = 0
-    private var maxHiresW = 0
-    private var maxHiresH = 0
-    private var glMaxTexSize = 0
-    private var texMemoryKb = 0
-    private var renderW = 0
-    private var renderH = 0
-    private var displayW = 0
-    private var displayH = 0
-    private var frameTimeUs = 0
-    private var frameTimeAvg = 0
-    private var frameTimeMax = 0
-    private var texBinds = 0
-    private var texBindReuse = 0
-    private var drawPolys = 0
-    private var cacheTimeMs = 0
+    // Keep pending graphics edits visible until the engine accepts them
     private var anisoLevel = 0
-    private val anisoMax: Int get() = capabilities?.anisoChoiceMax ?: 0
     private var msaaLevel = 0
-    private val msaaMax: Int get() = capabilities?.msaaChoiceMax ?: 0
-    private var msaaEffective = 0
-    private var gpuTimeUs = 0
-    private var gpuTimerAvailable = 0
-    private var shaderSwitches = 0
-    private var maskDraws = 0
-    private var colorDepth = 16
     private var texFiltLevel = 0
-    private var swapTimeUs = 0
-    private var resolveTimeUs = 0
-    private var glErrorTimeUs = 0
-    private var cacheKtxMs = 0
-    private var cachePngMs = 0
-    private var cacheUploadMs = 0
-    private var cacheMaskMs = 0
+    private var mergedWallMode = 0
+    private val anisoMax: Int get() = capabilities?.anisoChoiceMax ?: 0
+    private val msaaMax: Int get() = capabilities?.msaaChoiceMax ?: 0
 
     // Labels toggle button state and hit region
     private var labelsOn = false
-    private var mergedWallMode = 0
     private var showDebugControls = false
     private var buttonPressed = false
     private var anisoPressed = false
@@ -247,82 +242,27 @@ class VideoInfoOverlay(
     private val mergedWallTapRect = RectF()
     private val panelBounds = RectF()
 
-    private val pollRunnable =
-        object : Runnable {
-            override fun run() {
-                if (!polling) return
-                DormancyDiagnostics.recordIndependentOverlayPoll()
-                try {
-                    val stats = statsProvider?.invoke()
-                    texturePacks = texturePackProvider?.invoke()?.let { JSONObject(it) } ?: JSONObject()
-                    capabilities = capabilitiesProvider?.invoke()
-                    if (stats != null && stats.size >= 11) {
-                        fps = stats[0]
-                        totalLoaded = stats[1]
-                        hiresCount = stats[2]
-                        maxHiresW = stats[3]
-                        maxHiresH = stats[4]
-                        glMaxTexSize = stats[5]
-                        texMemoryKb = stats[6]
-                        renderW = stats[7]
-                        renderH = stats[8]
-                        displayW = stats[9]
-                        displayH = stats[10]
-                    }
-                    if (stats != null && stats.size >= 18) {
-                        frameTimeUs = stats[11]
-                        frameTimeAvg = stats[12]
-                        frameTimeMax = stats[13]
-                        texBinds = stats[14]
-                        texBindReuse = stats[15]
-                        drawPolys = stats[16]
-                        cacheTimeMs = stats[17]
-                    }
-                    if (stats != null && stats.size >= 20) {
-                        anisoLevel = stats[18]
-                    }
-                    if (stats != null && stats.size >= 22) {
-                        msaaLevel = stats[20]
-                        msaaEffective = if (stats.size > 39) stats[39] else msaaLevel
-                    }
-                    if (stats != null && stats.size >= 24) {
-                        gpuTimeUs = stats[22]
-                        gpuTimerAvailable = stats[23]
-                    }
-                    if (stats != null && stats.size >= 26) {
-                        shaderSwitches = stats[24]
-                        maskDraws = stats[25]
-                    }
-                    if (stats != null && stats.size >= 27) {
-                        colorDepth = stats[26]
-                    }
-                    if (stats != null && stats.size >= 28) {
-                        texFiltLevel = stats[27]
-                    }
-                    if (stats != null && stats.size >= 31) {
-                        mergedWallMode = stats[30]
-                    }
-                    if (stats != null && stats.size >= 39) {
-                        swapTimeUs = stats[32]
-                        resolveTimeUs = stats[33]
-                        glErrorTimeUs = stats[34]
-                        cacheKtxMs = stats[35]
-                        cachePngMs = stats[36]
-                        cacheUploadMs = stats[37]
-                        cacheMaskMs = stats[38]
-                    }
-                    queuedGraphicsProvider?.invoke()?.let { queued ->
-                        queued["TexFilt"]?.let { texFiltLevel = it }
-                        queued["AnisoLevel"]?.let { anisoLevel = it }
-                        queued["MsaaLevel"]?.let { msaaLevel = it }
-                    }
-                } catch (_: Exception) {
-                    // JNI not ready yet
-                }
-                invalidate()
-                handler.postDelayed(this, POLL_INTERVAL_MS)
+    override fun poll() {
+        try {
+            val stats = statsProvider?.invoke()
+            texturePacks = texturePackProvider?.invoke()?.let { JSONObject(it) } ?: JSONObject()
+            capabilities = capabilitiesProvider?.invoke()
+            if (stats != null && stats.size >= VIDEO_STATE_SIZE) {
+                snapshot = stats
+                anisoLevel = stats[18]
+                msaaLevel = stats[20]
+                texFiltLevel = stats[27]
+                mergedWallMode = stats[30]
             }
+            queuedGraphicsProvider?.invoke()?.let { queued ->
+                queued["TexFilt"]?.let { texFiltLevel = it }
+                queued["AnisoLevel"]?.let { anisoLevel = it }
+                queued["MsaaLevel"]?.let { msaaLevel = it }
+            }
+        } catch (_: Exception) {
+            // JNI not ready yet
         }
+    }
 
     internal fun controllerNavigationState(): Map<String, Any> =
         mapOf(
@@ -340,38 +280,14 @@ class VideoInfoOverlay(
             "video_aniso_available" to (anisoMax > 1),
         )
 
-    fun show() {
-        visibility = VISIBLE
+    override fun show() {
+        super.show()
         selectedControllerAction = activeControllerActions().firstOrNull()
-        if (!polling) {
-            polling = true
-            handler.post(pollRunnable)
-        }
     }
 
-    fun hide() {
-        visibility = GONE
+    override fun hide() {
+        super.hide()
         selectedControllerAction = null
-        polling = false
-        handler.removeCallbacks(pollRunnable)
-    }
-
-    fun suspendPolling() {
-        resumePollingAfterSuspend = polling
-        polling = false
-        handler.removeCallbacks(pollRunnable)
-    }
-
-    fun resumePolling() {
-        if (resumePollingAfterSuspend && visibility == VISIBLE) {
-            polling = true
-            handler.post(pollRunnable)
-        }
-        resumePollingAfterSuspend = false
-    }
-
-    fun toggle() {
-        if (visibility == VISIBLE) hide() else show()
     }
 
     fun applyLauncherPrefs(prefs: SharedPreferences) {
@@ -386,56 +302,16 @@ class VideoInfoOverlay(
     }
 
     // Paints
-    private val bgPaint =
-        Paint().apply {
-            color = 0x88000000.toInt()
-            style = Paint.Style.FILL
-        }
-    private val titlePaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            typeface = android.graphics.Typeface.MONOSPACE
-        }
-    private val labelPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFAAAAAAu.toInt()
-            typeface = android.graphics.Typeface.MONOSPACE
-        }
-    private val valuePaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            typeface = android.graphics.Typeface.MONOSPACE
-        }
-    private val fpsGoodPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF44FF44u.toInt()
-            typeface = android.graphics.Typeface.MONOSPACE
-        }
-    private val fpsWarnPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFFFFF44u.toInt()
-            typeface = android.graphics.Typeface.MONOSPACE
-        }
-    private val fpsBadPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFFF4444u.toInt()
-            typeface = android.graphics.Typeface.MONOSPACE
-        }
-    private val btnNormalPaint =
-        Paint().apply {
-            color = 0x44FFFFFF
-            style = Paint.Style.FILL
-        }
-    private val btnPressedPaint =
-        Paint().apply {
-            color = 0x66FFFFFF
-            style = Paint.Style.FILL
-        }
-    private val btnFocusedPaint =
-        Paint().apply {
-            color = 0x55FFFFFF
-            style = Paint.Style.FILL
-        }
+    private val bgPaint = fillPaint(0x88000000.toInt())
+    private val titlePaint = monospacePaint()
+    private val labelPaint = monospacePaint(0xFFAAAAAAu.toInt())
+    private val valuePaint = monospacePaint()
+    private val fpsGoodPaint = monospacePaint(0xFF44FF44u.toInt())
+    private val fpsWarnPaint = monospacePaint(0xFFFFFF44u.toInt())
+    private val fpsBadPaint = monospacePaint(0xFFFF4444u.toInt())
+    private val btnNormalPaint = fillPaint(0x44FFFFFF)
+    private val btnPressedPaint = fillPaint(0x66FFFFFF)
+    private val btnFocusedPaint = fillPaint(0x55FFFFFF)
     private val btnFocusOutlinePaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFF00E676u.toInt()
@@ -1053,13 +929,15 @@ class VideoInfoOverlay(
         debugFlagSetter?.invoke("merged_wall_snapshot", MERGED_WALL_REQUEST_CAPTURE_VALUE)
         mergedWallTapFlashUntilMs = android.os.SystemClock.uptimeMillis() + SNAPSHOT_FLASH_MS
         invalidate()
-        handler.postDelayed(
+        postDelayed(
             { if (visibility == VISIBLE) invalidate() },
             SNAPSHOT_FLASH_MS,
         )
     }
 
     companion object {
+        // Keep synchronized with ANDROID_VIDEO_STATE_SIZE in jni_main.c
+        private const val VIDEO_STATE_SIZE = 40
         private const val POLL_INTERVAL_MS = 500L
         private const val SNAPSHOT_FLASH_MS = 900L
         private const val MERGED_WALL_REQUEST_CAPTURE_VALUE = 2

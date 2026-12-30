@@ -26,11 +26,7 @@ endif()
 
 if(NOT DXX_EXTRACT_DEPENDENCY_LIGHT)
     # ── LZMA SDK (for InnoSetup decompression) ───────────────────────────
-    dxx_verified_fetchcontent_declare(lzma_sdk LZMA_SDK)
-    FetchContent_GetProperties(lzma_sdk)
-    if(NOT lzma_sdk_POPULATED)
-        FetchContent_Populate(lzma_sdk)
-    endif()
+    dxx_verified_source_tree(lzma_sdk LZMA_SDK)
 
     # Build the LZMA SDK C files we need as a static library
     add_library(
@@ -62,26 +58,19 @@ if(NOT DXX_EXTRACT_DEPENDENCY_LIGHT)
 
     # The rewind wrapper test supplies controlled PHYSFS function implementations, but it must
     # compile against the same public declarations as the application.
-    dxx_verified_fetchcontent_declare(physfs_test_headers PHYSFS)
-    FetchContent_GetProperties(physfs_test_headers)
-    if(NOT physfs_test_headers_POPULATED)
-        FetchContent_Populate(physfs_test_headers)
-    endif()
+    dxx_verified_source_tree(physfs_test_headers PHYSFS)
 
     # ── StuffIt corpus (desktop regression only) ─────────────────────────
-    dxx_verified_fetchcontent_declare(stuffit_test_files STUFFIT_TEST_FILES)
-    FetchContent_GetProperties(stuffit_test_files)
-    if(NOT stuffit_test_files_POPULATED)
-        FetchContent_Populate(stuffit_test_files)
-    endif()
+    dxx_verified_source_tree(stuffit_test_files STUFFIT_TEST_FILES)
     file(TO_CMAKE_PATH "${stuffit_test_files_SOURCE_DIR}" STUFFIT_TEST_FILES_DIR)
 
 endif()
 
 # ── Library sources (shared by all test executables) ─────────────────
+set(CUE_IMAGE_SOURCES cd_read_contract.c cue_parser.c cue_image.c)
+set(CD_CLI_SOURCES cd_cli.c sha1.c ${CUE_IMAGE_SOURCES})
+
 set(EXTRACT_SOURCES
-    ${CMAKE_CURRENT_SOURCE_DIR}/cd_read_contract.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/cue_parser.c
     ${CMAKE_CURRENT_SOURCE_DIR}/extract_attempt_budget.c
     ${CMAKE_CURRENT_SOURCE_DIR}/game_file_extensions.c
     ${CMAKE_CURRENT_SOURCE_DIR}/hfs_reader.c
@@ -106,8 +95,8 @@ if(MSVC)
 endif()
 
 # ── extract_cd ───────────────────────────────────────────────────────
-add_executable(extract_cd ${CMAKE_CURRENT_SOURCE_DIR}/extract_cd.c
-                          ${CMAKE_CURRENT_SOURCE_DIR}/sha1.c ${EXTRACT_SOURCES})
+add_executable(extract_cd ${CMAKE_CURRENT_SOURCE_DIR}/extract_cd.c ${CD_CLI_SOURCES}
+                          ${EXTRACT_SOURCES})
 target_include_directories(extract_cd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ── test_sow_direct ─────────────────────────────────────────────────
@@ -131,16 +120,15 @@ add_executable(
 target_include_directories(test_sow_integrity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ── test_hfs ───────────────────────────────────────────────────────
-add_executable(
-    test_hfs ${CMAKE_CURRENT_SOURCE_DIR}/test_hfs.c ${CMAKE_CURRENT_SOURCE_DIR}/cue_parser.c
-             ${CMAKE_CURRENT_SOURCE_DIR}/hfs_reader.c)
+add_executable(test_hfs ${CMAKE_CURRENT_SOURCE_DIR}/test_hfs.c ${CUE_IMAGE_SOURCES}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/hfs_reader.c)
 target_include_directories(test_hfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(test_hfs PRIVATE HFS_READER_TESTING)
 
 # ── test_sti2 ──────────────────────────────────────────────────────
 add_executable(
     test_sti2
-    ${CMAKE_CURRENT_SOURCE_DIR}/test_sti2.c ${CMAKE_CURRENT_SOURCE_DIR}/cue_parser.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_sti2.c ${CUE_IMAGE_SOURCES}
     ${CMAKE_CURRENT_SOURCE_DIR}/extract_attempt_budget.c ${CMAKE_CURRENT_SOURCE_DIR}/hfs_reader.c
     ${CMAKE_CURRENT_SOURCE_DIR}/mac_hfs_extract.c ${CMAKE_CURRENT_SOURCE_DIR}/sti2_extract.c)
 target_include_directories(test_sti2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -217,16 +205,18 @@ endif()
 add_test(NAME sow_huffman_tests COMMAND test_sow_huffman)
 add_test(NAME sow_integrity_tests COMMAND test_sow_integrity)
 if(NOT DXX_EXTRACT_DEPENDENCY_LIGHT)
-    set(SOW_RETAIL_FIXTURE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../game_data/DESCENT2.SOW")
+    set(DXX_TEST_GAME_DATA_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../game_data"
+        CACHE PATH "Directory containing optional local game data for extraction tests")
+    set(SOW_RETAIL_FIXTURE "${DXX_TEST_GAME_DATA_ROOT}/DESCENT2.SOW")
     set(SOW_SPLIT_FIXTURE_DIR
-        "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../game_data/CD images/Descent II (USA) (3-Level Interactive Preview)/data_tracks/sowstuff"
+        "${DXX_TEST_GAME_DATA_ROOT}/CD images/Descent II (USA) (3-Level Interactive Preview)/data_tracks/sowstuff"
     )
     add_test(
         NAME sow_real_media_tests
         COMMAND
             ${CMAKE_COMMAND} -DTEST_SOW_DIRECT=$<TARGET_FILE:test_sow_direct>
             "-DRETAIL_SOW=${SOW_RETAIL_FIXTURE}" "-DSPLIT_SOW_DIR=${SOW_SPLIT_FIXTURE_DIR}"
-            "-DFLIGHT_SOW_DIR=${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../game_data/CD images/Descent - Test Flight (USA)/data_tracks"
+            "-DFLIGHT_SOW_DIR=${DXX_TEST_GAME_DATA_ROOT}/CD images/Descent - Test Flight (USA)/data_tracks"
             -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/sow_real_media_tests -P
             ${CMAKE_CURRENT_SOURCE_DIR}/test_sow_real_media.cmake)
     set_tests_properties(
@@ -266,8 +256,7 @@ add_executable(
     ${CMAKE_CURRENT_SOURCE_DIR}/game_file_extensions.c)
 target_include_directories(test_stuffit_direct PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 if(NOT DXX_EXTRACT_DEPENDENCY_LIGHT)
-    set(DEMO_INSTALLER_DIR
-        "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../game_data/demo installers")
+    set(DEMO_INSTALLER_DIR "${DXX_TEST_GAME_DATA_ROOT}/demo installers")
     set(MAC_STUFFIT_ORACLE_FILE "${DEMO_INSTALLER_DIR}/mac_stuffit_oracles.json")
     add_test(
         NAME stuffit_demo_oracle_tests
@@ -313,61 +302,21 @@ if(NOT DXX_EXTRACT_DEPENDENCY_LIGHT)
     target_link_libraries(test_pkg_toc_bounds PRIVATE ZLIB::ZLIB)
     target_compile_definitions(test_pkg_toc_bounds PRIVATE PKG_READER_TESTING=1)
 
-    set(GOG_D1_INSTALLER
-        "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../game_data/gog installers/setup_descent_1.4a_(16596).exe"
-    )
+    set(GOG_D1_INSTALLER "${DXX_TEST_GAME_DATA_ROOT}/gog installers/setup_descent_1.4a_(16596).exe")
     set(GOG_D2_INSTALLER
-        "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../game_data/gog installers/setup_descent_2_1.1_(16596).exe"
-    )
+        "${DXX_TEST_GAME_DATA_ROOT}/gog installers/setup_descent_2_1.1_(16596).exe")
     add_test(NAME gog_fd_tests COMMAND test_gog_fd "${GOG_D1_INSTALLER}" "${GOG_D2_INSTALLER}")
     add_test(NAME pkg_toc_bound_tests COMMAND test_pkg_toc_bounds)
 
     # ── Chromaprint (audio fingerprinting, uses bundled KissFFT) ─────────
-    dxx_verified_fetchcontent_declare(chromaprint CHROMAPRINT)
-    FetchContent_GetProperties(chromaprint)
-    if(NOT chromaprint_POPULATED)
-        FetchContent_Populate(chromaprint)
-    endif()
+    dxx_verified_source_tree(chromaprint CHROMAPRINT)
 
-    set(_CP_SRC ${chromaprint_SOURCE_DIR}/src)
-    add_library(
-        chromaprint STATIC
-        ${_CP_SRC}/chromaprint.cpp
-        ${_CP_SRC}/audio_processor.cpp
-        ${_CP_SRC}/chroma.cpp
-        ${_CP_SRC}/chroma_filter.cpp
-        ${_CP_SRC}/chroma_resampler.cpp
-        ${_CP_SRC}/fft.cpp
-        ${_CP_SRC}/fft_lib_kissfft.cpp
-        ${_CP_SRC}/fingerprint_calculator.cpp
-        ${_CP_SRC}/fingerprint_compressor.cpp
-        ${_CP_SRC}/fingerprint_decompressor.cpp
-        ${_CP_SRC}/fingerprint_matcher.cpp
-        ${_CP_SRC}/fingerprinter.cpp
-        ${_CP_SRC}/fingerprinter_configuration.cpp
-        ${_CP_SRC}/image_builder.cpp
-        ${_CP_SRC}/silence_remover.cpp
-        ${_CP_SRC}/simhash.cpp
-        ${_CP_SRC}/spectrum.cpp
-        ${_CP_SRC}/utils/base64.cpp
-        ${chromaprint_SOURCE_DIR}/src/3rdparty/kissfft/kiss_fft.c
-        ${chromaprint_SOURCE_DIR}/src/3rdparty/kissfft/kiss_fftr.c
-        ${chromaprint_SOURCE_DIR}/src/avresample/resample2.c)
+    include(${CMAKE_CURRENT_LIST_DIR}/../../../../../../cmake/chromaprint.cmake)
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/chromaprint_config/config.h"
          "#ifndef CHROMAPRINT_CONFIG_H\n" "#define CHROMAPRINT_CONFIG_H\n" "#define HAVE_ROUND 1\n"
          "#define USE_KISSFFT 1\n" "#define USE_INTERNAL_AVRESAMPLE 1\n" "#endif\n")
-    target_include_directories(
-        chromaprint
-        PUBLIC ${chromaprint_SOURCE_DIR}/src
-        PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/chromaprint_config
-                ${chromaprint_SOURCE_DIR}/src/3rdparty/kissfft
-                ${chromaprint_SOURCE_DIR}/src/3rdparty/kissfft/tools)
-    target_compile_definitions(chromaprint PRIVATE HAVE_CONFIG_H HAVE_LRINTF)
-    if(MSVC)
-        target_compile_options(chromaprint PRIVATE /w)
-    else()
-        target_compile_options(chromaprint PRIVATE -w)
-    endif()
+    dxx_add_chromaprint(STATIC "${CMAKE_CURRENT_BINARY_DIR}/chromaprint_config")
+    target_compile_definitions(chromaprint PRIVATE HAVE_LRINTF)
 
     # ── Single-file PCM decoders (minimp3, stb_vorbis, dr_flac) ─────────
     set(_DECODERS_DIR "${CMAKE_CURRENT_BINARY_DIR}/pcm_decoders")
@@ -383,14 +332,9 @@ if(NOT DXX_EXTRACT_DEPENDENCY_LIGHT)
     # ── fingerprint_cd ───────────────────────────────────────────────────
     add_executable(
         fingerprint_cd
-        ${CMAKE_CURRENT_SOURCE_DIR}/fingerprint_cd.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/sha1.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/cd_read_contract.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/cue_parser.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/json_writer.c
-        ${SHARED_DIR}/pcm_decoders.c
-        ${SHARED_DIR}/fingerprint_gen.c
-        ${_DECODERS_DIR}/stb_vorbis.c)
+        ${CMAKE_CURRENT_SOURCE_DIR}/fingerprint_cd.c ${CD_CLI_SOURCES}
+        ${CMAKE_CURRENT_SOURCE_DIR}/json_writer.c ${SHARED_DIR}/pcm_decoders.c
+        ${SHARED_DIR}/fingerprint_gen.c ${_DECODERS_DIR}/stb_vorbis.c)
     target_include_directories(fingerprint_cd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SHARED_DIR}
                                                       ${_DECODERS_DIR})
     target_compile_definitions(fingerprint_cd PRIVATE CHROMAPRINT_NODLL)
@@ -549,11 +493,7 @@ target_include_directories(test_merged_wall_geometry_hit
                            PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../shared)
 add_test(NAME merged_wall_geometry_hit_tests COMMAND test_merged_wall_geometry_hit)
 if(NOT DXX_EXTRACT_DEPENDENCY_LIGHT)
-    dxx_verified_fetchcontent_declare(tinysoundfont_test TINYSOUNDFONT)
-    FetchContent_GetProperties(tinysoundfont_test)
-    if(NOT tinysoundfont_test_POPULATED)
-        FetchContent_Populate(tinysoundfont_test)
-    endif()
+    dxx_verified_source_tree(tinysoundfont_test TINYSOUNDFONT)
     add_executable(
         test_midi_seek_timeline
         ${CMAKE_CURRENT_SOURCE_DIR}/../shared/test_midi_seek_timeline.c
@@ -713,8 +653,7 @@ if(NOT DXX_EXTRACT_DEPENDENCY_LIGHT)
 
 endif()
 
-add_executable(test_cd_read_contract ${CMAKE_CURRENT_SOURCE_DIR}/test_cd_read_contract.c
-                                     ${CMAKE_CURRENT_SOURCE_DIR}/cd_read_contract.c)
+add_executable(test_cd_read_contract test_cd_read_contract.c ${CUE_IMAGE_SOURCES})
 target_include_directories(test_cd_read_contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 if(MSVC)
     target_compile_options(test_cd_read_contract PRIVATE /W4)

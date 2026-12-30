@@ -686,6 +686,43 @@
             },
         },
     },
+    // D-pad pitch and yaw share the assigned axes. Opposite presses cancel independently
+    { "action": "controller_input", "key": "DUP", "pressed": true },
+    { "action": "controller_input", "key": "DRIGHT", "pressed": true, "post_delay_ms": 150 },
+    {
+        "action": "assert",
+        "expect": {
+            "controller_commands.pitch": { "range": [0.994, 1.006] },
+            "controller_commands.yaw": { "range": [0.994, 1.006] },
+        },
+    },
+    { "action": "controller_input", "key": "DDOWN", "pressed": true },
+    { "action": "controller_input", "key": "DLEFT", "pressed": true, "post_delay_ms": 150 },
+    {
+        "action": "assert",
+        "expect": {
+            "controller_commands.pitch": { "range": [0, 0] },
+            "controller_commands.yaw": { "range": [0, 0] },
+        },
+    },
+    { "action": "controller_input", "key": "DUP", "pressed": false },
+    { "action": "controller_input", "key": "DRIGHT", "pressed": false, "post_delay_ms": 150 },
+    {
+        "action": "assert",
+        "expect": {
+            "controller_commands.pitch": { "range": [-1.006, -0.994] },
+            "controller_commands.yaw": { "range": [-1.006, -0.994] },
+        },
+    },
+    { "action": "controller_input", "key": "DDOWN", "pressed": false },
+    { "action": "controller_input", "key": "DLEFT", "pressed": false, "post_delay_ms": 150 },
+    {
+        "action": "assert",
+        "expect": {
+            "controller_commands.pitch": { "range": [0, 0] },
+            "controller_commands.yaw": { "range": [0, 0] },
+        },
+    },
     {
         "action": "log",
         "message": "Actual controller response preserves travel, precision, raw thresholds and mixed input",

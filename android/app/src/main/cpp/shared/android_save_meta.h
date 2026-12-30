@@ -130,6 +130,11 @@ void android_save_meta_format_description(char *out, size_t out_size,
 int android_save_meta_build(android_save_meta_disk *out,
                             const android_save_meta_write_params *params);
 int android_save_meta_is_valid(const android_save_meta_disk *meta);
+/* Returns NULL on success or a static diagnostic for the Save Explorer */
+const char *android_save_meta_read_path_error(const char *path, android_save_meta_disk *out);
+int android_save_meta_kind_priority(uint8_t save_kind);
+int android_save_meta_is_newer(const char *path, const android_save_meta_disk *meta,
+                               const char *best_path, const android_save_meta_disk *best);
 int android_save_meta_read_path(const char *path, android_save_meta_disk *out);
 int android_save_meta_write_physfs(PHYSFS_file *fp,
                                    const android_save_meta_write_params *params);

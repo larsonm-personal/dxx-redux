@@ -68,6 +68,8 @@ int coop_campaign_prepare_enter(const coop_campaign *source, int secret_level,
 int coop_campaign_prepare_return(const coop_campaign *source, int last_normal_level,
                                  int reactor_destroyed, const void *world, size_t size,
                                  coop_campaign_travel *travel);
+/* Preflight and commit share the campaign checks. Mission limits belong to the engine */
+int coop_campaign_can_commit_travel(const coop_campaign *live, const coop_campaign_travel *travel);
 /* Adopt only after destination application succeeds. A stale commit fails intact */
 int coop_campaign_commit_travel(coop_campaign *live, coop_campaign_travel *travel);
 /* Canonical prepared operation, including the detached destination. Decode

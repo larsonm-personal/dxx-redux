@@ -7,6 +7,12 @@ extern int ogl_aniso_level, ogl_msaa_samples, g_texfilt_level;
 #endif
 #ifdef __ANDROID__
 #include "auto_net.h"
+#include "android_resume_pilot.h"
+#include "android_gamepad_config.h"
+#include "android_menu_navigation.h"
+#include "playsave_android_shared.h"
+#include "state_android_shared.h"
+#include "text.h"
 #endif
 }
 
@@ -22,8 +28,8 @@ static void test_config_policy(const char *output)
 		PHYSFS_file *file = PHYSFS_openWrite(name);
 		require(file && PHYSFS_writeBytes(file, text.data(), text.size()) == static_cast<PHYSFS_sint64>(text.size()) && PHYSFS_close(file), "write config fixture");
 	};
-	auto read = []() {
-		PHYSFS_file *file = PHYSFS_openRead("descent.cfg");
+	auto read = [](const char *name = "descent.cfg") {
+		PHYSFS_file *file = PHYSFS_openRead(name);
 		require(file != nullptr, "open serialized config");
 		std::string text(static_cast<size_t>(PHYSFS_fileLength(file)), '\0');
 		require(PHYSFS_readBytes(file, &text[0], text.size()) == static_cast<PHYSFS_sint64>(text.size()) && PHYSFS_close(file), "read serialized config");
@@ -97,6 +103,166 @@ static void test_config_policy(const char *output)
 			require(WriteConfigFile() == 0, "round trip loaded graphics config");
 			trace.push_back({ { "filter_input", filter }, { "fov_input", fov }, { "filter", static_cast<int>(GameCfg.TexFilt) }, { "fov", static_cast<int>(GameCfg.MainViewFov) }, { "config", read() } });
 		}
+#ifdef __ANDROID__
+	// Single saves and co-op inventory share the same final rename and rollback.
+	{
+		const char *path = "saved.bin", *stage = "saved.bin.tmp", *backup = "saved.bin.bak";
+		write(backup, "recovery");
+		require(!state_android_publish_single_file(stage, path) && read(backup) == "recovery",
+		        "failed publish leaves a lone recovery file intact");
+		write(stage, "original");
+		require(state_android_publish_single_file(stage, path) && read(path) == "original" && !PHYSFS_exists(backup),
+		        "initial publish retires old backup");
+		require(!state_android_publish_single_file(stage, path) && read(path) == "original" && !PHYSFS_exists(backup),
+		        "failed replacement rolls back");
+		write(stage, "replacement");
+		require(state_android_publish_single_file(stage, path) && read(path) == "replacement" &&
+		            !PHYSFS_exists(stage) && !PHYSFS_exists(backup),
+		        "successful replacement consumes staging files");
+		require(PHYSFS_delete(path), "remove published file");
+	}
+	// Exercise the launcher readers against real pilot options files.
+	{
+		const char *path = "settings.plx";
+		int source = -1, prefer = -1, order = -1, volume = 6;
+		write(path, "[music]ignored\nvolume=0\n[end]\n[MuSiC]\r\n" + std::string(255, '#') +
+		                "volume=1\n[graphics]\nvolume=3\n[end]\n");
+		require(!plx_read_music_prefs(path, &source, &prefer, &order, &volume) && volume == 6,
+		        "a header suffix, line continuation or next section cannot change volume");
+		write(path, "[music]\r\nSOURCE=FiLes\r\nPreferMission=-1\nplayorder=7\nvolume=-2\n[end]\n");
+		require(plx_read_music_prefs(path, &source, &prefer, &order, &volume) &&
+		            source == 1 && prefer == 1 && order == 2 && volume == 0,
+		        "mixed case PLX music keys and bounded values");
+		require(PHYSFS_delete(path), "remove music input");
+
+		require(plx_write_hud_prefs(path, 1, 0, 1) && plx_write_visual_prefs(path, 1, 0) &&
+		            plx_write_original_homing(path, 1) && plx_write_music_prefs(path, 3, 0, -1, 10),
+		        "create and extend launcher pilot options");
+		int counts = -1, health = -1, cheats = -1, alpha = -1, color = -1, homing = -1;
+		require(plx_read_hud_prefs(path, &counts, &health, &cheats) && counts == 1 && health == 0 && cheats == 1 &&
+		            plx_read_visual_prefs(path, &alpha, &color) && alpha == 1 && color == 0 &&
+		            plx_read_original_homing(path, &homing) && homing == 1 &&
+		            plx_read_music_prefs(path, &source, &prefer, &order, &volume) &&
+		            source == 3 && prefer == 0 && order == 0 && volume == 8,
+		        "launcher preferences round trip independently");
+		require(PHYSFS_delete(path), "remove launcher pilot options");
+	}
+	// new_player_config copies localized macros even without a mounted game
+	static char label[] = "test";
+	for (int i = 0; i < N_TEXT_STRINGS; ++i)
+		Text_string[i] = label;
+	for (int subdir : { 0, 1 }) {
+		GameArg.SysUsePlayersDir = subdir;
+		const std::string dir = subdir ? "Players/" : "";
+		if (subdir) require(PHYSFS_mkdir("Players"), "create fixture players directory");
+		const auto plr = dir + "longname.plr";
+		const auto mixed = dir + "longname.PlR";
+		const auto plx = dir + "longname.plx";
+		const auto options = dir + "longname.PlX";
+		std::strcpy(Players[0].callsign, "longname");
+		new_player_config();
+		require(write_player_file() == 0 && plr_is_selectable(plr.c_str()), "create selectable pilot");
+		for (const char *name : { "COOPSAVE.plr", "a.b.plr", "toolonggg.plr", ".plr" }) {
+			const auto invalid = dir + name;
+			require(!std::rename(plr.c_str(), invalid.c_str()) && !plr_is_selectable(invalid.c_str()), "reject invalid pilot filename");
+			require(!std::rename(invalid.c_str(), plr.c_str()), "restore valid pilot name");
+		}
+		require(!std::rename(plr.c_str(), mixed.c_str()) && !std::rename(plx.c_str(), options.c_str()), "use mixed-case extensions");
+		write((dir + "bad.plr").c_str(), "invalid");
+		char fallback[CALLSIGN_LEN + 1];
+		require(!android_find_fallback_pilot(fallback, "LONGNAME") && !fallback[0], "skip unreadable and transient pilots");
+		Players[0].callsign[0] = '\0';
+		GameCfg.LastPlayer[0] = '\0';
+		android_repair_player_callsign_for_autosave("test");
+		require(!std::strcmp(Players[0].callsign, "longname") && !std::strcmp(GameCfg.LastPlayer, "longname"),
+		        "fallback selects a readable pilot with a mixed-case extension");
+		require(plx_write_music_prefs(options.c_str(), 1, 1, 2, 6), "set custom pilot music");
+		require(read_player_file() == 0, "load selected pilot");
+		require(GameCfg.MusicType == MUSIC_TYPE_CUSTOM && GameCfg.CMLevelMusicPlayOrder == 2 && GameCfg.MusicVolume == 6,
+		        "game reads launcher music settings");
+		require(write_player_file() == 0 && PHYSFS_exists(mixed.c_str()) && PHYSFS_exists(options.c_str()) &&
+		            !PHYSFS_exists(plr.c_str()) && !PHYSFS_exists(plx.c_str()),
+		        "write back to the selected pilot without creating lowercase duplicates");
+		int source, prefer, order, volume;
+		require(plx_read_music_prefs(options.c_str(), &source, &prefer, &order, &volume) &&
+		            source == 1 && prefer == 1 && order == 2 && volume == 6,
+		        "launcher reads game music settings");
+		require(PHYSFS_delete(mixed.c_str()), "remove selected pilot");
+		std::strcpy(Players[0].callsign, "coopsave");
+		std::strcpy(GameCfg.LastPlayer, "COOPSAVE");
+		android_repair_player_callsign_for_autosave("test");
+		require(!std::strcmp(Players[0].callsign, "player"), "empty directory falls back to default");
+	}
+	GameArg.SysUsePlayersDir = 0;
+
+	// Stick direction changes, including a direct reversal, generate one command.
+	require(android_menu_stick_key(0, 0, -64) == -1 && android_menu_stick_key(1, 0, 64) == -1 &&
+	            android_menu_stick_key(2, -64, -65) == KEY_LEFT && android_menu_stick_key(3, 64, 65) == KEY_DOWN &&
+	            android_menu_stick_key(1, 90, -100) == KEY_UP && android_menu_stick_key(0, -80, 127) == KEY_RIGHT &&
+	            android_menu_stick_key(1, -80, -100) == -1 && android_menu_stick_key(4, 0, 127) == -1,
+	        "menu command threshold and held stick suppression");
+	require(android_menu_button_key(2) == -1 && android_menu_button_key(3) == -1 &&
+	            android_menu_button_key(4) == KEY_PAGEUP && android_menu_button_key(5) == KEY_PAGEDOWN &&
+	            android_menu_button_key(24) == KEY_LEFT && android_menu_button_key(25) == KEY_RIGHT,
+	        "ordinary menus leave pilot and demo shortcuts to their callbacks");
+
+	// Both games share one launcher configuration but have different control layouts
+	json controller = {
+		{ "version", 7 },
+		{ "control_type", 1 },
+		{ "automap_free_flight", 1 },
+		{ "key_settings_joystick_d1", std::vector<int>(50, 11) },
+		{ "key_settings_joystick_d2", std::vector<int>(56, 22) },
+		{ "key_settings_keyboard_d1", std::vector<int>(50, 33) },
+		{ "key_settings_keyboard_d2", std::vector<int>(60, 44) },
+	};
+	for (const char *axis : { "LS_X", "LS_Y", "RS_X", "RS_Y", "LT", "RT" })
+		controller["thresholds"][axis] = 30;
+	write("controller_config.json", controller.dump());
+	require(PHYSFS_setWriteDir("./Players"), "select a game directory below launcher settings");
+	require(android_reload_live_gamepad_config(), "both engines load one shared controller config");
+#ifdef DXX_BUILD_DESCENT_II
+	const char *keyboard = "key_settings_keyboard_d2";
+	require(PlayerCfg.KeySettings[0][59] == 44 && PlayerCfg.KeySettings[1][55] == 22, "D2 reads its complete control tables");
+#else
+	const char *keyboard = "key_settings_keyboard_d1";
+	require(PlayerCfg.KeySettings[0][49] == 33 && PlayerCfg.KeySettings[1][49] == 11, "D1 reads its complete control tables");
+#endif
+	require(PHYSFS_setWriteDir("."), "prepare invalid controller fixture");
+	controller[keyboard].push_back(0);
+	controller["control_type"] = 0;
+	write("controller_config.json", controller.dump());
+	require(PHYSFS_setWriteDir("./Players"), "return to game directory");
+	require(!android_reload_live_gamepad_config() && PlayerCfg.ControlType == 1, "reject wrong keyboard size before publishing");
+
+	// A new pilot must have usable touch axes even without a valid launcher config
+	PlayerCfg.KeySettings[1][13] = 4;
+	android_apply_gamepad_defaults();
+	require(PlayerCfg.KeySettings[1][13] == 4, "unreadable launcher config keeps existing pilot bindings");
+	require(new_player_config(), "initialize a new pilot");
+	android_apply_gamepad_defaults();
+	unsigned char defaults[3][MAX_CONTROLS];
+	android_default_key_settings(defaults[0], defaults[1], defaults[2]);
+	require(!std::memcmp(defaults[0], DefaultKeySettings[0], MAX_CONTROLS), "reset preserves keyboard defaults");
+	require(!std::memcmp(defaults[2], DefaultKeySettings[2], MAX_CONTROLS), "reset preserves mouse defaults");
+	const int expected_axes[] = { 3, 2, 0, 7, 6, 1 };
+	for (int axis = 0; axis < 6; ++axis) {
+		const int slot = 13 + 2 * axis;
+		require(defaults[1][slot] == expected_axes[axis], "preview and reset touch axis default");
+		require(PlayerCfg.KeySettings[1][slot] == expected_axes[axis], "new pilot touch axis default");
+	}
+	require(PHYSFS_setWriteDir("."), "restore fixture write directory");
+
+	// A sentinel in a saved config must never become a selectable pilot
+	write("descent.cfg", "LastPlayer=CoOpSaVe\n");
+	require(ReadConfigFile() == 0 && !GameCfg.LastPlayer[0], "reject mixed-case autosave callsign on read");
+	std::strcpy(Players[0].callsign, "COOPSAVE");
+	std::strcpy(GameCfg.LastPlayer, "real");
+	require(WriteConfigFile() == 0 && ReadConfigFile() == 0 && !std::strcmp(GameCfg.LastPlayer, "real"),
+	        "mixed-case autosave leaves the saved pilot intact");
+	android_repair_player_callsign_for_autosave("test");
+	require(!std::strcmp(Players[0].callsign, "real") && !std::strcmp(GameCfg.LastPlayer, "real"), "repair uses last pilot");
+#endif
 	require(PHYSFS_delete("descent.cfg"), "remove owned config fixture");
 	std::FILE *file = std::fopen(output, "wb");
 	const std::string text = trace.dump(2) + "\n";

@@ -2,6 +2,8 @@ import re
 import unittest
 from pathlib import Path
 
+from native_source import function_body
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SHARED_C = ROOT / "android/app/src/main/cpp/shared/android_audio_diagnostics.c"
@@ -10,22 +12,6 @@ MIXERS = [
     ROOT / "d1/arch/sdl/digi_mixer.c",
     ROOT / "d2/arch/sdl/digi_mixer.c",
 ]
-
-
-def function_body(source: str, name: str) -> str:
-    match = re.search(rf"\b{name}\s*\([^;]*\)\s*\{{", source)
-    if not match:
-        raise AssertionError(f"missing function {name}")
-    start = source.index("{", match.start())
-    depth = 0
-    for index in range(start, len(source)):
-        if source[index] == "{":
-            depth += 1
-        elif source[index] == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start : index + 1]
-    raise AssertionError(f"unterminated function {name}")
 
 
 class AndroidMixerDiagnosticsContracts(unittest.TestCase):

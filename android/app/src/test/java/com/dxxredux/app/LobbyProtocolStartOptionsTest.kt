@@ -1,10 +1,11 @@
 package com.dxxredux.app
 
+import com.dxxredux.app.lobby.LanLobbyAnnounce
 import com.dxxredux.app.lobby.LanPlayer
 import com.dxxredux.app.lobby.MSG_JOIN
 import com.dxxredux.app.lobby.MSG_PING
 import com.dxxredux.app.lobby.MSG_READY
-import com.dxxredux.app.lobby.buildAnnounce
+import com.dxxredux.app.lobby.announceFromJson
 import com.dxxredux.app.lobby.buildJoin
 import com.dxxredux.app.lobby.buildJoinAck
 import com.dxxredux.app.lobby.buildJoinedLobbyHeartbeat
@@ -18,6 +19,7 @@ import com.dxxredux.app.lobby.buildStart
 import com.dxxredux.app.lobby.missionRequirementFromJson
 import com.dxxredux.app.lobby.missionStatusFromJson
 import com.dxxredux.app.lobby.parsePacket
+import com.dxxredux.app.lobby.toAnnouncePacket
 import com.dxxredux.app.multiplayer.MissionCompatibilityStatus
 import com.dxxredux.app.multiplayer.MissionRequirement
 import com.dxxredux.app.multiplayer.MissionStatusReport
@@ -27,19 +29,51 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LobbyProtocolStartOptionsTest {
+    private val lobby = LanLobbyAnnounce("lobby", "Host", "d2", "descent", "coop", 1, 4)
+
+    @Test
+    fun announcementRoundTripPreservesHostSettingsAndUsesSenderAddress() {
+        val inGame =
+            lobby.copy(
+                mission = "castaway",
+                playerCount = 2,
+                status = "in_game",
+                difficulty = 3,
+                levelNum = 2,
+                hostPort = 42424,
+                hostClientId = "host-id",
+                restrictNonCoopFovToBase = true,
+                stockVisualsEnforced = true,
+                omittedVisualModCount = 2,
+                omittedVisualTextureCount = 15,
+                omittedVisualModNames = listOf("one", "two"),
+                saveCompatibilityWarning = "Save requires an update",
+            )
+        for (queryReply in listOf(false, true)) {
+            val packet = inGame.toAnnouncePacket(queryReply)
+            val json = parsePacket(packet, packet.size) ?: error("packet did not parse")
+            assertEquals(queryReply, json.has("query_reply"))
+            assertEquals(queryReply, json.optBoolean("query_reply"))
+            assertEquals(
+                inGame.copy(hostAddress = "127.0.0.1", build = BuildInfo.GIT_COMMIT_COUNT),
+                announceFromJson(json, json.getString("lobby_id"), "127.0.0.1"),
+            )
+        }
+    }
+
     @Test
     fun saveCompatibilityWarningIsIncludedInDiscoveryAndJoinReplies() {
         val warning = "This save cannot be used by this build"
         val packets =
             listOf(
-                buildAnnounce("lobby", "Host", "d2", "descent", "coop", 1, 4, saveCompatibilityWarning = warning),
+                lobby.copy(saveCompatibilityWarning = warning).toAnnouncePacket(),
                 buildJoinAck("lobby", "d2", "descent", "coop", 4, saveCompatibilityWarning = warning),
             )
         for (packet in packets) {
             val json = parsePacket(packet, packet.size) ?: error("packet did not parse")
             assertEquals(warning, json.getString("save_compatibility_warning"))
         }
-        val fresh = buildAnnounce("lobby", "Host", "d2", "descent", "coop", 1, 4)
+        val fresh = lobby.toAnnouncePacket()
         assertFalse(parsePacket(fresh, fresh.size)!!.has("save_compatibility_warning"))
     }
 
@@ -73,7 +107,7 @@ class LobbyProtocolStartOptionsTest {
 
     @Test
     fun lanIdentityFieldsRoundTripThroughPackets() {
-        val announce = buildAnnounce("lobby", "Host", "d2", "d2", "coop", 2, 4, hostClientId = "host-id")
+        val announce = lobby.copy(mission = "d2", playerCount = 2, hostClientId = "host-id").toAnnouncePacket()
         val join = buildJoin("lobby", "Wing", clientId = "wing-id")
         val joinAck = buildJoinAck("lobby", "d2", "d2", "coop", 4, "Host", "host-id")
         val ready = buildReady("lobby", "Wing", true, clientId = "wing-id")
@@ -145,7 +179,8 @@ class LobbyProtocolStartOptionsTest {
                 sha256 = hash,
                 offerAvailable = true,
             )
-        val announce = buildAnnounce("lobby", "Host", "d2", "castaway", "coop", 2, 4, missionRequirement = requirement)
+        val announce =
+            lobby.copy(mission = "castaway", playerCount = 2, missionRequirement = requirement).toAnnouncePacket()
         val status =
             MissionStatusReport(
                 revision = requirement.revision,
@@ -184,7 +219,7 @@ class LobbyProtocolStartOptionsTest {
                 sizeBytes = 42L,
                 sha256 = "ab".repeat(32),
             )
-        val announce = buildAnnounce("lobby", "Host", "d2", "descent", "coop", 2, 4, missionRequirement = requirement)
+        val announce = lobby.copy(playerCount = 2, missionRequirement = requirement).toAnnouncePacket()
         val status =
             MissionStatusReport(
                 requirement.revision,

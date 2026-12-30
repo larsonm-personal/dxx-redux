@@ -74,25 +74,7 @@ internal class MissionLoadingChecks(
                             CreateGameDialog(
                                 title = "Host LAN Game",
                                 confirmLabel = "Host",
-                                onCreate = {
-                                    _,
-                                    _,
-                                    _,
-                                    _,
-                                    _,
-                                    _,
-                                    _,
-                                    _,
-                                    _,
-                                    _,
-                                    _,
-                                    _,
-                                    _,
-                                    _,
-                                    _,
-                                    ->
-                                    error("Unexpected host launch")
-                                },
+                                onCreate = { _, _ -> error("Unexpected host launch") },
                                 onDismiss = {
                                     visible.value = false
                                     cancelled.countDown()

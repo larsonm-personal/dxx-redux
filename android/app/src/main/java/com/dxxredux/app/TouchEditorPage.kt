@@ -6,20 +6,18 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -392,7 +390,7 @@ fun TouchEditorPage(
                     )
                 pendingRef.value = null
             }
-            touchSlots = TouchLayoutSlotRepository.saveActiveLayout(context, layout)
+            touchSlots = TouchLayoutSlotRepository.saveActive(context, layout)
             return true
         } catch (_: Exception) {
             Toast.makeText(context, "Could not save touch layout. Please retry", Toast.LENGTH_LONG).show()
@@ -746,7 +744,7 @@ fun TouchEditorPage(
                                 }
                             }
                         }
-                        ScrollArrows(panelScrollState)
+                        SharedScrollArrows(panelScrollState)
                     }
                 }
             } else {
@@ -2791,11 +2789,12 @@ private fun StickPropertiesPanel(
 
     // Double-tap action (available for all stick modes)
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        DoubleTapBindingPicker(
+        ButtonBindingPicker(
             "Double-Tap Action",
             stick.doubleTapBinding,
             Modifier.weight(1f),
             gameVariant,
+            target = BindingTarget.DOUBLE_TAP,
         ) {
             onUpdate(stick.copy(doubleTapBinding = it))
         }
@@ -3214,7 +3213,9 @@ private fun RadialPropertiesPanel(
                     newSegs[idx] = seg.copy(label = newLabel)
                     onUpdate(radial.copy(segments = newSegs))
                 }
-                SegmentBindingPicker(
+                ButtonBindingPicker(
+                    label = "Segment Binding",
+                    target = BindingTarget.SEGMENT,
                     current = seg.binding,
                     gameVariant = gameVariant,
                     modifier = Modifier.weight(1f),
@@ -3607,94 +3608,35 @@ private fun AxisPicker(
     }
 }
 
-@Composable
-private fun SegmentBindingPicker(
-    current: Int,
-    gameVariant: String = "d2",
-    modifier: Modifier = Modifier,
-    onChange: (Int) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    var showExtra by remember { mutableStateOf(false) }
-    val currentLabel = TouchBindings.ALL_BUTTON_LABELS[current] ?: "Binding $current"
-    val isD1 = gameVariant == "d1"
-    val entries =
-        if (showExtra) TouchBindings.META_BUTTON_LABELS else TouchBindings.BUTTON_LABELS
+private enum class BindingTarget {
+    BUTTON,
+    SEGMENT,
+    DOUBLE_TAP,
+}
 
-    Column(modifier = modifier) {
-        TextButton(onClick = { expanded = true }, modifier = Modifier.height(28.dp)) {
-            Text(currentLabel, fontSize = 10.sp)
-        }
-        if (expanded) {
-            AlertDialog(
-                onDismissRequest = { expanded = false },
-                title = { Text("Segment Binding", fontSize = 14.sp) },
-                text = {
-                    val scrollState = rememberScrollState()
-                    Box(Modifier.heightIn(max = 300.dp)) {
-                        Column(Modifier.verticalScroll(scrollState)) {
-                            OutlinedButton(
-                                onClick = { showExtra = !showExtra },
-                                border =
-                                    androidx.compose.foundation.BorderStroke(
-                                        2.dp,
-                                        Color(0xFF2196F3),
-                                    ),
-                                shape =
-                                    androidx.compose.foundation.shape
-                                        .RoundedCornerShape(8.dp),
-                            ) {
-                                Text(
-                                    if (showExtra) "view standard buttons" else "view extra buttons",
-                                    fontSize = 12.sp,
-                                )
-                            }
-                            entries.forEach { (idx, name) ->
-                                val isD2Only =
-                                    isD1 &&
-                                        (
-                                            idx in TouchBindings.D2_ONLY_BUTTONS ||
-                                                idx in TouchBindings.D2_ONLY_META_ACTIONS
-                                        )
-                                val disabled = isD2Only
-                                val suffix = if (isD2Only) " (D2 only)" else ""
-                                Text(
-                                    "$name$suffix",
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .then(
-                                                if (disabled) {
-                                                    Modifier
-                                                } else {
-                                                    Modifier.clickable {
-                                                        onChange(idx)
-                                                        expanded = false
-                                                    }
-                                                },
-                                            ).padding(vertical = 8.dp, horizontal = 4.dp),
-                                    fontSize = 12.sp,
-                                    fontStyle = if (disabled) FontStyle.Italic else FontStyle.Normal,
-                                    color =
-                                        if (disabled) {
-                                            Color(0xFF999999)
-                                        } else if (idx == current) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                )
-                            }
-                        }
-                        ScrollArrows(scrollState)
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { expanded = false }) { Text("Cancel") }
-                },
-            )
-        }
-    }
+@Composable
+private fun BindingOption(
+    label: String,
+    selected: Boolean,
+    disabled: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Text(
+        if (disabled) "$label (D2 only)" else label,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clickable(enabled = !disabled, onClick = onClick)
+                .padding(vertical = 8.dp, horizontal = 4.dp),
+        fontSize = 12.sp,
+        fontStyle = if (disabled) FontStyle.Italic else FontStyle.Normal,
+        color =
+            when {
+                disabled -> Color(0xFF999999)
+                selected -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurface
+            },
+    )
 }
 
 @Composable
@@ -3703,185 +3645,73 @@ private fun ButtonBindingPicker(
     current: Int,
     modifier: Modifier = Modifier,
     gameVariant: String = "d2",
+    target: BindingTarget = BindingTarget.BUTTON,
     onChange: (Int) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    var showExtra by remember { mutableStateOf(false) }
-    val currentLabel = TouchBindings.ALL_BUTTON_LABELS[current] ?: "Button $current"
-    val isD1 = gameVariant == "d1"
-    val entries =
-        if (showExtra) TouchBindings.META_BUTTON_LABELS else TouchBindings.BUTTON_LABELS
+    var showExtra by remember(target) { mutableStateOf(false) }
+    val compact = target == BindingTarget.SEGMENT
+    val currentLabel =
+        if (target == BindingTarget.DOUBLE_TAP && current < 0) {
+            "None"
+        } else {
+            TouchBindings.ALL_BUTTON_LABELS[current] ?: if (compact) "Binding $current" else "Button $current"
+        }
 
     Column(modifier = modifier) {
-        Text(label, color = Color.Gray, fontSize = 11.sp)
-        TextButton(onClick = { expanded = true }) {
-            Text(currentLabel, fontSize = 11.sp)
-        }
-        if (expanded) {
-            AlertDialog(
-                onDismissRequest = { expanded = false },
-                title = { Text(label, fontSize = 14.sp) },
-                text = {
-                    val scrollState = rememberScrollState()
-                    Box(Modifier.heightIn(max = 300.dp)) {
-                        Column(Modifier.verticalScroll(scrollState)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                OutlinedButton(
-                                    onClick = { showExtra = !showExtra },
-                                    border =
-                                        androidx.compose.foundation.BorderStroke(
-                                            2.dp,
-                                            Color(0xFF2196F3),
-                                        ),
-                                    shape =
-                                        androidx.compose.foundation.shape
-                                            .RoundedCornerShape(8.dp),
-                                ) {
-                                    Text(
-                                        if (showExtra) "view standard buttons" else "view extra buttons",
-                                        fontSize = 12.sp,
-                                    )
-                                }
-                            }
-                            entries.forEach { (idx, name) ->
-                                val isD2Only =
-                                    isD1 &&
-                                        (
-                                            idx in TouchBindings.D2_ONLY_BUTTONS ||
-                                                idx in TouchBindings.D2_ONLY_META_ACTIONS
-                                        )
-                                val disabled = isD2Only
-                                val suffix = if (isD2Only) " (D2 only)" else ""
-                                Text(
-                                    "$name$suffix",
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .then(
-                                                if (disabled) {
-                                                    Modifier
-                                                } else {
-                                                    Modifier.clickable {
-                                                        onChange(idx)
-                                                        expanded = false
-                                                    }
-                                                },
-                                            ).padding(vertical = 8.dp, horizontal = 4.dp),
-                                    fontSize = 12.sp,
-                                    fontStyle = if (disabled) FontStyle.Italic else FontStyle.Normal,
-                                    color =
-                                        if (disabled) {
-                                            Color(0xFF999999)
-                                        } else if (idx == current) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                )
-                            }
-                        }
-                        ScrollArrows(scrollState)
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { expanded = false }) { Text("Cancel") }
-                },
-            )
+        if (!compact) Text(label, color = Color.Gray, fontSize = 11.sp)
+        TextButton(
+            onClick = { expanded = true },
+            modifier = if (compact) Modifier.height(28.dp) else Modifier,
+        ) {
+            Text(currentLabel, fontSize = if (compact) 10.sp else 11.sp)
         }
     }
-}
+    if (!expanded) return
 
-/** Like ButtonBindingPicker but with a "None" option (returns -1). */
-@Composable
-private fun DoubleTapBindingPicker(
-    label: String,
-    current: Int,
-    modifier: Modifier = Modifier,
-    gameVariant: String = "d2",
-    onChange: (Int) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val currentLabel = if (current < 0) "None" else (TouchBindings.ALL_BUTTON_LABELS[current] ?: "Button $current")
-    val isD1 = gameVariant == "d1"
-    val entries = TouchBindings.BUTTON_LABELS
+    fun choose(binding: Int) {
+        onChange(binding)
+        expanded = false
+    }
 
-    Column(modifier = modifier) {
-        Text(label, color = Color.Gray, fontSize = 11.sp)
-        TextButton(onClick = { expanded = true }) {
-            Text(currentLabel, fontSize = 11.sp)
-        }
-        if (expanded) {
-            AlertDialog(
-                onDismissRequest = { expanded = false },
-                title = { Text(label, fontSize = 14.sp) },
-                text = {
-                    val scrollState = rememberScrollState()
-                    Box(Modifier.heightIn(max = 300.dp)) {
-                        Column(Modifier.verticalScroll(scrollState)) {
+    AlertDialog(
+        onDismissRequest = { expanded = false },
+        title = { Text(label, fontSize = 14.sp) },
+        text = {
+            val scrollState = rememberScrollState()
+            val entries = if (showExtra) TouchBindings.META_BUTTON_LABELS else TouchBindings.BUTTON_LABELS
+            Box(Modifier.heightIn(max = 300.dp)) {
+                Column(Modifier.verticalScroll(scrollState)) {
+                    // Double-tap uses standard buttons only, with -1 for "None"
+                    if (target == BindingTarget.DOUBLE_TAP) {
+                        BindingOption("None", selected = current < 0) { choose(-1) }
+                    } else {
+                        OutlinedButton(
+                            onClick = { showExtra = !showExtra },
+                            border = BorderStroke(2.dp, Color(0xFF2196F3)),
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
                             Text(
-                                "None",
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            onChange(-1)
-                                            expanded = false
-                                        }.padding(vertical = 8.dp, horizontal = 4.dp),
+                                if (showExtra) "view standard buttons" else "view extra buttons",
                                 fontSize = 12.sp,
-                                color =
-                                    if (current <
-                                        0
-                                    ) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
                             )
-                            entries.forEach { (idx, name) ->
-                                val isD2Only = isD1 && idx in TouchBindings.D2_ONLY_BUTTONS
-                                val disabled = isD2Only
-                                val suffix = if (isD2Only) " (D2 only)" else ""
-                                Text(
-                                    "$name$suffix",
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .then(
-                                                if (disabled) {
-                                                    Modifier
-                                                } else {
-                                                    Modifier.clickable {
-                                                        onChange(idx)
-                                                        expanded =
-                                                            false
-                                                    }
-                                                },
-                                            ).padding(vertical = 8.dp, horizontal = 4.dp),
-                                    fontSize = 12.sp,
-                                    fontStyle = if (disabled) FontStyle.Italic else FontStyle.Normal,
-                                    color =
-                                        if (disabled) {
-                                            Color(0xFF999999)
-                                        } else if (idx == current) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                )
-                            }
                         }
-                        ScrollArrows(scrollState)
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = { expanded = false }) { Text("Cancel") }
-                },
-            )
-        }
-    }
+                    entries.forEach { (idx, name) ->
+                        BindingOption(
+                            name,
+                            selected = idx == current,
+                            disabled = gameVariant == "d1" && idx in TouchBindings.D2_ONLY_BINDINGS,
+                        ) { choose(idx) }
+                    }
+                }
+                SharedScrollArrows(scrollState)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { expanded = false }) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable
@@ -4056,7 +3886,7 @@ private fun AddControlDialog(
                         Text("Axis Region")
                     }
                 }
-                ScrollArrows(scrollState)
+                SharedScrollArrows(scrollState)
             }
         },
         confirmButton = {},
@@ -4330,7 +4160,7 @@ private fun GyroSettingsDialog(
                         }
                     }
                 }
-                ScrollArrows(scrollState)
+                SharedScrollArrows(scrollState)
             }
         },
         confirmButton = {
@@ -4364,42 +4194,4 @@ private fun GyroSettingsDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
-}
-
-// ═════════════════════════════════════════════════════════════════════════════
-// Scroll Indicators
-// ═════════════════════════════════════════════════════════════════════════════
-
-@Composable
-private fun BoxScope.ScrollArrows(scrollState: ScrollState) {
-    if (scrollState.canScrollBackward) {
-        Surface(
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            shadowElevation = 2.dp,
-        ) {
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowUp,
-                contentDescription = "Scroll up",
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-    if (scrollState.canScrollForward) {
-        Surface(
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            shadowElevation = 2.dp,
-        ) {
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = "Scroll down",
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
 }

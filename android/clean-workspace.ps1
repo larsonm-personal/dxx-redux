@@ -9,6 +9,9 @@
     Preserves tracked/nonignored work, nested repositories, links and live jobs
     Preview and WhatIf never delete. TemporaryOnly skips build/download scans
     Build generation retention and producer-specific cleanup remain available
+.PARAMETER TemporaryPaths
+    With TemporaryOnly, consider just these literal paths and their descendants
+    Paths are relative to the checkout or absolute. Normal protections still apply
 #>
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'None')]
 param(
@@ -20,6 +23,7 @@ param(
     [switch]$Producer,
     [switch]$PayloadsOnly,
     [switch]$TemporaryOnly,
+    [ValidateNotNullOrEmpty()][string[]]$TemporaryPaths,
     [switch]$VSCodeJavaDumpsOnly,
     [switch]$GitTemporaryPacksOnly,
     [ValidateRange(1, 3650)][int]$GitTemporaryPackDays = 7,
@@ -42,9 +46,12 @@ if (@($BuildsOnly, $PayloadsOnly, $TemporaryOnly, $GitTemporaryPacksOnly, $VSCod
 if ($GitTemporaryPacksOnly -and ($BuildRoots -or $Producer -or $IncludeWorktreeBuilds)) { throw 'GitTemporaryPacksOnly requires an unscoped idle checkout' }
 if ($PreserveEmulatorWorkspaces -and -not ($TemporaryOnly -or $BuildsOnly -or $GitTemporaryPacksOnly)) { throw 'PreserveEmulatorWorkspaces requires TemporaryOnly, BuildsOnly or GitTemporaryPacksOnly' }
 if ($IncludeWorktreeBuilds -and ($TemporaryOnly -or $PayloadsOnly -or $Producer -or $BuildRoots)) { throw 'IncludeWorktreeBuilds requires an unscoped normal or BuildsOnly cleanup' }
+if ($TemporaryPaths -and -not $TemporaryOnly) { throw 'TemporaryPaths requires TemporaryOnly' }
 Set-StrictMode -Version Latest
 if (-not $RepositoryRoot) { $RepositoryRoot = Split-Path $PSScriptRoot }
 $RepositoryRoot = [IO.Path]::GetFullPath($RepositoryRoot).TrimEnd('\', '/')
+# Gradle uses Windows PowerShell 5.1, which lacks the automatic IsWindows variable
+$windowsHost = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
 $comparison = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Unix) {
     [StringComparison]::Ordinal
 } else { [StringComparison]::OrdinalIgnoreCase }
@@ -52,6 +59,9 @@ $comparer = if ($comparison -eq [StringComparison]::Ordinal) {
     [StringComparer]::Ordinal
 } else { [StringComparer]::OrdinalIgnoreCase }
 function Remove-VSCodeJavaDumps {
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'None')]
+    param()
+
     if (-not $env:APPDATA) { return }
     $storage = Join-Path $env:APPDATA 'Code/User/workspaceStorage'
     if (-not [IO.Directory]::Exists($storage)) { return }
@@ -106,20 +116,38 @@ if ($VSCodeJavaDumpsOnly) {
     if ($BuildRoots -or $Producer -or $IncludeWorktreeBuilds -or $TargetFreeSpaceGB -or $ExcludePaths) {
         throw 'VSCodeJavaDumpsOnly operates only on the selected folder workspace'
     }
-    if (-not $IsWindows) { throw 'VSCodeJavaDumpsOnly currently supports Windows VS Code' }
+    if (-not $windowsHost) { throw 'VSCodeJavaDumpsOnly currently supports Windows VS Code' }
     if (-not (Test-Path -LiteralPath (Join-Path $RepositoryRoot '.git'))) { throw 'Expected a checkout root' }
     $null = Remove-VSCodeJavaDumps
     return
 }
+function Resolve-CleanupSubpath {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { throw 'Expected a nonempty cleanup path' }
+    if (-not [IO.Path]::IsPathRooted($Path)) { $Path = Join-Path $RepositoryRoot $Path }
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+    if (-not $full.StartsWith($RepositoryRoot + [IO.Path]::DirectorySeparatorChar, $comparison)) {
+        throw "Cleanup path must be below the repository root: $Path"
+    }
+    return $full
+}
+
 # Published store captures are persistent, including their logs and source workspaces
 $excludedTrees = @(@('android/store-assets') + $ExcludePaths | Where-Object { $_ } | ForEach-Object {
-        $path = if ([IO.Path]::IsPathRooted($_)) { $_ } else { Join-Path $RepositoryRoot $_ }
-        $full = [IO.Path]::GetFullPath($path).TrimEnd('\', '/')
-        if (-not $full.StartsWith($RepositoryRoot + [IO.Path]::DirectorySeparatorChar, $comparison)) {
-            throw "Excluded path must be below the repository root: $full"
-        }
-        $full
+        Resolve-CleanupSubpath $_
     })
+# Restrict discovery without jumping over any of the normal ancestor checks
+$selectedTemp = [Collections.Generic.HashSet[string]]::new($comparer)
+$tempParents = [Collections.Generic.HashSet[string]]::new($comparer)
+foreach ($relative in $TemporaryPaths) {
+    $full = Resolve-CleanupSubpath $relative
+    $null = $selectedTemp.Add($full)
+    $parent = [IO.Path]::GetDirectoryName($full)
+    while ($parent -and -not $parent.Equals($RepositoryRoot, $comparison)) {
+        $null = $tempParents.Add($parent)
+        $parent = [IO.Path]::GetDirectoryName($parent)
+    }
+}
 $dryRun = $Preview -or $WhatIfPreference
 $now = [DateTime]::UtcNow
 $candidates = [Collections.Generic.List[object]]::new()
@@ -133,6 +161,17 @@ $script:lastCleanupStatus = -5.0
 
 function Test-CleanupExcluded {
     param([string]$Path, [switch]$ContainsExcluded)
+    if ($selectedTemp.Count) {
+        $scope = $Path
+        while (-not $selectedTemp.Contains($scope)) {
+            $scope = [IO.Path]::GetDirectoryName($scope)
+            if (-not $scope -or $scope.Equals($RepositoryRoot, $comparison)) {
+                # Traverse ancestors of selected paths, but never remove them as a whole
+                if ($ContainsExcluded -or -not $tempParents.Contains($Path)) { return $true }
+                break
+            }
+        }
+    }
     foreach ($excluded in $excludedTrees) {
         if ($Path.Equals($excluded, $comparison) -or
             $Path.StartsWith($excluded + [IO.Path]::DirectorySeparatorChar, $comparison) -or
@@ -289,10 +328,27 @@ function Assert-CleanupLock {
     }
 }
 
+function Test-CleanupEmulatorMarker {
+    param([IO.FileSystemInfo]$Item)
+    if ($Item.Name -like 'userdata*.img*' -or $Item.Extension -eq '.qcow2') { return $true }
+    if ($Item.Name -ne 'config.ini') { return $false }
+    if ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $true }
+    return [bool](Select-String -LiteralPath $Item.FullName -Pattern '^\s*image\.sysdir\.\d+\s*=' -Quiet)
+}
+
 function Assert-CleanupDirectoryLocks {
-    param([string]$Path)
-    foreach ($item in Get-ChildItem -LiteralPath $Path -Force) {
-        if ($item.Name -match '(\.(lock|lck)(\.json)?$|^\.ninja_lock$)') { Assert-CleanupLock $item }
+    param([string]$Path, [switch]$Temporary)
+    foreach ($item in ([IO.DirectoryInfo]::new($Path)).EnumerateFileSystemInfos()) {
+        if ($item.Name -match '(\.(lock|lck)(\.json)?$|^\.ninja_lock$)') {
+            Assert-CleanupLock $item -AllowEmulatorLockMarkers:$Temporary
+        }
+        # A selected file can have a sibling marker outside the selection
+        if ($Temporary -and $selectedTemp.Count) {
+            if ($item.Name -in @('.git', '.hg', '.svn')) { throw "Preserving nested repository: $Path" }
+            if ($PreserveEmulatorWorkspaces -and (Test-CleanupEmulatorMarker $item)) {
+                throw "Preserving emulator workspace: $Path"
+            }
+        }
     }
 }
 
@@ -371,16 +427,12 @@ function Get-CleanupTreeInfo {
                 $stack.Push($child)
             }
         } else {
-            if ($PreserveEmulatorWorkspaces -and
-                ($item.Name -like 'userdata*.img*' -or $item.Extension -eq '.qcow2' -or
-                ($item.Name -eq 'config.ini' -and
-                (Select-String -LiteralPath $item.FullName -Pattern '^\s*image\.sysdir\.\d+\s*=' -Quiet)))) {
+            if ($PreserveEmulatorWorkspaces -and (Test-CleanupEmulatorMarker $item)) {
                 $errorRecord = [IO.IOException]::new("Preserving emulator workspace: $($item.DirectoryName)")
                 $errorRecord.Data['CleanupProtectedDirectory'] = $item.DirectoryName
                 throw $errorRecord
             }
-            if ($AllowEmulatorLockMarkers -and $item.Name -eq 'config.ini' -and
-                (Select-String -LiteralPath $item.FullName -Pattern '^\s*image\.sysdir\.\d+\s*=' -Quiet)) {
+            if ($AllowEmulatorLockMarkers -and $item.Name -eq 'config.ini' -and (Test-CleanupEmulatorMarker $item)) {
                 # AVD registrations outside scratch still reference this small configuration
                 $errorRecord = [InvalidOperationException]::new("Preserving emulator configuration: $($item.FullName)")
                 $errorRecord.Data['CleanupProtectedFile'] = $item.FullName
@@ -440,13 +492,7 @@ function Add-TemporaryCandidate {
             }).Count) { return }
     if ($Item.PSIsContainer) {
         # Check ownership before descending a Git-protected collection, too
-        try {
-            foreach ($child in $Item.EnumerateFileSystemInfos()) {
-                if ($child.Name -match '(\.(lock|lck)(\.json)?$|^\.ninja_lock$)') {
-                    Assert-CleanupLock $child -AllowEmulatorLockMarkers
-                }
-            }
-        } catch { Write-Warning $_.Exception.Message; return }
+        try { Assert-CleanupDirectoryLocks $Item.FullName -Temporary } catch { Write-Warning $_.Exception.Message; return }
     }
     if (-not $Item.PSIsContainer -and $protectedPaths.Contains($Item.FullName)) { return }
     $descend = $Item.PSIsContainer -and ($protectedPaths.Contains($Item.FullName) -or
@@ -753,8 +799,8 @@ function Get-AuxiliaryCMakeBuilds {
     if (Test-Path -LiteralPath $tools -PathType Container) {
         Assert-CleanupPath $tools
         $parents += @(Get-ChildItem -LiteralPath $tools -Directory -Force |
-            Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
-            ForEach-Object { $_.FullName })
+                Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
+                ForEach-Object { $_.FullName })
     }
     foreach ($parent in $parents) {
         if (-not (Test-Path -LiteralPath $parent -PathType Container) -or (Test-CleanupExcluded $parent)) { continue }
@@ -830,7 +876,7 @@ if ($TargetFreeSpaceGB -gt 0 -and (Get-CleanupFreeBytes) -ge $TargetFreeSpaceGB 
 if (-not $dryRun -and -not $Producer) { Assert-CleanupIdle }
 $javaCleanup = $null
 # A space-targeted run accounts for its repository volume and stops at its target
-if ($IsWindows -and -not ($BuildsOnly -or $BuildRoots -or $TemporaryOnly -or $PayloadsOnly -or $GitTemporaryPacksOnly -or $TargetFreeSpaceGB)) {
+if ($windowsHost -and -not ($BuildsOnly -or $BuildRoots -or $TemporaryOnly -or $PayloadsOnly -or $GitTemporaryPacksOnly -or $TargetFreeSpaceGB)) {
     try { $javaCleanup = Remove-VSCodeJavaDumps } catch { Write-Warning "Could not finish VS Code heap dump cleanup: $($_.Exception.Message)" }
 }
 if ($GitTemporaryPacksOnly) { Find-GitTemporaryPacks }
@@ -955,12 +1001,12 @@ foreach ($candidate in $ordered) {
     Assert-CleanupIdle
     if (Test-CleanupGitProtection $candidate.Path) { Write-Warning "Now protected by Git: $($candidate.Path)"; continue }
     try {
-        if ($candidate.Category -eq 'superseded-build') {
+        if ($candidate.Category -eq 'superseded-build' -or $selectedTemp.Count) {
             # Split generated outputs still belong to their enclosing producer's locks
             $parent = [IO.Path]::GetDirectoryName($candidate.Path)
             while ($parent -and -not $parent.Equals($RepositoryRoot, $comparison)) {
                 Assert-CleanupPath $parent
-                Assert-CleanupDirectoryLocks $parent
+                Assert-CleanupDirectoryLocks $parent -Temporary:($candidate.Category -eq 'temporary')
                 $parent = [IO.Path]::GetDirectoryName($parent)
             }
         }

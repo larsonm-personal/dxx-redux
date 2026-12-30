@@ -95,7 +95,7 @@ static nlohmann::json test_native_missile_view_helpers_recording_off()
 						grs_canvas canvas = {};
 						int x = -987, y = -654;
 						const bool drawable = mode != CM_REAR_VIEW && mode != CM_LETTERBOX && !(mode == CM_FULL_SCREEN && graph == 1);
-						require(cockpit_window_view_canvas(win, &canvas, &x, &y) == drawable,
+						require(cockpit_window_view_canvas(win, &canvas, &x, &y) == (drawable ? 1 : 0),
 						        "native cockpit modes and observer kill graph retain exact draw eligibility");
 						if (drawable) {
 							int expected_x, expected_y, expected_w, expected_h;

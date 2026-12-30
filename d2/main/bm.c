@@ -347,9 +347,7 @@ int bm_read_xl_ham_into(PHYSFS_file *fp, const bm_ham_destination *destination,
 void bm_install_xl_ham(bm_ham_destination *source)
 {
 	int i;
-	for (i = 0; i < N_polygon_models; ++i)
-		if (Polygon_models[i].model_data) free_model(&Polygon_models[i]);
-	init_polygon_models();
+	free_polygon_models();
 #define BM_COPY_COUNT(name) name = *source->name
 #define BM_COPY_TABLE(name) memcpy(name, source->name, sizeof(name))
 	BM_COPY_COUNT(NumTextures);
@@ -400,12 +398,9 @@ void bm_install_xl_ham(bm_ham_destination *source)
 /* Mission-owned version-3 HAM only; validate the complete file before mutation */
 int bm_read_xl_main_ham(PHYSFS_file *fp)
 {
-	int i;
 	if (!fp || !bm_validate_main_ham(fp) || !PHYSFS_seek(fp, 0)) return 0;
 	if (PHYSFSX_readInt(fp) != MAKE_SIG('!','M','A','H') || PHYSFSX_readInt(fp) != 3) return 0;
-	for (i = 0; i < N_polygon_models; ++i)
-		if (Polygon_models[i].model_data) free_model(&Polygon_models[i]);
-	init_polygon_models();
+	free_polygon_models();
 	Piggy_hamfile_version = 3;
 	/* Mission data overrides installation-wide metadata replacement packs */
 	bm_read_all_internal(fp, 0);
@@ -423,7 +418,7 @@ static int Mission_ham_rejected;
 static int Level_hxm_rejected;
 
 extern int Num_bitmap_files;
-int extra_bitmap_num = 0;
+static int extra_object_bitmaps;
 
 static d2_ham_validation_limits bm_validation_limits(void)
 {
@@ -634,24 +629,19 @@ int bm_compatibility_warning_text(int warning_index, char *buffer, unsigned buff
 
 void bm_free_extra_objbitmaps()
 {
-	int i;
-
-	if (!extra_bitmap_num)
-		extra_bitmap_num = Num_bitmap_files;
-
-	for (i = Num_bitmap_files; i < extra_bitmap_num; i++)
-	{
-		N_ObjBitmaps--;
-		d_free(GameBitmaps[i].bm_data);
+	while (extra_object_bitmaps) {
+		--N_ObjBitmaps;
+		--extra_object_bitmaps;
+		gr_free_bitmap_data(&GameBitmaps[Num_bitmap_files + extra_object_bitmaps]);
 	}
-	extra_bitmap_num = Num_bitmap_files;
 }
 
 void bm_free_extra_models()
 {
-	while (N_polygon_models > N_D2_POLYGON_MODELS)
-		free_model(&Polygon_models[--N_polygon_models]);
-	while (N_polygon_models > exit_modelnum)
+	int first_extra = N_D2_POLYGON_MODELS;
+	if (exit_modelnum >= 0 && exit_modelnum < first_extra)
+		first_extra = exit_modelnum;
+	while (N_polygon_models > first_extra)
 		free_model(&Polygon_models[--N_polygon_models]);
 }
 
@@ -906,63 +896,42 @@ void load_robot_replacements(char *level_name)
  */
 
 // formerly exitmodel_bm_load_sub
-bitmap_index read_extra_bitmap_iff( char * filename )
+static int read_extra_bitmap_iff(char *filename, grs_bitmap *bitmap)
 {
-	bitmap_index bitmap_num;
-	grs_bitmap * n = &GameBitmaps[extra_bitmap_num];
-	ubyte newpal[256*3];
-	int iff_error;		//reference parm to avoid warning message
-
-	bitmap_num.index = 0;
-
-	//MALLOC( new, grs_bitmap, 1 );
-	iff_error = iff_read_bitmap(filename,n,BM_LINEAR,newpal);
-	n->bm_handle=0;
-	if (iff_error != IFF_NO_ERROR)		{
-		con_printf(CON_DEBUG, "Error loading exit model bitmap <%s> - IFF error: %s\n", filename, iff_errormsg(iff_error));
-		return bitmap_num;
+	ubyte palette[256 * 3];
+	int error = iff_read_bitmap(filename, bitmap, BM_LINEAR, palette);
+	if (error != IFF_NO_ERROR) {
+		con_printf(CON_DEBUG, "Error loading exit model bitmap <%s> - IFF error: %s\n", filename, iff_errormsg(error));
+		return 0;
 	}
 
-	if ( iff_has_transparency )
-		gr_remap_bitmap_good( n, newpal, iff_transparent_color, 254 );
-	else
-		gr_remap_bitmap_good( n, newpal, -1, 254 );
-
-	n->avg_color = 0;	//compute_average_pixel(new);
-
-	bitmap_num.index = extra_bitmap_num;
-
-	GameBitmaps[extra_bitmap_num++] = *n;
-
-	//d_free( n );
-	return bitmap_num;
+	bitmap->bm_handle = 0;
+	gr_remap_bitmap_good(bitmap, palette, iff_has_transparency ? iff_transparent_color : -1, 254);
+	return 1;
 }
 
 // formerly load_exit_model_bitmap
-grs_bitmap *bm_load_extra_objbitmap(char *name)
+static int bm_load_extra_objbitmap(const char *name)
 {
-	Assert(N_ObjBitmaps < MAX_OBJ_BITMAPS);
+	const int slot = Num_bitmap_files + extra_object_bitmaps;
+	grs_bitmap *bitmap;
+	char filename[13];
 
-	{
-		ObjBitmaps[N_ObjBitmaps] = read_extra_bitmap_iff(name);
+	if (slot >= MAX_BITMAP_FILES || N_ObjBitmaps >= MAX_OBJ_BITMAPS)
+		return 0;
+	bitmap = &GameBitmaps[slot];
+	snprintf(filename, sizeof(filename), "%s.bbm", name);
+	if (!read_extra_bitmap_iff(filename, bitmap) && !read_extra_bitmap_d1_pig(name, bitmap))
+		return 0;
 
-		if (ObjBitmaps[N_ObjBitmaps].index == 0)
-		{
-			char *name2 = d_strdup(name);
-			*strrchr(name2, '.') = '\0';
-			ObjBitmaps[N_ObjBitmaps] = read_extra_bitmap_d1_pig(name2);
-			d_free(name2);
-		}
-		if (ObjBitmaps[N_ObjBitmaps].index == 0)
-			return NULL;
-
-		if (GameBitmaps[ObjBitmaps[N_ObjBitmaps].index].bm_w!=64 || GameBitmaps[ObjBitmaps[N_ObjBitmaps].index].bm_h!=64)
-			Error("Bitmap <%s> is not 64x64",name);
-		ObjBitmapPtrs[N_ObjBitmaps] = N_ObjBitmaps;
-		N_ObjBitmaps++;
-		Assert(N_ObjBitmaps < MAX_OBJ_BITMAPS);
-		return &GameBitmaps[ObjBitmaps[N_ObjBitmaps-1].index];
-	}
+	if (bitmap->bm_w != 64 || bitmap->bm_h != 64)
+		Error("Bitmap <%s> is not 64x64", filename);
+	bitmap->avg_color = 0;
+	ObjBitmaps[N_ObjBitmaps].index = slot;
+	ObjBitmapPtrs[N_ObjBitmaps] = N_ObjBitmaps;
+	++N_ObjBitmaps;
+	++extra_object_bitmaps;
+	return 1;
 }
 
 #ifdef OGL
@@ -971,8 +940,13 @@ void ogl_cache_polymodel_textures(int model_num);
 
 int load_exit_models()
 {
-	PHYSFS_file *exit_hamfile;
-	int start_num;
+	static const char *const textures[] = {
+		"steel1", "rbot061", "rbot062",
+		"steel1", "rbot061", "rbot063"
+	};
+	PHYSFS_file *fp = NULL;
+	int start_num, data_offset = 0;
+	polymodel normal = {0}, destroyed = {0};
 	if (d1_in_d2_has_native_assets())
 		return exit_modelnum >= 0 && destroyed_exit_modelnum >= 0;
 
@@ -981,87 +955,51 @@ int load_exit_models()
 	bm_free_extra_objbitmaps();
 
 	start_num = N_ObjBitmaps;
-	if (!bm_load_extra_objbitmap("steel1.bbm") ||
-		!bm_load_extra_objbitmap("rbot061.bbm") ||
-		!bm_load_extra_objbitmap("rbot062.bbm") ||
-		!bm_load_extra_objbitmap("steel1.bbm") ||
-		!bm_load_extra_objbitmap("rbot061.bbm") ||
-		!bm_load_extra_objbitmap("rbot063.bbm"))
-	{
-		con_printf(CON_NORMAL, "Can't load exit models!\n");
-		return 0;
-	}
+	if (N_polygon_models > MAX_POLYGON_MODELS - 2)
+		goto failed;
+	for (size_t i = 0; i < sizeof(textures) / sizeof(textures[0]); ++i)
+		if (!bm_load_extra_objbitmap(textures[i]))
+			goto failed;
 
-	exit_hamfile = PHYSFSX_openReadBuffered("exit.ham");
-
-	if (exit_hamfile) {
-		exit_modelnum = N_polygon_models++;
-		destroyed_exit_modelnum = N_polygon_models++;
-		polymodel_read(&Polygon_models[exit_modelnum], exit_hamfile);
-		polymodel_read(&Polygon_models[destroyed_exit_modelnum], exit_hamfile);
-		Polygon_models[exit_modelnum].first_texture = start_num;
-		Polygon_models[destroyed_exit_modelnum].first_texture = start_num+3;
-
-		polygon_model_data_read(&Polygon_models[exit_modelnum], exit_hamfile);
-
-		polygon_model_data_read(&Polygon_models[destroyed_exit_modelnum], exit_hamfile);
-
-		PHYSFS_close(exit_hamfile);
-
-	} else if (PHYSFSX_exists("exit01.pof",1) && PHYSFSX_exists("exit01d.pof",1)) {
-
+	fp = PHYSFSX_openReadBuffered("exit.ham");
+	if (!fp && PHYSFSX_exists("exit01.pof", 1) && PHYSFSX_exists("exit01d.pof", 1)) {
 		exit_modelnum = load_polygon_model("exit01.pof", 3, start_num, NULL);
 		destroyed_exit_modelnum = load_polygon_model("exit01d.pof", 3, start_num + 3, NULL);
-
 #ifdef OGL
 		ogl_cache_polymodel_textures(exit_modelnum);
 		ogl_cache_polymodel_textures(destroyed_exit_modelnum);
 #endif
+		return 1;
 	}
-	else if (PHYSFSX_exists(D1_PIGFILE,1))
-	{
-		int offset, offset2;
-		int hamsize;
-
-		exit_hamfile = PHYSFSX_openReadBuffered(D1_PIGFILE);
-		hamsize = PHYSFS_fileLength(exit_hamfile);
-		switch (hamsize) { //total hack for loading models
-		case D1_PIGSIZE:
-			offset = 91848;     /* and 92582  */
-			offset2 = 383390;   /* and 394022 */
-			break;
-		default:
-		case D1_SHARE_BIG_PIGSIZE:
-		case D1_SHARE_10_PIGSIZE:
-		case D1_SHARE_PIGSIZE:
-		case D1_10_BIG_PIGSIZE:
-		case D1_10_PIGSIZE:
-			Int3();             /* exit models should be in .pofs */
-		case D1_OEM_PIGSIZE:
-		case D1_MAC_PIGSIZE:
-		case D1_MAC_SHARE_PIGSIZE:
-			con_printf(CON_NORMAL, "Can't load exit models!\n");
-			return 0;
-		}
-		PHYSFSX_fseek(exit_hamfile, offset, SEEK_SET);
-		exit_modelnum = N_polygon_models++;
-		destroyed_exit_modelnum = N_polygon_models++;
-		polymodel_read(&Polygon_models[exit_modelnum], exit_hamfile);
-		polymodel_read(&Polygon_models[destroyed_exit_modelnum], exit_hamfile);
-		Polygon_models[exit_modelnum].first_texture = start_num;
-		Polygon_models[destroyed_exit_modelnum].first_texture = start_num+3;
-
-		PHYSFSX_fseek(exit_hamfile, offset2, SEEK_SET);
-		polygon_model_data_read(&Polygon_models[exit_modelnum], exit_hamfile);
-		polygon_model_data_read(&Polygon_models[destroyed_exit_modelnum], exit_hamfile);
-
-		PHYSFS_close(exit_hamfile);
-	} else {
-		con_printf(CON_NORMAL, "Can't load exit models!\n");
-		return 0;
+	if (!fp) {
+		// Only the registered D1 PIG stores both exit models at these offsets
+		fp = PHYSFSX_openReadBuffered(D1_PIGFILE);
+		if (!fp || PHYSFS_fileLength(fp) != D1_PIGSIZE || !PHYSFS_seek(fp, 91848)) /* and 92582 */
+			goto failed;
+		data_offset = 383390; /* and 394022 */
 	}
 
+	polymodel_read(&normal, fp);
+	polymodel_read(&destroyed, fp);
+	if (data_offset && !PHYSFS_seek(fp, data_offset))
+		goto failed;
+	exit_modelnum = N_polygon_models++;
+	destroyed_exit_modelnum = N_polygon_models++;
+	normal.first_texture = start_num;
+	destroyed.first_texture = start_num + 3;
+	Polygon_models[exit_modelnum] = normal;
+	Polygon_models[destroyed_exit_modelnum] = destroyed;
+	polygon_model_data_read(&Polygon_models[exit_modelnum], fp);
+	polygon_model_data_read(&Polygon_models[destroyed_exit_modelnum], fp);
+	PHYSFS_close(fp);
 	return 1;
+
+failed:
+	if (fp)
+		PHYSFS_close(fp);
+	bm_free_extra_objbitmaps();
+	con_printf(CON_NORMAL, "Can't load exit models!\n");
+	return 0;
 }
 
 void compute_average_rgb(grs_bitmap *bm, fix *rgb)

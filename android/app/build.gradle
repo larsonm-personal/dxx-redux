@@ -572,7 +572,9 @@ def buildHogReaderHost = tasks.register('buildHogReaderHost') {
 tasks.withType(Test).configureEach {
     dependsOn buildHogReaderHost
     systemProperty 'java.library.path', hogReaderHostDir.get().dir('lib').asFile.absolutePath
-    systemProperty 'dxx.repositoryRoot', rootProject.projectDir.parentFile.absolutePath
+    // Linked worktrees can share the same read-only game data for local tests.
+    def gameData = project.findProperty('testGameDataRoot') ?: new File(rootProject.projectDir.parentFile, 'game_data')
+    systemProperty 'dxx.gameDataRoot', file(gameData).absolutePath
     def rarFixture = project.findProperty('reetusRarFixture') ?: System.getenv('DXX_REETUS_RAR_FIXTURE')
     if (rarFixture) {
         systemProperty 'dxx.reetusRarFixture', file(rarFixture).absolutePath

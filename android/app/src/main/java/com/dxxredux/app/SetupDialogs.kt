@@ -1776,7 +1776,7 @@ internal fun DiscImportDialog(
                         }
                     }
                 }
-                SetupScrollArrows(scrollState)
+                SharedScrollArrows(scrollState)
             }
         },
     )

@@ -30,19 +30,59 @@ internal fun readControllerAxes(
 // Shared with android_axis_mailbox.h: normalized controller channels map to logical axes 0-15
 internal const val CONTROLLER_NORMALIZED_AXIS_OFFSET = 16
 
+internal inline fun forEachControllerAxisButton(
+    values: FloatArray,
+    thresholds: Map<String, Int>,
+    dispatch: (Int, Boolean) -> Unit,
+) {
+    for ((control, buttons) in AXIS_BUTTON_SDL) {
+        val raw = values[AXIS_CONTROLS.getValue(control)]
+        val threshold = thresholds.getValue(control).coerceIn(0, 95) / 100f
+        dispatch(buttons.first, raw < -threshold)
+        dispatch(buttons.second, raw > threshold)
+    }
+}
+
 internal fun mixControllerAxisButtons(
     mixer: InputMixer,
     values: FloatArray,
     thresholds: Map<String, Int>,
     buttonMap: Map<Int, List<Int>>,
 ) {
-    for ((control, buttons) in AXIS_BUTTON_SDL) {
-        val raw = values[AXIS_CONTROLS.getValue(control)]
-        val threshold = thresholds.getValue(control).coerceIn(0, 95) / 100f
-        for ((button, pressed) in listOf(buttons.first to (raw < -threshold), buttons.second to (raw > threshold))) {
-            for (action in buttonMap[button].orEmpty()) {
-                mixer.setButton(action, "ctrl:axis$button", pressed)
-            }
+    forEachControllerAxisButton(values, thresholds) { button, pressed ->
+        for (action in buttonMap[button].orEmpty()) {
+            mixer.setButton(action, "ctrl:axis$button", pressed)
         }
     }
+}
+
+internal fun ControllerDirection.dispatch(
+    mixer: InputMixer,
+    source: String,
+    pressed: Boolean,
+) {
+    mixer.setAxis(axis + CONTROLLER_NORMALIZED_AXIS_OFFSET, source, if (pressed) value else 0f)
+}
+
+// Native controller channels keep touch and gyro contributions separate
+internal fun controllerAxes(
+    raw: FloatArray,
+    config: ControllerConfigState,
+    combiners: List<AxisCombiner>,
+): Map<Int, Float> {
+    val result = mutableMapOf<Int, Float>()
+    for ((control, index) in AXIS_CONTROLS) {
+        result[index + CONTROLLER_NORMALIZED_AXIS_OFFSET] =
+            applyControllerAxisResponse(
+                raw[index],
+                config.thresholds.getValue(control),
+                config.axisResponses.getValue(control),
+            )
+    }
+
+    fun sample(index: Int) = result[index + CONTROLLER_NORMALIZED_AXIS_OFFSET] ?: 0f
+    for ((axis, positive, negative) in combiners) {
+        result[axis + CONTROLLER_NORMALIZED_AXIS_OFFSET] = (sample(positive) - sample(negative)).coerceIn(-1f, 1f)
+    }
+    return result
 }

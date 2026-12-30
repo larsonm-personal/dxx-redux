@@ -3,13 +3,17 @@ package com.dxxredux.app
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class OwnedCacheDirectoriesTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun deleteRefusesDirectoriesOutsideTheOwnedRoot() {
-        val base = testRoot("delete-scope")
+        val base = temporaryFolder.newFolder("delete-scope")
         val root = File(base, "preview")
         val owned = OwnedCacheDirectories.create(root)
         val outside = File(base, owned.name).apply { mkdirs() }
@@ -23,7 +27,7 @@ class OwnedCacheDirectoriesTest {
 
     @Test
     fun pruneDeletesOnlyOldUuidChildren() {
-        val base = testRoot("prune")
+        val base = temporaryFolder.newFolder("prune")
         val root = File(base, "preview")
         val old = OwnedCacheDirectories.create(root)
         val fresh = OwnedCacheDirectories.create(root)
@@ -40,7 +44,7 @@ class OwnedCacheDirectoriesTest {
 
     @Test
     fun atomicWritePublishesOnlyTheFinalFile() {
-        val root = File(testRoot("atomic-write"), "preview")
+        val root = File(temporaryFolder.newFolder("atomic-write"), "preview")
         val directory = OwnedCacheDirectories.create(root)
 
         val target = OwnedCacheDirectories.writeUtf8Atomically(directory, "request.json", "{\"ready\":true}\n")
@@ -48,10 +52,4 @@ class OwnedCacheDirectoriesTest {
         assertEquals("{\"ready\":true}\n", target.readText())
         assertFalse(File(directory, "request.json.tmp").exists())
     }
-
-    private fun testRoot(name: String): File =
-        File("build/test-owned-cache-directories/$name").absoluteFile.apply {
-            deleteRecursively()
-            mkdirs()
-        }
 }

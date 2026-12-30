@@ -52,7 +52,7 @@ int main(void)
 	uint8_t thumb_b[ANDROID_SAVE_META_THUMB_RGB6_BYTES];
 	char description[ANDROID_SAVE_META_DESC_LEN + 1];
 	const char *paths[7];
-	FILE *corrupt;
+	const char *error;
 	int failures = 0;
 
 	memset(thumb_a, 7, sizeof(thumb_a));
@@ -147,20 +147,16 @@ int main(void)
 	if (!write_file_with_meta("test_android_save_meta_missing.sav", NULL))
 		return report_failure("failed to write missing-metadata file");
 
-	corrupt = fopen("test_android_save_meta_corrupt.sav", "wb");
-	if (!corrupt)
-		return report_failure("failed to create corrupt metadata file");
-	if (fwrite("base-save-body", 1, 14, corrupt) != 14) {
-		fclose(corrupt);
-		return report_failure("failed to seed corrupt metadata file");
-	}
 	d2_meta.footer.tag = 0;
-	if (fwrite(&d2_meta, sizeof(d2_meta), 1, corrupt) != 1) {
-		fclose(corrupt);
-		return report_failure("failed to write corrupt metadata file");
-	}
-	fclose(corrupt);
+	if (!write_file_with_meta("test_android_save_meta_corrupt.sav", &d2_meta))
+		return report_failure("failed to seed corrupt metadata file");
 	d2_meta.footer.tag = ANDROID_SAVE_META_TAG;
+
+	error = android_save_meta_read_path_error("test_android_save_meta_corrupt.sav", &parsed);
+	if (!error || strcmp(error, "metadata_footer_missing"))
+		failures += report_failure("wrong error for missing metadata footer");
+	if (android_save_meta_read_path_error("test_android_save_meta_d2.sav", &parsed))
+		failures += report_failure("unexpected error for valid metadata");
 
 	if (!android_save_meta_read_path("test_android_save_meta_d1.sav", &parsed))
 		return report_failure("could not parse D1 metadata trailer");
@@ -184,6 +180,12 @@ int main(void)
 	wrong_thumb_meta.thumbnail_height = ANDROID_SAVE_META_THUMB_H / 2;
 	if (android_save_meta_is_valid(&wrong_thumb_meta))
 		failures += report_failure("wrong-size RGB thumbnail metadata was accepted");
+
+	if (!write_file_with_meta("test_android_save_meta_corrupt.sav", &wrong_thumb_meta))
+		return report_failure("failed to write invalid thumbnail");
+	error = android_save_meta_read_path_error("test_android_save_meta_corrupt.sav", &parsed);
+	if (!error || strcmp(error, "metadata_invalid"))
+		failures += report_failure("wrong error for invalid thumbnail");
 
 	paths[0] = "test_android_save_meta_missing.sav";
 	paths[1] = "test_android_save_meta_d1.sav";

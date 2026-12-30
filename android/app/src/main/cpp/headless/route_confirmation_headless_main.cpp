@@ -1,3 +1,4 @@
+#include "headless_args.hpp"
 #include "headless_diagnostics.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -6,6 +7,7 @@
 #include <string>
 #include <set>
 #include <fstream>
+#include <memory>
 #include <nlohmann/json.hpp>
 
 #ifdef DXX_XL_RUNTIME
@@ -58,6 +60,8 @@ extern "C" {
 #undef inline
 #endif
 
+#include "headless_runtime.hpp"
+
 extern "C" void piggy_init_pigfile(char *filename);
 extern "C" void GameProcessFrame(void);
 #ifdef DXX_GUIDEBOT_LIVE_ESCORT
@@ -66,82 +70,11 @@ extern int test_guidebot_live_navigation(const char *output, const char *return_
 
 namespace
 {
-unsigned char *Headless_screen_pixels = nullptr;
-
-const char *find_arg_value(int argc, char *argv[], const char *name)
+bool configure_time_limit(const char *text)
 {
-	for (int index = 1; index + 1 < argc; ++index)
-		if (!strcmp(argv[index], name))
-			return argv[index + 1];
-	return nullptr;
-}
-
-int parse_level(const char *text, int *level)
-{
-	char *end = nullptr;
-	long value;
-	if (!text || !level)
-		return 0;
-	value = strtol(text, &end, 10);
-	if (!end || *end || value == 0 || value < -127 || value > 127)
-		return 0;
-	*level = static_cast<int>(value);
-	return 1;
-}
-
-int configure_time_limit(const char *text)
-{
-	char *end = nullptr;
-	const unsigned long value = text ? strtoul(text, &end, 10) : 0;
-	return text && end && !*end && value <= 3600 &&
-	       route_confirmation_set_time_limit_seconds(
-	           static_cast<unsigned int>(value));
-}
-
-int init_headless_audio()
-{
-	static char sdl_audio_driver[] = "SDL_AUDIODRIVER=dummy";
-	GameArg.SndNoMusic = 1;
-	SDL_putenv(sdl_audio_driver);
-	digi_select_system(GameArg.SndDisableSdlMixer ? SDLAUDIO_SYSTEM : SDLMIXER_SYSTEM);
-	if (digi_init())
-		return 0;
-	digi_set_digi_volume(0);
-	songs_set_volume(0);
-	return 1;
-}
-
-int init_headless_screen(char *error, size_t error_size)
-{
-	const int screen_w = static_cast<int>(SM_W(Game_screen_mode));
-	const int screen_h = static_cast<int>(SM_H(Game_screen_mode));
-	if (grd_curscreen)
-		return 1;
-	CALLOC(grd_curscreen, grs_screen, 1);
-	MALLOC(Headless_screen_pixels, unsigned char, screen_w *screen_h);
-	if (!grd_curscreen || !Headless_screen_pixels) {
-		snprintf(error, error_size, "%s", "screen allocation failed");
-		return 0;
-	}
-	memset(Headless_screen_pixels, 0,
-	       static_cast<size_t>(screen_w * screen_h));
-	grd_curscreen->sc_mode = Game_screen_mode;
-	grd_curscreen->sc_w = static_cast<short>(screen_w);
-	grd_curscreen->sc_h = static_cast<short>(screen_h);
-	grd_curscreen->sc_aspect =
-	    fixdiv(grd_curscreen->sc_w * GameCfg.AspectX,
-	           grd_curscreen->sc_h * GameCfg.AspectY);
-	gr_init_canvas(&grd_curscreen->sc_canvas, Headless_screen_pixels,
-	               BM_LINEAR, screen_w, screen_h);
-	gr_set_current_canvas(nullptr);
-	return 1;
-}
-
-void close_headless_game_data()
-{
-	// Stop the audio callback before releasing its game-data buffers
-	digi_close();
-	gamedata_close();
+	int seconds;
+	return parse_headless_int(text, seconds) && seconds > 0 &&
+	       route_confirmation_set_time_limit_seconds(static_cast<unsigned int>(seconds));
 }
 
 int init_headless_runtime(int argc, char *argv[], char *error,
@@ -151,7 +84,7 @@ int init_headless_runtime(int argc, char *argv[], char *error,
 	error_init(headless_error);
 	set_warn_func(headless_warning);
 	fprintf(stderr, "ROUTE-CONFIRM phase=filesystem-init\n");
-	PHYSFSX_init(argc, argv);
+	init_headless_filesystem(argc, argv);
 	if (const char *user_dir = find_arg_value(argc, argv, "-route-confirm-user-dir")) {
 		const std::string previous_write_dir = PHYSFS_getWriteDir() ? PHYSFS_getWriteDir() : "";
 		if (!PHYSFS_setWriteDir(user_dir)) {
@@ -181,7 +114,7 @@ int init_headless_runtime(int argc, char *argv[], char *error,
 		return 0;
 	}
 	fprintf(stderr, "ROUTE-CONFIRM phase=text-load\n");
-	load_text();
+	load_headless_text();
 	fprintf(stderr, "ROUTE-CONFIRM phase=config-read\n");
 	ReadConfigFile();
 	fprintf(stderr, "ROUTE-CONFIRM phase=audio-init\n");
@@ -191,9 +124,7 @@ int init_headless_runtime(int argc, char *argv[], char *error,
 	}
 	PHYSFSX_addArchiveContent();
 	fprintf(stderr, "ROUTE-CONFIRM phase=gamedata-init\n");
-	gamedata_init();
-	// Match the normal engine lifecycle, including early exits after initialization
-	atexit(close_headless_game_data);
+	init_headless_game_data();
 	texmerge_init(10);
 	{
 		char groupa_pig[] = "groupa.pig";
@@ -202,8 +133,7 @@ int init_headless_runtime(int argc, char *argv[], char *error,
 	fprintf(stderr, "ROUTE-CONFIRM phase=game-init\n");
 	if (!init_headless_screen(error, error_size))
 		return 0;
-	Screen_mode = SCREEN_GAME;
-	init_game();
+	init_headless_game();
 	// Headless runs bypass pilot selection but still need valid player defaults
 	new_player_config();
 	snprintf(Players[Player_num].callsign,
@@ -295,7 +225,7 @@ int main(int argc, char *argv[])
 	const char *time_limit_text =
 	    find_arg_value(argc, argv, "-route-confirm-timeout-seconds");
 	int level = 0;
-	if (!output || !parse_level(level_text, &level) ||
+	if (!output || !parse_headless_int(level_text, level) || !level || level < -127 || level > 127 ||
 	    (readiness_proof && (checkpoint || checkpoint_out || segment_goal || key_goal || exit_goal || load_proof || player_flight)) ||
 	    (player_flight && (segment_goal || key_goal || exit_goal || find_arg_value(argc, argv, "-route-confirm-speed-percent"))) ||
 	    ((save_prerequisite || prefix_actions) && (!player_flight || !destination || !checkpoint_out)) ||
@@ -493,7 +423,6 @@ int main(int argc, char *argv[])
 			if (!stream) return 1;
 		}
 		fprintf(stderr, "ROUTE-CONFIRM phase=shutdown\n");
-		args_exit();
 		return summary->status == ROUTE_CONFIRMATION_CONFIRMED ? 0 : 2;
 	}
 }

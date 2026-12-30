@@ -83,6 +83,21 @@ static void android_save_set_mission_component(char *dst, size_t dst_size,
 	         (unsigned long long) hash);
 }
 
+int android_save_set_parse_slot(const char *path, int *coop)
+{
+	const char *extension = path ? strrchr(path, '.') : NULL;
+
+	if (coop)
+		*coop = 0;
+	if (!extension || (extension[1] != 's' && extension[1] != 'S' && extension[1] != 'm' && extension[1] != 'M') ||
+	    (extension[2] != 'g' && extension[2] != 'G') ||
+	    extension[3] < '0' || extension[3] > '9' || extension[4] != '\0')
+		return -1;
+	if (coop)
+		*coop = extension[1] == 'm' || extension[1] == 'M';
+	return extension[3] - '0';
+}
+
 int android_save_set_build_slot_path(char *dst, size_t dst_size,
                                      int use_players_dir,
                                      const char *scope,
@@ -91,29 +106,23 @@ int android_save_set_build_slot_path(char *dst, size_t dst_size,
                                      int slotnum,
                                      int coop)
 {
-	char pilot_dir[32];
+	char pilot_name[32];
 	char mission_dir[32];
-	char file_pilot[32];
+	int length;
 
-	if (!dst || !dst_size || slotnum < 0 || slotnum > 9)
+	if (!dst || !dst_size || !scope || slotnum < 0 || slotnum > 9)
 		return 0;
 
 	android_save_set_mission_component(mission_dir, sizeof(mission_dir), mission);
-	if (coop) {
-		android_save_set_sanitize_component(file_pilot, sizeof(file_pilot),
-		                                    pilot, ANDROID_SAVE_SET_COOP_CALLSIGN);
-		return snprintf(dst, dst_size, "%s/%s/%s/%s.mg%x",
-		                android_save_set_root(use_players_dir), scope,
-		                mission_dir, file_pilot, slotnum) < (int) dst_size;
-	}
-
-	android_save_set_sanitize_component(pilot_dir, sizeof(pilot_dir),
-	                                    pilot, "player");
-	android_save_set_sanitize_component(file_pilot, sizeof(file_pilot),
-	                                    pilot, "player");
-	return snprintf(dst, dst_size, "%s/%s/%s/%s/%s.sg%x",
-	                android_save_set_root(use_players_dir), scope, pilot_dir,
-	                mission_dir, file_pilot, slotnum) < (int) dst_size;
+	android_save_set_sanitize_component(pilot_name, sizeof(pilot_name), pilot,
+	                                    coop ? ANDROID_SAVE_SET_COOP_CALLSIGN : "player");
+	if (coop)
+		length = snprintf(dst, dst_size, "%s/%s/%s/%s.mg%d",
+		                  android_save_set_root(use_players_dir), scope, mission_dir, pilot_name, slotnum);
+	else
+		length = snprintf(dst, dst_size, "%s/%s/%s/%s/%s.sg%d",
+		                  android_save_set_root(use_players_dir), scope, pilot_name, mission_dir, pilot_name, slotnum);
+	return length >= 0 && (size_t) length < dst_size;
 }
 
 int android_save_set_build_secret_path(char *dst, size_t dst_size,

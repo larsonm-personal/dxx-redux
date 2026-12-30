@@ -147,7 +147,7 @@ internal object GameFileMetadata {
         input: InputStream,
     ): Summary {
         val bytes = input.readBytes()
-        val mission = MissionZip.parseMissionDescriptor(name, bytes)
+        val mission = MissionDescriptorPolicy.parse(name, bytes)
         val rows =
             buildList {
                 add("Title" to mission.displayName)

@@ -83,12 +83,14 @@ int android_net_udp_select_welcome_player_slot(int existing_player_num,
                                                const struct player *players,
                                                const struct netgame_info *netgame,
                                                int *network_player_added);
-void android_net_udp_prepare_observer_join(UDP_sequence_packet *sync_player,
-                                           int *udp_sync_obsnum,
-                                           int *network_send_objects,
-                                           int *network_send_objnum,
-                                           fix64 now,
-                                           struct netgame_info *netgame);
+/* Host consent supplies team 1 or 2. Other joins leave the team vector alone */
+int android_net_udp_assign_team(struct netgame_info *netgame, int player_num, int team);
+int android_net_udp_prepare_observer_join(UDP_sequence_packet *sync_player,
+                                          int *udp_sync_obsnum,
+                                          int *network_send_objects,
+                                          int *network_send_objnum,
+                                          fix64 now,
+                                          struct netgame_info *netgame);
 void android_net_udp_prepare_reconnect_player(int player_num,
                                               const struct _sockaddr *new_addr,
                                               int is_proxy,

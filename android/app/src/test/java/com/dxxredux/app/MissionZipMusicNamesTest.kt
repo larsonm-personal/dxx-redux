@@ -4,11 +4,15 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
 
 class MissionZipMusicNamesTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun writesDecodedNamesForEngineLookupKeys() {
         val output = testFile("names/mission_music_names.json")
@@ -127,6 +131,30 @@ class MissionZipMusicNamesTest {
             "Reactor Core (Jane Doe)",
             JSONObject(output.readText()).getJSONArray("records").getJSONObject(0).getString("name"),
         )
+    }
+
+    @Test
+    fun sidecarUsesTheSameFallbackAsTheLauncherWhenLocalNameIsUnavailable() {
+        val output = testFile("fallback/mission_music_names.json")
+        val track = hogTrack("track-a", "missing.ogg")
+        val catalog =
+            MissionZipMusicCatalog(
+                "mission.zip",
+                listOf(MissionZipMusicSource("hog", "Archive music", "missions/mission.hog", listOf(track))),
+                "source-a",
+            )
+        val cached =
+            entry(track, " [unknown] - [untitled] ").copy(
+                acoustIdName = " Cached Title ",
+                embeddedDisplayName = "Embedded Title",
+            )
+        for (allowCachedMatch in listOf(false, true)) {
+            val count = MissionZipMusicNames.writeSidecar(output, catalog, mapOf(track.id to cached), allowCachedMatch)
+            assertEquals(1, count)
+            val name = JSONObject(output.readText()).getJSONArray("records").getJSONObject(0).getString("name")
+            assertEquals(if (allowCachedMatch) "Cached Title" else "Embedded Title", name)
+            assertEquals(missionZipMusicDecodedName(cached, allowCachedMatch), name)
+        }
     }
 
     @Test
@@ -268,13 +296,7 @@ class MissionZipMusicNamesTest {
             playable = true,
         )
 
-    private fun testFile(path: String): File =
-        File("build/test-mission-zip-music-names/$path")
-            .absoluteFile
-            .also {
-                it.parentFile?.deleteRecursively()
-                it.parentFile?.mkdirs()
-            }
+    private fun testFile(path: String): File = File(temporaryFolder.root, path).also { it.parentFile?.mkdirs() }
 
     private fun org.json.JSONArray.strings(): List<String> = (0 until length()).map(::getString)
 }

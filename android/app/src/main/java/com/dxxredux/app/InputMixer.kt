@@ -53,9 +53,7 @@ class InputMixer(
     ) {
         val sources = axisSources.getOrPut(axisId) { HashMap() }
         sources[sourceTag] = value
-        val sum = sources.values.fold(0f) { acc, v -> acc + v }.coerceIn(-1f, 1f)
-        val touchActive = sources.any { (tag, axisValue) -> tag.startsWith("touch") && axisValue != 0f }
-        updateAxisIfChanged(axisId, sum, touchActive)?.let { axisCallback(it.first, it.second, it.third) }
+        mixAxis(axisId, sources)?.let { axisCallback(it.first, it.second, it.third) }
     }
 
     /** Update one source across a complete producer vector and dispatch it atomically. */
@@ -68,13 +66,7 @@ class InputMixer(
         for (axisId in axisIds) {
             axisSources.getOrPut(axisId) { HashMap() }[sourceTag] = values.getValue(axisId)
         }
-        val changes =
-            axisIds.mapNotNull { axisId ->
-                val sources = axisSources.getValue(axisId)
-                val sum = sources.values.fold(0f) { acc, sourceValue -> acc + sourceValue }.coerceIn(-1f, 1f)
-                val touchActive = sources.any { (tag, sourceValue) -> tag.startsWith("touch") && sourceValue != 0f }
-                updateAxisIfChanged(axisId, sum, touchActive)
-            }
+        val changes = axisIds.mapNotNull { axisId -> mixAxis(axisId, axisSources.getValue(axisId)) }
         dispatchAxes(changes)
     }
 
@@ -97,11 +89,8 @@ class InputMixer(
         val axisIter = axisSources.entries.iterator()
         while (axisIter.hasNext()) {
             val (axisId, sources) = axisIter.next()
-            val hadSources = sources.keys.removeAll { it.startsWith(prefix) }
-            if (hadSources) {
-                val sum = sources.values.fold(0f) { acc, v -> acc + v }.coerceIn(-1f, 1f)
-                val touchActive = sources.any { (tag, axisValue) -> tag.startsWith("touch") && axisValue != 0f }
-                updateAxisIfChanged(axisId, sum, touchActive)?.let { axisChanges += it }
+            if (sources.keys.removeAll { it.startsWith(prefix) }) {
+                mixAxis(axisId, sources)?.let(axisChanges::add)
             }
             if (sources.isEmpty()) axisIter.remove()
         }
@@ -126,11 +115,12 @@ class InputMixer(
         dispatchAxes(activeAxes.sorted().map { Triple(it, 0f, false) })
     }
 
-    private fun updateAxisIfChanged(
+    private fun mixAxis(
         axisId: Int,
-        value: Float,
-        touchActive: Boolean,
+        sources: Map<String, Float>,
     ): Triple<Int, Float, Boolean>? {
+        val value = sources.values.sum().coerceIn(-1f, 1f)
+        val touchActive = sources.any { (tag, level) -> tag.startsWith("touch") && level != 0f }
         if ((axisState[axisId] ?: 0f) == value &&
             (axisTouchState[axisId] ?: false) == touchActive
         ) {

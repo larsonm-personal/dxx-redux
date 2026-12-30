@@ -1311,7 +1311,6 @@ int d1_in_d2_publish_asset_data(d1_asset_generation *generation, const char **er
 	const char *stage = "prepared D1 generation";
 	d1_bitmap_generation *images;
 	d1_sound_generation *sounds;
-	extern int extra_bitmap_num;
 
 	if (!generation || generation == Active_d1_assets || !generation->bitmap_data ||
 	    !generation->models || !generation->sound_bank.data)
@@ -1348,7 +1347,6 @@ int d1_in_d2_publish_asset_data(d1_asset_generation *generation, const char **er
 	xmodel_free_all();
 #endif
 	free_polygon_models();
-	bm_free_extra_objbitmaps();
 	gr_copy_palette(gr_palette, images->palette, sizeof(images->palette));
 	memcpy(gr_fade_table, images->fade_table, sizeof(images->fade_table));
 	for (i = 0; i < GR_FADE_LEVELS; i++)
@@ -1360,7 +1358,6 @@ int d1_in_d2_publish_asset_data(d1_asset_generation *generation, const char **er
 		piggy_register_bitmap(&GameBitmaps[i], images->names[i], 1);
 		compute_average_rgb(&GameBitmaps[i], GameBitmaps[i].avg_color_rgb);
 	}
-	extra_bitmap_num = Num_bitmap_files;
 	SoundBits = sounds->data;
 	sounds->data = NULL;
 	for (i = 0; i < sounds->count; i++) {

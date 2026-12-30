@@ -96,6 +96,8 @@ class OriginalStaticTextureTest {
                     it.getString("descriptor") ==
                         selection.key.descriptor
                 }
+            val published = File(entry.getJSONArray("mounts").getString(0), entry.getString("descriptor"))
+            assertTrue("Missing published mission at $published", published.isFile)
             for (name in listOf("ceil002", "metl060", "fan03", "misc075", "force01#0", "redgoal#0", "door53#0")) {
                 val witness = resources.single { it.virtualPath == "mods/boilpnt/textures/$name.tga" }
                 assertEquals(files.getValue(witness.virtualPath), sha(witness.source))

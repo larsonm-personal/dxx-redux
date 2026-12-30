@@ -7,6 +7,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+private fun ControllerMapping.settingsBytes(game: String): ByteArray {
+    val size = if (game == "d1") D1_JOY_SETTINGS_SIZE else D2_JOY_SETTINGS_SIZE
+    val bytes = ByteArray(size) { 0xff.toByte() }
+    for (index in AXIS_KC_INDEX.values) bytes[index + 1] = 0
+    for ((index, value) in joystickSettings(game)) bytes[index] = value.toByte()
+    return bytes
+}
+
 class ControllerConfigSerializationTest {
     @Test
     fun independentShouldersAndAxesCompileToDistinctRuntimeInputs() {
@@ -18,9 +26,9 @@ class ControllerConfigSerializationTest {
                 "GAS" to "Drop Bomb",
             )
         for (game in listOf("d1", "d2")) {
-            val settings = buildJoySettingsArray(buildJoyPairs(bindings, emptySet(), game), game)
-            val result = buildJoyPairs(mapOf("BRAKE" to "Throttle", "GAS" to "Slide L/R"), emptySet(), game)
-            val analogSettings = buildJoySettingsArray(result, game)
+            val settings = ControllerMapping(bindings).settingsBytes(game)
+            val result = ControllerMapping(mapOf("BRAKE" to "Throttle", "GAS" to "Slide L/R"))
+            val analogSettings = result.settingsBytes(game)
             assertEquals(11, analogSettings[23].toInt() and 0xFF)
             assertEquals(12, analogSettings[17].toInt() and 0xFF)
             assertEquals(104, settings[4].toInt() and 0xFF)
@@ -43,7 +51,8 @@ class ControllerConfigSerializationTest {
             .put("automap_free_flight", 1)
             .put("key_settings_joystick_d1", nativeBytes(50))
             .put("key_settings_joystick_d2", nativeBytes(56))
-            .put("key_settings_keyboard", nativeBytes(60))
+            .put("key_settings_keyboard_d1", nativeBytes(50))
+            .put("key_settings_keyboard_d2", nativeBytes(60))
             .put(
                 "thresholds",
                 JSONObject()
@@ -60,12 +69,17 @@ class ControllerConfigSerializationTest {
     @Test
     fun nativeConfigValidationRequiresCompleteTypedDomains() {
         assertTrue(isNativeControllerConfigValid(validNativeConfig()))
-        assertTrue(isNativeControllerConfigValid(validNativeConfig().put("key_settings_keyboard", nativeBytes(50))))
+        assertFalse(isNativeControllerConfigValid(validNativeConfig().put("key_settings_keyboard_d2", nativeBytes(50))))
+        assertFalse(isNativeControllerConfigValid(validNativeConfig().put("key_settings_keyboard_d1", nativeBytes(60))))
+        assertFalse(isNativeControllerConfigValid(validNativeConfig().apply { remove("key_settings_keyboard_d1") }))
+        assertFalse(
+            isNativeControllerConfigValid(validNativeConfig().apply { getJSONObject("thresholds").put("GAS", 96) }),
+        )
         assertFalse(isNativeControllerConfigValid(validNativeConfig().put("control_type", "1")))
         assertFalse(isNativeControllerConfigValid(validNativeConfig().put("automap_free_flight", 2)))
         for (size in listOf(49, 61)) {
             assertFalse(
-                isNativeControllerConfigValid(validNativeConfig().put("key_settings_keyboard", nativeBytes(size))),
+                isNativeControllerConfigValid(validNativeConfig().put("key_settings_keyboard_d2", nativeBytes(size))),
             )
         }
         assertFalse(isNativeControllerConfigValid(validNativeConfig().put("key_settings_joystick_d1", nativeBytes(49))))
@@ -80,8 +94,8 @@ class ControllerConfigSerializationTest {
     }
 
     @Test
-    fun buildJoySettingsArray_preservesD2HighButtonSlots() {
-        val settings = buildJoySettingsArray(buildJoyPairs(emptyMap(), emptySet(), "d2"), "d2")
+    fun joystickSettings_preservesD2HighButtonSlots() {
+        val settings = ControllerMapping(emptyMap()).settingsBytes("d2")
 
         assertEquals(56, settings.size)
         assertEquals(104, settings[4].toInt() and 0xFF)
@@ -94,8 +108,8 @@ class ControllerConfigSerializationTest {
     }
 
     @Test
-    fun buildJoySettingsArray_keepsD1ButtonBounds() {
-        val settings = buildJoySettingsArray(buildJoyPairs(emptyMap(), emptySet(), "d1"), "d1")
+    fun joystickSettings_keepsD1ButtonBounds() {
+        val settings = ControllerMapping(emptyMap()).settingsBytes("d1")
 
         assertEquals(50, settings.size)
         assertEquals(104, settings[4].toInt() and 0xFF)

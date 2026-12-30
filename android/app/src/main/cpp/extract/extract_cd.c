@@ -22,28 +22,21 @@
 #include <io.h>
 #include <fcntl.h>
 #include <direct.h>
-#define strcasecmp         _stricmp
-#define open_bin(p)        _open(p, _O_RDONLY | _O_BINARY)
-#define close_fd(fd)       _close(fd)
-#define read_fd(fd, b, n)  _read(fd, b, (unsigned int) (n))
-#define lseek_fd(fd, o, w) _lseeki64(fd, o, w)
-#define mkdir_p(d)         _mkdir(d)
-#define stat_file          _stat64
-#define stat_t             struct __stat64
+#define strcasecmp        _stricmp
+#define open_bin(p)       _open(p, _O_RDONLY | _O_BINARY)
+#define close_fd(fd)      _close(fd)
+#define read_fd(fd, b, n) _read(fd, b, (unsigned int) (n))
+#define mkdir_p(d)        _mkdir(d)
 #else
 #include <fcntl.h>
 #include <unistd.h>
-#define open_bin(p)        open(p, O_RDONLY)
-#define close_fd(fd)       close(fd)
-#define read_fd(fd, b, n)  read(fd, b, n)
-#define lseek_fd(fd, o, w) lseek(fd, o, w)
-#define mkdir_p(d)         mkdir(d, 0755)
-#define stat_file          stat
-#define stat_t             struct stat
+#define open_bin(p)       open(p, O_RDONLY)
+#define close_fd(fd)      close(fd)
+#define read_fd(fd, b, n) read(fd, b, n)
+#define mkdir_p(d)        mkdir(d, 0755)
 #endif
 
-#include "cue_parser.h"
-#include "cd_read_contract.h"
+#include "cd_cli.h"
 #include "sha1.h"
 #include "hfs_reader.h"
 #include "iso9660_reader.h"
@@ -53,37 +46,6 @@
 #include "json_writer.h"
 
 /* ── File helpers ────────────────────────────────────────────────────── */
-
-static long long file_size(const char *path)
-{
-	stat_t st;
-	if (stat_file(path, &st) != 0) return -1;
-	return (long long) st.st_size;
-}
-
-/* Get directory component of a path */
-static void path_dir(const char *path, char *dir, int dir_len)
-{
-	const char *last_sep = NULL, *p;
-	for (p = path; *p; p++) {
-		if (*p == '/' || *p == '\\') last_sep = p;
-	}
-	if (last_sep) {
-		int len = (int) (last_sep - path);
-		if (len >= dir_len) len = dir_len - 1;
-		memcpy(dir, path, len);
-		dir[len] = '\0';
-	} else {
-		dir[0] = '.';
-		dir[1] = '\0';
-	}
-}
-
-/* Join two path components */
-static void path_join(char *out, int out_len, const char *a, const char *b)
-{
-	snprintf(out, out_len, "%s/%s", a, b);
-}
 
 static int path_has_extension(const char *path, const char *ext)
 {
@@ -226,11 +188,9 @@ static int progress_cb(const char *filename, long long done, long long total, vo
 
 int main(int argc, char *argv[])
 {
-	char source_dir[1024], out_dir[1024];
-	char *cue_text;
-	cue_disc_t disc, declared_disc;
-	long long bin_sizes[CUE_MAX_FILES];
-	int i, num_tracks, data_tracks_extracted = 0, total_files_extracted = 0;
+	char default_dir[1024];
+	const char *out_dir;
+	int data_tracks_extracted = 0, total_files_extracted = 0;
 	int errors = 0;
 	int is_iso;
 	dxx_extract_attempt_budget_t attempt_budget;
@@ -242,13 +202,15 @@ int main(int argc, char *argv[])
 
 	is_iso = path_has_extension(argv[1], ".iso");
 	dxx_extract_attempt_budget_init(&attempt_budget, NULL, NULL);
-	path_dir(argv[1], source_dir, sizeof(source_dir));
 
-	/* Determine output directory */
 	if (argc >= 3) {
-		snprintf(out_dir, sizeof(out_dir), "%s", argv[2]);
+		out_dir = argv[2];
 	} else {
-		path_join(out_dir, sizeof(out_dir), source_dir, "data_tracks");
+		if (!cue_sibling_path(default_dir, sizeof(default_dir), argv[1], "data_tracks")) {
+			fprintf(stderr, "ERROR: Output directory path too long\n");
+			return 1;
+		}
+		out_dir = default_dir;
 	}
 
 	if (is_iso) {
@@ -258,142 +220,24 @@ int main(int argc, char *argv[])
 		                  &total_files_extracted,
 		                  &errors, &attempt_budget);
 	} else {
-
-		/* Read CUE sheet */
-		{
-			if (!cd_read_file_exact(argv[1], CD_CUE_MAX_BYTES, &cue_text, NULL)) {
-				fprintf(stderr, "ERROR: Cannot read complete CUE file: %s\n", argv[1]);
-				return 1;
-			}
-		}
-		/* First pass: parse without sizes to get file count and filenames */
-		memset(&disc, 0, sizeof(disc));
-		num_tracks = cue_parse(cue_text, NULL, 0, &disc);
-		if (num_tracks <= 0) {
-			fprintf(stderr, "ERROR: Failed to parse CUE file: %s\n", argv[1]);
-			free(cue_text);
+		cue_disc_t disc;
+		if (!cd_cli_load(argv[1], &disc))
 			return 1;
-		}
-		declared_disc = disc;
-
-		/* Get BIN file sizes */
-		{
-			int nfiles = disc.num_files;
-			for (i = 0; i < nfiles; i++) {
-				char bin_path[1024];
-				path_join(bin_path, sizeof(bin_path), source_dir, disc.files[i].filename);
-				bin_sizes[i] = file_size(bin_path);
-				if (bin_sizes[i] < 0) {
-					fprintf(stderr, "ERROR: Cannot stat BIN file: %s\n", bin_path);
-					free(cue_text);
-					return 1;
-				}
-			}
-
-			/* Re-parse with sizes for correct sector counts */
-			memset(&disc, 0, sizeof(disc));
-			num_tracks = cue_parse(cue_text, bin_sizes, nfiles, &disc);
-		}
-		free(cue_text);
-		if (num_tracks <= 0) {
-			fprintf(stderr, "ERROR: CUE track geometry exceeds its source files: %s\n", argv[1]);
-			for (i = 0; i < declared_disc.num_tracks; i++) {
-				const cue_track_info_t *declared = &declared_disc.tracks[i];
-				printf("{\"track\": %d, \"type\": \"%s\", \"error\": \"invalid or incomplete track span\"}\n",
-				       declared->track_num,
-				       declared->type == CUE_TRACK_AUDIO ? "audio" : "data");
-			}
-			return 1;
-		}
-
-		fprintf(stderr, "Parsed %d tracks from %d file(s)\n", num_tracks, disc.num_files);
-
-		/* Process each track */
-		for (i = 0; i < disc.num_tracks; i++) {
-			cue_track_info_t *t = &disc.tracks[i];
-			char bin_path[1024];
-			int bin_fd;
-			dxx_sha1_ctx_t sha_ctx;
-			unsigned char sha_digest[20];
+		for (int i = 0; i < disc.num_tracks; ++i) {
+			const cue_track_info_t *t = &disc.tracks[i];
 			char sha_hex[41];
-			unsigned char sector_buf[CUE_SECTOR_SIZE];
-			long long track_offset;
-			int s;
-			const char *track_type = t->type == CUE_TRACK_AUDIO ? "audio" : "data";
-
-			if (t->file_index < 0 || t->file_index >= disc.num_files ||
-			    !cd_track_span_with_stride(t->start_sector, t->num_sectors,
-			                               t->sector_size,
-			                               t->file_index >= 0 && t->file_index < disc.num_files
-			                                   ? bin_sizes[t->file_index]
-			                                   : -1,
-			                               &track_offset, NULL)) {
-				fprintf(stderr, "ERROR: Invalid or incomplete span for track %d\n", t->track_num);
-				printf("{\"track\": %d, \"type\": \"%s\", \"error\": \"invalid track span\"}\n",
-				       t->track_num, track_type);
-				errors++;
-				continue;
-			}
-
-			path_join(bin_path, sizeof(bin_path), source_dir, disc.files[t->file_index].filename);
-			bin_fd = open_bin(bin_path);
+			int bin_fd = cd_cli_read_track(argv[1], &disc, i, sha_hex, NULL, NULL);
 			if (bin_fd < 0) {
-				fprintf(stderr, "ERROR: Cannot open BIN: %s\n", bin_path);
-				errors++;
-				printf("{\"track\": %d, \"type\": \"%s\", \"error\": \"cannot open BIN\"}\n",
-				       t->track_num, t->type == CUE_TRACK_AUDIO ? "audio" : "data");
-				continue;
-			}
-
-			/* Hash the full raw sectors for this track (redump convention) */
-			dxx_sha1_init(&sha_ctx);
-
-			/* Seek to track start */
-			if (lseek_fd(bin_fd, track_offset, SEEK_SET) != track_offset) {
-				fprintf(stderr, "ERROR: Seek failed for track %d\n", t->track_num);
-				printf("{\"track\": %d, \"type\": \"%s\", \"error\": \"seek failed\"}\n",
-				       t->track_num, track_type);
-				close_fd(bin_fd);
 				errors++;
 				continue;
 			}
-
-			for (s = 0; s < t->num_sectors; s++) {
-				int n = read_fd(bin_fd, sector_buf, t->sector_size);
-				if (n != t->sector_size) {
-					fprintf(stderr, "ERROR: Short read on track %d sector %d (got %d)\n",
-					        t->track_num, s, n);
-					break;
-				}
-				dxx_sha1_update(&sha_ctx, sector_buf, (size_t) t->sector_size);
-			}
-
-			if (s != t->num_sectors) {
-				printf("{\"track\": %d, \"type\": \"%s\", \"error\": \"short read\"}\n",
-				       t->track_num, track_type);
-				close_fd(bin_fd);
-				errors++;
-				continue;
-			}
-			dxx_sha1_final(&sha_ctx, sha_digest);
-			dxx_sha1_hex(sha_digest, sha_hex);
 
 			/* Extract ISO files from data tracks */
 			if (t->type == CUE_TRACK_DATA) {
 				iso_file_list_t *file_list;
 				int nf;
 
-				/* Reopen for ISO reader (it uses its own seeking) */
-				close_fd(bin_fd);
-				bin_fd = open_bin(bin_path);
-				if (bin_fd < 0) {
-					fprintf(stderr, "ERROR: Cannot reopen BIN for ISO: %s\n", bin_path);
-					errors++;
-					printf("{\"track\": %d, \"type\": \"data\", \"sha1\": \"%s\", \"error\": \"cannot reopen for ISO\"}\n",
-					       t->track_num, sha_hex);
-					continue;
-				}
-
+				/* ISO and HFS readers seek to absolute sectors on this descriptor */
 				file_list = iso_file_list_create();
 				if (!file_list) {
 					fprintf(stderr, "ERROR: Cannot allocate ISO catalog\n");

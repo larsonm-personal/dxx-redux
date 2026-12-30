@@ -704,7 +704,6 @@ void d1_in_d2_publish_guidebot_extension(d1_asset_generation *base)
 	d1_guidebot_assets *assets = base->guidebot;
 	int i, gun, state;
 	extern int SoundOffset[MAX_SOUND_FILES];
-	extern int extra_bitmap_num;
 	if (!assets)
 		return;
 	for (i = 1; i < assets->count[SOURCE_BITMAP]; i++)
@@ -717,7 +716,6 @@ void d1_in_d2_publish_guidebot_extension(d1_asset_generation *base)
 			piggy_register_bitmap(&GameBitmaps[slot], alias, 1);
 			compute_average_rgb(&GameBitmaps[slot], GameBitmaps[slot].avg_color_rgb);
 		}
-	extra_bitmap_num = Num_bitmap_files;
 	for (i = 0; i < assets->count[SOURCE_SAMPLE]; i++)
 		if (assets->selected[SOURCE_SAMPLE][i]) {
 			int slot = mapped(assets, SOURCE_SAMPLE, i);

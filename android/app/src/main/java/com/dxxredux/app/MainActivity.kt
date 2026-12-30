@@ -370,17 +370,14 @@ class MainActivity :
                 }
                 if (BuildConfig.DEBUG && step.optBoolean("idle_fail_save_once")) nativeIdleSaverFailSaveOnce()
                 idleScreenSaver?.refresh()
-                if (step.optBoolean("reload_bindings")) loadMetaBindings()
+                if (step.optBoolean("reload_bindings")) loadControllerBindings()
                 step.optJSONObject("bindings")?.let { bindings ->
                     for (name in bindings.keys()) {
                         val key = controllerAutomationKeyCode(name)
                         val meta = TouchBindings.metaActionIdForLabel(bindings.getString(name))
                         require(meta >= 0) { "Expected a meta action for $name" }
-                        if (dpadKeyCodeToJoyButton(key) >= 0) {
-                            dpadMetaBindings = dpadMetaBindings + (key to meta)
-                        } else {
-                            buttonMetaBindings = buttonMetaBindings + (gamepadButtonIndex(key) to meta)
-                        }
+                        val number = controllerButtonNumber(key)
+                        if (number >= 0) buttonMetaBindings = buttonMetaBindings + (number to meta)
                     }
                 }
                 dispatchControllerAutomationInput(step, ::dispatchKeyEvent, ::dispatchGenericMotionEvent)
@@ -733,11 +730,9 @@ class MainActivity :
     // android port: game state polling for matchmaking server updates
     external fun nativeGetNetgameState(): IntArray
 
-    // Video stats: [fps, total_loaded, hires_count, max_hires_w, max_hires_h,
-    //   gl_max_tex_size, tex_memory_kb, render_w, render_h, display_w, display_h]
-    // android port: video diagnostics overlay
     external fun nativeGetTexturePackStatus(): String
 
+    // See android_overlay_capture_video and VideoInfoOverlay for the snapshot layout
     external fun nativeGetVideoStats(): IntArray
 
     // android port: coop QoL overlay -- robot kill stats per player
@@ -1040,9 +1035,8 @@ class MainActivity :
     // Controller meta-action bindings: SDL button index -> meta action ID
     private var buttonMetaBindings = mapOf<Int, Int>()
 
-    private var controllerBoundActions = emptySet<Int>()
-    private var controllerBindings = emptyMap<String, String>()
-    private var controllerInverts = emptySet<String>()
+    private var controllerConfig = ControllerConfigState()
+    private var controllerMapping = ControllerMapping(emptyMap())
     private var controllerCoverage = ControllerTouchCoverage()
     private val controllerDeviceListener =
         object : android.hardware.input.InputManager.InputDeviceListener {
@@ -1069,20 +1063,11 @@ class MainActivity :
         updateTouchOverlayLayout()
     }
 
-    // D-pad meta-action bindings: DPAD keycode â†’ meta action ID
-    private var dpadMetaBindings = mapOf<Int, Int>()
-
-    // Half-axis combiners: (virtualAxis, posSourceAxis, negSourceAxis)
-    // Loaded from controller_config.json; used in onGenericMotionEvent()
-    private var halfAxisCombiners = emptyList<Triple<Int, Int, Int>>()
-    private var controllerAxisResponses = defaultControllerAxisResponses()
     private val rawAxisValues = FloatArray(CONTROLLER_SAMPLE_AXIS_COUNT)
 
     // Input mixer: combines button/axis from touch, controller, gyro
     private lateinit var inputMixer: InputMixer
 
-    // Mixer button map: SDL button index â†’ list of kc_joystick action indices
-    // Loaded from controller_config.json mixer_button_map_d1/d2
     private var mixerButtonMap = mapOf<Int, List<Int>>()
 
     // â”€â”€ Left-edge fling detection (â†’ setup screen) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -1317,7 +1302,7 @@ class MainActivity :
             startMultiplayerRuntime(mpMode == "host")
         }
 
-        loadMetaBindings()
+        loadControllerBindings()
 
         // Keep screen on while the game is running
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1447,7 +1432,7 @@ class MainActivity :
         touchOverlay.hasPendingMultiplayerLaunchProvider = {
             com.dxxredux.app.multiplayer.MatchmakingStateHolder.state.value.gameLaunchInfo != null
         }
-        touchOverlay.controllerBoundActionBindingsProvider = { controllerBoundActions }
+        touchOverlay.controllerBoundActionBindingsProvider = { controllerCoverage.actions }
         touchOverlay.workingControllerInUseProvider = { controllerCoverage.connected }
         touchOverlay.gamepadOnlyMode = gamepadOnlyMode
         touchOverlay.isEscortOwnerProvider = {
@@ -1855,12 +1840,7 @@ class MainActivity :
                 }
             }
             touchOverlay.adminTrayAcceptLabelProvider = {
-                try {
-                    val cs = nativeGetJoinRequest()
-                    if (cs.isNotEmpty()) "Accept: $cs" else "Accept: --"
-                } catch (_: Exception) {
-                    "Accept: --"
-                }
+                "Accept: ${pendingJoinCallsign().ifEmpty { "--" }}"
             }
             touchOverlay.remainingAdminActionsProvider = {
                 buildList {
@@ -1877,17 +1857,14 @@ class MainActivity :
                         }
                     } catch (_: Exception) {
                     }
-                    try {
-                        val cs = nativeGetJoinRequest()
-                        if (cs.isNotEmpty()) {
-                            add(
-                                RemainingTouchAction(
-                                    label = "Accept: $cs",
-                                    adminAction = TouchOverlayView.ADMIN_ACCEPT_JOIN,
-                                ),
-                            )
-                        }
-                    } catch (_: Exception) {
+                    val callsign = pendingJoinCallsign()
+                    if (callsign.isNotEmpty()) {
+                        add(
+                            RemainingTouchAction(
+                                label = "Accept: $callsign",
+                                adminAction = TouchOverlayView.ADMIN_ACCEPT_JOIN,
+                            ),
+                        )
                     }
                 }
             }
@@ -1989,7 +1966,7 @@ class MainActivity :
             }
         startGameButton =
             StartGameButtonView(this).apply {
-                startCallback = {
+                setOnClickListener {
                     try {
                         nativeStartSelectedPlayers()
                     } catch (_: Exception) {
@@ -2001,7 +1978,9 @@ class MainActivity :
         // "ACCEPT: callsign" button for mid-game join requests (hidden by default)
         acceptJoinButton =
             AcceptJoinButtonView(this).apply {
-                acceptCallback = {
+                setOnClickListener {
+                    // Polling can lag behind the request shown by the game.
+                    if (callsign.isEmpty() || callsign != pendingJoinCallsign()) return@setOnClickListener
                     try {
                         nativeAcceptJoinRequest()
                     } catch (_: Exception) {
@@ -2298,9 +2277,9 @@ class MainActivity :
                     touchOverlay.dispatchTouchEvent(cancelEvent)
                     gameSurfaceView.dispatchTouchEvent(cancelEvent)
                     cancelEvent.recycle()
-                    videoInfoOverlay?.suspendPolling()
+                    videoInfoOverlay?.suspendPolling(OverlayPause.GRAPHICS_CONFIRMATION)
                 },
-                releaseInput = { videoInfoOverlay?.resumePolling() },
+                releaseInput = { videoInfoOverlay?.resumePolling(OverlayPause.GRAPHICS_CONFIRMATION) },
                 recoverProcess = ::recoverGraphicsProcess,
             ).also { frame.addView(it, FrameLayout.LayoutParams(-1, -1)) }
         setContentView(frame)
@@ -2740,7 +2719,7 @@ class MainActivity :
             } else {
                 null
             }
-        loadMetaBindings()
+        loadControllerBindings()
         val reloadedLayout = TouchLayoutRepository.load(this)
         if (reloadedLayout != activeTouchLayout) {
             activeTouchLayout = reloadedLayout
@@ -3012,6 +2991,13 @@ class MainActivity :
     private fun resumePausedGameFromOverlay() {
         requestPauseAction(PauseState.RESUME)
     }
+
+    private fun pendingJoinCallsign(): String =
+        try {
+            nativeGetJoinRequest()
+        } catch (_: Exception) {
+            ""
+        }
 
     private fun isAdminTrayCloseGraceActive(nowMs: Long = android.os.SystemClock.uptimeMillis()): Boolean =
         nowMs < adminTrayCloseGraceUntilMs
@@ -3355,12 +3341,7 @@ class MainActivity :
                                 if (hostSelecting) View.VISIBLE else View.GONE
                             lanJoinQr?.show(hostSelecting && isLanQrHost && qrActivityResumed)
                             // Show "ACCEPT" button when a player requests to join mid-game
-                            val joinCallsign =
-                                try {
-                                    nativeGetJoinRequest()
-                                } catch (_: Exception) {
-                                    ""
-                                }
+                            val joinCallsign = pendingJoinCallsign()
                             acceptJoinButton.callsign = joinCallsign
                             acceptJoinButton.visibility = if (joinCallsign.isNotEmpty()) View.VISIBLE else View.GONE
                             // Preserve the session toggle through player waits, briefings, and movies
@@ -3407,7 +3388,7 @@ class MainActivity :
                         netStatsOverlay?.hide()
                         netEventsOverlay?.hide()
                         videoInfoOverlay?.hide()
-                        warpButtonOverlay?.stopPolling()
+                        warpButtonOverlay?.hide()
                         netEventsManualToggle = false
                     }
                     recordOverlayPollProfile(
@@ -3992,95 +3973,14 @@ class MainActivity :
         nativeKeyEvent(1, KeyEvent.KEYCODE_TAB, 0)
     }
 
-    /** Load controller meta-action bindings from controller_config.json. */
-    private fun loadMetaBindings() {
-        if (::inputMixer.isInitialized) inputMixer.clearSources("ctrl")
+    private fun loadControllerBindings() {
+        controllerKeys.releaseAll()
         controllerAxisMetaKeys.releaseAll()
-        buttonMetaBindings = emptyMap()
-        controllerBoundActions = emptySet()
-        controllerBindings = emptyMap()
-        controllerInverts = emptySet()
-        dpadMetaBindings = emptyMap()
-        halfAxisCombiners = emptyList()
-        controllerAxisResponses = defaultControllerAxisResponses()
-        controllerAxisThresholds = defaultThresholds()
-        mixerButtonMap = emptyMap()
-
-        val file = File(filesDir, "controller_config.json")
-        if (!file.exists()) {
-            if (::touchOverlay.isInitialized) updateTouchOverlayLayout()
-            return
-        }
-        try {
-            val json = JSONObject(file.readText())
-            val bindings = mutableMapOf<String, String>()
-            if (json.has("bindings")) {
-                val bindingsObj = json.getJSONObject("bindings")
-                for (key in bindingsObj.keys()) bindings[key] = bindingsObj.getString(key)
-                controllerBindings = bindings.toMap()
-            }
-            json.optJSONArray("inverts")?.let { array ->
-                controllerInverts = (0 until array.length()).map { array.getString(it) }.toSet()
-            }
-            controllerAxisResponses = defaultControllerAxisResponses(bindings)
-            json.optJSONObject("axis_responses")?.let { responsesObj ->
-                val loaded = mutableMapOf<String, ControllerAxisResponse>()
-                for (key in responsesObj.keys()) {
-                    loaded[key] =
-                        ControllerAxisResponse.fromJson(responsesObj.getJSONObject(key))
-                }
-                controllerAxisResponses = clampedControllerAxisResponses(loaded, bindings)
-            }
-            json.optJSONObject("thresholds")?.let { thresholds ->
-                controllerAxisThresholds =
-                    defaultThresholds().mapValues { (axis, default) ->
-                        thresholds.optInt(axis, default).coerceIn(0, 95)
-                    }
-            }
-            if (json.has("meta_bindings")) {
-                val meta = json.getJSONObject("meta_bindings")
-                val btnMap = mutableMapOf<Int, Int>()
-                val dpadMap = mutableMapOf<Int, Int>()
-                for (key in meta.keys()) {
-                    val actionId = meta.getInt(key)
-                    if (key.startsWith("dpad_")) {
-                        val dpadKeyCode = dpadControlToKeyCode(key.removePrefix("dpad_"))
-                        if (dpadKeyCode > 0) dpadMap[dpadKeyCode] = actionId
-                    } else {
-                        val sdlBtn = key.toIntOrNull()
-                        if (sdlBtn != null) btnMap[sdlBtn] = actionId
-                    }
-                }
-                buttonMetaBindings = btnMap
-                dpadMetaBindings = dpadMap
-            }
-            // Half-axis combiners: [[virtualAxis, posSource, negSource], ...]
-            if (json.has("half_axis_combiners")) {
-                val arr = json.getJSONArray("half_axis_combiners")
-                val list = mutableListOf<Triple<Int, Int, Int>>()
-                for (i in 0 until arr.length()) {
-                    val e = arr.getJSONArray(i)
-                    list.add(Triple(e.getInt(0), e.getInt(1), e.getInt(2)))
-                }
-                halfAxisCombiners = list
-            }
-            // Mixer button map: SDL button â†’ list of kc_joystick action indices
-            val mapKey =
-                if (gameVariantId == "d1") "mixer_button_map_d1" else "mixer_button_map_d2"
-            if (json.has(mapKey)) {
-                val mapObj = json.getJSONObject(mapKey)
-                val result = mutableMapOf<Int, List<Int>>()
-                for (key in mapObj.keys()) {
-                    val sdlBtn = key.toIntOrNull() ?: continue
-                    val arr = mapObj.getJSONArray(key)
-                    val indices = (0 until arr.length()).map { arr.getInt(it) }
-                    result[sdlBtn] = indices
-                }
-                mixerButtonMap = result
-            }
-        } catch (e: Exception) {
-            Log.w("MainActivity", "Failed to load meta bindings", e)
-        }
+        if (::inputMixer.isInitialized) inputMixer.clearSources("ctrl")
+        controllerConfig = readActiveControllerConfig(this) ?: ControllerConfigState()
+        controllerMapping = ControllerMapping(controllerConfig.bindings, controllerConfig.inverts)
+        buttonMetaBindings = controllerMapping.meta
+        mixerButtonMap = controllerMapping.mixerButtons(gameVariantId)
         if (::touchOverlay.isInitialized) updateTouchOverlayLayout()
     }
 
@@ -4125,12 +4025,10 @@ class MainActivity :
     private fun updateTouchOverlayLayout() {
         controllerCoverage =
             controllerTouchCoverage(
-                controllerBindings,
-                controllerInverts,
+                controllerMapping,
                 controllerInputAvailability(connectedControllerDevices()),
                 gameVariantId,
             )
-        controllerBoundActions = controllerCoverage.actions
         touchOverlay.touchControlsEnabled = overlayEnabled
         val effectiveLayout =
             effectiveTouchOverlayLayout(
@@ -4189,9 +4087,6 @@ class MainActivity :
         NativeMetaActions.nativeMetaAction(actionId, if (pressed) 1 else 0)
     }
 
-    /** Map d-pad control ID from config to Android KeyEvent keycode. */
-    private fun dpadControlToKeyCode(controlId: String): Int = CONTROLLER_KEY_CODES[controlId] ?: -1
-
     private fun dispatchDpad(
         keyCode: Int,
         action: Int,
@@ -4225,7 +4120,7 @@ class MainActivity :
             "controller route kc=$keyCode overlay=$overlayVisible nativeMenu=$nativeMenu repeat=$repeatCount",
         )
         controllerKeys.press(keyCode, repeatCount, (overlayVisible || nativeMenu) && dpadButton >= 0) {
-            val metaId = if (dpadButton >= 0) dpadMetaBindings[keyCode] else buttonMetaBindings[joyButton]
+            val metaId = buttonMetaBindings[if (dpadButton >= 0) dpadButton else joyButton]
             val navigationKey = joyButton in 0..1 || dpadButton >= 0 || isCenter || isBack
             when {
                 overlayVisible && (navigationKey || metaId != TouchBindings.META_MENU_CYCLE) -> {
@@ -4272,8 +4167,11 @@ class MainActivity :
                 joyButton >= 0 || dpadButton >= 0 -> {
                     val button = if (dpadButton >= 0) dpadButton else joyButton
                     val indices = mixerButtonMap[button].orEmpty()
+                    val direction = controllerMapping.directions[button]
+                    val source = "ctrl:key$keyCode"
                     val destination: (Boolean) -> Unit = { pressed ->
-                        for (index in indices) inputMixer.setButton(index, "ctrl:key$keyCode", pressed)
+                        for (index in indices) inputMixer.setButton(index, source, pressed)
+                        direction?.dispatch(inputMixer, source, pressed)
                         nativeJoystickButton(button, if (pressed) 1 else 0)
                     }
                     destination
@@ -4290,19 +4188,11 @@ class MainActivity :
         return true
     }
 
-    /** Map d-pad keycode to virtual joystick button index (22-25). */
-    private fun dpadKeyCodeToJoyButton(keyCode: Int): Int =
-        CONTROLLER_KEY_CODES.entries
-            .firstOrNull { it.value == keyCode }
-            ?.key
-            ?.let { DPAD_CONTROLS[it] } ?: -1
+    private fun dpadKeyCodeToJoyButton(keyCode: Int): Int = DPAD_KEY_BUTTONS[keyCode] ?: -1
 
-    /** Map Android gamepad keys using the same inputs as capability detection */
-    private fun gamepadButtonIndex(keyCode: Int): Int =
-        CONTROLLER_KEY_CODES.entries
-            .firstOrNull { it.value == keyCode }
-            ?.key
-            ?.let { BUTTON_CONTROLS[it] } ?: -1
+    private fun gamepadButtonIndex(keyCode: Int): Int = GAMEPAD_KEY_BUTTONS[keyCode] ?: -1
+
+    private fun controllerButtonNumber(keyCode: Int): Int = DPAD_KEY_BUTTONS[keyCode] ?: gamepadButtonIndex(keyCode)
 
     private fun isControllerSource(source: Int): Boolean =
         source and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD ||
@@ -4389,16 +4279,6 @@ class MainActivity :
             value > 0.5f -> 1
             else -> 0
         }
-
-    private fun controllerAxisValue(
-        axisKey: String,
-        value: Float,
-    ): Float =
-        applyControllerAxisResponse(
-            value,
-            controllerAxisThresholds.getValue(axisKey),
-            controllerAxisResponses[axisKey] ?: ControllerAxisResponse(),
-        )
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (idleScreenSaver?.key(event) == true) return true
@@ -4583,7 +4463,6 @@ class MainActivity :
                 },
         )
     private val controllerAxisMetaKeys = ControllerKeyDispatch()
-    private var controllerAxisThresholds = defaultThresholds()
     private val controllerMenuAxes = ControllerMenuAxes()
     private var controllerMenuAxesActive = false
 
@@ -4595,24 +4474,15 @@ class MainActivity :
         if (event.source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK &&
             event.action == MotionEvent.ACTION_MOVE
         ) {
-            for ((control, motionAxis) in CONTROLLER_MOTION_AXES) {
-                val buttons = AXIS_BUTTON_SDL.getValue(control)
-                val value = event.getAxisValue(motionAxis)
-                val threshold = controllerAxisThresholds.getValue(control) / 100f
-                for ((button, active) in listOf(
-                    buttons.first to (value < -threshold),
-                    buttons.second to (value > threshold),
-                )) {
-                    val meta = buttonMetaBindings[button] ?: continue
-                    if (active) {
-                        controllerAxisMetaKeys.press(button, 0, false) {
-                            { pressed ->
-                                dispatchMetaAction(meta, pressed)
-                            }
-                        }
-                    } else {
-                        controllerAxisMetaKeys.release(button)
+            readControllerAxes(event, rawAxisValues)
+            forEachControllerAxisButton(rawAxisValues, controllerConfig.thresholds) { button, active ->
+                val meta = buttonMetaBindings[button] ?: return@forEachControllerAxisButton
+                if (active) {
+                    controllerAxisMetaKeys.press(button, 0, false) {
+                        { pressed -> dispatchMetaAction(meta, pressed) }
                     }
+                } else {
+                    controllerAxisMetaKeys.release(button)
                 }
             }
             if (gameSurfaceView.keyboardActive) {
@@ -4669,33 +4539,8 @@ class MainActivity :
                 controllerMenuAxes.reset { key, pressed -> dispatchDpad(key, if (pressed) 0 else 1) }
                 controllerMenuAxesActive = false
             }
-            val lx = controllerAxisValue("LS_X", event.getAxisValue(MotionEvent.AXIS_X))
-            val ly = controllerAxisValue("LS_Y", event.getAxisValue(MotionEvent.AXIS_Y))
-            val rx = controllerAxisValue("RS_X", event.getAxisValue(MotionEvent.AXIS_Z))
-            val ry = controllerAxisValue("RS_Y", event.getAxisValue(MotionEvent.AXIS_RZ))
-            val lt = controllerAxisValue("LT", event.getAxisValue(MotionEvent.AXIS_LTRIGGER))
-            val rt = controllerAxisValue("RT", event.getAxisValue(MotionEvent.AXIS_RTRIGGER))
-            readControllerAxes(event, rawAxisValues)
-            mixControllerAxisButtons(inputMixer, rawAxisValues, controllerAxisThresholds, mixerButtonMap)
-            val controllerAxes =
-                mutableMapOf(
-                    0 to lx,
-                    1 to ly,
-                    2 to rx,
-                    3 to ry,
-                    4 to lt,
-                    5 to rt,
-                    11 to controllerAxisValue("BRAKE", rawAxisValues[11]),
-                    12 to controllerAxisValue("GAS", rawAxisValues[12]),
-                )
-            // Compute half-axis combiner virtual axes
-            for ((virt, posSource, negSource) in halfAxisCombiners) {
-                val pos = controllerAxes[posSource] ?: 0f
-                val neg = controllerAxes[negSource] ?: 0f
-                controllerAxes[virt] = (pos - neg).coerceIn(-1f, 1f)
-            }
-            // Native channels preserve controller precision and keep touch/gyro contributions separate
-            inputMixer.setAxes("ctrl", controllerAxes.mapKeys { it.key + CONTROLLER_NORMALIZED_AXIS_OFFSET })
+            mixControllerAxisButtons(inputMixer, rawAxisValues, controllerConfig.thresholds, mixerButtonMap)
+            inputMixer.setAxes("ctrl", controllerAxes(rawAxisValues, controllerConfig, controllerMapping.combiners))
 
             // D-pad reported as HAT axes â†’ synthesize keyboard arrow keys
             val hx = event.getAxisValue(MotionEvent.AXIS_HAT_X)

@@ -39,17 +39,23 @@ class SaveExplorerTest {
             )
         val middle =
             newest.copy(
-                path = "/files/d2x-redux/Players/save_sets/single/test/d2/test.sg1",
-                relativePath = "d2x-redux/Players/save_sets/single/test/d2/test.sg1",
-                saveTimeUnixSeconds = 1_700_000_200L,
-                slot = 1,
+                save =
+                    newest.save.copy(
+                        path = "/files/d2x-redux/Players/save_sets/single/test/d2/test.sg1",
+                        relativePath = "d2x-redux/Players/save_sets/single/test/d2/test.sg1",
+                        saveTimeUnixSeconds = 1_700_000_200L,
+                        slot = 1,
+                    ),
             )
         val oldest =
             newest.copy(
-                path = "/files/d2x-redux/Players/save_sets/single/test/d2/test.sg7",
-                relativePath = "d2x-redux/Players/save_sets/single/test/d2/test.sg7",
-                saveTimeUnixSeconds = 1_700_000_100L,
-                slot = 7,
+                save =
+                    newest.save.copy(
+                        path = "/files/d2x-redux/Players/save_sets/single/test/d2/test.sg7",
+                        relativePath = "d2x-redux/Players/save_sets/single/test/d2/test.sg7",
+                        saveTimeUnixSeconds = 1_700_000_100L,
+                        slot = 7,
+                    ),
             )
 
         val rows =
@@ -79,11 +85,14 @@ class SaveExplorerTest {
             )
         val datedOlder =
             undatedNewer.copy(
-                path = "/files/d2x-redux/Players/save_sets/single/test/d2/test.sg3",
-                relativePath = "d2x-redux/Players/save_sets/single/test/d2/test.sg3",
-                saveTimeUnixSeconds = 1_700_000_300L,
+                save =
+                    undatedNewer.save.copy(
+                        path = "/files/d2x-redux/Players/save_sets/single/test/d2/test.sg3",
+                        relativePath = "d2x-redux/Players/save_sets/single/test/d2/test.sg3",
+                        saveTimeUnixSeconds = 1_700_000_300L,
+                        slot = 3,
+                    ),
                 modifiedUnixSeconds = 1_700_000_300L,
-                slot = 3,
             )
 
         val rows =
@@ -105,15 +114,20 @@ class SaveExplorerTest {
                 path = "/files/d2x-redux/Players/test.sg9",
                 relativePath = "d2x-redux/Players/test.sg9",
                 saveKind = "auto_minimize",
+                saveKindPriority = 4,
                 saveTimeUnixSeconds = 1_700_000_100L,
                 slot = 9,
             )
         val duplicateProgress =
             duplicateMinimize.copy(
-                path = "/files/d2x-redux/Players/save_sets/single/test/d2/test.sg7",
-                relativePath = "d2x-redux/Players/save_sets/single/test/d2/test.sg7",
-                saveKind = "auto_progress",
-                slot = 7,
+                save =
+                    duplicateMinimize.save.copy(
+                        path = "/files/d2x-redux/Players/save_sets/single/test/d2/test.sg7",
+                        relativePath = "d2x-redux/Players/save_sets/single/test/d2/test.sg7",
+                        saveKind = "auto_progress",
+                        slot = 7,
+                    ),
+                saveKindPriority = 3,
             )
         val olderDistinct =
             slot(
@@ -130,6 +144,22 @@ class SaveExplorerTest {
     }
 
     @Test
+    fun recentSlotsUseModifiedTimeWhenSaveTimeIsMissing() {
+        val undated = slot("new", "new", "manual", 0L, modifiedUnixSeconds = 400L, slot = 0)
+        val older = slot("old", "old", "manual", 300L, slot = 1)
+        assertEquals(listOf(undated, older), saveExplorerRecentSlots(listOf(older, undated)))
+    }
+
+    @Test
+    fun saveSetBreaksTiesWithTheMostRecentlyUpdatedFile() {
+        val newer = slot("new", "new", "manual", 100L, modifiedUnixSeconds = 400L, slot = 0)
+        val older = slot("old", "old", "manual", 100L, modifiedUnixSeconds = 300L, slot = 0)
+        val rows = saveExplorerSaveSetRows(listOf(older, newer), "d2", "single", "test", "d2")
+        assertEquals(newer, rows.first().slot)
+        assertEquals(10, rows.size)
+    }
+
+    @Test
     fun recentSlotsKeepManualSavesWithDifferentPaths() {
         val first =
             slot(
@@ -141,9 +171,12 @@ class SaveExplorerTest {
             )
         val second =
             first.copy(
-                path = "/files/d2x-redux/Players/test.sg1",
-                relativePath = "d2x-redux/Players/test.sg1",
-                slot = 1,
+                save =
+                    first.save.copy(
+                        path = "/files/d2x-redux/Players/test.sg1",
+                        relativePath = "d2x-redux/Players/test.sg1",
+                        slot = 1,
+                    ),
             )
 
         assertEquals(listOf(first, second), saveExplorerRecentSlots(listOf(second, first)))
@@ -206,8 +239,8 @@ class SaveExplorerTest {
                 saveTimeUnixSeconds = 1_700_000_100L,
                 slot = 0,
             )
-        val namedCustom = base.copy(missionKey = "obsidian", missionName = "Obsidian")
-        val unnamedCustom = base.copy(missionKey = "lost_levels", missionName = "")
+        val namedCustom = base.copy(missionKey = "obsidian", save = base.save.copy(missionName = "Obsidian"))
+        val unnamedCustom = base.copy(missionKey = "lost_levels", save = base.save.copy(missionName = ""))
 
         assertNull(saveExplorerMissionHeading(base))
         assertEquals("Obsidian", saveExplorerMissionHeading(namedCustom))
@@ -278,6 +311,7 @@ class SaveExplorerTest {
         relativePath: String,
         saveKind: String,
         saveTimeUnixSeconds: Long,
+        saveKindPriority: Int = 1,
         modifiedUnixSeconds: Long = saveTimeUnixSeconds,
         slot: Int,
         metadataBacked: Boolean = true,
@@ -290,31 +324,35 @@ class SaveExplorerTest {
         missionName: String = "Counterstrike!",
         levelSeconds: Long = 120L,
         totalSeconds: Long = 240L,
-    ) = SaveExplorerBridge.SaveExplorerSlot(
-        path = path,
-        relativePath = relativePath,
-        game = "d2",
+    ) = SaveExplorerSlot(
+        save =
+            SaveSummary(
+                path = path,
+                relativePath = relativePath,
+                game = "d2",
+                saveKind = saveKind,
+                saveTimeUnixSeconds = saveTimeUnixSeconds,
+                callsign = "test",
+                description = "[auto] save",
+                missionName = missionName,
+                levelNum = 1,
+                levelName = "Lunar Outpost",
+                levelSeconds = levelSeconds,
+                totalSeconds = totalSeconds,
+                difficultyChanged = false,
+                difficultyMin = 0,
+                difficultyMax = 0,
+                musicType = 2,
+                slot = slot,
+                hasThumbnail = false,
+                thumbnailWidth = 0,
+                thumbnailHeight = 0,
+                metadataBacked = metadataBacked,
+            ),
         scope = scope,
         pilot = pilot,
         missionKey = missionKey,
-        saveKind = saveKind,
-        saveTimeUnixSeconds = saveTimeUnixSeconds,
-        callsign = "test",
-        description = "[auto] save",
-        missionName = missionName,
-        levelNum = 1,
-        levelName = "Lunar Outpost",
-        levelSeconds = levelSeconds,
-        totalSeconds = totalSeconds,
-        difficultyChanged = false,
-        difficultyMin = 0,
-        difficultyMax = 0,
-        musicType = 2,
-        slot = slot,
-        hasThumbnail = false,
-        thumbnailWidth = 0,
-        thumbnailHeight = 0,
-        metadataBacked = metadataBacked,
+        saveKindPriority = saveKindPriority,
         loadable = loadable,
         orphan = orphan,
         orphanReason = orphanReason,

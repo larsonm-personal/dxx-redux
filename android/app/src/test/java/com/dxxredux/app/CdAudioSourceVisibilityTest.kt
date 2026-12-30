@@ -2,10 +2,14 @@ package com.dxxredux.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class CdAudioSourceVisibilityTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun keepsSparseNamesBoundToPhysicalCueTracks() {
         val source =
@@ -13,7 +17,7 @@ class CdAudioSourceVisibilityTest {
                 id = "sparse-names",
                 trackCount = 6,
                 audioTrackNumbers = listOf(2, 4, 5, 6),
-                trackNames = mapOf(2 to "First", 5 to "Third", 6 to "Fourth"),
+                trackNames = mapOf(2 to "First", 4 to "  ", 5 to "Third", 6 to "Fourth"),
             )
 
         assertEquals(
@@ -29,71 +33,60 @@ class CdAudioSourceVisibilityTest {
 
     @Test
     fun reportsMissingBinsButUsesLocalCueInsteadOfOriginalImportUri() {
-        val root =
-            kotlin.io.path
-                .createTempDirectory("music-source-diagnostics")
-                .toFile()
-        try {
-            File(root, "disc.cue").writeText("FILE disc.bin BINARY")
-            val source =
-                testSource(
-                    id = "vertigo",
-                    binContentUris = listOf("content://good-bin", "content://broken-bin"),
-                    cueContentUri = "content://broken-original-cue",
-                )
-            assertEquals(
-                listOf("BIN: content://broken-bin"),
-                inaccessibleCdSourceFiles(root, source) { uri, _ -> !uri.contains("broken") },
+        val root = temporaryFolder.root
+        File(root, "disc.cue").writeText("FILE disc.bin BINARY")
+        val source =
+            testSource(
+                id = "vertigo",
+                binContentUris = listOf("content://good-bin", "content://broken-bin"),
+                cueContentUri = "content://broken-original-cue",
             )
-            File(root, "disc.cue").delete()
-            assertEquals(
-                listOf("BIN: content://broken-bin", "CUE: disc.cue"),
-                inaccessibleCdSourceFiles(root, source) { uri, _ -> !uri.contains("broken") },
-            )
-        } finally {
-            root.deleteRecursively()
-        }
+        assertEquals(
+            listOf("BIN: content://broken-bin"),
+            inaccessibleCdSourceFiles(root, source) { uri, _ -> !uri.contains("broken") },
+        )
+        File(root, "disc.cue").delete()
+        assertEquals(
+            listOf("BIN: content://broken-bin", "CUE: disc.cue"),
+            inaccessibleCdSourceFiles(root, source) { uri, _ -> !uri.contains("broken") },
+        )
+    }
+
+    @Test
+    fun movingACdSourceKeepsChangesFromAnotherManager() {
+        val root = temporaryFolder.root
+        val first = AudioSourceManager(root)
+        first.addSource(testSource("a"))
+        first.addSource(testSource("b"))
+        val other = AudioSourceManager(root)
+        other.addSource(testSource("c"))
+        other.setEnabled("a", false)
+
+        first.swapOrder("a", "b")
+        val sources = AudioSourceManager(root).getSources()
+        assertEquals(listOf("b", "a", "c"), sources.map { it.id })
+        assertEquals(listOf(0, 1, 2), sources.map { it.order })
+        assertEquals(listOf(true, false, true), sources.map { it.enabled })
     }
 
     @Test
     fun registryRetainsUnavailableAndDeselectedSourcesForSettings() {
-        val root =
-            kotlin.io.path
-                .createTempDirectory("music-settings-registry")
-                .toFile()
-        try {
-            val setDir = File(root, "sets/default").apply { mkdirs() }
-            val manager = AudioSourceManager(root, setDir)
-            AudioSourceManager::class.java.getDeclaredField("sources").apply {
-                isAccessible = true
-                set(
-                    manager,
-                    mutableListOf(
-                        testSource("vertigo", binContentUris = listOf("content://missing")),
-                        testSource("macplay").copy(enabled = false),
-                        testSource("abyss"),
-                    ),
-                )
-            }
-            AudioSourceManager::class.java.getDeclaredMethod("save").apply {
-                isAccessible = true
-                invoke(manager)
-            }
-            val sources = AudioSourceManager(root, setDir).getSources()
-            assertEquals(listOf("vertigo", "macplay", "abyss"), sources.map { it.id })
-            assertEquals(false, sources[1].enabled)
-        } finally {
-            root.deleteRecursively()
-        }
+        val root = temporaryFolder.root
+        val setDir = File(root, "sets/default").apply { mkdirs() }
+        val manager = AudioSourceManager(root, setDir)
+        manager.addSource(testSource("vertigo", binContentUris = listOf("content://missing")))
+        manager.addSource(testSource("macplay").copy(enabled = false))
+        manager.addSource(testSource("abyss"))
+        val sources = AudioSourceManager(root, setDir).getSources()
+        assertEquals(listOf("vertigo", "macplay", "abyss"), sources.map { it.id })
+        assertEquals(false, sources[1].enabled)
     }
 
     @Test
     fun resolvesLocalPreviewPathForMergedAndRelativeSources() {
-        val filesDir = File("build/test-files")
-        val mergedBin = File.createTempFile("merged-disc", ".bin")
-        mergedBin.deleteOnExit()
-        val mergedBinB = File.createTempFile("merged-disc-b", ".bin")
-        mergedBinB.deleteOnExit()
+        val filesDir = temporaryFolder.newFolder("files")
+        val mergedBin = temporaryFolder.newFile("merged-disc.bin")
+        val mergedBinB = temporaryFolder.newFile("merged-disc-b.bin")
 
         val mergedSource = testSource(id = "merged", binContentUris = listOf(mergedBin.absolutePath))
         val multiMergedSource =
@@ -106,10 +99,12 @@ class CdAudioSourceVisibilityTest {
         val safSource = testSource(id = "saf", binContentUris = listOf("content://good-bin"))
         val multiRelativeSource = testSource(id = "multi-relative", binPaths = listOf("disc-a.bin", "disc-b.bin"))
 
-        assertEquals(mergedBin.absolutePath, resolveCdPreviewLocalBinPath(filesDir, mergedSource))
-        assertEquals(File(filesDir, "disc.bin").absolutePath, resolveCdPreviewLocalBinPath(filesDir, relativeSource))
-        assertNull(resolveCdPreviewLocalBinPath(filesDir, safSource))
-        assertNull(resolveCdPreviewLocalBinPath(filesDir, multiRelativeSource))
+        assertEquals(listOf(mergedBin.absolutePath), resolveCdPreviewLocalBinPaths(filesDir, mergedSource))
+        assertEquals(
+            listOf(File(filesDir, "disc.bin").absolutePath),
+            resolveCdPreviewLocalBinPaths(filesDir, relativeSource),
+        )
+        assertNull(resolveCdPreviewLocalBinPaths(filesDir, safSource))
         assertEquals(
             listOf(mergedBin.absolutePath, mergedBinB.absolutePath),
             resolveCdPreviewLocalBinPaths(filesDir, multiMergedSource),
@@ -122,8 +117,7 @@ class CdAudioSourceVisibilityTest {
 
     @Test
     fun resolvesPlaylistCuePathToAbsoluteLocalCueForMergedSources() {
-        val filesDir = File("build/test-playlist-cue").absoluteFile
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.root
         val localCue = File(filesDir, "disc.cue")
         localCue.writeText("FILE \"disc.bin\" BINARY\n")
         val mergedSource = testSource(id = "merged", binContentUris = listOf(File(filesDir, "merged.bin").absolutePath))
@@ -133,7 +127,7 @@ class CdAudioSourceVisibilityTest {
 
     @Test
     fun resolvesPlaylistCuePathToAbsoluteGeneratedCueOutsideFilesDir() {
-        val testRoot = File("build/test-playlist-cue-import-root").absoluteFile
+        val testRoot = temporaryFolder.root
         val filesDir = File(testRoot, "files").also { it.mkdirs() }
         val cdAudioDir = File(testRoot, "external-import/cd_audio").also { it.mkdirs() }
         val localCue = File(cdAudioDir, "disc.cue")
@@ -152,8 +146,7 @@ class CdAudioSourceVisibilityTest {
 
     @Test
     fun fallsBackToStagedCuePathForSafPlaylistSources() {
-        val filesDir = File("build/test-playlist-cue-fallback").absoluteFile
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.root
         val safSource = testSource(id = "saf", binContentUris = listOf("content://good-bin"))
 
         assertEquals("fallback.cue", resolvePlaylistCuePath(filesDir, safSource) { "fallback.cue" })

@@ -605,14 +605,18 @@ void add_player_status(ubyte pnum, game_status status) {
 			for (g_status = p_status->statuses; g_status != NULL; g_status = (last_g_status = g_status)->next) {
 				// Found an existing status for this player.
 				if (g_status->type == status.type) {
-					memcpy(g_status, &status, sizeof(game_status));
+					// Refresh the text without losing the rest of the player's statuses
+					memcpy(g_status->text, status.text, sizeof(g_status->text));
 					return;
 				}
 			}
 
 			// Add a new status for this player.
 			g_status = (game_status *)d_malloc(sizeof(game_status));
-			last_g_status->next = g_status;
+			if (last_g_status)
+				last_g_status->next = g_status;
+			else
+				p_status->statuses = g_status;
 			memcpy(g_status, &status, sizeof(game_status));
 			return;
 		}
@@ -1189,6 +1193,10 @@ void multi_compute_kill(int killer, int killed)
 	char killer_name[(CALLSIGN_LEN*2)+4];
 
 	// Both object numbers are localized already!
+
+	// A kill packet can explicitly report no surviving owner
+	if (killer == -1)
+		return;
 
 	if ((killed < 0) || (killed > Highest_object_index) || (killer < 0) || (killer > Highest_object_index))
 	{
@@ -2343,12 +2351,11 @@ void multi_do_message(const ubyte *cbuf)
 
 void multi_do_obs_message(const ubyte *cbuf)
 {
-    if (!PlayerCfg.ObsChat) {
-        return;
-    }
+	if (!PlayerCfg.ObsChat[get_observer_game_mode()])
+		return;
 	const char *buf = (const char*)cbuf;
 
-    HUD_init_message(HM_MULTI, "%c%c%s", CC_COLOR, BM_XRGB(8, 8, 32), buf+2);
+	HUD_init_message(HM_MULTI, "%c%c%s", CC_COLOR, BM_XRGB(8, 8, 32), buf+2);
 }
 
 void

@@ -63,11 +63,10 @@ internal suspend fun testHogLauncher(
         check(hogTestHash(staged) == step.getString("audio_sha256"))
         check(stage.stageCompressedAudioTrack(catalog, audio) == staged)
         // Decode and start both production preview renderers; bytes alone do not prove playback
-        check(MidiPreviewBridge.init(context))
         try {
-            check(MidiPreviewBridge.start(midiBytes, false, MidiPreviewBridge.getNativeSampleRate(context)))
+            check(MidiPreviewBridge.start(context, midiBytes, false))
             delay(150)
-            check(MidiPreviewBridge.getState().state == MidiPreviewBridge.STATE_PLAYING)
+            check(MidiPreviewBridge.getState().status == PreviewStatus.PLAYING)
         } finally {
             MidiPreviewBridge.stop()
         }

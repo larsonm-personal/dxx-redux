@@ -27,6 +27,15 @@ int main(void)
 	char path[256];
 	char other[256];
 	char component[32];
+	int coop;
+
+	expect_true("mixed case coop slot", android_save_set_parse_slot("path.1/name.Mg9", &coop) == 9 && coop);
+	expect_true("mixed case single slot", android_save_set_parse_slot("test.sG0", &coop) == 0 && !coop);
+	expect_true("single digit only", android_save_set_parse_slot("test.mg00", &coop) < 0 && !coop);
+	expect_true("partial extension", android_save_set_parse_slot("test.mg", NULL) < 0);
+	expect_true("sidecar", android_save_set_parse_slot("0secret.sgc", NULL) < 0);
+	expect_true("no slot path", android_save_set_parse_slot(NULL, NULL) < 0);
+	expect_true("no dot", android_save_set_parse_slot("mg0", NULL) < 0);
 
 	android_save_set_sanitize_component(component, sizeof(component),
 	                                    "../Pilot One", "player");

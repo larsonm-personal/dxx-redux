@@ -17,6 +17,7 @@
 #include <SDL.h>
 #include <string.h>
 #include <android/keycodes.h>
+#include "android_gamepad_config.h"
 #include "android_log.h"
 #include "android_meta_actions.h"
 #include "android_profile.h"
@@ -1158,7 +1159,6 @@ void android_lifecycle_actions_game_tick(int screen_is_game, int has_game_window
 				g_android_resume_menu_session = 0;
 			}
 			/* Launcher edits must reach the running engine, not only Kotlin input maps */
-			extern int android_reload_live_gamepad_config(void);
 			if (has_game_window && android_reload_live_gamepad_config())
 				kc_set_controls();
 			android_profile_resume();

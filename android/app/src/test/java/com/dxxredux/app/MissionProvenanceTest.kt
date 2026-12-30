@@ -3,7 +3,9 @@ package com.dxxredux.app
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.GregorianCalendar
 import java.util.zip.ZipEntry
@@ -11,10 +13,11 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 class MissionProvenanceTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun archiveDatesSurviveStagingAndPersistentExtraction() {
-        val root = File("build/test-provenance/rogue").absoluteFile
-        root.mkdirs()
+        val root = temporaryFolder.newFolder("rogue")
         val archive = File(root, "mods/ROGUE.zip")
         requireNotNull(archive.parentFile).mkdirs()
         val hogHeader = "DHF".toByteArray() + "level01.rdl".toByteArray().copyOf(13)
@@ -77,8 +80,8 @@ class MissionProvenanceTest {
 
     @Test
     fun archiveStagingRetainsMatchingProvenanceText() {
-        val stage = File("build/test-provenance/chronolos").absoluteFile
-        val fixture = File(stage.parentFile, "chron10b.zip")
+        val stage = File(temporaryFolder.root, "chronolos")
+        val fixture = File(temporaryFolder.root, "chron10b.zip")
         writeArchive(
             fixture,
             1999,

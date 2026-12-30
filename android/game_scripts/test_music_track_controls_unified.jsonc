@@ -149,8 +149,15 @@
             "audio.tsf_equalizer": 2,
         },
     },
-    { "action": "assert", "when": "d1", "expect": { "audio.tsf_source_gain_db": "0.0" } },
-    { "action": "assert", "when": "d2", "expect": { "audio.tsf_source_gain_db": "0.0" } },
+    { "action": "assert", "expect": { "audio.tsf_source_gain_db": "0.0" } },
+
+    // A rejected non-level track must leave the current selection alone.
+    { "action": "music_control", "operation": "play", "track": 4, "expect_success": false },
+    { "action": "assert", "expect": { "music.track": "5" } },
+    { "action": "music_control", "operation": "previous" },
+    { "action": "assert", "expect": { "music.track": { "gt": 5 } } },
+    { "action": "music_control", "operation": "next" },
+    { "action": "assert", "expect": { "music.track": "5" } },
 
     { "action": "music_control", "operation": "next" },
     { "action": "wait_ms", "ms": 250 },

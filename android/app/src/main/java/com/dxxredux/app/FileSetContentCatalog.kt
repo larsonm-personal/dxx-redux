@@ -211,8 +211,8 @@ internal object FileSetContentCatalog {
         return listOf("$stem-h.mvl", "$stem-l.mvl")
     }
 
-    private fun parseDescriptor(file: File): GameFileFormats.MissionDescriptor? =
-        runCatching { GameFileFormats.parseMissionDescriptor(file.name, file.readText()) }.getOrNull()
+    private fun parseDescriptor(file: File): ParsedMissionDescriptor? =
+        runCatching { MissionDescriptorPolicy.parse(file) }.getOrNull()
 
     private fun cueReferencedFiles(file: File): List<String> =
         runCatching {

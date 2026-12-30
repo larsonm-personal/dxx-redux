@@ -12,6 +12,7 @@
 #include <SDL.h>
 #include "window.h"
 #include "console.h"
+#include "console_line_shared.h"
 #include "args.h"
 #include "gr.h"
 #include "physfsx.h"
@@ -35,28 +36,6 @@ static struct console_buffer con_buffer[CON_LINES_MAX];
 static int con_state = CON_STATE_CLOSED, con_scroll_offset = 0, con_size = 0;
 extern void game_flush_inputs();
 
-static void con_add_buffer_line(int priority, char *buffer)
-{
-	int i=0;
-
-	/* shift con_buffer for one line */
-	for (i=1; i<CON_LINES_MAX; i++)
-	{
-		con_buffer[i-1].priority=con_buffer[i].priority;
-		memcpy(&con_buffer[i-1].line,&con_buffer[i].line,CON_LINE_LENGTH);
-	}
-	memset(con_buffer[CON_LINES_MAX-1].line,'\0',sizeof(CON_LINE_LENGTH));
-	con_buffer[CON_LINES_MAX-1].priority=priority;
-
-	memcpy(&con_buffer[CON_LINES_MAX-1].line,buffer,CON_LINE_LENGTH);
-	for (i=0; i<CON_LINE_LENGTH; i++)
-	{
-		con_buffer[CON_LINES_MAX-1].line[i]=buffer[i];
-		if (buffer[strlen(buffer)-1] == '\n')
-			con_buffer[CON_LINES_MAX-1].line[strlen(buffer)-1]='\0';
-	}
-}
-
 void con_printf(int priority, const char *fmt, ...)
 {
 	va_list arglist;
@@ -64,33 +43,13 @@ void con_printf(int priority, const char *fmt, ...)
 
 	if (priority <= ((int)GameArg.DbgVerbose))
 	{
-		memset(buffer,'\0',CON_LINE_LENGTH);
+		va_start(arglist, fmt);
+		if (vsnprintf(buffer, sizeof(buffer), fmt, arglist) < 0)
+			buffer[0] = '\0';
+		va_end(arglist);
 
-		char *p1, *p2;
-
-		va_start (arglist, fmt);
-		vsprintf (buffer,  fmt, arglist);
-		va_end (arglist);
-
-		/* Produce a sanitised version and send it to the console */
-		p1 = p2 = buffer;
-		do
-			switch (*p1)
-			{
-				case CC_COLOR:
-				case CC_LSPACING:
-					p1++;
-				case CC_UNDERLINE:
-					p1++;
-					break;
-				default:
-					*p2++ = *p1++;
-			}
-		while (*p1);
-		*p2 = 0;
-
-		/* add given string to con_buffer */
-		con_add_buffer_line(priority, buffer);
+		size_t length = console_strip_formatting(buffer);
+		console_append_line(con_buffer, priority, buffer, length);
 
 		/* Print output to stdout */
 		printf("%s",buffer);
@@ -125,14 +84,15 @@ void con_printf(int priority, const char *fmt, ...)
 			t=time(NULL);
 			lt=localtime(&t);
 			PHYSFSX_printf(gamelog_fp,"%02i:%02i:%02i ",lt->tm_hour,lt->tm_min,lt->tm_sec);
-#ifdef _WIN32 // stupid hack to force DOS-style newlines
-			if (buffer[strlen(buffer)-1] == '\n' && strlen(buffer) <= CON_LINE_LENGTH)
+#ifdef _WIN32
+			/* The byte reserved for the terminator fits the extra byte in CRLF */
+			if (length && buffer[length - 1] == '\n')
 			{
-				buffer[strlen(buffer)-1]='\r';
-				buffer[strlen(buffer)]='\n';
+				buffer[length - 1] = '\r';
+				buffer[length++] = '\n';
 			}
 #endif
-			PHYSFSX_printf(gamelog_fp,"%s",buffer);
+			PHYSFS_write(gamelog_fp, buffer, 1, length);
 		}
 #endif
 	}
@@ -191,11 +151,12 @@ static void con_draw(void)
 	gr_printf(SWIDTH-FSPACX(110),FSPACY(1),"PAGE-UP/DOWN TO SCROLL");
 }
 
-static int con_handler(window *wind, d_event *event)
+static int con_handler(window *wind, d_event *event, void *userdata)
 {
 	int key;
 	static fix64 last_scroll_time = 0;
 	
+	(void)userdata;
 	switch (event->type)
 	{
 		case EVENT_WINDOW_ACTIVATED:
@@ -282,12 +243,12 @@ void con_showup(void)
 	window *wind;
 	game_flush_inputs();
 	con_state = CON_STATE_OPENING;
-	wind = window_create(&grd_curscreen->sc_canvas, 0, 0, SWIDTH, SHEIGHT, (int (*)(window *, d_event *, void *))con_handler, NULL);
+	wind = window_create(&grd_curscreen->sc_canvas, 0, 0, SWIDTH, SHEIGHT, con_handler, NULL);
 	
 	if (!wind)
 	{
 		d_event event = { EVENT_WINDOW_CLOSE };
-		con_handler(NULL, &event);
+		con_handler(NULL, &event, NULL);
 		return;
 	}
 }

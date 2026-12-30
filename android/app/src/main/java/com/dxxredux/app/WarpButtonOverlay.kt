@@ -4,10 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
-import android.os.Handler
-import android.os.Looper
 import android.view.MotionEvent
-import android.view.View
 
 /**
  * Overlay button that appears during coop multiplayer when warp-to-player
@@ -16,9 +13,9 @@ import android.view.View
  *
  * android port: coop QoL -- Phase 5 warp button
  */
-class WarpButtonOverlay(
+internal class WarpButtonOverlay(
     context: Context,
-) : View(context) {
+) : PollingOverlay(context, POLL_INTERVAL_MS) {
     /** Provides [available, target_pnum]. */
     var warpStatusProvider: (() -> IntArray?)? = null
 
@@ -31,9 +28,6 @@ class WarpButtonOverlay(
     /** Called to cycle to the next warp target. */
     var warpCycleCallback: (() -> Unit)? = null
 
-    private val handler = Handler(Looper.getMainLooper())
-    private var polling = false
-    private var resumePollingAfterSuspend = false
     private var warpAvailable = false
     private var targetName = ""
 
@@ -69,28 +63,21 @@ class WarpButtonOverlay(
             textAlign = Paint.Align.CENTER
         }
 
-    private val pollRunnable =
-        object : Runnable {
-            override fun run() {
-                if (!polling) return
-                DormancyDiagnostics.recordIndependentOverlayPoll()
-                try {
-                    val st = warpStatusProvider?.invoke()
-                    if (st != null && st.size >= 2) {
-                        warpAvailable = st[0] != 0
-                    }
-                    if (warpAvailable) {
-                        targetName = warpTargetNameProvider?.invoke() ?: ""
-                    }
-                } catch (_: Exception) {
-                    // JNI not ready
-                }
-
-                visibility = if (warpAvailable) VISIBLE else GONE
-                invalidate()
-                handler.postDelayed(this, POLL_INTERVAL_MS)
+    override fun poll() {
+        try {
+            val st = warpStatusProvider?.invoke()
+            if (st != null && st.size >= 2) {
+                warpAvailable = st[0] != 0
             }
+            if (warpAvailable) {
+                targetName = warpTargetNameProvider?.invoke() ?: ""
+            }
+        } catch (_: Exception) {
+            // JNI not ready
         }
+
+        visibility = if (warpAvailable) VISIBLE else GONE
+    }
 
     override fun onSizeChanged(
         w: Int,
@@ -162,30 +149,6 @@ class WarpButtonOverlay(
             }
         }
         return pressed
-    }
-
-    fun startPolling() {
-        if (!polling) {
-            polling = true
-            handler.post(pollRunnable)
-        }
-    }
-
-    fun stopPolling() {
-        polling = false
-        handler.removeCallbacks(pollRunnable)
-        visibility = GONE
-    }
-
-    fun suspendPolling() {
-        resumePollingAfterSuspend = polling
-        polling = false
-        handler.removeCallbacks(pollRunnable)
-    }
-
-    fun resumePolling() {
-        if (resumePollingAfterSuspend) startPolling()
-        resumePollingAfterSuspend = false
     }
 
     companion object {

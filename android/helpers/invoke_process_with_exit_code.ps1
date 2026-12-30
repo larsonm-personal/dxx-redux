@@ -9,45 +9,11 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'process_lifetime.ps1')
 Initialize-RegressionProcessLifetime
 
-function ConvertTo-WindowsCommandLineArgument {
-    param([AllowEmptyString()][string]$Argument)
-
-    if ($Argument.Length -gt 0 -and $Argument -notmatch '[\s"]') {
-        return $Argument
-    }
-
-    $quoted = [Text.StringBuilder]::new($Argument.Length + 2)
-    [void]$quoted.Append('"')
-    $backslashes = 0
-    foreach ($character in $Argument.ToCharArray()) {
-        if ($character -eq '\') {
-            $backslashes++
-            continue
-        }
-        if ($character -eq '"') {
-            [void]$quoted.Append('\', (2 * $backslashes) + 1)
-        } elseif ($backslashes -gt 0) {
-            [void]$quoted.Append('\', $backslashes)
-        }
-        [void]$quoted.Append($character)
-        $backslashes = 0
-    }
-    if ($backslashes -gt 0) {
-        [void]$quoted.Append('\', 2 * $backslashes)
-    }
-    [void]$quoted.Append('"')
-    return $quoted.ToString()
-}
-
 try {
     $request = Get-Content -LiteralPath $RequestPath -Raw | ConvertFrom-Json
     $startInfo = [Diagnostics.ProcessStartInfo]::new()
     $startInfo.FileName = [string]$request.file_path
-    $startInfo.Arguments = @(
-        $request.arguments | ForEach-Object {
-            ConvertTo-WindowsCommandLineArgument -Argument ([string]$_)
-        }
-    ) -join ' '
+    Set-CompatibleProcessArguments -StartInfo $startInfo -Arguments @($request.arguments)
     $startInfo.UseShellExecute = $false
     $startInfo.CreateNoWindow = $true
     $startInfo.RedirectStandardOutput = $true

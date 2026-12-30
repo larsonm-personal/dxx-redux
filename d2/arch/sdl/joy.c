@@ -77,6 +77,9 @@ typedef struct d_event_joystick_moved
 	int		axis;
 	int 		value;
 	int		touch_source;
+#ifdef ANDROID
+	int		previous_value;
+#endif
 } d_event_joystick_moved;
 
 #ifdef ANDROID
@@ -198,6 +201,9 @@ int joy_axis_handler(SDL_JoyAxisEvent *jae)
 
 	event.type = EVENT_JOYSTICK_MOVED;
 	event.axis = axis;
+#ifdef ANDROID
+	event.previous_value = Joystick.axis_value[axis];
+#endif
 	event.value = Joystick.axis_value[axis] = axis_value;
 	event.touch_source = touch_source;
 	#ifdef ANDROID
@@ -452,6 +458,14 @@ void event_joystick_get_axis(d_event *event, int *axis, int *value)
 	*axis  = ((d_event_joystick_moved *)event)->axis;
 	*value = ((d_event_joystick_moved *)event)->value;
 }
+
+#ifdef ANDROID
+int event_joystick_get_previous_axis_value(d_event *event)
+{
+	Assert(event->type == EVENT_JOYSTICK_MOVED);
+	return ((d_event_joystick_moved *)event)->previous_value;
+}
+#endif
 
 int event_joystick_get_touch_source(d_event *event)
 {

@@ -1,7 +1,8 @@
+#include "headless_args.hpp"
 #include "headless_diagnostics.h"
 #include <stdio.h>
 #include <string.h>
-#include <vector>
+#include <memory>
 
 #include <SDL.h>
 
@@ -44,7 +45,7 @@ extern "C" {
 #undef inline
 #endif
 
-#include "headless_audio.h"
+#include "headless_runtime.hpp"
 
 #ifdef DXX_BUILD_DESCENT_II
 #define HEADLESS_GAME_NAME "d2"
@@ -52,48 +53,25 @@ extern "C" {
 #define HEADLESS_GAME_NAME "d1"
 #endif
 
-static grs_screen headless_screen;
-static std::vector<unsigned char> headless_screen_pixels;
-
-static const char *find_arg_value(int argc, char *argv[], const char *name)
+static bool read_optional_arg(int argc, char *argv[], const char *name, const char *&value)
 {
-	for (int index = 1; index + 1 < argc; ++index)
-		if (!strcmp(argv[index], name))
-			return argv[index + 1];
-	return NULL;
-}
-
-static int find_arg_index(int argc, char *argv[], const char *name)
-{
-	for (int index = 1; index < argc; ++index)
-		if (!strcmp(argv[index], name))
-			return index;
-	return -1;
-}
-
-static int parse_headless_console_output_mode(const char *value)
-{
-	int mode;
-
-	if (!value)
-		return 2;
-	mode = atoi(value);
-	if (mode != 1 && mode != 2)
-		return 0;
-	return mode;
+	const int index = find_arg_index(argc, argv, name);
+	if (index >= 0 && index + 1 == argc) {
+		fprintf(stderr, "HEADLESS-RUN FAIL args missing value for %s\n", name);
+		return false;
+	}
+	value = index >= 0 ? argv[index + 1] : nullptr;
+	return true;
 }
 
 static int init_headless_runtime(int argc, char *argv[], int console_output_mode, char *error, size_t error_size)
 {
-	int screen_w;
-	int screen_h;
-
 	if (!input_demo_configure_startup_fp_environment(error, error_size))
 		return 0;
 	mem_init();
 	error_init(headless_error);
 	set_warn_func(headless_warning);
-	PHYSFSX_init(argc, argv);
+	init_headless_filesystem(argc, argv);
 	if (console_output_mode == 1)
 		GameArg.DbgVerbose = -1;
 	con_init();
@@ -118,7 +96,7 @@ static int init_headless_runtime(int argc, char *argv[], int console_output_mode
 		return 0;
 	}
 #endif
-	load_text();
+	load_headless_text();
 	ReadConfigFile();
 	if (!init_headless_audio()) {
 		snprintf(error, error_size, "%s", "audio init failed");
@@ -133,26 +111,14 @@ static int init_headless_runtime(int argc, char *argv[], int console_output_mode
 		gr_use_palette_table(palette);
 	}
 #endif
-	gamedata_init();
+	init_headless_game_data();
 	texmerge_init(10);
 #ifdef DXX_BUILD_DESCENT_II
 	d1_in_d2_init_startup_bitmaps();
 #endif
-	screen_w = (int) SM_W(Game_screen_mode);
-	screen_h = (int) SM_H(Game_screen_mode);
-	if (!grd_curscreen) {
-		grd_curscreen = &headless_screen;
-		headless_screen_pixels.resize((size_t) screen_w * screen_h, 0);
-		grd_curscreen->sc_mode = Game_screen_mode;
-		grd_curscreen->sc_w = (short) screen_w;
-		grd_curscreen->sc_h = (short) screen_h;
-		grd_curscreen->sc_aspect = fixdiv(grd_curscreen->sc_w * GameCfg.AspectX,
-		                                  grd_curscreen->sc_h * GameCfg.AspectY);
-		gr_init_canvas(&grd_curscreen->sc_canvas, headless_screen_pixels.data(), BM_LINEAR, screen_w, screen_h);
-		gr_set_current_canvas(NULL);
-	}
-	Screen_mode = SCREEN_GAME;
-	init_game();
+	if (!init_headless_screen(error, error_size))
+		return 0;
+	init_headless_game();
 	// Headless runs bypass pilot selection but still need valid player defaults
 	new_player_config();
 	Players[Player_num].callsign[0] = '\0';
@@ -165,15 +131,8 @@ int main(int argc, char *argv[])
 {
 	char error[256] = "";
 	const char *demo_path = find_arg_value(argc, argv, "-inputdemo-replay");
-	int actual_result_arg_index = find_arg_index(argc, argv, "-inputdemo-actual-result");
-	int state_log_arg_index = find_arg_index(argc, argv, "-inputdemo-state-log");
-	int rng_trace_arg_index = find_arg_index(argc, argv, "-inputdemo-rng-trace");
-	int console_output_arg_index = find_arg_index(argc, argv, "-headless-console-output");
-	const char *actual_result_path = actual_result_arg_index >= 0 ? find_arg_value(argc, argv, "-inputdemo-actual-result") : NULL;
-	const char *state_log_path = state_log_arg_index >= 0 ? find_arg_value(argc, argv, "-inputdemo-state-log") : NULL;
-	const char *rng_trace_path = rng_trace_arg_index >= 0 ? find_arg_value(argc, argv, "-inputdemo-rng-trace") : NULL;
-	const char *console_output_value = console_output_arg_index >= 0 ? find_arg_value(argc, argv, "-headless-console-output") : NULL;
-	int console_output_mode = parse_headless_console_output_mode(console_output_value);
+	const char *actual_result_path, *state_log_path, *rng_trace_path, *console_output_value;
+	int console_output_mode = 2;
 	char mission_name[64] = "";
 	char start_mode[32] = "";
 	char result_path[260] = "";
@@ -185,23 +144,14 @@ int main(int argc, char *argv[])
 		fprintf(stderr, "usage: %s -inputdemo-replay <demo.dximdemo> [-inputdemo-actual-result <actual_result.json>] [-inputdemo-state-log <actual_state.jsonl>] [-inputdemo-rng-trace <actual_rngtrace.jsonl>] [-headless-console-output <1|2>]\n", argc > 0 ? argv[0] : "dxx-redux-" HEADLESS_GAME_NAME "-headless");
 		return 1;
 	}
-	if (actual_result_arg_index >= 0 && !actual_result_path) {
-		fprintf(stderr, "HEADLESS-RUN FAIL args missing value for -inputdemo-actual-result\n");
+	if (!read_optional_arg(argc, argv, "-inputdemo-actual-result", actual_result_path) ||
+	    !read_optional_arg(argc, argv, "-inputdemo-state-log", state_log_path) ||
+	    !read_optional_arg(argc, argv, "-inputdemo-rng-trace", rng_trace_path) ||
+	    !read_optional_arg(argc, argv, "-headless-console-output", console_output_value))
 		return 1;
-	}
-	if (state_log_arg_index >= 0 && !state_log_path) {
-		fprintf(stderr, "HEADLESS-RUN FAIL args missing value for -inputdemo-state-log\n");
-		return 1;
-	}
-	if (rng_trace_arg_index >= 0 && !rng_trace_path) {
-		fprintf(stderr, "HEADLESS-RUN FAIL args missing value for -inputdemo-rng-trace\n");
-		return 1;
-	}
-	if (console_output_arg_index >= 0 && !console_output_value) {
-		fprintf(stderr, "HEADLESS-RUN FAIL args missing value for -headless-console-output\n");
-		return 1;
-	}
-	if (console_output_mode == 0) {
+	if (console_output_value &&
+	    (!parse_headless_int(console_output_value, console_output_mode) ||
+	     (console_output_mode != 1 && console_output_mode != 2))) {
 		fprintf(stderr, "HEADLESS-RUN FAIL args invalid -headless-console-output (use 1 or 2)\n");
 		return 1;
 	}
@@ -250,7 +200,6 @@ int main(int argc, char *argv[])
 	}
 	if (!input_demo_replay_actual_result_written()) {
 		fprintf(stderr, "HEADLESS-RUN FAIL replay aborted or terminal result was not written\n");
-		args_exit();
 		return 1;
 	}
 
@@ -261,6 +210,5 @@ int main(int argc, char *argv[])
 	       start_mode,
 	       frame_count,
 	       result_path[0] ? result_path : "<none>");
-	args_exit();
 	return 0;
 }

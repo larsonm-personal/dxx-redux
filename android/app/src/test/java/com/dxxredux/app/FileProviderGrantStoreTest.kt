@@ -3,14 +3,18 @@ package com.dxxredux.app
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
 
 class FileProviderGrantStoreTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun logAppendixIsExportedWithoutChangingSource() {
-        val root = testRoot("log-appendix")
+        val root = temporaryFolder.newFolder("log-appendix")
         val source = File(root.parentFile, "snapshot-debuglog.txt").apply { writeText("original log\n") }
         val appendix = "\nCached assets: robot movie hash\n".toByteArray()
         val published = FileProviderGrantStore.copyLogSnapshotFile(root, source, appendix)
@@ -20,7 +24,7 @@ class FileProviderGrantStoreTest {
 
     @Test
     fun growingLogExportsOnlyTheCapturedPrefix() {
-        val root = testRoot("growing-log")
+        val root = temporaryFolder.newFolder("growing-log")
         val source = File(root.parentFile, "growing-debuglog.txt")
         val original = "log line\n".repeat(20_000)
         source.writeText(original)
@@ -35,7 +39,7 @@ class FileProviderGrantStoreTest {
 
     @Test
     fun emptyLogSnapshotDoesNotReadLaterAppends() {
-        val root = testRoot("empty-log")
+        val root = temporaryFolder.newFolder("empty-log")
         val source = File(root.parentFile, "empty-debuglog.txt").apply { writeText("") }
         val published =
             FileProviderGrantStore.copyLogSnapshotFile(root, source) { progress ->
@@ -46,7 +50,7 @@ class FileProviderGrantStoreTest {
 
     @Test
     fun truncatedLogSnapshotLeavesNoGrant() {
-        val root = testRoot("truncated-log")
+        val root = temporaryFolder.newFolder("truncated-log")
         val source = File(root.parentFile, "truncated-debuglog.txt").apply { writeText("original log\n") }
         val failure =
             runCatching {
@@ -60,7 +64,7 @@ class FileProviderGrantStoreTest {
 
     @Test
     fun everyPublicationGetsAnImmutableGeneration() {
-        val root = testRoot("immutable")
+        val root = temporaryFolder.newFolder("immutable")
         assertEquals("Aa/readme.pdf".hashCode(), "BB/readme.pdf".hashCode())
         val first = publish(root, "Aa/readme.pdf", "first")
         val second = publish(root, "BB/readme.pdf", "second")
@@ -78,7 +82,7 @@ class FileProviderGrantStoreTest {
 
     @Test
     fun liveGenerationsAreNeverEvictedToAdmitANewGrant() {
-        val root = testRoot("budget")
+        val root = temporaryFolder.newFolder("budget")
         val first = publish(root, "first.txt", "a".repeat(40), maxBytes = 64)
         val failure =
             runCatching {
@@ -92,7 +96,7 @@ class FileProviderGrantStoreTest {
 
     @Test
     fun expiredGenerationsAreReclaimedBeforePublication() {
-        val root = testRoot("expiry")
+        val root = temporaryFolder.newFolder("expiry")
         val first = publish(root, "first.txt", "first", nowMs = 1_000)
         val second =
             publish(
@@ -110,7 +114,7 @@ class FileProviderGrantStoreTest {
 
     @Test
     fun failedWritersLeaveNoGrantableGeneration() {
-        val root = testRoot("failure")
+        val root = temporaryFolder.newFolder("failure")
         val failure =
             runCatching {
                 FileProviderGrantStore.publishFile(root, "partial.txt", 7) { temporary ->
@@ -139,11 +143,5 @@ class FileProviderGrantStoreTest {
             nowMs = nowMs,
         ) { temporary ->
             temporary.writeText(text)
-        }
-
-    private fun testRoot(name: String): File =
-        File("build/test-file-provider-grants/$name").absoluteFile.also {
-            it.deleteRecursively()
-            it.mkdirs()
         }
 }

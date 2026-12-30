@@ -17,42 +17,7 @@ static void test_public_matcen_stations(const char *directory, const char *outpu
 	char mission[] = "";
 	const int level = 3, expected_centers = 2;
 #endif
-	const std::string hog = std::string(directory) + archive;
-	require(PHYSFS_mount(directory, nullptr, 1) && PHYSFS_mount(hog.c_str(), nullptr, 1), "mount public station resources");
-	char error[256] = "";
-	require(input_demo_configure_startup_fp_environment(error, sizeof(error)), error);
-	Game_mode = GM_NORMAL;
-	GameArg.SndNoSound = GameArg.SndNoMusic = 1;
-	GameArg.SysInputDemoNoRender = 1;
-	GameCfg.AspectX = 4;
-	GameCfg.AspectY = 3;
-	Game_screen_mode = SM(640, 480);
-	load_text();
-	require(init_headless_audio(), "initialize station fixture without video");
-	char palette[] = "palette.256";
-	gr_use_palette_table(palette);
-	gamedata_init();
-	require(std::atexit([] { digi_close(); gamedata_close(); }) == 0, "register native game-data cleanup");
-	texmerge_init(10);
-#ifdef DXX_BUILD_DESCENT_II
-	d1_in_d2_init_startup_bitmaps();
-#endif
-	static grs_screen screen;
-	static unsigned char pixels[640 * 480];
-	grd_curscreen = &screen;
-	screen.sc_mode = Game_screen_mode;
-	screen.sc_w = 640;
-	screen.sc_h = 480;
-	screen.sc_aspect = F1_0;
-	gr_init_canvas(&screen.sc_canvas, pixels, BM_LINEAR, 640, 480);
-	gr_set_current_canvas(nullptr);
-	Screen_mode = SCREEN_GAME;
-	init_game();
-	new_player_config();
-	require(load_mission_by_name(mission), "load authored public station mission");
-	Player_num = 0;
-	N_players = 1;
-	std::strcpy(Players[0].callsign, "stations");
+	init_matcen_fixture(directory, archive, mission);
 	json cases = json::array(), ordinary_rounds = json::object();
 	for (int difficulty : { 2, 4 })
 		for (int center = 0; center < expected_centers; ++center)

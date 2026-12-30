@@ -16,24 +16,10 @@ $androidRoot = Split-Path -Parent $scriptDir
 $repoRoot = Split-Path -Parent $androidRoot
 . (Join-Path $PSScriptRoot 'powershell_compat.ps1')
 . (Join-Path $scriptDir 'test_host_platform.ps1')
+. (Join-Path $scriptDir 'guidebot_simulation_regression.ps1')
 $missionRoot = Join-Path $repoRoot 'game_data\mission_files'
+$routeExclusions = Get-GuidebotRoutingExclusions -MetadataRoot $missionRoot
 $manualRoot = Join-Path $androidRoot 'temp\guidebot_simulation_manual'
-
-function Get-GuidebotBrowserValue {
-    param([object]$Value, [string]$Name, $Default = $null)
-    $property = $Value.PSObject.Properties[$Name]
-    if ($null -eq $property -or $null -eq $property.Value) { return $Default }
-    return $property.Value
-}
-
-function Get-GuidebotBrowserEntries {
-    param([Parameter(Mandatory)][string]$Path)
-    $text = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
-    $value = $text | ConvertFrom-CompatibleJsonValue
-    $entries = if ($text.TrimStart().StartsWith('[')) { @($value) } else { @($value) }
-    if (@($entries | Where-Object { $null -eq $_.PSObject.Properties['levels'] }).Count) { return @() }
-    return $entries
-}
 
 function Get-GuidebotBrowserIndex {
     $items = foreach ($file in @(Get-ChildItem -LiteralPath $missionRoot -Recurse -File -Filter '*.json' |
@@ -43,7 +29,7 @@ function Get-GuidebotBrowserIndex {
         if ($MissionJson -and -not @($MissionJson | Where-Object {
                     $file.Name -like $_ -or $file.BaseName -like $_ -or $relative -like $_
                 }).Count) { continue }
-        try { $entries = @(Get-GuidebotBrowserEntries -Path $file.FullName) } catch { continue }
+        try { $entries = @(Get-GuidebotMissionEntries -Path $file.FullName) } catch { continue }
         $simulationPath = Join-Path $file.DirectoryName ($file.BaseName + '.simulation.json')
         $simulationEntries = @()
         if (Test-Path -LiteralPath $simulationPath -PathType Leaf) {
@@ -57,21 +43,22 @@ function Get-GuidebotBrowserIndex {
             } catch {}
         }
         foreach ($mission in $entries) {
-            $game = [string](Get-GuidebotBrowserValue $mission game '')
+            $game = [string](Get-GuidebotPropertyValue $mission game '')
             if ($game -notin @('d1', 'd2')) { continue }
             $originalDescent = $relative -eq 'FirstStrike.json' -and $game -eq 'd1'
-            $targetIndex = [int](Get-GuidebotBrowserValue $mission target_index 0)
+            $targetIndex = [int](Get-GuidebotPropertyValue $mission target_index 0)
             $simulation = @($simulationEntries | Where-Object { [int]$_.target_index -eq $targetIndex } | Select-Object -First 1)
-            foreach ($levelRecord in @(Get-GuidebotBrowserValue $mission levels @())) {
-                $levelNumber = [int](Get-GuidebotBrowserValue $levelRecord level_num 0)
+            foreach ($levelRecord in @(Get-GuidebotPropertyValue $mission levels @())) {
+                $levelNumber = [int](Get-GuidebotPropertyValue $levelRecord level_num 0)
                 if ($Level -and $levelNumber -notin $Level) { continue }
-                $levelFile = [string](Get-GuidebotBrowserValue $levelRecord level_file '')
+                $levelFile = [string](Get-GuidebotPropertyValue $levelRecord level_file '')
+                if (Get-GuidebotExclusionReason $routeExclusions $relative $mission $levelRecord) { continue }
                 $prior = if ($simulation.Count) {
                     @($simulation[0].levels | Where-Object {
                             [int]$_.level_num -eq $levelNumber -and [string]$_.level_file -eq $levelFile
                         } | Select-Object -First 1)
                 } else { @() }
-                $missionName = [string](Get-GuidebotBrowserValue $mission mission_name $file.BaseName)
+                $missionName = [string](Get-GuidebotPropertyValue $mission mission_name $file.BaseName)
                 if ($originalDescent) {
                     $missionName = 'Descent: First Strike [original D1-in-D2]'
                 } elseif ($file.BaseName -eq 'descent.fan_d2_conversion') {
@@ -79,20 +66,20 @@ function Get-GuidebotBrowserIndex {
                 } elseif ($game -eq 'd1') {
                     $missionName += ' [D1-in-D2]'
                 }
-                $levelName = [string](Get-GuidebotBrowserValue $levelRecord level_name $levelFile)
+                $levelName = [string](Get-GuidebotPropertyValue $levelRecord level_name $levelFile)
                 [pscustomobject]@{
                     MissionName = $missionName
                     OriginalDescent = $originalDescent
-                    MissionFile = [string](Get-GuidebotBrowserValue $mission mission_filename '')
+                    MissionFile = [string](Get-GuidebotPropertyValue $mission mission_filename '')
                     MissionJson = $relative
                     TargetIndex = $targetIndex
                     Level = $levelNumber
                     LevelName = $levelName
                     LevelFile = $levelFile
-                    StaticStatus = [string](Get-GuidebotBrowserValue $levelRecord route_status 'unknown')
+                    StaticStatus = [string](Get-GuidebotPropertyValue $levelRecord route_status 'unknown')
                     SimulationStatus = if ($prior.Count) { [string]$prior[0].status } else { 'not_run' }
-                    PriorFrames = if ($prior.Count) { Get-GuidebotBrowserValue $prior[0] total_frames $null } else { $null }
-                    ExpectedObjectives = @(@(Get-GuidebotBrowserValue $levelRecord route_steps @()) |
+                    PriorFrames = if ($prior.Count) { Get-GuidebotPropertyValue $prior[0] total_frames $null } else { $null }
+                    ExpectedObjectives = @(@(Get-GuidebotPropertyValue $levelRecord route_steps @()) |
                             Where-Object { [string]$_.kind -ne 'start' })
                     SearchText = "$missionName $($file.BaseName) $relative $targetIndex $levelNumber $levelName $levelFile"
                 }

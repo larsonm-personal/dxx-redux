@@ -13,6 +13,7 @@
 #include <filesystem>
 #endif
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <time.h>
@@ -71,11 +72,12 @@ extern "C" {
 #endif
 }
 
-#ifndef __ANDROID__
-#include "headless/headless_audio.h"
-#endif
+#include "headless/headless_runtime.hpp"
 
 #include "level_statistics.hpp"
+#include "level_report.hpp"
+#include "level_request.hpp"
+#include "route_metadata_json.hpp"
 #include "matcen_regression.hpp"
 #include "metadata_json.hpp"
 #include "flyout_metadata.hpp"
@@ -90,6 +92,7 @@ extern "C" {
 #ifdef DXX_XL_RUNTIME
 #include "../../../../XL_compat/inventory.h"
 #include "../../../../XL_compat/runtime/metadata_addon_scope.h"
+#include "../../../../XL_compat/runtime/staged_mission.hpp"
 #endif
 #include "level_metadata_replacements.hpp"
 static level_metadata_base_definitions Level_metadata_base_definitions = {};
@@ -116,7 +119,6 @@ static void levelmeta_warning(char *message)
 }
 #endif
 
-static unsigned char *levelmeta_screen_pixels = NULL;
 static int levelmeta_runtime_ready = 0;
 static int levelmeta_runtime_poisoned = 0;
 static std::string levelmeta_data_dir;
@@ -417,31 +419,6 @@ static int init_levelmeta_audio(void)
 #endif
 }
 
-static int init_levelmeta_screen(char *error, size_t error_size)
-{
-	const int screen_w = (int) SM_W(Game_screen_mode);
-	const int screen_h = (int) SM_H(Game_screen_mode);
-
-	if (grd_curscreen)
-		return 1;
-	grd_curscreen = (grs_screen *) calloc(1, sizeof(grs_screen));
-	levelmeta_screen_pixels = (unsigned char *) malloc((size_t) screen_w * (size_t) screen_h);
-	if (!grd_curscreen || !levelmeta_screen_pixels) {
-		snprintf(error, error_size, "%s", "screen allocation failed");
-		return 0;
-	}
-	memset(grd_curscreen, 0, sizeof(grs_screen));
-	memset(levelmeta_screen_pixels, 0, (size_t) (screen_w * screen_h));
-	grd_curscreen->sc_mode = Game_screen_mode;
-	grd_curscreen->sc_w = (short) screen_w;
-	grd_curscreen->sc_h = (short) screen_h;
-	grd_curscreen->sc_aspect =
-	    fixdiv(grd_curscreen->sc_w * GameCfg.AspectX, grd_curscreen->sc_h * GameCfg.AspectY);
-	gr_init_canvas(&grd_curscreen->sc_canvas, levelmeta_screen_pixels, BM_LINEAR, screen_w, screen_h);
-	gr_set_current_canvas(NULL);
-	return 1;
-}
-
 static std::vector<std::string> build_runtime_args(const std::string &data_dir)
 {
 	std::vector<std::string> args;
@@ -522,7 +499,7 @@ static int init_levelmeta_runtime(levelmeta_env env, levelmeta_context context, 
 	                                   requested_data_dir.c_str(), error, error_size))
 		return 0;
 #else
-	PHYSFSX_init((int) argv.size(), argv.data());
+	init_headless_filesystem((int) argv.size(), argv.data());
 #endif
 	if (GameArg.SysShowCmdHelp) {
 		snprintf(error, error_size, "%s", "help requested");
@@ -546,14 +523,14 @@ static int init_levelmeta_runtime(levelmeta_env env, levelmeta_context context, 
 	}
 #endif
 	write_checkpoint(request, "init", "game data");
-	load_text();
+	load_headless_text();
 	ReadConfigFile();
 	if (!init_levelmeta_audio()) {
 		snprintf(error, error_size, "%s", "audio init failed");
 		return 0;
 	}
 	PHYSFSX_addArchiveContent();
-	gamedata_init();
+	init_headless_game_data();
 #ifdef DXX_BUILD_DESCENT_II
 	level_metadata_capture_base_definitions(Level_metadata_base_definitions);
 #endif
@@ -561,10 +538,9 @@ static int init_levelmeta_runtime(levelmeta_env env, levelmeta_context context, 
 #ifdef DXX_BUILD_DESCENT_II
 	d1_in_d2_init_startup_bitmaps();
 #endif
-	if (!init_levelmeta_screen(error, error_size))
+	if (!init_headless_screen(error, error_size))
 		return 0;
-	Screen_mode = SCREEN_GAME;
-	init_game();
+	init_headless_game();
 	Players[Player_num].callsign[0] = '\0';
 	GameArg.SysUseNiceFPS = 0;
 	GameArg.SysInputDemoNoRender = 1;
@@ -798,77 +774,10 @@ static int load_mission_if_descriptor_available(const json &request,
 	return load_requested_mission(request, mounts, error, error_size);
 }
 
-static std::vector<std::string> json_string_array(const json &request, const char *name)
-{
-	std::vector<std::string> values;
-	const json::const_iterator found = request.find(name);
-
-	if (found == request.end() || !found->is_array())
-		return values;
-	for (const json &value : *found)
-		if (value.is_string())
-			values.push_back(value.get<std::string>());
-	return values;
-}
-
-#ifdef DXX_XL_RUNTIME
-// Acquire the descriptor's companion at its position in the requested mount
-// order. The mission loader owns this HOG until free_mission().
-static std::string staged_companion_descriptor(const json &request, const std::string &hog_path)
-{
-	const auto stage = request.value("extra_data_dir", "");
-	const auto mission = request.value("mission_name", "");
-	// Vertigo has its own required-HAM check in load_requested_mission().
-	if (stage.empty() || mission.empty() || !d_stricmp(mission.c_str(), "d2x") || levelmeta_content_game != "d2")
-		return {};
-	const auto requested = request.value("mission_filename", "");
-	if (mission.find_first_of("/\\:") != std::string::npos || mission == "." || mission == "..")
-		return {};
-	std::vector<std::string> stems;
-	if (requested.find_first_of("/\\") != std::string::npos) {
-		// This path is relative to the selected package, including any mission subdirectory.
-		const std::filesystem::path path(requested);
-		if (requested.front() == '/' || requested.find_first_of("\\:") != std::string::npos ||
-		    path.lexically_normal().generic_string() != requested ||
-		    d_stricmp(leaf_name(requested).c_str(), (mission + ".mn2").c_str()))
-			return {};
-		for (const auto &component : path)
-			if (component == "..")
-				return {};
-		stems.emplace_back(requested.substr(0, requested.size() - 4));
-	} else {
-		stems = { mission, MISSION_DIR + mission };
-	}
-	for (const auto &stem : stems) {
-		char descriptor[PATH_MAX], companion[PATH_MAX], real_hog[PATH_MAX];
-		if (stem.size() + 5 > sizeof(descriptor))
-			continue;
-		snprintf(descriptor, sizeof(descriptor), "%s.mn2", stem.c_str());
-		snprintf(companion, sizeof(companion), "%s.hog", stem.c_str());
-		PHYSFSEXT_locateCorrectCase(descriptor);
-		PHYSFSEXT_locateCorrectCase(companion);
-		const char *descriptor_root = PHYSFS_getRealDir(descriptor);
-		const char *archive_root = PHYSFS_getRealDir(companion);
-		std::error_code error;
-		if (descriptor_root && archive_root && stage == descriptor_root && stage == archive_root &&
-		    PHYSFSX_getRealPath(companion, real_hog) &&
-		    std::filesystem::equivalent(real_hog, hog_path, error))
-			return descriptor;
-	}
-	return {};
-}
-#endif
-
 static int mount_requested_hogs(const json &request, LevelMetadataRequestMounts &mounts,
                                 int require_hog, char *error, size_t error_size, bool load_descriptor = false)
 {
-	std::vector<std::string> hog_paths = json_string_array(request, "hog_paths");
-
-	if (hog_paths.empty()) {
-		const std::string hog_path = request.value("hog_path", "");
-		if (!hog_path.empty())
-			hog_paths.push_back(hog_path);
-	}
+	const auto hog_paths = level_request::hog_paths(request);
 	if (hog_paths.empty() && require_hog) {
 		snprintf(error, error_size, "%s", "missing HOG path");
 		return 0;
@@ -877,7 +786,7 @@ static int mount_requested_hogs(const json &request, LevelMetadataRequestMounts 
 	for (const std::string &hog_path : hog_paths) {
 #ifdef DXX_XL_RUNTIME
 		if (load_descriptor && !mission_loaded) {
-			auto descriptor = staged_companion_descriptor(request, hog_path);
+			auto descriptor = xl::staged_companion_descriptor(request, levelmeta_content_game, hog_path);
 			if (!descriptor.empty()) {
 				mission_loaded = load_mission_from_current_dir(descriptor.data()) != 0;
 				mounts.set_mission_loaded(mission_loaded);
@@ -907,36 +816,6 @@ static int mount_requested_hogs(const json &request, LevelMetadataRequestMounts 
 	}
 #endif
 	return !load_descriptor || mission_loaded || load_mission_if_descriptor_available(request, mounts, error, error_size);
-}
-
-struct LevelObjectCounts {
-	int player_starts = 0;
-	int coop_starts = 0;
-	int robots = 0;
-	int hostages = 0;
-	int powerups = 0;
-	int reactors = 0;
-};
-
-static LevelObjectCounts count_level_objects()
-{
-	LevelObjectCounts counts;
-
-	for (int objnum = 0; objnum <= Highest_object_index; ++objnum) {
-		const object *obj = &Objects[objnum];
-		if (obj->flags & OF_SHOULD_BE_DEAD)
-			continue;
-		switch (obj->type) {
-			case OBJ_PLAYER:
-			case OBJ_GHOST: ++counts.player_starts; break;
-			case OBJ_COOP: ++counts.coop_starts; break;
-			case OBJ_ROBOT: ++counts.robots; break;
-			case OBJ_HOSTAGE: ++counts.hostages; break;
-			case OBJ_POWERUP: ++counts.powerups; break;
-			case OBJ_CNTRLCEN: ++counts.reactors; break;
-		}
-	}
-	return counts;
 }
 
 static std::string format_levelmeta_multiplier(double value)
@@ -972,150 +851,6 @@ static std::string format_levelmeta_time(int seconds)
 	return buffer;
 }
 
-static const char *levelmeta_key_name(int key_index)
-{
-	switch (key_index) {
-		case 0:
-			return "blue";
-		case 1:
-			return "red";
-		case 2:
-			return "gold";
-		default:
-			return "";
-	}
-}
-
-static json serialize_route_position(const int pos[3])
-{
-	return {
-		{ "x", pos[0] / LEVEL_METADATA_FIX_SCALE },
-		{ "y", pos[1] / LEVEL_METADATA_FIX_SCALE },
-		{ "z", pos[2] / LEVEL_METADATA_FIX_SCALE }
-	};
-}
-
-static json serialize_route_steps(const level_metadata_state *metadata)
-{
-	json steps = json::array();
-	int count;
-
-	if (!metadata)
-		return steps;
-	count = metadata->route_step_count;
-	if (count < 0)
-		count = 0;
-	if (count > LEVEL_METADATA_MAX_ROUTE_STEPS)
-		count = LEVEL_METADATA_MAX_ROUTE_STEPS;
-	for (int index = 0; index < count; ++index) {
-		const level_metadata_route_step &step = metadata->route_steps[index];
-		json item;
-		item["index"] = index;
-		item["kind"] = level_metadata_route_step_kind_name(step.kind);
-		item["activation_kind"] = level_metadata_route_activation_kind_name(step.activation_kind);
-		if (step.requires_guided_missile) item["required_weapon"] = "guided_missile";
-		if (step.requires_vulcan) item["required_weapon"] = "vulcan";
-		if (step.switch_shot_quality != LEVEL_METADATA_SWITCH_SHOT_NONE &&
-		    step.switch_shot_quality != LEVEL_METADATA_SWITCH_SHOT_CONFIRMED) {
-			item["switch_shot_quality"] =
-			    level_metadata_switch_shot_quality_name(
-			        step.switch_shot_quality);
-			item["switch_shot_incidence_cosine"] =
-			    static_cast<double>(step.switch_shot_incidence_cosine) /
-			    LEVEL_METADATA_SHOT_COSINE_ONE;
-		}
-		if (step.activation_kind ==
-		    LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER)
-			item["calculated"] = false;
-		if (step.label[0])
-			item["label"] = step.label;
-		if (step.seg >= 0)
-			item["seg"] = step.seg;
-		if (step.side >= 0)
-			item["side"] = step.side;
-		if (step.wall_num >= 0)
-			item["wall"] = step.wall_num;
-		if (step.label_pos_valid)
-			item["label_pos"] = serialize_route_position(step.label_pos);
-		if (step.distance_from_previous > 0.0)
-			item["distance"] = step.distance_from_previous;
-		if (step.kind == LEVEL_METADATA_ROUTE_KEY && step.key_index >= 0)
-			item["key"] = levelmeta_key_name(step.key_index);
-		for (int i = 0; i < metadata->landing_departure_count; ++i) {
-			if (metadata->landing_departure_step[i] != index)
-				continue;
-			const auto &branch = metadata->landing_departures[i];
-			item["landing_departures"].push_back({ { "landing", branch.landing }, { "contact_side", branch.contact_side }, { "trigger", branch.trigger }, { "peer", branch.peer }, { "exit_side", branch.exit_side }, { "outside", branch.outside } });
-		}
-		if (step.can_be_bypassed)
-			item["can_be_bypassed"] = true;
-		if (step.kind == LEVEL_METADATA_ROUTE_POWERUP && step.key_carrier_objnum >= 0)
-			item["pickup_objnum"] = step.key_carrier_objnum;
-		else if (step.kind == LEVEL_METADATA_ROUTE_KEY && step.key_carrier_objnum >= 0)
-			item["key_carrier_objnum"] = step.key_carrier_objnum;
-		else if (step.key_carrier_objnum >= 0 &&
-		         (step.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_CHECK_ROBOT_FIRING_LANE ||
-		          (step.trigger_num >= 0 && (step.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT ||
-		                                     step.activation_kind == LEVEL_METADATA_ROUTE_ACTIVATION_RESCUE_GATE_HOSTAGE))))
-			item["object"] = step.key_carrier_objnum;
-		if (step.trigger_num >= 0)
-			item["trigger"] = step.trigger_num;
-		if (step.trigger_type >= 0)
-			item["trigger_type_id"] = step.trigger_type;
-		if (step.trigger_type_name[0])
-			item["trigger_type"] = step.trigger_type_name;
-		if (step.opened_link_count > 0) {
-			json opened = json::array();
-			for (int link = 0; link < step.opened_link_count; ++link) {
-				json open;
-				if (step.opened_link_seg[link] >= 0)
-					open["seg"] = step.opened_link_seg[link];
-				if (step.opened_link_side[link] >= 0)
-					open["side"] = step.opened_link_side[link];
-				if (step.opened_link_wall[link] >= 0)
-					open["wall"] = step.opened_link_wall[link];
-				opened.push_back(open);
-			}
-			const bool closes =
-			    strcmp(step.trigger_type_name, "close_wall") == 0 ||
-			    strcmp(step.trigger_type_name, "close_door") == 0;
-			item[closes ? "closes" : "opens"] = opened;
-		}
-		steps.push_back(item);
-	}
-	return steps;
-}
-
-static json serialize_metadata_notes(const level_metadata_state *metadata)
-{
-	json notes = level_texture_diagnostic_notes();
-
-	if (!metadata)
-		return notes;
-	if (metadata->route_note[0])
-		notes.push_back(metadata->route_note);
-	static const char *const key_names[] = { "blue", "red", "gold" };
-	for (int key = 0; key < 3; ++key)
-		if (metadata->unnecessary_key_mask & (1 << key))
-			notes.push_back(std::string(key_names[key]) + " key not necessary");
-	if (metadata->guidebot_placement_note[0] &&
-	    strcmp(metadata->guidebot_placement_note, metadata->route_note))
-		notes.push_back(metadata->guidebot_placement_note);
-	if (metadata->guidebot_note[0] && strcmp(metadata->guidebot_note, metadata->route_note))
-		notes.push_back(metadata->guidebot_note);
-	return notes;
-}
-
-static json serialize_level_data_warnings()
-{
-	json warnings = json::array();
-	char warning[128];
-	for (int index = 0; index < gamesave_level_data_warning_count(); ++index)
-		if (gamesave_level_data_warning_text(index, warning, sizeof(warning)))
-			warnings.push_back(warning);
-	return warnings;
-}
-
 static json serialize_current_level_row(int level_num, const char *level_file,
                                         int base_player_ship_radius,
                                         const level_statistics &statistics)
@@ -1123,7 +858,7 @@ static json serialize_current_level_row(int level_num, const char *level_file,
 	const secret_area_state *secret_state = secret_area_get_state();
 	const level_metadata_state *metadata = level_metadata_get_canonical_state();
 	char display_level_name[256];
-	const LevelObjectCounts object_counts = count_level_objects();
+	const auto object_counts = level_report::count_level_objects();
 	json row;
 	route_analysis_cache_summary cache_summary;
 	level_metadata_visibility_cache_summary visibility_summary;
@@ -1180,7 +915,7 @@ static json serialize_current_level_row(int level_num, const char *level_file,
 	row["route_note"] = metadata && metadata->route_note[0] ? metadata->route_note : "";
 	row["route_required_key_mask"] = metadata ? metadata->route_required_key_mask : 0;
 	row["route_completing_key_mask_set"] = metadata ? metadata->route_completing_key_mask_set : 0;
-	row["route_steps"] = serialize_route_steps(metadata);
+	row["route_steps"] = route_metadata::steps(metadata, route_metadata::Format::Worker);
 #ifdef DXX_BUILD_DESCENT_II
 	row["replacements"] = json::array();
 	if (base_player_ship_radius > 0 && Player_ship &&
@@ -1204,57 +939,10 @@ static json serialize_current_level_row(int level_num, const char *level_file,
 	    level_metadata_get_visibility_checkpoint_sequence();
 	row["status"] = "ok";
 	row["problems"] = json::array();
-	row["notes"] = serialize_metadata_notes(metadata);
-	row["data_warnings"] = serialize_level_data_warnings();
+	row["notes"] = route_metadata::notes(metadata, level_texture_diagnostic_notes());
+	row["data_warnings"] = level_report::data_warnings();
 	return row;
 }
-
-static int count_current_level_coop_starts(void)
-{
-	int count = 0;
-	int playerlike_seen = 0;
-
-	for (int objnum = 0; objnum <= Highest_object_index; ++objnum) {
-		const object *obj = &Objects[objnum];
-		if (obj->flags & OF_SHOULD_BE_DEAD)
-			continue;
-		if (obj->type != OBJ_PLAYER && obj->type != OBJ_GHOST && obj->type != OBJ_COOP)
-			continue;
-		if (obj->type == OBJ_COOP || playerlike_seen == 0)
-			++count;
-		++playerlike_seen;
-	}
-	return count;
-}
-
-struct CoopStartRange {
-	int min = 0;
-	int max = 0;
-
-	void add(int value)
-	{
-		if (value <= 0)
-			return;
-		if (!min || value < min)
-			min = value;
-		if (value > max)
-			max = value;
-	}
-
-	std::string text() const
-	{
-		char buffer[32];
-
-		if (!min)
-			return "";
-		if (min == max) {
-			snprintf(buffer, sizeof(buffer), "%d", min);
-		} else {
-			snprintf(buffer, sizeof(buffer), "%d-%d", min, max);
-		}
-		return buffer;
-	}
-};
 
 static int request_wants_coop_start_header(const json &request)
 {
@@ -1263,7 +951,7 @@ static int request_wants_coop_start_header(const json &request)
 	return mission_type.empty() || mission_type == "normal" || mission_type == "Normal" || mission_type == "NORMAL";
 }
 
-static void set_coop_start_header(json &root, const json &request, const CoopStartRange &range)
+static void set_coop_start_header(json &root, const json &request, const level_report::CoopStartRange &range)
 {
 	if (request_wants_coop_start_header(request))
 		root["coop_starts"] = range.text();
@@ -1277,7 +965,7 @@ static dxx_mission_intent::ModeDeclarations mission_intent_declarations(const js
 	std::transform(mission_type.begin(), mission_type.end(), mission_type.begin(),
 	               [](unsigned char value) { return static_cast<char>(tolower(value)); });
 	result.anarchy_only = mission_type == "anarchy" || (Current_mission && ANARCHY_ONLY_MISSION);
-	for (const std::string &mode : json_string_array(request, "mission_mode_flags"))
+	for (const std::string &mode : level_request::strings(request, "mission_mode_flags"))
 		result.add(mode.c_str());
 	return result;
 }
@@ -1511,7 +1199,7 @@ static LevelScanStatus scan_level(const json &request, json &levels,
 	    Segments, Num_segments, Num_walls, Num_triggers, num_objects,
 	    LEVEL_STATISTICS_TEXTURE_LIMIT);
 	if (coop_starts)
-		*coop_starts = count_current_level_coop_starts();
+		*coop_starts = level_report::count_coop_starts(OF_SHOULD_BE_DEAD);
 	levelmeta_progress_context progress_context = {
 		&request,
 		level_file,
@@ -1559,8 +1247,8 @@ static LevelScanStatus scan_level(const json &request, json &levels,
 
 static json analyze_hog_entries(const json &request)
 {
-	const std::vector<std::string> normal_levels = json_string_array(request, "normal_level_files");
-	const std::vector<std::string> secret_levels = json_string_array(request, "secret_level_files");
+	const std::vector<std::string> normal_levels = level_request::strings(request, "normal_level_files");
+	const std::vector<std::string> secret_levels = level_request::strings(request, "secret_level_files");
 	json levels = json::array();
 	json root;
 	int successful = 0;
@@ -1570,7 +1258,7 @@ static json analyze_hog_entries(const json &request)
 	int completed = 0;
 	const int total =
 	    static_cast<int>(normal_levels.size() + secret_levels.size());
-	CoopStartRange coop_start_range;
+	level_report::CoopStartRange coop_start_range;
 
 	if (normal_levels.empty() && secret_levels.empty())
 		return failed_result(request, "HOG contains no level entries");
@@ -1632,7 +1320,7 @@ static json analyze_loaded_mission(const json &request)
 {
 	json levels = json::array();
 	json root;
-	CoopStartRange coop_start_range;
+	level_report::CoopStartRange coop_start_range;
 	int completed = 0;
 	const int total = Last_level - Last_secret_level;
 
@@ -1719,7 +1407,7 @@ static json analyze_request(levelmeta_env env, levelmeta_context context, const 
 	}
 	LevelMetadataRequestMounts mounts;
 	if (request.value("movies_only", false)) {
-		const auto paths = json_string_array(request, "movie_search_paths");
+		const auto paths = level_request::strings(request, "movie_search_paths");
 		for (auto path = paths.rbegin(); path != paths.rend(); ++path)
 			if (!mounts.mount(*path))
 				return finish_levelmeta_request(mounts, request,
@@ -1736,7 +1424,7 @@ static json analyze_request(levelmeta_env env, levelmeta_context context, const 
 	if (!addon_directory.empty() && !mounts.mount_selected_addons(addon_directory))
 		return finish_levelmeta_request(mounts, request, failed_result(request, "could not mount selected XL resources"), error, sizeof(error));
 #endif
-	const auto asset_archives = json_string_array(request, "asset_archive_paths");
+	const auto asset_archives = level_request::strings(request, "asset_archive_paths");
 	for (const std::string &path : asset_archives)
 		if (!mounts.mount(path))
 			return finish_levelmeta_request(mounts, request,
@@ -1755,7 +1443,7 @@ static json analyze_request(levelmeta_env env, levelmeta_context context, const 
 			return finish_levelmeta_request(mounts, request, { { "status", "ok" } }, error, sizeof(error));
 		json root;
 		json levels = json::array();
-		CoopStartRange coop_start_range;
+		level_report::CoopStartRange coop_start_range;
 		std::string level_file = request.value("level_file", "");
 		int level_num = request.value("level_num", 1);
 		if (level_file.empty())
@@ -1783,7 +1471,7 @@ static json analyze_request(levelmeta_env env, levelmeta_context context, const 
 	if (source_type == "active_level") {
 		json root;
 		json levels = json::array();
-		CoopStartRange coop_start_range;
+		level_report::CoopStartRange coop_start_range;
 		json mission_request = request;
 		/* The game thread snapshots the selected pack, including DXA overrides
 		 * Workers must not rediscover a same-named mission from another pack */

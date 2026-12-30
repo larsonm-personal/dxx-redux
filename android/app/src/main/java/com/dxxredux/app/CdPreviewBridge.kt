@@ -1,8 +1,10 @@
 package com.dxxredux.app
 
 import android.content.Context
-import android.media.AudioManager
-import java.util.concurrent.atomic.AtomicLong
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import java.io.File
+import java.io.IOException
 
 /**
  * JNI bridge for CD audio preview playback in the launcher.
@@ -12,132 +14,54 @@ import java.util.concurrent.atomic.AtomicLong
  * Shares PCM decode and resample logic with the in-game player
  * (rbaudio_bin.c) so bugs surface in both code paths.
  */
-object CdPreviewBridge {
-    const val STATE_STOPPED = 0
-    const val STATE_PLAYING = 1
-    const val STATE_PAUSED = -1
-    private val lifecycleLock = Any()
-    private val requestedGeneration = AtomicLong()
-
-    fun reserveStart(): Long = requestedGeneration.incrementAndGet()
-
+internal object CdPreviewBridge : NativePreviewBridge() {
     init {
         System.loadLibrary("dxx-redux-d2")
     }
 
-    data class PlaybackState(
-        val state: Int,
-        val positionMs: Int,
-        val durationMs: Int,
-    )
-
-    /** Get the device native sample rate (used for OpenSL ES output) */
-    fun getNativeSampleRate(context: Context): Int {
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val rateStr = am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
-        return rateStr?.toIntOrNull() ?: 48000
-    }
-
-    /**
-     * Start preview of an audio track from a BIN/CUE pair.
-     * @param binPath absolute path to the BIN file
-     * @param cuePath absolute path to the CUE file
-     * @param audioTrack 1-based index among audio tracks only
-     * @param sampleRate device native sample rate
-     */
+    /** The native player duplicates each BIN descriptor before this returns. Call on IO */
     fun start(
-        binPath: String,
-        cuePath: String,
+        context: Context,
+        source: AudioSourceManager.AudioSource,
         audioTrack: Int,
-        sampleRate: Int,
-    ): Boolean = startReserved(reserveStart(), binPath, cuePath, audioTrack, sampleRate)
-
-    fun startReserved(
-        generation: Long,
-        binPath: String,
-        cuePath: String,
-        audioTrack: Int,
-        sampleRate: Int,
-    ): Boolean = runReserved(generation) { nativeStart(binPath, cuePath, audioTrack, sampleRate) }
-
-    fun startMulti(
-        binPaths: List<String>,
-        cuePath: String,
-        audioTrack: Int,
-        sampleRate: Int,
-    ): Boolean = startMultiReserved(reserveStart(), binPaths, cuePath, audioTrack, sampleRate)
-
-    fun startMultiReserved(
-        generation: Long,
-        binPaths: List<String>,
-        cuePath: String,
-        audioTrack: Int,
-        sampleRate: Int,
-    ): Boolean = runReserved(generation) { nativeStartMulti(binPaths.toTypedArray(), cuePath, audioTrack, sampleRate) }
-
-    /**
-     * Start preview using a file descriptor for the BIN file.
-     * The fd is dup'd internally so the caller may close it after this returns.
-     */
-    fun startFd(
-        fd: Int,
-        cuePath: String,
-        audioTrack: Int,
-        sampleRate: Int,
-    ): Boolean = startFdReserved(reserveStart(), fd, cuePath, audioTrack, sampleRate)
-
-    fun startFdReserved(
-        generation: Long,
-        fd: Int,
-        cuePath: String,
-        audioTrack: Int,
-        sampleRate: Int,
-    ): Boolean = runReserved(generation) { nativeStartFd(fd, cuePath, audioTrack, sampleRate) }
-
-    fun startMultiFd(
-        fds: IntArray,
-        cuePath: String,
-        audioTrack: Int,
-        sampleRate: Int,
-    ): Boolean = startMultiFdReserved(reserveStart(), fds, cuePath, audioTrack, sampleRate)
-
-    fun startMultiFdReserved(
-        generation: Long,
-        fds: IntArray,
-        cuePath: String,
-        audioTrack: Int,
-        sampleRate: Int,
-    ): Boolean = runReserved(generation) { nativeStartMultiFd(fds, cuePath, audioTrack, sampleRate) }
-
-    private fun runReserved(
-        generation: Long,
-        start: () -> Boolean,
-    ): Boolean =
-        synchronized(lifecycleLock) {
-            generation == requestedGeneration.get() && start()
+        generation: Long = reserveStart(),
+    ): Boolean {
+        val cuePath = resolveCdAudioSourceFile(context.filesDir, source.cuePath).absolutePath
+        val sampleRate = previewSampleRate(context)
+        val paths = resolveCdPreviewLocalBinPaths(context.filesDir, source)
+        if (paths != null) {
+            return runReserved(generation) {
+                if (paths.size == 1) {
+                    nativeStart(paths.first(), cuePath, audioTrack, sampleRate)
+                } else {
+                    nativeStartMulti(paths.toTypedArray(), cuePath, audioTrack, sampleRate)
+                }
+            }
         }
+        if (source.binContentUris.isEmpty()) return false
 
-    fun stop() =
-        synchronized(lifecycleLock) {
-            requestedGeneration.incrementAndGet()
-            nativeStop()
+        // CUE file indices refer to the original order, even with a mix of local and linked files
+        val handles = mutableListOf<ParcelFileDescriptor>()
+        try {
+            for (path in source.binContentUris) {
+                handles +=
+                    if (isLocalCdContentPath(path)) {
+                        ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)
+                    } else {
+                        context.contentResolver.openFileDescriptor(Uri.parse(path), "r")
+                            ?: throw IOException("Could not open BIN URI: $path")
+                    }
+            }
+            return runReserved(generation) {
+                if (handles.size == 1) {
+                    nativeStartFd(handles.first().fd, cuePath, audioTrack, sampleRate)
+                } else {
+                    nativeStartMultiFd(handles.map { it.fd }.toIntArray(), cuePath, audioTrack, sampleRate)
+                }
+            }
+        } finally {
+            handles.forEach { runCatching { it.close() } }
         }
-
-    fun pause() = synchronized(lifecycleLock) { nativePause() }
-
-    fun resume() = synchronized(lifecycleLock) { nativeResume() }
-
-    fun seek(fraction: Float): Boolean = synchronized(lifecycleLock) { nativeSeek(fraction) }
-
-    fun getState(): PlaybackState {
-        val raw = synchronized(lifecycleLock) { nativeGetState() }
-        val parts = raw.split("|")
-        if (parts.size != 3) return PlaybackState(STATE_STOPPED, 0, 0)
-        return PlaybackState(
-            state = parts[0].toIntOrNull() ?: STATE_STOPPED,
-            positionMs = parts[1].toIntOrNull() ?: 0,
-            durationMs = parts[2].toIntOrNull() ?: 0,
-        )
     }
 
     // ── JNI declarations ──────────────────────────────────────────
@@ -170,13 +94,13 @@ object CdPreviewBridge {
         sampleRate: Int,
     ): Boolean
 
-    @JvmStatic private external fun nativeStop()
+    external override fun nativeStop()
 
-    @JvmStatic private external fun nativePause()
+    external override fun nativePause()
 
-    @JvmStatic private external fun nativeResume()
+    external override fun nativeResume()
 
-    @JvmStatic private external fun nativeSeek(fraction: Float): Boolean
+    external override fun nativeSeek(fraction: Float): Boolean
 
-    @JvmStatic private external fun nativeGetState(): String
+    external override fun nativeGetState(): String
 }

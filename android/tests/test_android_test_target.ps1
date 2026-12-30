@@ -51,6 +51,56 @@ try {
         (Get-Item -LiteralPath $latest).LastWriteTimeUtc = [datetime]'2000-01-02'
         Assert-Equal $latest (Get-AndroidTestApkPath -Instrumentation:($relative.StartsWith('androidTest'))) 'Select fresh APK for base and instrumentation'
     }
+    # Use the real installer and data wrapper. Only the device calls are simulated.
+    & {
+        $pair = [ordered]@{ 'emulator-1' = 'First'; 'emulator-2' = 'Second' }
+        $started = [Collections.Generic.List[string]]::new()
+        $calls = [Collections.Generic.List[string]]::new()
+        function Get-AndroidInstallApkPath { return Get-AndroidTestApkPath }
+        function Test-DeviceOnline { param($Serial); return $Serial -eq 'emulator-1' }
+        function Start-ManagedEmulator {
+            param($Serial, $AvdName)
+            Assert-Equal $pair[$Serial] $AvdName 'Pair serial and AVD'
+            return $true
+        }
+        function Adb-Dev-Timeout {
+            param($Serial, $AdbArgs, $Seconds, [switch]$IncludeStandardError)
+            Assert-Equal 'install' $AdbArgs[0] 'Install the selected APK'
+            $calls.Add("apk $Serial")
+            if ($Serial -eq $failInstall) { return 'Failure' }
+            return 'Success'
+        }
+        function Ensure-StandardGameDataOnDevice {
+            param($Serial)
+            $calls.Add("data $Serial")
+            return $Serial -ne $failData
+        }
+
+        $failInstall = $failData = ''
+        Initialize-EmulatorPair -AvdMap $pair -Started $started -NoBuild
+        Assert-Equal 'emulator-2' ($started -join ',') 'Only own the newly started emulator'
+        Assert-Equal 'apk emulator-1,data emulator-1,apk emulator-2,data emulator-2' ($calls -join ',') 'Install once per device'
+
+        $calls.Clear()
+        $started.Clear()
+        Initialize-EmulatorPair -AvdMap $pair -Started $started -NoBuild -NoData
+        Assert-Equal 'apk emulator-1,apk emulator-2' ($calls -join ',') 'NoData still installs both APKs'
+
+        foreach ($noData in @($true, $false)) {
+            $calls.Clear()
+            $started.Clear()
+            $failInstall = if ($noData) { 'emulator-1' } else { '' }
+            $failData = 'emulator-1'
+            try {
+                Initialize-EmulatorPair -AvdMap $pair -Started $started -NoBuild -NoData:$noData
+                throw 'Provisioning failure ignored'
+            } catch {
+                Assert-Equal 'Could not provision emulator-1' $_.Exception.Message 'Stop setup on install or data failure'
+            }
+            if ($calls -match 'emulator-2') { throw 'Setup continued after provisioning failure' }
+        }
+    }
+
     $script:ANDROID_ROOT = $priorAndroidRoot
     Assert-Equal 'SingleDevice' (Select-RunAllTestsProfile -ReadChoice { 's' }) 'Single-device suite menu'
     $env:ANDROID_SERIAL = ''
@@ -143,8 +193,9 @@ try {
     Assert-Equal 'phone2' (Initialize-AndroidTestTarget -Serial 'phone2' -NonInteractive) 'Explicit serial overrides environment'
     Assert-Equal 'com.dxxredux.app.nsdtest' $script:PACKAGE 'Isolated physical package'
     Assert-Equal 'phone2' (Initialize-AndroidTestTarget -NonInteractive) 'Inherited selection'
-    $child = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command '[Console]::Write("$env:ANDROID_SERIAL|$env:DXX_TEST_PACKAGE")'
-    Assert-Equal 'phone2|com.dxxredux.app.nsdtest' $child 'Child target inheritance'
+    $child = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command '$env:ANDROID_SERIAL, $env:DXX_TEST_PACKAGE'
+    Assert-Equal 0 $LASTEXITCODE 'Child process exit code'
+    Assert-Equal 'phone2|com.dxxredux.app.nsdtest' ($child -join '|') 'Child target inheritance'
     $broadcast = @('shell', 'am', 'broadcast', '-a', 'com.dxxredux.AUTOMATE')
     $scoped = @(Get-TestPackageAdbArguments -Arguments $broadcast)
     Assert-Equal '-p,com.dxxredux.app.nsdtest' ($scoped[-2..-1] -join ',') 'Broadcast package isolation'

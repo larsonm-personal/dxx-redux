@@ -5,13 +5,17 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 
 class LauncherFileCopyTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun jsoncCleanerPreservesQuotedSyntaxAndRemovesOnlyStructuralExtras() {
         val quoted = JSONObject(stripLauncherJsonc("""{"content":"marker,}","url":"https://x//y",}"""))
@@ -60,9 +64,7 @@ class LauncherFileCopyTest {
 
     @Test
     fun copyInputToFile_preservesPriorFileWhenKnownLengthIsShort() {
-        val dir = File("build/test-launcher-copy-short").absoluteFile
-        dir.deleteRecursively()
-        dir.mkdirs()
+        val dir = temporaryFolder.root
         val destination = File(dir, "game.hog").apply { writeText("prior") }
 
         assertThrows(IOException::class.java) {
@@ -77,9 +79,7 @@ class LauncherFileCopyTest {
 
     @Test
     fun copyInputToFile_replacesPriorFileOnlyAfterExactCopy() {
-        val dir = File("build/test-launcher-copy-exact").absoluteFile
-        dir.deleteRecursively()
-        dir.mkdirs()
+        val dir = temporaryFolder.root
         val destination = File(dir, "game.hog").apply { writeText("prior") }
         val replacement = "complete".toByteArray()
 
@@ -121,9 +121,7 @@ class LauncherFileCopyTest {
 
     @Test
     fun copyInputToFile_preservesPriorFileWhenProviderExceedsDeclaredSize() {
-        val dir = File("build/test-launcher-copy-long").absoluteFile
-        dir.deleteRecursively()
-        dir.mkdirs()
+        val dir = temporaryFolder.root
         val destination = File(dir, "game.hog").apply { writeText("prior") }
 
         assertThrows(IOException::class.java) {
@@ -138,9 +136,7 @@ class LauncherFileCopyTest {
 
     @Test
     fun copyInputToFile_enforcesKnownAndStreamingLimitsBeforePublication() {
-        val dir = File("build/test-launcher-copy-limit").absoluteFile
-        dir.deleteRecursively()
-        dir.mkdirs()
+        val dir = temporaryFolder.root
         val destination = File(dir, "disc.cue").apply { writeText("prior") }
 
         assertThrows(IOException::class.java) {

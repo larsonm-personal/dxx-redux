@@ -2,11 +2,9 @@ package com.dxxredux.app
 
 import java.io.File
 import java.io.InputStream
-import java.nio.ByteBuffer
-import java.nio.charset.CharacterCodingException
-import java.nio.charset.Charset
-import java.nio.charset.CodingErrorAction
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 
 object MissionZip {
     const val KIND = "mission_zip"
@@ -26,7 +24,7 @@ object MissionZip {
 
     data class ScanResult(
         val constituents: List<Constituent>,
-        val mission: GameFileFormats.MissionDescriptor,
+        val mission: ParsedMissionDescriptor,
         val missionSets: List<MissionSet>,
         val variantSelection: MissionVariantSelection? = null,
         val game: String,
@@ -51,7 +49,7 @@ object MissionZip {
     }
 
     data class MissionSet(
-        val mission: GameFileFormats.MissionDescriptor,
+        val mission: ParsedMissionDescriptor,
         val constituents: List<Constituent>,
         val activationError: String = "",
     )
@@ -75,53 +73,17 @@ object MissionZip {
     fun inspect(file: File): ScanResult? {
         if (!file.isFile) return null
         ArchiveFiles.open(file).use { archive ->
-            val budget = ExtractionBudget()
-            val metadataBudget = descriptorBudget()
-            val constituents = mutableListOf<Constituent>()
-            val missions = mutableListOf<GameFileFormats.MissionDescriptor>()
+            val inventory = Inventory(file.length())
             for (entry in archive.entries) {
-                budget.registerEntry(
-                    if (entry.isDirectory) 0 else entry.sizeBytes,
-                    if (entry.isDirectory) 0 else entry.compressedSizeBytes ?: 0,
-                    entry.path,
-                )
-                if (entry.isDirectory) continue
-                val name = leafName(entry.path)
-                val role = GameFileFormats.missionZipRoleForFile(name)
-                val archiveEntries =
-                    if (isMissionArchiveRole(role)) {
-                        archive.openInputStream(entry).use { MissionAssetCatalog.read(role, it, entry.path) }
-                    } else {
-                        null
+                if (entry.isDirectory) {
+                    inventory.addDirectory(entry.path)
+                } else {
+                    inventory.addFile(entry.path, entry.sizeBytes, entry.compressedSizeBytes) {
+                        archive.openInputStream(entry)
                     }
-                constituents +=
-                    Constituent(
-                        path = normalizePath(entry.path),
-                        name = name,
-                        role = role,
-                        sizeBytes = entry.sizeBytes,
-                        compressedSizeBytes = entry.compressedSizeBytes,
-                        archiveEntries = archiveEntries,
-                    )
-                if (role == GameFileFormats.MISSION_ZIP_DESCRIPTOR) {
-                    val bytes =
-                        archive.openInputStream(entry).use {
-                            it
-                                .readBytesBounded(
-                                    ExtractionLimits.MAX_DESCRIPTOR_BYTES,
-                                    entry.path,
-                                    metadataBudget,
-                                    entry.compressedSizeBytes ?: -1,
-                                    expectedSizeBytes = entry.sizeBytes,
-                                )
-                        }
-                    missions += parseMissionDescriptor(entry.path, bytes)
                 }
             }
-            return buildResult(
-                constituents,
-                missions,
-                file.length(),
+            return inventory.toScanResult(
                 file.name.substringBeforeLast('.'),
                 archive.format,
                 requiresExtraction = archive.requiresExtraction,
@@ -129,118 +91,29 @@ object MissionZip {
         }
     }
 
-    fun inspect(input: InputStream): ScanResult? {
-        val budget = ExtractionBudget()
-        val metadataBudget = descriptorBudget()
-        val constituents = mutableListOf<Constituent>()
-        val missions = mutableListOf<GameFileFormats.MissionDescriptor>()
-        openZipInputStreamSkippingPreamble(input).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                budget.registerEntry(
-                    if (entry.isDirectory) 0 else entry.size,
-                    if (entry.isDirectory) 0 else entry.compressedSize,
-                    entry.name,
-                )
-                if (!entry.isDirectory) {
-                    val name = leafName(entry.name)
-                    val role = GameFileFormats.missionZipRoleForFile(name)
-                    val archiveEntries =
-                        if (isMissionArchiveRole(role)) MissionAssetCatalog.read(role, zip, entry.name) else null
-                    val size = entry.size.coerceAtLeast(0)
-                    constituents +=
-                        Constituent(
-                            path = normalizePath(entry.name),
-                            name = name,
-                            role = role,
-                            sizeBytes = size,
-                            compressedSizeBytes = entry.compressedSize.takeIf { it >= 0 },
-                            archiveEntries = archiveEntries,
-                        )
-                    if (role == GameFileFormats.MISSION_ZIP_DESCRIPTOR) {
-                        missions +=
-                            parseMissionDescriptor(
-                                entry.name,
-                                zip.readBytesBounded(
-                                    ExtractionLimits.MAX_DESCRIPTOR_BYTES,
-                                    entry.name,
-                                    metadataBudget,
-                                    entry.compressedSize,
-                                    expectedSizeBytes = entry.size,
-                                ),
-                            )
-                    }
-                }
-                zip.closeEntry()
-                entry = zip.nextEntry
-            }
-        }
-        return buildResult(
-            constituents,
-            missions,
-            constituents.sumOf { it.sizeBytes },
-            zipStem = null,
-            archiveFormat = "zip",
-        )
-    }
+    fun inspect(input: InputStream): ScanResult? =
+        inspectStream(input).toScanResult(zipStem = null, archiveFormat = "zip")
 
     internal fun inspectExtracted(
         record: MissionZipExtractionRecord,
         onRejectedMission: (String) -> Unit = {},
         includeIncompleteMissions: Boolean = false,
     ): ScanResult? {
-        val budget = ExtractionBudget()
-        val metadataBudget = descriptorBudget()
-        val constituents = mutableListOf<Constituent>()
-        val missions = mutableListOf<GameFileFormats.MissionDescriptor>()
+        val inventory = Inventory(record.ownerSizeBytes)
         for (file in record.files) {
-            val entryPath = normalizePath(file.entryPath).takeIf { it.isNotBlank() } ?: continue
-            val name = leafName(entryPath)
-            val role = GameFileFormats.missionZipRoleForFile(name)
-            budget.registerEntry(file.sizeBytes, file.sizeBytes, entryPath)
-            val diskFile = File(record.rootDir, file.relativePath.replace('/', File.separatorChar))
-            val archiveEntries =
-                if (diskFile.isFile && isMissionArchiveRole(role)) {
-                    diskFile.inputStream().use { MissionAssetCatalog.read(role, it, entryPath) }
-                } else {
-                    null
-                }
-            constituents +=
-                Constituent(
-                    path = entryPath,
-                    name = name,
-                    role = role,
-                    sizeBytes = file.sizeBytes,
-                    compressedSizeBytes = null,
-                    archiveEntries = archiveEntries,
-                )
-            if (role == GameFileFormats.MISSION_ZIP_DESCRIPTOR) {
-                if (diskFile.isFile) {
-                    missions +=
-                        diskFile.inputStream().use {
-                            parseMissionDescriptor(
-                                entryPath,
-                                it.readBytesBounded(
-                                    ExtractionLimits.MAX_DESCRIPTOR_BYTES,
-                                    entryPath,
-                                    metadataBudget,
-                                    file.sizeBytes,
-                                    expectedSizeBytes = file.sizeBytes,
-                                ),
-                            )
-                        }
-                }
+            val path = normalizeArchivePath(file.entryPath).takeIf { it.isNotBlank() } ?: continue
+            inventory.addFile(path, file.sizeBytes, null) {
+                val diskFile = File(record.rootDir, file.relativePath.replace('/', File.separatorChar))
+                diskFile.takeIf { it.isFile }?.inputStream()
             }
         }
-        return buildResult(
-            constituents,
-            missions,
-            record.ownerSizeBytes,
-            record.ownerFilename.substringBeforeLast('.'),
-            record.archiveFormat.ifBlank { "zip" },
-            onRejectedMission,
-            includeIncompleteMissions,
-        )?.copy(importMode = record.importMode.ifBlank { "extracted_bundle" })
+        return inventory
+            .toScanResult(
+                record.ownerFilename.substringBeforeLast('.'),
+                record.archiveFormat.ifBlank { "zip" },
+                onRejectedMission,
+                includeIncompleteMissions,
+            )?.copy(importMode = record.importMode.ifBlank { "extracted_bundle" })
     }
 
     fun isImportCandidate(
@@ -248,60 +121,104 @@ object MissionZip {
         stagingDirectory: File? = null,
         maxSourceBytes: Long = ExtractionLimits.MAX_ZIP_SOURCE_BYTES,
     ): Boolean {
-        val budget = ExtractionBudget()
-        val metadataBudget = descriptorBudget()
-        val constituents = mutableListOf<Constituent>()
-        val missions = mutableListOf<GameFileFormats.MissionDescriptor>()
-        val nestedVariantChildren = mutableListOf<String>()
-        openZipInputStreamSkippingPreamble(input, stagingDirectory, maxSourceBytes).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                budget.registerEntry(
-                    if (entry.isDirectory) 0 else entry.size,
-                    if (entry.isDirectory) 0 else entry.compressedSize,
-                    entry.name,
-                )
-                if (!entry.isDirectory) {
-                    val name = leafName(entry.name)
-                    val role = GameFileFormats.missionZipRoleForFile(name)
-                    val archiveEntries =
-                        if (isMissionArchiveRole(role)) MissionAssetCatalog.read(role, zip, entry.name) else null
-                    constituents +=
-                        Constituent(
-                            path = normalizePath(entry.name),
-                            name = name,
-                            role = role,
-                            sizeBytes = entry.size.coerceAtLeast(0),
-                            compressedSizeBytes = entry.compressedSize.takeIf { it >= 0 },
-                            archiveEntries = archiveEntries,
-                        )
-                    if (role == GameFileFormats.MISSION_ZIP_DESCRIPTOR) {
-                        missions +=
-                            parseMissionDescriptor(
-                                entry.name,
-                                zip.readBytesBounded(
-                                    ExtractionLimits.MAX_DESCRIPTOR_BYTES,
-                                    entry.name,
-                                    metadataBudget,
-                                    entry.compressedSize,
-                                    expectedSizeBytes = entry.size,
-                                ),
-                            )
-                    }
-                    if (GameFileFormats.extensionOf(name) == "zip" &&
-                        missionVariantForArchiveFilename(name) != null
-                    ) {
-                        nestedVariantChildren += name
-                    }
+        val inventory = inspectStream(input, stagingDirectory, maxSourceBytes)
+        val nested = inventory.constituents.filter { GameFileFormats.extensionOf(it.name) == "zip" }
+        val choice = selectPreferredMissionVariant(nested) { missionVariantForArchiveFilename(it.name) }
+        return choice?.preference?.supportedByRedux == true ||
+            playableMissionSets(sortedConstituents(inventory.constituents), inventory.missions).isNotEmpty()
+    }
+
+    private fun inspectStream(
+        input: InputStream,
+        stagingDirectory: File? = null,
+        maxSourceBytes: Long = ExtractionLimits.MAX_ZIP_SOURCE_BYTES,
+    ): Inventory =
+        withStagedZip(input, stagingDirectory, maxSourceBytes) { zip, sourceBytes ->
+            val inventory = Inventory(sourceBytes)
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (entry.isDirectory) {
+                    inventory.addDirectory(entry.name)
+                    zip.closeEntry()
+                } else {
+                    inventory.addStreamEntry(zip, entry)
                 }
-                zip.closeEntry()
-                entry = zip.nextEntry
             }
+            inventory
         }
-        val nestedChoice =
-            selectPreferredMissionVariant(nestedVariantChildren, ::missionVariantForArchiveFilename)
-        return nestedChoice?.preference?.supportedByRedux == true ||
-            playableMissionSets(sortedConstituents(constituents), missions).isNotEmpty()
+
+    private class Inventory(
+        val totalSizeBytes: Long,
+    ) {
+        val constituents = mutableListOf<Constituent>()
+        val missions = mutableListOf<ParsedMissionDescriptor>()
+        private val budget = ExtractionBudget()
+        private val metadataBudget = descriptorBudget()
+
+        fun addDirectory(path: String) {
+            budget.registerEntry(0, 0, path)
+        }
+
+        fun addFile(
+            path: String,
+            size: Long,
+            compressed: Long?,
+            open: () -> InputStream?,
+        ) {
+            budget.registerEntry(size, compressed ?: 0, path)
+            val name = leafName(path)
+            val role = GameFileFormats.missionZipRoleForFile(name)
+            val entries =
+                if (isMissionArchiveRole(role) || role == GameFileFormats.MISSION_ZIP_DESCRIPTOR) {
+                    open()?.use { readMetadata(it, path, role, size, compressed ?: -1) }
+                } else {
+                    null
+                }
+            constituents += Constituent(normalizeArchivePath(path), name, role, size, compressed, entries)
+        }
+
+        fun addStreamEntry(
+            zip: ZipInputStream,
+            entry: ZipEntry,
+        ) {
+            budget.registerEntry(entry.size, entry.compressedSize, entry.name)
+            val name = leafName(entry.name)
+            val role = GameFileFormats.missionZipRoleForFile(name)
+            val entries = readMetadata(zip, entry.name, role, entry.size, entry.compressedSize)
+            // ZIP data descriptors report the final sizes only after the entry is consumed
+            zip.closeEntry()
+            constituents +=
+                Constituent(
+                    normalizeArchivePath(entry.name),
+                    name,
+                    role,
+                    entry.size.coerceAtLeast(0),
+                    entry.compressedSize.takeIf { it >= 0 },
+                    entries,
+                )
+        }
+
+        private fun readMetadata(
+            input: InputStream,
+            path: String,
+            role: String,
+            size: Long,
+            compressed: Long,
+        ): Set<String>? {
+            if (isMissionArchiveRole(role)) return MissionAssetCatalog.read(role, input, path)
+            if (role == GameFileFormats.MISSION_ZIP_DESCRIPTOR) {
+                val bytes =
+                    input.readBytesBounded(
+                        ExtractionLimits.MAX_DESCRIPTOR_BYTES,
+                        path,
+                        metadataBudget,
+                        compressed,
+                        expectedSizeBytes = size,
+                    )
+                missions += MissionDescriptorPolicy.parse(path, bytes)
+            }
+            return null
+        }
     }
 
     private fun descriptorBudget() =
@@ -330,21 +247,7 @@ object MissionZip {
 
     fun externalViewMimeType(path: String): String = PackageDocuments.externalViewMimeType(path)
 
-    fun parseMissionDescriptor(
-        path: String,
-        text: String,
-    ): GameFileFormats.MissionDescriptor = GameFileFormats.parseMissionDescriptor(path, text)
-
-    internal fun parseMissionDescriptor(
-        path: String,
-        bytes: ByteArray,
-    ): GameFileFormats.MissionDescriptor =
-        GameFileFormats.parseMissionDescriptor(path, MissionDescriptorPolicy.decode(bytes))
-
-    private fun buildResult(
-        constituents: List<Constituent>,
-        missions: List<GameFileFormats.MissionDescriptor>,
-        totalSizeBytes: Long,
+    private fun Inventory.toScanResult(
         zipStem: String?,
         archiveFormat: String,
         onRejectedMission: (String) -> Unit = {},
@@ -400,19 +303,12 @@ object MissionZip {
     ): Boolean {
         if (requiresExtraction) return false
         if (totalSizeBytes > DURABLE_EXTRACT_THRESHOLD_BYTES) return false
-        return constituents.none {
-            it.role in
-                setOf(
-                    GameFileFormats.MISSION_ZIP_HOG,
-                    GameFileFormats.MISSION_ZIP_MOD_ARCHIVE,
-                ) &&
-                it.sizeBytes > SMALL_NESTED_ARCHIVE_LIMIT_BYTES
-        }
+        return constituents.none { isMissionArchiveRole(it.role) && it.sizeBytes > SMALL_NESTED_ARCHIVE_LIMIT_BYTES }
     }
 
     private fun playableMissionSets(
         constituents: List<Constituent>,
-        missions: List<GameFileFormats.MissionDescriptor>,
+        missions: List<ParsedMissionDescriptor>,
         onRejectedMission: (String) -> Unit = {},
         includeIncompleteMissions: Boolean = false,
     ): List<MissionSet> =
@@ -421,7 +317,7 @@ object MissionZip {
                 if (!it.valid) onRejectedMission("${it.path}: ${it.problem}")
                 it.valid
             }.sortedWith(
-                compareBy<GameFileFormats.MissionDescriptor> { it.path.lowercase(Locale.US) }
+                compareBy<ParsedMissionDescriptor> { it.path.lowercase(Locale.US) }
                     .thenBy { it.path },
             ).mapNotNull { mission ->
                 val stem = leafName(mission.path).substringBeforeLast('.').lowercase(Locale.US)
@@ -556,7 +452,7 @@ object MissionZip {
         }
     }
 
-    private fun missionVariantIdentity(mission: GameFileFormats.MissionDescriptor): List<Any?> =
+    private fun missionVariantIdentity(mission: ParsedMissionDescriptor): List<Any?> =
         listOf(
             mission.game.lowercase(Locale.US),
             mission.type?.trim()?.lowercase(Locale.US),
@@ -566,7 +462,8 @@ object MissionZip {
             mission.secretLevelOrigins,
         )
 
-    private fun normalizedMissionReference(path: String): String = normalizePath(path).trim().lowercase(Locale.US)
+    private fun normalizedMissionReference(path: String): String =
+        normalizeArchivePath(path).trim().lowercase(Locale.US)
 
     private fun isMissionPayload(
         constituent: Constituent,
@@ -585,11 +482,11 @@ object MissionZip {
     private fun isMissionArchiveRole(role: String): Boolean =
         role == GameFileFormats.MISSION_ZIP_HOG || role == GameFileFormats.MISSION_ZIP_MOD_ARCHIVE
 
-    private fun parentPath(path: String): String = normalizePath(path).substringBeforeLast('/', "")
+    private fun parentPath(path: String): String = normalizeArchivePath(path).substringBeforeLast('/', "")
 
     private fun sortedConstituents(constituents: List<Constituent>): List<Constituent> =
         constituents.sortedWith(
-            compareBy<Constituent> { readmeSortGroup(it.name) }
+            compareBy<Constituent> { PackageDocuments.sortGroup(it.name) }
                 .thenBy { it.path.lowercase(Locale.US) },
         )
 
@@ -603,52 +500,5 @@ object MissionZip {
             .mapNotNull { byPath[it.path] }
     }
 
-    private fun readmeSortGroup(path: String): Int = PackageDocuments.sortGroup(path)
-
-    internal fun decodeLegacyText(
-        bytes: ByteArray,
-        truncated: Boolean = false,
-    ): String {
-        decodeStrictUtf8(bytes)?.let { return it }
-        if (truncated) {
-            val incompleteBytes = incompleteUtf8SuffixLength(bytes)
-            if (incompleteBytes > 0) {
-                decodeStrictUtf8(bytes.copyOf(bytes.size - incompleteBytes))?.let { return it }
-            }
-        }
-        return bytes.toString(Charset.forName("windows-1252"))
-    }
-
-    private fun decodeStrictUtf8(bytes: ByteArray): String? =
-        try {
-            Charsets.UTF_8
-                .newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes))
-                .toString()
-        } catch (_: CharacterCodingException) {
-            null
-        }
-
-    private fun incompleteUtf8SuffixLength(bytes: ByteArray): Int {
-        if (bytes.isEmpty()) return 0
-        var leadIndex = bytes.lastIndex
-        while (leadIndex >= 0 && bytes[leadIndex].toInt() and 0xc0 == 0x80) leadIndex--
-        if (leadIndex < 0) return 0
-        val lead = bytes[leadIndex].toInt() and 0xff
-        val expectedContinuationBytes =
-            when (lead) {
-                in 0xc2..0xdf -> 1
-                in 0xe0..0xef -> 2
-                in 0xf0..0xf4 -> 3
-                else -> return 0
-            }
-        val actualContinuationBytes = bytes.lastIndex - leadIndex
-        return if (actualContinuationBytes < expectedContinuationBytes) bytes.size - leadIndex else 0
-    }
-
     private fun leafName(path: String): String = path.substringAfterLast('/').substringAfterLast('\\')
-
-    private fun normalizePath(path: String): String = path.replace('\\', '/').trim('/')
 }

@@ -31,6 +31,9 @@ function(dxx_audio_tag_prepare_deps)
     set(VISIBILITY_HIDDEN ON CACHE BOOL "" FORCE)
     dxx_verified_fetchcontent_declare(taglib TAGLIB)
     FetchContent_MakeAvailable(taglib)
+    # Build these dependencies for their consumers without installing the SDKs with the game
+    set_property(DIRECTORY "${utf8cpp_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
+    set_property(DIRECTORY "${taglib_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
     set(BUILD_TESTING "${_dxx_parent_build_testing}" CACHE BOOL "" FORCE)
 endfunction()
 

@@ -1,4 +1,5 @@
 #include "route_snapshot.h"
+#include "route_metadata_json.hpp"
 #include "route_snapshot_c.h"
 #include "route_edge.h"
 #include "guidebot_route_certifier.h"
@@ -1749,8 +1750,84 @@ static void test_guided_back_door()
 	assert(plan().status != route_plan_status::ok);
 }
 
+static void test_route_metadata_json()
+{
+	using route_metadata::Format;
+	using route_metadata::json;
+	static level_metadata_state state{};
+	assert(route_metadata::steps(nullptr, Format::Worker).empty());
+	assert(route_metadata::notes(nullptr, json::array({ "texture" })) == json::array({ "texture" }));
+
+	state.route_step_count = 7;
+	auto &key = state.route_steps[0];
+	key.kind = LEVEL_METADATA_ROUTE_KEY;
+	key.key_index = 2;
+	key.key_carrier_objnum = 7;
+	key.label_pos_valid = 1;
+	key.label_pos[0] = -32768;
+	auto &pickup = state.route_steps[1];
+	pickup.kind = LEVEL_METADATA_ROUTE_POWERUP;
+	pickup.key_carrier_objnum = 8;
+	auto &shot = state.route_steps[2];
+	shot.kind = LEVEL_METADATA_ROUTE_TRIGGER;
+	shot.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
+	shot.requires_guided_missile = 1;
+	shot.opened_link_count = 1;
+	shot.opened_link_seg[0] = 4;
+	shot.opened_link_wall[0] = -1;
+	std::strcpy(shot.trigger_type_name, "close_door");
+	state.landing_departure_count = 1;
+	state.landing_departure_step[0] = 2;
+	state.landing_departures[0] = { 5, 4, 3, 2, 1, 0 };
+	auto &gate = state.route_steps[3];
+	gate.kind = LEVEL_METADATA_ROUTE_TRIGGER;
+	gate.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_DESTROY_GATE_ROBOT;
+	gate.key_carrier_objnum = 12;
+	gate.trigger_num = 3;
+	gate.requires_vulcan = 1;
+	auto &reflect = state.route_steps[4];
+	reflect.kind = LEVEL_METADATA_ROUTE_TRIGGER;
+	reflect.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_SHOOT_SWITCH;
+	reflect.requires_phoenix = 1;
+	auto &unresolved = state.route_steps[5];
+	unresolved.kind = LEVEL_METADATA_ROUTE_TRIGGER;
+	unresolved.activation_kind = LEVEL_METADATA_ROUTE_ACTIVATION_UNRESOLVED_TRIGGER;
+	unresolved.key_carrier_objnum = 9;
+	auto &reactor = state.route_steps[6];
+	reactor.kind = LEVEL_METADATA_ROUTE_REACTOR;
+	reactor.key_carrier_objnum = 70;
+
+	const auto steps = route_metadata::steps(&state, Format::Worker);
+	assert(steps.size() == 7);
+	assert(steps[0]["key"] == "gold" && steps[0]["key_carrier_objnum"] == 7);
+	assert(steps[0]["label_pos"]["x"] == -0.5);
+	assert(steps[1]["pickup_objnum"] == 8 && !steps[1].contains("key_carrier_objnum"));
+	assert(steps[2]["required_weapon"] == "guided_missile");
+	assert(steps[2]["closes"][0]["seg"] == 4 && !steps[2]["closes"][0].contains("wall"));
+	assert(!steps[2].contains("opens") && steps[2]["landing_departures"][0]["peer"] == 2);
+	assert(steps[3]["required_weapon"] == "vulcan" && steps[3]["object"] == 12);
+	assert(!steps[3].contains("key_carrier_objnum"));
+	assert(steps[4]["required_weapon"] == "phoenix");
+	assert(steps[5]["calculated"] == false && !steps[5].contains("key_carrier_objnum"));
+	assert(!steps[6].contains("key_carrier_objnum"));
+
+	const auto dump = route_metadata::steps(&state, Format::SecretAreaDump);
+	assert(dump[1]["pickup_objnum"] == 8);
+	assert(!dump[2].contains("required_weapon"));
+	assert(dump[3]["key_carrier_objnum"] == 12 && !dump[3].contains("object"));
+	assert(dump[6]["key_carrier_objnum"] == 70);
+
+	std::strcpy(state.route_note, "route");
+	std::strcpy(state.guidebot_placement_note, "placement");
+	std::strcpy(state.guidebot_note, "placement");
+	state.unnecessary_key_mask = LEVEL_METADATA_KEY_MASK_RED;
+	assert(route_metadata::notes(&state, json::array({ "texture" })) ==
+	       json::array({ "texture", "route", "red key not necessary", "placement" }));
+}
+
 int main()
 {
+	test_route_metadata_json();
 	test_guided_back_door();
 	test_possible_firing_rooms();
 	test_finite_reactor_ammunition();
@@ -2342,6 +2419,16 @@ int main()
 	    obstructed_snapshot, progress, 0));
 	assert(progress.opened_hidden_walls[0]);
 	assert(progress.opened_hidden_walls[1]);
+	auto one_sided = obstructed_snapshot;
+	const auto &front = one_sided.topology.walls[0];
+	one_sided.topology.segments[front.segment].sides[front.side].reverse_side = -1;
+	auto one_sided_progress = dxx_route::initial_route_progress_state(one_sided, planner_query);
+	assert(!dxx_route::route_progress_open_hidden_wall(one_sided, one_sided_progress, -1));
+	assert(!dxx_route::route_progress_destroy_blastable_wall(one_sided, one_sided_progress, -1));
+	assert(dxx_route::route_progress_open_hidden_wall(one_sided, one_sided_progress, 0));
+	assert(dxx_route::route_progress_destroy_blastable_wall(one_sided, one_sided_progress, 0));
+	assert(one_sided_progress.opened_hidden_walls[0] && !one_sided_progress.opened_hidden_walls[1]);
+	assert(one_sided_progress.destroyed_blastable_walls[0] && !one_sided_progress.destroyed_blastable_walls[1]);
 	const auto opened_search = dxx_route::search_routes(
 	    obstructed_snapshot, planner_query, progress, false);
 	assert(opened_search.nodes[1].reachable);
@@ -3654,6 +3741,29 @@ int main()
 	        keyed_shot_sources, visibility);
 	assert(conventional_keyed_firing.found);
 	assert(conventional_keyed_firing.terminal_segment == 1);
+	assert(conventional_keyed_firing.switch_shot_quality == LEVEL_METADATA_SWITCH_SHOT_CONFIRMED);
+	// A steep shot loses the normal distance comparison. Preferring its keyed
+	// room must preserve the visibility evidence for both the shot and its marker
+	auto keyed_visible = visible;
+	keyed_visible.second_incidence_cosine = -1;
+	auto keyed_visibility = visibility;
+	keyed_visibility.user = &keyed_visible;
+	keyed_visibility.wall_shot_incidence_cosine = wall_shot_incidence_cosine;
+	keyed_visibility.approximate_shots = true;
+	const auto approximate_keyed_firing = dxx_route::select_trigger_firing_path(
+	    keyed_shot_snapshot, planner_query, keyed_shot_progress,
+	    keyed_shot_sources, keyed_visibility);
+	assert(approximate_keyed_firing.found);
+	assert(approximate_keyed_firing.terminal_segment == 1);
+	assert(approximate_keyed_firing.switch_shot_incidence_cosine == 0);
+	assert(approximate_keyed_firing.switch_shot_quality == LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE);
+	assert(!approximate_keyed_firing.guidance_candidates.empty());
+	assert(approximate_keyed_firing.guidance_candidates.front().quality == LEVEL_METADATA_SWITCH_SHOT_APPROXIMATE);
+	keyed_visibility.approximate_shots = false;
+	const auto steep_keyed_firing = dxx_route::select_trigger_firing_path(
+	    keyed_shot_snapshot, planner_query, keyed_shot_progress,
+	    keyed_shot_sources, keyed_visibility);
+	assert(steep_keyed_firing.switch_shot_quality == LEVEL_METADATA_SWITCH_SHOT_CONFIRMED_STEEP);
 	keyed_shot_progress.key_mask = 0;
 	keyed_shot_snapshot.state.walls[1].key =
 	    dxx_route::route_key_requirement::none;
@@ -4114,6 +4224,52 @@ int main()
 			assert(domain_hash == expected_domain_hashes[domain]);
 		assert(work_units > 0);
 	}
+	// A partial scan view must give the cache the same values as a full snapshot
+	auto partial = view;
+	partial.wall_keys = nullptr;
+	partial.object_type = nullptr;
+	partial.object_id = nullptr;
+	partial.object_contains_type = nullptr;
+	partial.object_contains_id = nullptr;
+	dxx_route::route_snapshot partial_snapshot;
+	assert(dxx_route::build_route_snapshot(partial, partial_snapshot));
+	const auto &partial_object = partial_snapshot.state.objects.front();
+	assert(partial_object.type == -1 && partial_object.id == -1);
+	assert(partial_object.contains_type == -1 && partial_object.contains_id == -1);
+	unsigned long long partial_hash = 0;
+	assert(route_snapshot_build_domain_hash(&partial, ROUTE_SNAPSHOT_DOMAIN_OBJECTS, &partial_hash, nullptr));
+	assert(partial_hash == partial_snapshot.state.fingerprints.objects);
+
+	assert(route_snapshot_build_domain_hash(&partial, ROUTE_SNAPSHOT_DOMAIN_NAVIGATION, &partial_hash, nullptr));
+	assert(partial_hash == partial_snapshot.state.fingerprints.navigation);
+
+	// An incomplete gate with no owners or timer is ignored when building the snapshot
+	auto incomplete_view = view;
+	incomplete_view.visit_counted_gate_openings = [](void *, void (*visit)(void *, int, int, int, const int *, int), void *context) {
+		visit(context, 0, 0, -1, nullptr, 0);
+	};
+	dxx_route::route_snapshot incomplete_snapshot;
+	assert(dxx_route::build_route_snapshot(incomplete_view, incomplete_snapshot));
+	assert(incomplete_snapshot.state.counted_gate_openings.empty());
+	unsigned long long incomplete_hash = 0;
+	assert(route_snapshot_build_domain_hash(&incomplete_view, ROUTE_SNAPSHOT_DOMAIN_OBJECTS, &incomplete_hash, nullptr));
+	assert(incomplete_hash == incomplete_snapshot.state.fingerprints.objects);
+
+	auto timed_view = view;
+	timed_view.visit_counted_gate_openings = [](void *, void (*visit)(void *, int, int, int, const int *, int), void *context) {
+		visit(context, 0, 0, 0, nullptr, 0);
+		const int owner = 0;
+		visit(context, 0, 0, -1, &owner, 1);
+	};
+	dxx_route::route_snapshot timed_snapshot;
+	assert(dxx_route::build_route_snapshot(timed_view, timed_snapshot));
+	assert(timed_snapshot.state.counted_gate_openings.size() == 2);
+	assert(timed_snapshot.state.counted_gate_openings.front().owners.empty());
+	assert(timed_snapshot.state.counted_gate_openings.back().owners == std::vector<int>{ 0 });
+	unsigned long long timed_hash = 0;
+	assert(route_snapshot_build_domain_hash(&timed_view, ROUTE_SNAPSHOT_DOMAIN_OBJECTS, &timed_hash, nullptr));
+	assert(timed_hash == timed_snapshot.state.fingerprints.objects);
+
 	auto transport_view = view;
 	transport_view.contact_transport_destination = [](void *, int wall) { return wall == 0 ? 1 : -1; };
 	dxx_route::route_snapshot transport_snapshot;
@@ -4141,6 +4297,8 @@ int main()
 		unsigned long long old_hash = 0, objective_hash = 0;
 		assert(route_snapshot_build_domain_hash(&view, domain, &old_hash, nullptr));
 		assert(route_snapshot_build_domain_hash(&objective_view, domain, &objective_hash, nullptr) && old_hash != objective_hash);
+		if (domain == ROUTE_SNAPSHOT_DOMAIN_OBJECTS)
+			assert(objective_hash == objective_snapshot.state.fingerprints.objects);
 	}
 	auto bound_view = view;
 	bound_view.visit_object_removal_openings = [](void *, void (*visit)(void *, int, int, int), void *context) {

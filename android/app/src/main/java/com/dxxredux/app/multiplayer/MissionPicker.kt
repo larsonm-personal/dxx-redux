@@ -26,6 +26,7 @@ import com.dxxredux.app.AssetManifest
 import com.dxxredux.app.FileSetContentManager
 import com.dxxredux.app.GameFileFormats
 import com.dxxredux.app.MissionContentIdentity
+import com.dxxredux.app.MissionDescriptorPolicy
 import com.dxxredux.app.MissionDistributionPolicy
 import com.dxxredux.app.MissionDownloadPolicy
 import com.dxxredux.app.MissionZip
@@ -280,7 +281,7 @@ object MissionScanner {
         basename: String,
     ): MissionInfo? =
         try {
-            val descriptor = MissionZip.parseMissionDescriptor(file.name, file.readBytes())
+            val descriptor = MissionDescriptorPolicy.parse(file)
             MissionInfo(
                 filename = basename,
                 displayName = descriptor.displayName,

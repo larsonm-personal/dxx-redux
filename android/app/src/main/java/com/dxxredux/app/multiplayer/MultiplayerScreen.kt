@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dxxredux.app.BuildConfig
 import com.dxxredux.app.Button
 import com.dxxredux.app.OutlinedButton
 import com.dxxredux.app.TextButton
@@ -44,17 +45,10 @@ import com.dxxredux.app.VisualReplacementPolicy
 import com.dxxredux.app.lobby.LobbyService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
 import com.dxxredux.app.NavigationAlertDialog as AlertDialog
-
-private fun lanOnlyMultiplayerRelease(): Boolean = !com.dxxredux.app.BuildConfig.ONLINE_MATCHMAKING
 
 internal fun initialMultiplayerNav(onlineEnabled: Boolean): MultiplayerNav =
     if (onlineEnabled) MultiplayerNav.BROWSER else MultiplayerNav.LAN
@@ -70,38 +64,26 @@ fun MultiplayerScreen(
 ) {
     val state by MatchmakingStateHolder.state.collectAsState()
 
-    if (lanOnlyMultiplayerRelease() && state.nav == MultiplayerNav.BROWSER) {
-        BackHandler {
-            if (LobbyService.joinedLobby.value != null) {
-                LobbyService.leaveLanLobby(state.callsign)
-            } else {
-                onBack()
-            }
-        }
-        LanContent(
-            state,
-            onBack,
-            onLaunchGame,
-            onLaunchRequested,
-            lanJoinRequest,
-            onLanJoinConsumed,
-            onInvitationScanned,
-        )
-        return
-    }
-
-    when (state.nav) {
+    val destination =
+        if (state.nav == MultiplayerNav.BROWSER) initialMultiplayerNav(BuildConfig.ONLINE_MATCHMAKING) else state.nav
+    when (destination) {
         MultiplayerNav.LOBBY -> {
             BackHandler {
                 MatchmakingService.leaveLobby()
                 MatchmakingStateHolder.update { it.copy(nav = MultiplayerNav.BROWSER) }
             }
-            val lobby = state.currentLobby
-            if (lobby != null) {
+            if (state.currentLobby != null) {
                 LobbyScreen(onLaunchGame, onLaunchRequested)
             } else {
-                // Stale nav state, reset
-                MatchmakingStateHolder.update { it.copy(nav = MultiplayerNav.BROWSER) }
+                LaunchedEffect(Unit) {
+                    MatchmakingStateHolder.update {
+                        if (it.nav == MultiplayerNav.LOBBY && it.currentLobby == null) {
+                            it.copy(nav = MultiplayerNav.BROWSER)
+                        } else {
+                            it
+                        }
+                    }
+                }
             }
         }
 
@@ -224,12 +206,12 @@ private fun ServerBrowserContent(
     var serverUrl by remember { mutableStateOf(recentUrls.value.firstOrNull() ?: state.serverUrl) }
     val callsignSelection = rememberCallsignSelectionState(state)
     var showCreateDialog by remember { mutableStateOf(false) }
+    var recentSave by remember { mutableStateOf<CoopSaveEntry?>(null) }
     var textEntryActive by remember { mutableStateOf(false) }
     var dismissResumeOffer by remember { mutableStateOf(false) }
     var pendingOnlineResume by remember { mutableStateOf<MultiplayerResumeRecord?>(null) }
     var onlineResumeListRequested by remember { mutableStateOf(false) }
     var resumeStatus by remember { mutableStateOf<String?>(null) }
-    val resumeRecord = remember { MultiplayerResumePrefs.load(context) }
     val activeGames = state.serverStatus?.activeGameList.orEmpty()
     val focusTarget = multiplayerBrowserInitialFocusTarget(state.status)
     val initialFocus =
@@ -269,13 +251,14 @@ private fun ServerBrowserContent(
     }
 
     fun createOnlineResumeLobby(record: MultiplayerResumeRecord) {
-        HostGameDefaults.save(context, record.toHostDefaults())
+        val settings = record.toHostSettings()
+        HostGameDefaults.save(context, settings)
         writeCoopRestoreChoice(context.filesDir, record.game, record.coopRestoreSelection())
         CoopDesyncLog.log(
             "online resume lobby create: game=${record.game} mission=${record.mission} level=${record.levelNum} " +
                 "restore_slot=${record.coopRestoreSlot ?: -1} restore_level=${record.coopRestoreLevel ?: -1}",
         )
-        MatchmakingService.createLobby(record.game, record.maxPlayers, record.toGameInfoJson())
+        MatchmakingService.createLobby(settings.game, settings.maxPlayers, settings.toGameInfoJson())
     }
 
     fun beginOnlineResume(record: MultiplayerResumeRecord) {
@@ -337,9 +320,7 @@ private fun ServerBrowserContent(
         Spacer(Modifier.height(8.dp))
 
         val offerRecord =
-            remember(resumeRecord) {
-                resumeRecord?.let { resolveCoopHostResumeRecord(context, it) }
-            }?.takeIf {
+            rememberResumeOffer()?.takeIf {
                 it.isHostLanCoop() || it.isClientLanCoop() || it.isHostOnlineCoop() || it.isClientOnlineCoop()
             }
         if (!dismissResumeOffer && offerRecord != null) {
@@ -355,7 +336,7 @@ private fun ServerBrowserContent(
                 onPrimary = {
                     if (offerRecord.transport == "lan") {
                         if (offerRecord.isHostLanCoop()) {
-                            HostGameDefaults.save(context, offerRecord.toHostDefaults())
+                            HostGameDefaults.save(context, offerRecord.toHostSettings())
                             writeCoopRestoreChoice(
                                 context.filesDir,
                                 offerRecord.game,
@@ -414,173 +395,108 @@ private fun ServerBrowserContent(
         Spacer(Modifier.height(8.dp))
 
         // -- Connect controls --
-        val isConnecting =
-            state.status == ConnectionStatus.CONNECTING ||
-                state.status == ConnectionStatus.AUTHENTICATING ||
-                state.status == ConnectionStatus.RECONNECTING
-        if (state.status == ConnectionStatus.DISCONNECTED || isConnecting) {
-            if (isLandscape) {
+        if (state.status != ConnectionStatus.CONNECTED) {
+            val isConnecting = state.status != ConnectionStatus.DISCONNECTED
+            val canConnect = !isConnecting && callsignSelection.selectedCallsign.isNotBlank()
+
+            @Composable
+            fun ServerAddress(modifier: Modifier) {
                 OutlinedTextField(
                     value = serverUrl,
                     onValueChange = { serverUrl = it },
-                    label = { Text("Matchmaking Server URL") },
+                    label = { Text(if (isLandscape) "Matchmaking Server URL" else "Server URL") },
                     singleLine = true,
                     modifier =
-                        Modifier
-                            .fillMaxWidth()
+                        modifier
                             .focusRequester(serverUrlFocus)
                             .focusProperties { down = callsignFocus }
                             .controllerTextFieldDpadExit(down = callsignFocus)
                             .controllerTextEntryFocus { textEntryActive = it },
                 )
-                RecentSuggestions(recentUrls.value) { serverUrl = it }
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            }
+
+            @Composable
+            fun CallsignField(modifier: Modifier) {
+                CallsignPickerField(
+                    selectedCallsign = callsignSelection.selectedCallsign,
+                    callsigns = callsignSelection.callsignOptions,
+                    onSelect = callsignSelection.onSelect,
+                    onCreate = { callsignSelection.persistCallsign(it) },
+                    modifier =
+                        modifier
+                            .focusRequester(callsignFocus)
+                            .focusProperties {
+                                up = serverUrlFocus
+                                down = connectFocus
+                                if (!isLandscape) right = lanFocus
+                            },
+                )
+            }
+
+            @Composable
+            fun ConnectButtons(modifier: Modifier = Modifier) {
+                Button(
+                    onClick = ::connectWithSelectedCallsign,
+                    enabled = canConnect,
+                    modifier =
+                        modifier
+                            .focusRequester(connectFocus)
+                            .focusProperties {
+                                up = callsignFocus
+                                right = lanFocus
+                            },
                 ) {
-                    CallsignPickerField(
-                        selectedCallsign = callsignSelection.selectedCallsign,
-                        callsigns = callsignSelection.callsignOptions,
-                        onSelect = callsignSelection.onSelect,
-                        onCreate = { callsignSelection.persistCallsign(it) },
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .focusRequester(callsignFocus)
-                                .focusProperties {
-                                    up = serverUrlFocus
-                                    down = connectFocus
-                                },
-                    )
+                    Text("Connect")
                 }
+                if (isConnecting) {
+                    OutlinedButton(
+                        onClick = { MatchmakingService.disconnect() },
+                        modifier = Modifier.focusRequester(cancelFocus).focusProperties { up = callsignFocus },
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            }
+
+            @Composable
+            fun LanButton() {
+                Button(
+                    onClick = ::openLanWithSelectedCallsign,
+                    enabled = canConnect,
+                    modifier =
+                        Modifier
+                            .focusRequester(lanFocus)
+                            .focusProperties {
+                                up = callsignFocus
+                                left = if (isLandscape) connectFocus else callsignFocus
+                            },
+                ) {
+                    Text("LAN")
+                }
+            }
+
+            val spacing = Arrangement.spacedBy(8.dp)
+            if (isLandscape) {
+                ServerAddress(Modifier.fillMaxWidth())
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = spacing) {
+                    ServerAddress(Modifier.weight(1f))
+                    ConnectButtons()
+                }
+            }
+            RecentSuggestions(recentUrls.value) { serverUrl = it }
+            Spacer(Modifier.height(4.dp))
+            if (isLandscape) {
+                CallsignField(Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = ::connectWithSelectedCallsign,
-                        enabled = !isConnecting && callsignSelection.selectedCallsign.isNotBlank(),
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .focusRequester(connectFocus)
-                                .focusProperties {
-                                    up = callsignFocus
-                                    right = lanFocus
-                                },
-                    ) {
-                        Text("Connect")
-                    }
-                    if (isConnecting) {
-                        OutlinedButton(
-                            onClick = { MatchmakingService.disconnect() },
-                            modifier =
-                                if (focusTarget == MultiplayerBrowserInitialFocusTarget.CANCEL_CONNECT) {
-                                    Modifier
-                                        .focusRequester(cancelFocus)
-                                        .focusProperties { up = callsignFocus }
-                                } else {
-                                    Modifier
-                                },
-                        ) {
-                            Text("Cancel")
-                        }
-                    }
-                    Button(
-                        onClick = ::openLanWithSelectedCallsign,
-                        enabled = !isConnecting && callsignSelection.selectedCallsign.isNotBlank(),
-                        modifier =
-                            Modifier
-                                .focusRequester(lanFocus)
-                                .focusProperties {
-                                    up = callsignFocus
-                                    left = connectFocus
-                                },
-                    ) {
-                        Text("LAN")
-                    }
+                Row(horizontalArrangement = spacing) {
+                    ConnectButtons(Modifier.weight(1f))
+                    LanButton()
                 }
             } else {
-                // Portrait: URL + Connect on one row, Callsign + LAN on the next
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = serverUrl,
-                        onValueChange = { serverUrl = it },
-                        label = { Text("Server URL") },
-                        singleLine = true,
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .focusRequester(serverUrlFocus)
-                                .focusProperties { down = callsignFocus }
-                                .controllerTextFieldDpadExit(down = callsignFocus)
-                                .controllerTextEntryFocus { textEntryActive = it },
-                    )
-                    Button(
-                        onClick = ::connectWithSelectedCallsign,
-                        enabled = !isConnecting && callsignSelection.selectedCallsign.isNotBlank(),
-                        modifier =
-                            Modifier
-                                .focusRequester(connectFocus)
-                                .focusProperties {
-                                    up = callsignFocus
-                                    right = lanFocus
-                                },
-                    ) {
-                        Text("Connect")
-                    }
-                    if (isConnecting) {
-                        OutlinedButton(
-                            onClick = { MatchmakingService.disconnect() },
-                            modifier =
-                                if (focusTarget == MultiplayerBrowserInitialFocusTarget.CANCEL_CONNECT) {
-                                    Modifier
-                                        .focusRequester(cancelFocus)
-                                        .focusProperties { up = callsignFocus }
-                                } else {
-                                    Modifier
-                                },
-                        ) {
-                            Text("Cancel")
-                        }
-                    }
-                }
-                RecentSuggestions(recentUrls.value) { serverUrl = it }
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CallsignPickerField(
-                        selectedCallsign = callsignSelection.selectedCallsign,
-                        callsigns = callsignSelection.callsignOptions,
-                        onSelect = callsignSelection.onSelect,
-                        onCreate = { callsignSelection.persistCallsign(it) },
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .focusRequester(callsignFocus)
-                                .focusProperties {
-                                    up = serverUrlFocus
-                                    right = lanFocus
-                                    down = connectFocus
-                                },
-                    )
-                    Button(
-                        onClick = ::openLanWithSelectedCallsign,
-                        enabled = !isConnecting && callsignSelection.selectedCallsign.isNotBlank(),
-                        modifier =
-                            Modifier
-                                .focusRequester(lanFocus)
-                                .focusProperties {
-                                    up = callsignFocus
-                                    left = callsignFocus
-                                },
-                    ) {
-                        Text("LAN")
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = spacing) {
+                    CallsignField(Modifier.weight(1f))
+                    LanButton()
                 }
             }
         } else {
@@ -591,12 +507,7 @@ private fun ServerBrowserContent(
             ) {
                 Button(
                     onClick = { MatchmakingService.requestLobbyList() },
-                    modifier =
-                        if (focusTarget == MultiplayerBrowserInitialFocusTarget.REFRESH_LOBBIES) {
-                            Modifier.focusRequester(refreshFocus)
-                        } else {
-                            Modifier
-                        },
+                    modifier = Modifier.focusRequester(refreshFocus),
                 ) {
                     Text("Refresh Lobbies")
                 }
@@ -658,19 +569,7 @@ private fun ServerBrowserContent(
         // -- Recent coop saves (scan both d1 and d2) --
         if (state.status == ConnectionStatus.CONNECTED) {
             RecentCoopGames(onCreateWithSave = { entry ->
-                // Pre-fill CreateGameDialog via defaults and open it
-                HostGameDefaults.save(
-                    context,
-                    HostGameDefaults.Defaults(
-                        game = entry.game,
-                        mission = entry.mission,
-                        mode = "coop",
-                        levelNum = entry.hostedLevel,
-                    ),
-                )
-                if (entry.slot >= 0) {
-                    writeCoopRestoreSlot(context.filesDir, entry.game, entry.slot)
-                }
+                recentSave = entry
                 CoopDesyncLog.log(
                     "recent coop save selected: game=${entry.game} mission=${entry.mission} level=${entry.level} " +
                         "slot=${entry.slot}",
@@ -733,52 +632,25 @@ private fun ServerBrowserContent(
         CreateGameDialog(
             title = "Create Lobby",
             confirmLabel = "Create",
-            onCreate = {
-                game,
-                mission,
-                missionRequirement,
-                mode,
-                maxPlayers,
-                difficulty,
-                levelNum,
-                coopQol,
-                duplicateEnergyShields,
-                fullDeathSpew,
-                coopBriefings,
-                allowSecretWarps,
-                playerSpewNoExpire,
-                clientsCanRequestRewind,
-                restrictNonCoopFovToBase,
-                ->
+            recentSave = recentSave,
+            onCreate = { settings, missionRequirement ->
                 showCreateDialog = false
+                recentSave = null
                 scope.launch {
-                    val visualSummary = VisualReplacementPolicy.summaryForPvp(context, game, mode)
-                    val baseGameInfo: Map<String, JsonElement> =
-                        mapOf(
-                            "game" to JsonPrimitive(game),
-                            "mission" to JsonPrimitive(mission ?: ""),
-                            "mode" to JsonPrimitive(mode),
-                            "difficulty" to JsonPrimitive(difficulty),
-                            "level_num" to JsonPrimitive(levelNum),
-                            "coop_qol" to JsonPrimitive(coopQol),
-                            "duplicate_energy_shields" to JsonPrimitive(duplicateEnergyShields),
-                            "full_death_spew" to JsonPrimitive(fullDeathSpew),
-                            "coop_briefings" to JsonPrimitive(coopBriefings),
-                            "allow_secret_warps" to JsonPrimitive(allowSecretWarps),
-                            "player_spew_no_expire" to JsonPrimitive(playerSpewNoExpire),
-                            "clients_can_request_rewind" to JsonPrimitive(clientsCanRequestRewind),
-                            "restrict_noncoop_fov_to_base" to JsonPrimitive(restrictNonCoopFovToBase),
-                        )
+                    val visualSummary = VisualReplacementPolicy.summaryForPvp(context, settings.game, settings.mode)
                     val gameInfo =
                         JsonObject(
-                            baseGameInfo +
+                            settings.toGameInfoJson() +
                                 missionRequirement.toGameInfoFields() +
                                 VisualReplacementPolicy.gameInfoFields(visualSummary),
                         )
-                    MatchmakingService.createLobby(game, maxPlayers, gameInfo)
+                    MatchmakingService.createLobby(settings.game, settings.maxPlayers, gameInfo)
                 }
             },
-            onDismiss = { showCreateDialog = false },
+            onDismiss = {
+                showCreateDialog = false
+                recentSave = null
+            },
         )
     }
 }
@@ -790,57 +662,14 @@ private fun ServerBrowserContent(
 @Composable
 private fun RecentCoopGames(onCreateWithSave: (CoopSaveEntry) -> Unit) {
     val context = LocalContext.current
-    val filesDir = context.filesDir
-
     val recentSaves =
-        remember {
-            val allSaves = mutableListOf<CoopSaveEntry>()
-            for (g in listOf("d1", "d2")) {
-                val subdir = if (g == "d1") "d1x-redux" else "d2x-redux"
-                val file = File(filesDir, "$subdir/coop_autosave_history.json")
-                if (!file.exists()) continue
-                try {
-                    val myClientId = ClientIdentity.getInstallationId(context)
-                    val arr = JSONArray(file.readText())
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.getJSONObject(i)
-                        val ids = obj.optJSONArray("client_ids")
-                        var matched = false
-                        if (ids != null) {
-                            for (j in 0 until ids.length()) {
-                                if (ids.optString(j) == myClientId) {
-                                    matched = true
-                                    break
-                                }
-                            }
-                        }
-                        if (!matched) continue
-                        val callsigns = mutableListOf<String>()
-                        val names = obj.optJSONArray("callsigns")
-                        if (names != null) {
-                            for (j in 0 until names.length()) callsigns.add(names.optString(j, "?"))
-                        }
-                        allSaves.add(
-                            CoopSaveEntry(
-                                slot = obj.optInt("slot", -1),
-                                level = obj.optInt("level", 0),
-                                timestamp = obj.optLong("timestamp", 0),
-                                numPlayers = obj.optInt("num_players", 0),
-                                callsigns = callsigns,
-                                levelTimeSeconds = obj.optInt("level_time_seconds", 0),
-                                type = obj.optString("type", "full_save"),
-                                totalScore = obj.optInt("total_score", 0),
-                                mission = obj.optString("mission", ""),
-                                game = g,
-                            ),
-                        )
-                    }
-                } catch (_: Exception) {
-                    // skip corrupt files
-                }
-            }
-            allSaves.sortedByDescending { it.timestamp }.take(5)
-        }
+        rememberMissionLoad(context, failureMessage = "Could not load recent co-op games") {
+            val clientId = ClientIdentity.getInstallationId(context)
+            listOf("d1", "d2")
+                .flatMap { readCoopAutosaveHistory(context.filesDir, it, clientId) }
+                .sortedByDescending { it.timestamp }
+                .take(5)
+        }.value.orEmpty()
 
     if (recentSaves.isEmpty()) return
 
@@ -988,29 +817,6 @@ private fun LobbyCodeDialog(
     )
 }
 
-/** A single entry from coop_autosave_history.json, filtered to match the lobby's mission. */
-internal data class CoopSaveEntry(
-    val slot: Int,
-    val level: Int,
-    val timestamp: Long,
-    val numPlayers: Int,
-    val callsigns: List<String>,
-    val clientIds: List<String> = emptyList(),
-    val levelTimeSeconds: Int = 0,
-    val type: String = "full_save", // "full_save" or "checkpoint"
-    val totalScore: Int = 0,
-    val mission: String = "",
-    val game: String = "", // "d1" or "d2", used for recent games display
-    val checkpointId: String? = null,
-) {
-    val secretAreaNumber: Int?
-        get() = if (game == "d2" && type == "full_save" && slot in 0..9 && level in -127..-1) -level else null
-
-    // Network startup loads a normal mine before applying the selected full save
-    val hostedLevel: Int
-        get() = if (secretAreaNumber != null) 1 else level
-}
-
 /** Format a unix timestamp as a relative time string like "5 min ago". */
 internal fun formatTimeAgo(timestampSec: Long): String {
     val now = System.currentTimeMillis() / 1000
@@ -1023,173 +829,13 @@ internal fun formatTimeAgo(timestampSec: Long): String {
     }
 }
 
-/**
- * Read coop_autosave_history.json and return entries matching the given mission
- * where the current player's client_id is among the save's participants.
- * Returns newest first (sorted by timestamp descending).
- */
-internal fun readCoopAutosaveHistory(
-    filesDir: File,
-    game: String,
-    mission: String?,
-    context: android.content.Context,
-): List<CoopSaveEntry> {
-    if (mission == null) return emptyList()
-    val subdir = if (game == "d1") "d1x-redux" else "d2x-redux"
-    val file = File(filesDir, "$subdir/coop_autosave_history.json")
-    if (!file.exists()) return emptyList()
-    val myClientId = ClientIdentity.getInstallationId(context)
-    return try {
-        val arr = JSONArray(file.readText())
-        val entries = mutableListOf<CoopSaveEntry>()
-        for (i in 0 until arr.length()) {
-            val obj = arr.getJSONObject(i)
-            val fileMission = obj.optString("mission", "")
-            if (!fileMission.equals(mission, ignoreCase = true)) continue
-            // Check if our client_id is in this save's participants
-            val ids = obj.optJSONArray("client_ids")
-            var matched = false
-            val clientIdList = mutableListOf<String>()
-            if (ids != null) {
-                for (j in 0 until ids.length()) {
-                    val cid = ids.optString(j, "")
-                    clientIdList.add(cid)
-                    if (cid == myClientId) matched = true
-                }
-            }
-            if (!matched) continue
-            val callsigns = mutableListOf<String>()
-            val names = obj.optJSONArray("callsigns")
-            if (names != null) {
-                for (j in 0 until names.length()) callsigns.add(names.optString(j, "?"))
-            }
-            entries.add(
-                CoopSaveEntry(
-                    slot = obj.optInt("slot", -1),
-                    level = obj.optInt("level", 0),
-                    timestamp = obj.optLong("timestamp", 0),
-                    numPlayers = obj.optInt("num_players", 0),
-                    callsigns = callsigns,
-                    clientIds = clientIdList,
-                    levelTimeSeconds = obj.optInt("level_time_seconds", 0),
-                    type = obj.optString("type", "full_save"),
-                    totalScore = obj.optInt("total_score", 0),
-                    mission = fileMission,
-                    game = game,
-                ),
-            )
-        }
-        entries.sortedByDescending { it.timestamp }
-    } catch (_: Exception) {
-        emptyList()
-    }
+@Composable
+internal fun rememberResumeOffer(): MultiplayerResumeRecord? {
+    val context = LocalContext.current
+    return rememberMissionLoad(context, failureMessage = "Could not load the last co-op game") {
+        MultiplayerResumePrefs.load(context)?.let { resolveCoopHostResumeRecord(context, it) }
+    }.value
 }
-
-internal data class CoopRestoreSelection(
-    val slot: Int?,
-    val checkpointId: String? = null,
-)
-
-private const val COOP_RESTORE_START_FRESH_SENTINEL = -1
-
-/** Write the selected restore choice for the C engine to pick up on launch. */
-internal fun writeCoopRestoreSlot(
-    filesDir: File,
-    game: String,
-    slot: Int?,
-) {
-    val subdir = if (game == "d1") "d1x-redux" else "d2x-redux"
-    val file = File(filesDir, "$subdir/coop_restore_slot.txt")
-    file.parentFile?.mkdirs()
-    file.writeText(
-        if (slot != null) {
-            JSONObject().put("kind", "slot").put("slot", slot).toString()
-        } else {
-            JSONObject().put("kind", "fresh").toString()
-        },
-    )
-}
-
-internal fun writeCoopRestoreCheckpoint(
-    filesDir: File,
-    game: String,
-    checkpointId: String,
-) {
-    val subdir = if (game == "d1") "d1x-redux" else "d2x-redux"
-    val file = File(filesDir, "$subdir/coop_restore_slot.txt")
-    file.parentFile?.mkdirs()
-    file.writeText(
-        JSONObject()
-            .put("kind", "level_start_highest")
-            .put("checkpoint_id", checkpointId)
-            .toString(),
-    )
-}
-
-internal fun writeCoopRestoreChoice(
-    filesDir: File,
-    game: String,
-    selection: CoopRestoreSelection?,
-) {
-    val checkpointId = selection?.checkpointId
-    if (checkpointId != null) {
-        writeCoopRestoreCheckpoint(filesDir, game, checkpointId)
-    } else {
-        writeCoopRestoreSlot(filesDir, game, selection?.slot)
-    }
-}
-
-/** Read the currently written restore slot, or null if none. */
-internal fun readCoopRestoreSlot(
-    filesDir: File,
-    game: String,
-): Int? = readCoopRestoreSelection(filesDir, game)?.slot
-
-/** Read the currently written restore choice, or null when no choice was made. */
-internal fun readCoopRestoreSelection(
-    filesDir: File,
-    game: String,
-): CoopRestoreSelection? {
-    val subdir = if (game == "d1") "d1x-redux" else "d2x-redux"
-    val file = File(filesDir, "$subdir/coop_restore_slot.txt")
-    return try {
-        val text = if (file.exists()) file.readText().trim() else return null
-        if (text.startsWith("{")) {
-            val json = JSONObject(text)
-            return when (json.optString("kind")) {
-                "slot" -> {
-                    json.optInt("slot", -1).takeIf { it in 0..9 }?.let { CoopRestoreSelection(it) }
-                }
-
-                "level_start_highest" -> {
-                    json.optString("checkpoint_id").takeIf { it.isNotBlank() }?.let {
-                        CoopRestoreSelection(null, it)
-                    }
-                }
-
-                "fresh" -> {
-                    CoopRestoreSelection(null)
-                }
-
-                else -> {
-                    null
-                }
-            }
-        }
-        val slot = text.toIntOrNull() ?: return null
-        when (slot) {
-            in 0..9 -> CoopRestoreSelection(slot)
-            COOP_RESTORE_START_FRESH_SENTINEL -> CoopRestoreSelection(null)
-            else -> null
-        }
-    } catch (_: Exception) {
-        null
-    }
-}
-
-internal fun initialCoopSaveSelection(coopSaves: List<CoopSaveEntry>): CoopSaveEntry? =
-    coopSaves.filter { it.type == "full_save" }.maxByOrNull { it.timestamp }
-        ?: coopSaves.filter { it.type == "level_start_highest" }.maxByOrNull { it.timestamp }
 
 @Composable
 internal fun CoopRestoreSelectionSummary(
@@ -1212,178 +858,6 @@ internal fun CoopRestoreSelectionSummary(
         )
     }
     Spacer(Modifier.height(4.dp))
-}
-
-internal fun restoreSaveForHostedLevel(
-    selectedSave: CoopSaveEntry?,
-    levelNum: Int,
-): CoopSaveEntry? =
-    selectedSave?.takeIf {
-        (it.slot >= 0 || it.checkpointId != null) && it.hostedLevel == levelNum
-    }
-
-internal fun readCoopLevelStartCheckpoints(
-    filesDir: File,
-    game: String,
-    mission: String?,
-    context: android.content.Context,
-): List<CoopSaveEntry> {
-    if (mission == null) return emptyList()
-    return readCoopLevelStartCheckpointsForClient(
-        filesDir,
-        game,
-        mission,
-        ClientIdentity.getInstallationId(context),
-    )
-}
-
-internal fun readCoopLevelStartCheckpointsForClient(
-    filesDir: File,
-    game: String,
-    mission: String,
-    myClientId: String,
-): List<CoopSaveEntry> {
-    val subdir = if (game == "d1") "d1x-redux" else "d2x-redux"
-    val dir = File(filesDir, subdir)
-    return dir
-        .listFiles { file ->
-            file.isFile && file.name.startsWith("coop_level_start_") && file.name.endsWith(".json")
-        }?.mapNotNull { file ->
-            try {
-                val json = JSONObject(file.readText())
-                if (json.optString("type") != "level_start_highest" ||
-                    !json.optString("mission").equals(mission, ignoreCase = true) ||
-                    json.optInt("level", 0) <= 0
-                ) {
-                    return@mapNotNull null
-                }
-                val ids = json.optJSONArray("client_ids") ?: return@mapNotNull null
-                val clientIds = (0 until ids.length()).map { ids.optString(it, "") }
-                if (myClientId !in clientIds) return@mapNotNull null
-                val savePath = json.optString("save_path")
-                val saveFile = File(dir, savePath).canonicalFile
-                if (savePath.isBlank() ||
-                    !saveFile.path.startsWith(dir.canonicalPath + File.separator) ||
-                    !saveFile.isFile ||
-                    saveFile.length() != json.optLong("size", -1) ||
-                    coopLevelStartChecksum(saveFile.readBytes()) != json.optLong("checksum", -1)
-                ) {
-                    return@mapNotNull null
-                }
-                val names = json.optJSONArray("callsigns")
-                CoopSaveEntry(
-                    slot = -1,
-                    level = json.getInt("level"),
-                    timestamp = json.optLong("timestamp", 0),
-                    numPlayers = json.optInt("num_players", 0),
-                    callsigns =
-                        if (names ==
-                            null
-                        ) {
-                            emptyList()
-                        } else {
-                            (0 until names.length()).map { names.optString(it, "?") }
-                        },
-                    clientIds = clientIds,
-                    type = "level_start_highest",
-                    totalScore = json.optInt("total_score", 0),
-                    mission = json.optString("mission"),
-                    game = game,
-                    checkpointId = json.optString("checkpoint_id").takeIf { it.isNotBlank() },
-                ).takeIf { it.checkpointId != null }
-            } catch (_: Exception) {
-                null
-            }
-        }?.sortedByDescending { it.level } ?: emptyList()
-}
-
-internal fun coopLevelStartChecksum(data: ByteArray): Long {
-    var hash = 2166136261L
-    data.forEach { byte ->
-        hash = (hash xor (byte.toInt() and 0xff).toLong()) * 16777619L and 0xffffffffL
-    }
-    return if (hash == 0L) 1L else hash
-}
-
-/**
- * Read coop_progress.json and return a CoopSaveEntry of type "checkpoint".
- * Returns null if no progress file exists, mission doesn't match, or level <= 0.
- */
-internal fun readCoopProgressAsEntry(
-    filesDir: File,
-    game: String,
-    mission: String?,
-    context: android.content.Context,
-): CoopSaveEntry? {
-    if (mission == null) return null
-    val subdir = if (game == "d1") "d1x-redux" else "d2x-redux"
-    val file = File(filesDir, "$subdir/coop_progress.json")
-    if (!file.exists()) return null
-    val myClientId = ClientIdentity.getInstallationId(context)
-    return try {
-        val json = JSONObject(file.readText())
-        val fileMission = json.optString("mission", "")
-        if (!fileMission.equals(mission, ignoreCase = true)) return null
-        val level = json.optInt("last_completed_level", 0)
-        if (level <= 0) return null
-        // Check if our client_id is in the progress participants
-        val ids = json.optJSONArray("client_ids")
-        var matched = ids == null // if no client_ids field, accept (old format)
-        val clientIdList = mutableListOf<String>()
-        if (ids != null) {
-            for (j in 0 until ids.length()) {
-                val cid = ids.optString(j, "")
-                clientIdList.add(cid)
-                if (cid == myClientId) matched = true
-            }
-        }
-        if (!matched) return null
-        val callsigns = mutableListOf<String>()
-        val names = json.optJSONArray("players")
-        if (names != null) {
-            for (j in 0 until names.length()) callsigns.add(names.optString(j, "?"))
-        }
-        CoopSaveEntry(
-            slot = -1,
-            level = level,
-            timestamp = json.optLong("timestamp", 0),
-            numPlayers = json.optInt("num_players", 0),
-            callsigns = callsigns,
-            clientIds = clientIdList,
-            type = "checkpoint",
-            mission = fileMission,
-            game = game,
-        )
-    } catch (_: Exception) {
-        null
-    }
-}
-
-/**
- * Read coop_progress.json from the game's data directory.
- * Returns the last completed level if the file exists and matches the given mission,
- * or null otherwise. The game writes this file at the end of each coop level.
- */
-internal fun readCoopProgress(
-    filesDir: File,
-    game: String,
-    mission: String?,
-): Int? {
-    if (mission == null) return null
-    val subdir = if (game == "d1") "d1x-redux" else "d2x-redux"
-    val file = File(filesDir, "$subdir/coop_progress.json")
-    if (!file.exists()) return null
-    return try {
-        val json = JSONObject(file.readText())
-        val fileMission = json.optString("mission", "")
-        if (fileMission.equals(mission, ignoreCase = true)) {
-            json.optInt("last_completed_level", 0).takeIf { it > 0 }
-        } else {
-            null
-        }
-    } catch (_: Exception) {
-        null
-    }
 }
 
 @Composable

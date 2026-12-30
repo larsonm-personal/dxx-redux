@@ -625,14 +625,18 @@ void add_player_status(ubyte pnum, game_status status) {
 			for (g_status = p_status->statuses; g_status != NULL; g_status = (last_g_status = g_status)->next) {
 				// Found an existing status for this player.
 				if (g_status->type == status.type) {
-					memcpy(g_status, &status, sizeof(game_status));
+					// Refresh the text without losing the rest of the player's statuses
+					memcpy(g_status->text, status.text, sizeof(g_status->text));
 					return;
 				}
 			}
 
 			// Add a new status for this player.
 			g_status = (game_status*)d_malloc(sizeof(game_status));
-			last_g_status->next = g_status;
+			if (last_g_status)
+				last_g_status->next = g_status;
+			else
+				p_status->statuses = g_status;
 			memcpy(g_status, &status, sizeof(game_status));
 			return;
 		}
@@ -1227,6 +1231,10 @@ void multi_compute_kill(int killer, int killed)
 	char killer_name[(CALLSIGN_LEN*2)+4];
 
 	// Both object numbers are localized already!
+
+	// A kill packet can explicitly report no surviving owner
+	if (killer == -1)
+		return;
 
 	if ((killed < 0) || (killed > Highest_object_index) || (killer < 0) || (killer > Highest_object_index))
 	{
@@ -6148,21 +6156,25 @@ extern fix64 Seismic_disturbance_start_time;
 extern fix64 Seismic_disturbance_end_time;
 
 // Sync our seismic time with other players
-void multi_send_seismic (fix64 t1,fix64 t2)
+void multi_send_seismic(fix64 start, fix64 end)
 {
-	if (is_observer()) { return; }
+	if (is_observer()) return;
 
-	int count=1;
-
-	multibuf[0]=MULTI_SEISMIC;
-	PUT_INTEL_INT(multibuf+count, t1); count+=(sizeof(fix));
-	PUT_INTEL_INT(multibuf+count, t2); count+=(sizeof(fix));
-	multi_send_data(multibuf, count, 2);
+	multibuf[0] = MULTI_SEISMIC;
+	PUT_INTEL_INT(multibuf + 1, start);
+	PUT_INTEL_INT(multibuf + 5, end);
+	multi_send_data(multibuf, message_length[MULTI_SEISMIC], 2);
 }
 
-void multi_do_seismic (const ubyte *buf)
+void multi_do_seismic(const ubyte *buf)
 {
-	fix duration = GET_INTEL_INT(buf + 5);
+	// Only the low 32 bits of each timestamp are sent. Subtract before changing clocks
+	const uint32_t start = GET_INTEL_INT(buf + 1);
+	const uint32_t end = GET_INTEL_INT(buf + 5);
+	const uint32_t duration = end - start;
+	if (!duration || duration > INT32_MAX)
+		return;
+
 	Seismic_disturbance_start_time = GameTime64;
 	Seismic_disturbance_end_time = GameTime64 + duration;
 	digi_play_sample (SOUND_SEISMIC_DISTURBANCE_START, F1_0);
@@ -6341,21 +6353,16 @@ void multi_do_active_door (const ubyte *buf)
 #endif //WORDS_BIGENDIAN
 }
 
-void multi_send_sound_function (char whichfunc, char sound)
+void multi_send_sound_function(ubyte whichfunc, ubyte sound)
 {
-	if (is_observer()) { return; }
+	if (is_observer())
+		return;
 
-	int count=0;
-
-	multibuf[0]=MULTI_SOUND_FUNCTION;   count++;
-	multibuf[1]=Player_num;             count++;
-	multibuf[2]=whichfunc;              count++;
-#ifndef WORDS_BIGENDIAN
-	*(uint *)(multibuf+count)=sound;    count++;
-#else
-	multibuf[3] = sound; count++;       // this would probably work on the PC as well.  Jason?
-#endif
-	multi_send_data (multibuf,4,2);
+	multibuf[0] = MULTI_SOUND_FUNCTION;
+	multibuf[1] = Player_num;
+	multibuf[2] = whichfunc;
+	multibuf[3] = sound;
+	multi_send_data(multibuf, 4, 2);
 }
 
 #define AFTERBURNER_LOOP_START  20098

@@ -106,7 +106,8 @@
         },
         "post_delay_ms": 1000,
     },
-    { "action": "tap_button", "text": "Game Preferences", "post_delay_ms": 500 },
+    { "action": "tap_button", "text": "Settings", "exact": true },
+    { "action": "tap_button", "text": "Game preferences", "post_delay_ms": 500 },
     { "action": "tap_button", "text": "< Back", "post_delay_ms": 250 },
     { "action": "enter_game", "game": "${GAME}" },
 

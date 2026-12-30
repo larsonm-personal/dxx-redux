@@ -139,6 +139,7 @@ set(D2X_MAIN_SOURCES
     ../../android/app/src/main/cpp/shared/bounded_rle.c
     ../../android/app/src/main/cpp/shared/boss_health_shared.c
     ../../android/app/src/main/cpp/shared/boss_hud.c
+    ../../android/app/src/main/cpp/shared/hud_layout_shared.c
     ../../android/app/src/main/cpp/shared/hud_counts_shared.c
     ../../android/app/src/main/cpp/shared/difficulty_runtime_shared.c
     ../../android/app/src/main/cpp/shared/effect_runtime_shared.c
@@ -155,194 +156,17 @@ else()
     set_target_properties(dxx-redux-d2 PROPERTIES OUTPUT_NAME d2x-redux)
 endif()
 
-include_directories(../include ../arch/include ../../android/app/src/main/cpp/shared)
-target_include_directories(dxx-redux-d2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-
-if(ANDROID)
-    target_sources(dxx-redux-d2 PRIVATE
-        ../../android/app/src/main/cpp/shared/coop/coop_host_migration.c
-        ../../android/app/src/main/cpp/shared/coop/coop_host_migration_policy.c
-        ../../android/app/src/main/cpp/shared/coop/coop_powerup_duplication.c
-        ../../android/app/src/main/cpp/shared/coop/coop_recovery.c
-        ../../android/app/src/main/cpp/shared/coop/coop_transition_policy.c
-        ../../android/app/src/main/cpp/shared/coop/coop_briefing.c
-        ../../android/app/src/main/cpp/shared/net/net_udp_join_wait.c
-        ../../android/app/src/main/cpp/shared/coop/coop_endgame.c
-        ../../android/app/src/main/cpp/shared/coop/coop_travel.c
-        ../../android/app/src/main/cpp/shared/coop/coop_campaign.c
-        ../../android/app/src/main/cpp/shared/coop/coop_world_visit.c
-        ../../android/app/src/main/cpp/shared/kconfig_android_shared.c
-        ../../android/app/src/main/cpp/shared/multi_save_transfer.c
-        ../../android/app/src/main/cpp/shared/state_android_shared.c
-        ../../android/app/src/main/cpp/shared/playsave_android_shared.c
-        ../../android/app/src/main/cpp/shared/playsave_layout.c
-        ../../android/app/src/main/cpp/shared/playsave_text.c
-        ../../android/app/src/main/cpp/shared/playsave_transaction.c)
-endif()
-
-include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/input-demo-codec-deps.cmake)
-include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/input-demo-build-metadata.cmake)
-
-target_compile_definitions(dxx-redux-d2 PUBLIC
-    DXX_BUILD_DESCENT_II
-    DXX_VERSION_MAJORi=${PROJECT_VERSION_MAJOR}
-    DXX_VERSION_MINORi=${PROJECT_VERSION_MINOR}
-    DXX_VERSION_MICROi=$<IF:$<BOOL:${PROJECT_VERSION_MICRO}>,${PROJECT_VERSION_MICRO},0>
-    )
-
-dxx_input_demo_apply_build_metadata(dxx-redux-d2)
-
-include(CheckTypeSize)
-check_type_size("ssize_t" SIZEOF_SSIZE_T LANGUAGE C)
-if(NOT "${SIZEOF_SSIZE_T}" STREQUAL "")
-    target_compile_definitions(dxx-redux-d2 PUBLIC HAVE_SSIZE_T=1)
-endif()
-
-if(OPENGL)
-    target_link_libraries(dxx-redux-d2 PRIVATE ${DXX_TARGET_PREFIX}arch_ogl ${DXX_TARGET_PREFIX}xmodel)
-endif()
-
-if(SDLMIXER)
-    target_link_libraries(dxx-redux-d2 PUBLIC ${SDL_MIXER_LIBRARIES})
-endif()
-
+include_directories(../include ../arch/include)
+include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/dxx-game-targets.cmake)
+target_compile_definitions(dxx-redux-d2 PUBLIC DXX_BUILD_DESCENT_II)
 if(NOT ANDROID)
-    if(NOT TARGET nlohmann_json::nlohmann_json)
-        include(FetchContent)
-        FetchContent_Declare(
-            nlohmann_json
-            GIT_REPOSITORY https://github.com/nlohmann/json.git
-            GIT_TAG        v3.11.3
-            GIT_SHALLOW    TRUE
-        )
-        set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
-        set(JSON_Install OFF CACHE BOOL "" FORCE)
-        set(JSON_MultipleHeaders OFF CACHE BOOL "" FORCE)
-        FetchContent_MakeAvailable(nlohmann_json)
-    endif()
-
-    find_package(ZLIB REQUIRED)
-
-    target_compile_features(dxx-redux-d2 PRIVATE cxx_std_11)
-    target_sources(dxx-redux-d2 PRIVATE
-        ../../android/app/src/main/cpp/shared/route_confirmation_desktop.cpp
-        ../../android/app/src/main/cpp/shared/input_demo_rng_mode.c
-        ../../android/app/src/main/cpp/shared/input_demo_controls.cpp
-        ../../android/app/src/main/cpp/shared/input_demo_fixture.cpp
-        ../../android/app/src/main/cpp/shared/input_demo_codec.cpp
-        ../../android/app/src/main/cpp/shared/input_demo_result.cpp
-        ../../android/app/src/main/cpp/shared/input_demo_state_trace.cpp
-        ../../android/app/src/main/cpp/shared/input_demo_recorder.cpp
-        ../../android/app/src/main/cpp/shared/input_demo_replay.cpp
-        ../../android/app/src/main/cpp/shared/input_demo_direct_command_policy.c)
+    target_sources(dxx-redux-d2 PRIVATE ${DXX_SHARED_GAME_DIR}/route_confirmation_desktop.cpp)
     target_compile_definitions(dxx-redux-d2 PRIVATE
         DXX_GUIDEBOT_ROUTE_DESKTOP
         DXX_GUIDEBOT_LIVE_ESCORT
         DXX_GUIDEBOT_ROUTE_PLANNER)
-    target_include_directories(dxx-redux-d2 PRIVATE ../../android/app/src/main/cpp/shared)
-    target_link_libraries(dxx-redux-d2 PRIVATE nlohmann_json::nlohmann_json)
-    target_link_libraries(dxx-redux-d2 PRIVATE ZLIB::ZLIB)
-    dxx_input_demo_apply_codec_deps(dxx-redux-d2)
 endif()
-
-if(EDITOR)
-    target_sources(dxx-redux-d2 PRIVATE bmread.c)
-    target_link_libraries(dxx-redux-d2 PRIVATE ${DXX_TARGET_PREFIX}editor ${DXX_TARGET_PREFIX}ui)
-endif()
-
-if(UDP)
-    target_include_directories(dxx-redux-d2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_sources(dxx-redux-d2 PRIVATE
-        net_udp.c
-        ../../android/app/src/main/cpp/shared/net/net_udp_android.c
-        ../../android/app/src/main/cpp/shared/net/net_udp_reconnect_auth.c
-		../../android/app/src/main/cpp/shared/net/net_udp_p2p_proxy_shared.c)
-    if(ANDROID)
-		target_include_directories(dxx-redux-d2 PRIVATE ../../android/app/src/main/cpp/shared/net)
-		target_sources(dxx-redux-d2 PRIVATE
-			../../android/app/src/main/cpp/shared/net/auto_net.c
-            ../../android/app/src/main/cpp/shared/coop/coop_save.c
-            ../../android/app/src/main/cpp/shared/coop/coop_level_restart.c
-            ../../android/app/src/main/cpp/shared/coop/coop_warp.c
-            ../../android/app/src/main/cpp/shared/net/net_udp_android_autonet_shared.c)
-    endif()
-endif()
-
-if(WIN32)
-    list(APPEND EXTRA_LIBRARIES glu32 winmm ws2_32 dbghelp)
-    target_link_libraries(dxx-redux-d2 PRIVATE ${DXX_TARGET_PREFIX}arch_win32)
-    target_sources(dxx-redux-d2 PRIVATE
-        ${CMAKE_SOURCE_DIR}/arch/win32/d2x-rebirth.ico
-        ${CMAKE_SOURCE_DIR}/arch/win32/d2x-rebirth.rc
-        )
-    set(CMAKE_EXE_LINKER_FLAGS_DEBUG "${CMAKE_EXE_LINKER_FLAGS_DEBUG} /NODEFAULTLIB:msvcrt.lib")
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-        # The manifest has to be included through the .rc for compatibility with MSYS. However
-        # MSVC will automatically generate a manifest using this method - which will cause a
-        # collision - so we need to tell it not to.
-        target_link_options(dxx-redux-d2 PRIVATE "/MANIFEST:NO")
-        if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-            # Enable Hot Reload for debug builds
-            target_link_options(${PROJECT_NAME} PRIVATE $<$<CONFIG:Debug>:/INCREMENTAL>)
-            target_compile_options(${PROJECT_NAME} PRIVATE $<$<CONFIG:Debug>:/ZI>)
-        endif()
-    endif()
-
-    install(FILES
-        ${PROJECT_BINARY_DIR}/main/SDL.dll
-        ${PROJECT_BINARY_DIR}/main/physfs.dll
-        DESTINATION .)
-    if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-        install(FILES ${PROJECT_BINARY_DIR}/main/zlibd1.dll DESTINATION .)
-    else()
-        install(FILES ${PROJECT_BINARY_DIR}/main/zlib1.dll DESTINATION .)
-    endif()
-    if(SDLMIXER)
-        install(FILES ${PROJECT_BINARY_DIR}/main/SDL_mixer.dll DESTINATION .)
-    endif()
-    if(OPENGL)
-        if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-            install(FILES ${PROJECT_BINARY_DIR}/main/glew32d.dll DESTINATION .)
-        else()
-            install(FILES ${PROJECT_BINARY_DIR}/main/glew32.dll DESTINATION .)
-        endif()
-    endif()
-    if(PNG)
-        if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-            install(FILES ${PROJECT_BINARY_DIR}/main/libpng16d.dll DESTINATION .)
-        else()
-            install(FILES ${PROJECT_BINARY_DIR}/main/libpng16.dll DESTINATION .)
-        endif()
-    endif()
-endif()
-
-if(APPLE)
-    target_link_libraries(dxx-redux-d2 PRIVATE ${DXX_TARGET_PREFIX}arch_cocoa)
-endif()
-
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_libraries(dxx-redux-d2 PRIVATE ${DXX_TARGET_PREFIX}arch_x11)
-    list(APPEND EXTRA_LIBRARIES "X11")
-endif()
-
-if(NOT WIN32)
-    list(APPEND EXTRA_LIBRARIES "m")
-endif()
-
-find_package(SDL 1.2 REQUIRED)
-find_package(PhysFS REQUIRED)
-if(OPENGL)
-    find_package(OpenGL REQUIRED)
-    find_package(GLEW REQUIRED)
-    list(APPEND EXTRA_LIBRARIES GLEW::GLEW)
-endif()
-if(PNG)
-    find_package(PNG REQUIRED)
-endif()
-target_include_directories(dxx-redux-d2 PUBLIC ${SDL_INCLUDE_DIR} ${PHYSFS_INCLUDE_DIR})
-target_link_libraries(dxx-redux-d2 PRIVATE ${DXX_TARGET_PREFIX}2d ${DXX_TARGET_PREFIX}3d ${DXX_TARGET_PREFIX}arch_sdl ${DXX_TARGET_PREFIX}iff ${DXX_TARGET_PREFIX}libmve ${DXX_TARGET_PREFIX}maths ${DXX_TARGET_PREFIX}mem ${DXX_TARGET_PREFIX}misc ${DXX_TARGET_PREFIX}texmap)
-target_link_libraries(dxx-redux-d2 PUBLIC ${OPENGL_LIBRARY} ${SDL_LIBRARY} ${SDL_MIXER_LIBRARY} ${PHYSFS_LIBRARY} ${PNG_LIBRARY} ${EXTRA_LIBRARIES})
-target_sources(dxx-redux-d2 PRIVATE vers_id.c)
+dxx_configure_game_target(dxx-redux-d2 d2x-rebirth ${DXX_TARGET_PREFIX}libmve)
 
 if(NOT ANDROID)
     include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/dxx-headless-targets.cmake)
@@ -414,6 +238,7 @@ if(NOT ANDROID)
         file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/upstream-compat-fixtures")
         add_test(NAME test_upstream_compat COMMAND test_upstream_compat)
         set_tests_properties(test_upstream_compat PROPERTIES
+            FAIL_REGULAR_EXPRESSION "MEM_FREE_NULL"
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/upstream-compat-fixtures")
         file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/classic-trigger-fixtures")
         add_test(NAME test_classic_trigger_demo COMMAND test_upstream_compat --classic-trigger-demo)

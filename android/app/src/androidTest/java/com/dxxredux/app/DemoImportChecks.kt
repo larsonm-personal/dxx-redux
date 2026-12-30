@@ -170,7 +170,7 @@ internal class DemoImportChecks(
                     } == before,
                 ) { "Failed import changed installed files" }
                 val missingVolume = File(root, "missing-volume.zip")
-                openZipInputStreamSkippingPreamble(File(fixtures, "archive-1").inputStream(), root).use { input ->
+                withStagedZip(File(fixtures, "archive-1").inputStream(), root) { input, _ ->
                     ZipOutputStream(missingVolume.outputStream()).use { output ->
                         var entry = input.nextEntry
                         while (entry != null) {

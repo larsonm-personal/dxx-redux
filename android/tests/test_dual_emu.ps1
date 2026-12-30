@@ -26,7 +26,6 @@ Set-StrictMode -Version Latest
 . "$PSScriptRoot\..\helpers\test_helpers.ps1"
 
 $REPO_ROOT = Split-Path (Split-Path $PSScriptRoot)
-$ANDROID_DIR = Join-Path $REPO_ROOT "android"
 $DEP_BASE = (Get-Content (Join-Path $REPO_ROOT "dependency_base.txt") -First 1).Trim()
 $ADB = Resolve-RegressionAndroidSdkTool -DepBase $DEP_BASE -Subdir "platform-tools" -ToolName "adb" -EnvironmentVariable "ADB"
 $EMULATOR = Resolve-RegressionAndroidSdkTool -DepBase $DEP_BASE -Subdir "emulator" -ToolName "emulator"
@@ -39,7 +38,7 @@ $AVD1 = "Nexus5X_Light_1"
 $AVD2 = "Nexus5X_Light_2"
 
 $script:serverProcess = $null
-$script:ownedEmulatorSerials = @()
+$script:ownedEmulatorSerials = [Collections.Generic.List[string]]::new()
 $script:dockerNatActive = $false
 
 $script:LogFile = Join-Path $REPO_ROOT "temp\dual_emu_log.txt"
@@ -182,68 +181,13 @@ try {
     # No server is listening
 } finally { $listener.Dispose() }
 
-# ── Phase B: Build APK ──────────────────────────────────────────────────
-
-$APK = Join-Path $ANDROID_DIR "app\build\outputs\apk\debug\app-debug.apk"
-
-if (-not $NoBuild) {
-    Write-Status ""
-    Write-Status "--- Building APK ---" "White"
-    Initialize-RegressionJavaEnvironment -RepoRoot $REPO_ROOT
-    $gradleOut = & (Resolve-RegressionGradleWrapper -AndroidDir $ANDROID_DIR) -p $ANDROID_DIR assembleDebug 2>&1 | Out-String
-    $gradleExit = $LASTEXITCODE
-    if ($gradleExit -ne 0) {
-        Write-Status "FAIL: Gradle build failed" "Red"
-        Write-Status ($gradleOut | Select-Object -Last 20) "Yellow"
-        exit 1
-    }
-    Write-Status "APK built" "Green"
-}
-if (-not (Test-Path $APK)) {
-    Write-Status "FAIL: APK not found at $APK" "Red"
-    Write-Status "Run without -NoBuild, or build first" "Yellow"
-    exit 1
-}
-
-# ── Phase C: Launch emulators ───────────────────────────────────────────
-
-Write-Status ""
-Write-Status "--- Launching emulators ---" "White"
-
-foreach ($device in @(
-        @{ Serial = $EMU1_SERIAL; Avd = $AVD1 },
-        @{ Serial = $EMU2_SERIAL; Avd = $AVD2 }
-    )) {
-    $alreadyRunning = Test-DeviceOnline -Serial $device.Serial
-    if (-not (Start-ManagedEmulator -AvdName $device.Avd -Serial $device.Serial)) {
-        Cleanup
-        throw "Could not start $($device.Serial)"
-    }
-    if (-not $alreadyRunning) { $script:ownedEmulatorSerials += $device.Serial }
-}
-Write-Status "Both emulators booted" "Green"
-
-# ── Phase D: Install APK + push game data ───────────────────────────────
-
-Write-Status ""
-Write-Status "--- Installing APK on both emulators ---" "White"
-
-foreach ($serial in @($EMU1_SERIAL, $EMU2_SERIAL)) {
-    Write-Status "  Installing on $serial..."
-    $installOut = Adb-Dev-Timeout -Serial $serial -AdbArgs @("install", "-r", "-t", $APK) -Seconds 60
-    if ($installOut -and $installOut -match "Success") {
-        Write-Status "  ${serial}: installed" "Green"
-    } else {
-        Write-Status "  ${serial}: install output: $installOut" "Yellow"
-    }
-}
-
-if (-not $NoData) {
-    Write-Status ""
-    Write-Status "--- Pushing game data to both emulators ---" "White"
-    foreach ($serial in @($EMU1_SERIAL, $EMU2_SERIAL)) {
-        Install-AppAndData -Serial $serial
-    }
+# Phases B-D. Build, boot and provision both devices.
+$avds = [ordered]@{ $EMU1_SERIAL = $AVD1; $EMU2_SERIAL = $AVD2 }
+try {
+    Initialize-EmulatorPair -AvdMap $avds -Started $script:ownedEmulatorSerials -NoBuild:$NoBuild -NoData:$NoData
+} catch {
+    Cleanup
+    throw
 }
 
 # ── Phase E: Server + networking ────────────────────────────────────────

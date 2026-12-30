@@ -85,6 +85,34 @@ static std::vector<vms_vector> public_capture_route_to(int goal)
 
 #include "quick_recording_exit_fixture.hpp"
 
+// Several fixtures keep playing after capture. Release their level and renderer
+// only after the final save or replay observation has been recorded
+static void close_public_level_replay()
+{
+	show_menus();
+	while (window *wind = window_get_front()) {
+		// Closing a game returns to the event loop after unlinking its window
+		if (setjmp(LeaveEvents))
+			continue;
+		if (!window_close(wind))
+			break;
+	}
+	songs_uninit();
+	close_game();
+	texmerge_close();
+	gamedata_close();
+	gamefont_close();
+	free_text();
+	newmenu_free_background();
+	free_mission();
+	PHYSFSX_removeArchiveContent();
+	mouse_close();
+	key_close();
+	gr_close();
+	SDL_Quit();
+	PHYSFS_deinit();
+}
+
 static void capture_public_level_replay(const char *directory, const char *scenario, bool imported_d1 = false, const char *extra = nullptr, const char *authored_mission = nullptr, int authored_level = 1)
 {
 	using nlohmann::json;
@@ -115,6 +143,9 @@ static void capture_public_level_replay(const char *directory, const char *scena
 	char error[256] = "";
 	char trace_source[] = __FILE__;
 	require(input_demo_configure_startup_fp_environment(error, sizeof(error)), error);
+#ifndef NDEBUG
+	GameArg.DbgShowMemInfo = 1;
+#endif
 	Game_mode = 0;
 	GameArg.SndNoSound = GameArg.SndNoMusic = 1;
 	GameArg.SysWindow = GameCfg.WindowMode = 1;
@@ -147,6 +178,7 @@ static void capture_public_level_replay(const char *directory, const char *scena
 	d1_in_d2_init_startup_bitmaps();
 #endif
 	init_game();
+	require(std::atexit(close_public_level_replay) == 0, "register public level cleanup");
 	new_player_config();
 #ifdef DXX_BUILD_DESCENT_II
 	guidebot_routing_set_default(GUIDEBOT_ROUTING_ORIGINAL);

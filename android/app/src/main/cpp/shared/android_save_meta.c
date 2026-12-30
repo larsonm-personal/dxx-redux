@@ -79,7 +79,7 @@ static int android_save_meta_path_precedes(const char *lhs, const char *rhs)
 	return strcmp(lhs, rhs) < 0;
 }
 
-static int android_save_meta_kind_priority(uint8_t save_kind)
+int android_save_meta_kind_priority(uint8_t save_kind)
 {
 	switch (save_kind) {
 		case ANDROID_SAVE_META_KIND_AUTO_ABORT:
@@ -102,19 +102,20 @@ static uint8_t android_save_meta_clamp_difficulty(uint8_t difficulty)
 	return difficulty <= 4 ? difficulty : 4;
 }
 
-static int android_save_meta_is_newer(const char *path,
-                                      const android_save_meta_disk *meta,
-                                      const android_save_meta_candidate *best)
+int android_save_meta_is_newer(const char *path,
+                               const android_save_meta_disk *meta,
+                               const char *best_path,
+                               const android_save_meta_disk *best)
 {
 	int priority, best_priority;
 
-	if (meta->wall_clock_unix_seconds != best->meta.wall_clock_unix_seconds)
-		return meta->wall_clock_unix_seconds > best->meta.wall_clock_unix_seconds;
+	if (meta->wall_clock_unix_seconds != best->wall_clock_unix_seconds)
+		return meta->wall_clock_unix_seconds > best->wall_clock_unix_seconds;
 	priority = android_save_meta_kind_priority(meta->save_kind);
-	best_priority = android_save_meta_kind_priority(best->meta.save_kind);
+	best_priority = android_save_meta_kind_priority(best->save_kind);
 	if (priority != best_priority)
 		return priority > best_priority;
-	return android_save_meta_path_precedes(path, best->path);
+	return android_save_meta_path_precedes(path, best_path);
 }
 
 int android_save_meta_build(android_save_meta_disk *out,
@@ -168,15 +169,20 @@ int android_save_meta_build(android_save_meta_disk *out,
 	return 1;
 }
 
+static const char *footer_error(const android_save_meta_footer *footer, int64_t file_len)
+{
+	if (footer->tag != ANDROID_SAVE_META_TAG)
+		return "metadata_footer_missing";
+	if (footer->version != ANDROID_SAVE_META_VERSION)
+		return "metadata_version_mismatch";
+	if (footer->trailer_bytes != sizeof(android_save_meta_disk) || file_len < footer->trailer_bytes)
+		return "metadata_size_mismatch";
+	return NULL;
+}
+
 int android_save_meta_is_valid(const android_save_meta_disk *meta)
 {
-	if (!meta)
-		return 0;
-	if (meta->footer.tag != ANDROID_SAVE_META_TAG)
-		return 0;
-	if (meta->footer.version != ANDROID_SAVE_META_VERSION)
-		return 0;
-	if (meta->footer.trailer_bytes != sizeof(*meta))
+	if (!meta || footer_error(&meta->footer, sizeof(*meta)))
 		return 0;
 	if (meta->game_id != ANDROID_SAVE_META_GAME_D1 &&
 	    meta->game_id != ANDROID_SAVE_META_GAME_D2)
@@ -234,10 +240,7 @@ int android_save_meta_read_physfs(PHYSFS_file *fp, PHYSFS_sint64 file_len,
 		goto fail;
 	if (PHYSFS_read(fp, &footer, sizeof(footer), 1) != 1)
 		goto fail;
-	if (footer.tag != ANDROID_SAVE_META_TAG ||
-	    footer.version != ANDROID_SAVE_META_VERSION ||
-	    footer.trailer_bytes != sizeof(*out) ||
-	    file_len < (PHYSFS_sint64) footer.trailer_bytes)
+	if (footer_error(&footer, file_len))
 		goto fail;
 	meta_start = file_len - (PHYSFS_sint64) footer.trailer_bytes;
 	if (!PHYSFS_seek(fp, meta_start))
@@ -253,53 +256,49 @@ fail:
 	return 0;
 }
 
-int android_save_meta_read_path(const char *path, android_save_meta_disk *out)
+static const char *read_file_metadata(FILE *file, android_save_meta_disk *out)
 {
-	FILE *f;
-	long file_len;
 	android_save_meta_footer footer;
+	const char *error;
+	long file_len;
+
+	if (fseek(file, 0, SEEK_END) != 0 || (file_len = ftell(file)) < 0)
+		return "seek_failed";
+	if (file_len < (long) sizeof(footer))
+		return "metadata_footer_missing";
+	if (fseek(file, file_len - (long) sizeof(footer), SEEK_SET) != 0)
+		return "seek_failed";
+	if (fread(&footer, sizeof(footer), 1, file) != 1)
+		return "read_failed";
+	error = footer_error(&footer, file_len);
+	if (error)
+		return error;
+	if (fseek(file, file_len - (long) footer.trailer_bytes, SEEK_SET) != 0)
+		return "seek_failed";
+	if (fread(out, sizeof(*out), 1, file) != 1)
+		return "read_failed";
+	android_save_meta_sanitize(out);
+	return android_save_meta_is_valid(out) ? NULL : "metadata_invalid";
+}
+
+const char *android_save_meta_read_path_error(const char *path, android_save_meta_disk *out)
+{
+	FILE *file;
+	const char *error;
 
 	if (!path || !out)
-		return 0;
+		return "missing_path";
+	file = fopen(path, "rb");
+	if (!file)
+		return "open_failed";
+	error = read_file_metadata(file, out);
+	fclose(file);
+	return error;
+}
 
-	f = fopen(path, "rb");
-	if (!f)
-		return 0;
-	if (fseek(f, 0, SEEK_END) != 0) {
-		fclose(f);
-		return 0;
-	}
-	file_len = ftell(f);
-	if (file_len < (long) sizeof(footer)) {
-		fclose(f);
-		return 0;
-	}
-	if (fseek(f, file_len - (long) sizeof(footer), SEEK_SET) != 0) {
-		fclose(f);
-		return 0;
-	}
-	if (fread(&footer, sizeof(footer), 1, f) != 1) {
-		fclose(f);
-		return 0;
-	}
-	if (footer.tag != ANDROID_SAVE_META_TAG ||
-	    footer.version != ANDROID_SAVE_META_VERSION ||
-	    footer.trailer_bytes != sizeof(*out) ||
-	    file_len < (long) footer.trailer_bytes) {
-		fclose(f);
-		return 0;
-	}
-	if (fseek(f, file_len - (long) footer.trailer_bytes, SEEK_SET) != 0) {
-		fclose(f);
-		return 0;
-	}
-	if (fread(out, sizeof(*out), 1, f) != 1) {
-		fclose(f);
-		return 0;
-	}
-	fclose(f);
-	android_save_meta_sanitize(out);
-	return android_save_meta_is_valid(out);
+int android_save_meta_read_path(const char *path, android_save_meta_disk *out)
+{
+	return android_save_meta_read_path_error(path, out) == NULL;
 }
 
 int android_save_meta_select_newest(const char *const *paths, int path_count,
@@ -318,7 +317,7 @@ int android_save_meta_select_newest(const char *const *paths, int path_count,
 
 		if (!android_save_meta_read_path(paths[i], &meta))
 			continue;
-		if (!found || android_save_meta_is_newer(paths[i], &meta, &best)) {
+		if (!found || android_save_meta_is_newer(paths[i], &meta, best.path, &best.meta)) {
 			memset(&best, 0, sizeof(best));
 			strncpy(best.path, paths[i], sizeof(best.path) - 1);
 			best.meta = meta;

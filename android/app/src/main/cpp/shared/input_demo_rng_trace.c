@@ -78,44 +78,17 @@ static int copy_error(const char *message, char *error, size_t error_size)
 	return 0;
 }
 
-static int ensure_capacity(size_t needed)
+static int grow_events(input_demo_rng_trace_session *session)
 {
-	size_t next_capacity;
-	input_demo_rng_trace_event *next_events;
-
-	if (needed <= g_input_demo_rng_trace_session.capacity)
-		return 1;
-	next_capacity = g_input_demo_rng_trace_session.capacity ? g_input_demo_rng_trace_session.capacity : 256;
-	while (next_capacity < needed)
-		next_capacity *= 2;
-	next_events = (input_demo_rng_trace_event *) realloc(g_input_demo_rng_trace_session.events,
-	                                                     next_capacity * sizeof(*next_events));
-	if (!next_events) {
-		g_input_demo_rng_trace_session.truncated = 1;
-		g_input_demo_rng_trace_session.active = 0;
+	if (session->capacity > SIZE_MAX / sizeof(*session->events) / 2)
 		return 0;
-	}
-	g_input_demo_rng_trace_session.events = next_events;
-	g_input_demo_rng_trace_session.capacity = next_capacity;
+	const size_t capacity = session->capacity ? session->capacity * 2 : 256;
+	input_demo_rng_trace_event *events = (input_demo_rng_trace_event *) realloc(
+	    session->events, capacity * sizeof(*events));
+	if (!events) return 0;
+	session->events = events;
+	session->capacity = capacity;
 	return 1;
-}
-
-static void append_event(const input_demo_rng_trace_event *event)
-{
-	if (!g_input_demo_rng_trace_session.active || !event)
-		return;
-	if (g_input_demo_rng_trace_session.spool) {
-		if (fwrite(event, sizeof(*event), 1, g_input_demo_rng_trace_session.spool) != 1) {
-			g_input_demo_rng_trace_session.truncated = 1;
-			g_input_demo_rng_trace_session.active = 0;
-			return;
-		}
-		++g_input_demo_rng_trace_session.count;
-		return;
-	}
-	if (!ensure_capacity(g_input_demo_rng_trace_session.count + 1))
-		return;
-	g_input_demo_rng_trace_session.events[g_input_demo_rng_trace_session.count++] = *event;
 }
 
 static void write_event_stream(FILE *out, uint8_t stream)
@@ -125,69 +98,35 @@ static void write_event_stream(FILE *out, uint8_t stream)
 	fprintf(out, ",\"stream\":%u", (unsigned int) stream);
 }
 
-static void write_json_string(FILE *out, const char *text)
+static const char *source_path(const char *path)
 {
-	const unsigned char *cursor = (const unsigned char *) (text ? text : "");
-
-	fputc('"', out);
-	for (; *cursor; ++cursor) {
-		switch (*cursor) {
-			case '\\':
-				fputs("\\\\", out);
-				break;
-			case '"':
-				fputs("\\\"", out);
-				break;
-			case '\b':
-				fputs("\\b", out);
-				break;
-			case '\f':
-				fputs("\\f", out);
-				break;
-			case '\n':
-				fputs("\\n", out);
-				break;
-			case '\r':
-				fputs("\\r", out);
-				break;
-			case '\t':
-				fputs("\\t", out);
-				break;
-			default:
-				if (*cursor < 0x20)
-					fprintf(out, "\\u%04x", (unsigned int) *cursor);
-				else
-					fputc(*cursor, out);
-				break;
-		}
-	}
-	fputc('"', out);
-}
-
-static void write_json_path_string(FILE *out, const char *text)
-{
-	const unsigned char *cursor = (const unsigned char *) (text ? text : "");
-	const unsigned char *part;
-
 	/* Compiler diagnostics may use absolute paths on desktop and relative paths
 	 * on Android; persist the same repository-relative source identity */
-	for (part = cursor; *part; ++part) {
-		if (part != cursor && part[-1] != '/' && part[-1] != '\\')
+	for (const char *part = path; *part; ++part) {
+		if (part != path && part[-1] != '/' && part[-1] != '\\')
 			continue;
 		if ((part[0] == 'd' && (part[1] == '1' || part[1] == '2') &&
 		     (part[2] == '/' || part[2] == '\\')) ||
-		    (!strncmp((const char *) part, "android", 7) &&
-		     (part[7] == '/' || part[7] == '\\'))) {
-			cursor = part;
-			break;
-		}
+		    (!strncmp(part, "android", 7) &&
+		     (part[7] == '/' || part[7] == '\\')))
+			return part;
 	}
+	return path;
+}
+
+enum trace_string_kind { TRACE_SOURCE_PATH,
+	                     TRACE_FUNCTION };
+
+static void write_json_string(FILE *out, const char *text, enum trace_string_kind kind)
+{
+	if (kind == TRACE_SOURCE_PATH) text = source_path(text);
+	const unsigned char *cursor = (const unsigned char *) text;
 
 	fputc('"', out);
 	for (; *cursor; ++cursor) {
 		switch (*cursor) {
 			case '\\':
-				fputc('/', out);
+				fputs(kind == TRACE_SOURCE_PATH ? "/" : "\\\\", out);
 				break;
 			case '"':
 				fputs("\\\"", out);
@@ -276,9 +215,9 @@ static int write_trace_file(const char *path, char *error, size_t error_size)
 		else
 			fprintf(out, ",\"result\":%d", event->result);
 		fprintf(out, ",\"line\":%d,\"file\":", event->line);
-		write_json_path_string(out, event->file);
+		write_json_string(out, event->file, TRACE_SOURCE_PATH);
 		fputs(",\"func\":", out);
-		write_json_string(out, event->func);
+		write_json_string(out, event->func, TRACE_FUNCTION);
 		fputs("}\n", out);
 	}
 	const int write_failed = ferror(out);
@@ -383,6 +322,45 @@ void input_demo_rng_trace_clear_object_context(void)
 	g_input_demo_rng_trace_session.object_id = 0;
 }
 
+static void record_event(input_demo_rng_trace_event *event, int stream,
+                         const char *file, const char *func, int line, uint32_t call_count,
+                         int has_state_before, uint32_t state_before,
+                         int has_state_after, uint32_t state_after)
+{
+	input_demo_rng_trace_session *session = &g_input_demo_rng_trace_session;
+	event->frame = session->frame;
+	event->game_time64 = session->game_time64;
+	event->call_count = call_count;
+	event->state_before = state_before;
+	event->state_after = state_after;
+	event->line = line;
+	event->object_num = session->object_num;
+	event->object_signature = session->object_signature;
+	event->object_id = session->object_id;
+	event->stream = (uint8_t) stream;
+	event->has_context = session->has_context ? 1 : 0;
+	event->has_object_context = session->has_object_context ? 1 : 0;
+	event->has_state_before = has_state_before ? 1 : 0;
+	event->has_state_after = has_state_after ? 1 : 0;
+	event->file = file ? file : "";
+	event->func = func ? func : "";
+
+	if (session->spool) {
+		if (session->count == SIZE_MAX || fwrite(event, sizeof(*event), 1, session->spool) != 1)
+			goto failed;
+	} else {
+		if (session->count == session->capacity && !grow_events(session))
+			goto failed;
+		session->events[session->count] = *event;
+	}
+	++session->count;
+	return;
+
+failed:
+	session->truncated = 1;
+	session->active = 0;
+}
+
 void input_demo_rng_trace_record_rand(int stream,
                                       const char *file,
                                       const char *func,
@@ -394,28 +372,12 @@ void input_demo_rng_trace_record_rand(int stream,
                                       uint32_t state_after,
                                       int result)
 {
-	input_demo_rng_trace_event event;
-
-	memset(&event, 0, sizeof(event));
-	event.frame = g_input_demo_rng_trace_session.frame;
-	event.game_time64 = g_input_demo_rng_trace_session.game_time64;
-	event.call_count = call_count;
-	event.state_before = state_before;
-	event.state_after = state_after;
-	event.result = result;
-	event.line = line;
-	event.object_num = g_input_demo_rng_trace_session.object_num;
-	event.object_signature = g_input_demo_rng_trace_session.object_signature;
-	event.object_id = g_input_demo_rng_trace_session.object_id;
-	event.stream = (uint8_t) stream;
+	if (!g_input_demo_rng_trace_session.active) return;
+	input_demo_rng_trace_event event = { 0 };
 	event.kind = INPUT_DEMO_RNG_TRACE_KIND_RAND;
-	event.has_context = g_input_demo_rng_trace_session.has_context ? 1 : 0;
-	event.has_object_context = g_input_demo_rng_trace_session.has_object_context ? 1 : 0;
-	event.has_state_before = has_state_before ? 1 : 0;
-	event.has_state_after = has_state_after ? 1 : 0;
-	event.file = file ? file : "";
-	event.func = func ? func : "";
-	append_event(&event);
+	event.result = result;
+	record_event(&event, stream, file, func, line, call_count,
+	             has_state_before, state_before, has_state_after, state_after);
 }
 
 void input_demo_rng_trace_record_srand(int stream,
@@ -429,28 +391,12 @@ void input_demo_rng_trace_record_srand(int stream,
                                        uint32_t state_after,
                                        uint32_t seed)
 {
-	input_demo_rng_trace_event event;
-
-	memset(&event, 0, sizeof(event));
-	event.frame = g_input_demo_rng_trace_session.frame;
-	event.game_time64 = g_input_demo_rng_trace_session.game_time64;
-	event.call_count = call_count;
-	event.state_before = state_before;
-	event.state_after = state_after;
-	event.seed = seed;
-	event.line = line;
-	event.object_num = g_input_demo_rng_trace_session.object_num;
-	event.object_signature = g_input_demo_rng_trace_session.object_signature;
-	event.object_id = g_input_demo_rng_trace_session.object_id;
-	event.stream = (uint8_t) stream;
+	if (!g_input_demo_rng_trace_session.active) return;
+	input_demo_rng_trace_event event = { 0 };
 	event.kind = INPUT_DEMO_RNG_TRACE_KIND_SRAND;
-	event.has_context = g_input_demo_rng_trace_session.has_context ? 1 : 0;
-	event.has_object_context = g_input_demo_rng_trace_session.has_object_context ? 1 : 0;
-	event.has_state_before = has_state_before ? 1 : 0;
-	event.has_state_after = has_state_after ? 1 : 0;
-	event.file = file ? file : "";
-	event.func = func ? func : "";
-	append_event(&event);
+	event.seed = seed;
+	record_event(&event, stream, file, func, line, call_count,
+	             has_state_before, state_before, has_state_after, state_after);
 }
 
 size_t input_demo_rng_trace_event_count(void)

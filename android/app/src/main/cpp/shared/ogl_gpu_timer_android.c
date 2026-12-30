@@ -1,5 +1,7 @@
 #ifdef ANDROID
 
+#include <string.h>
+
 #include "ogl_init.h"
 #include "ogl_gpu_timer_android.h"
 
@@ -11,67 +13,72 @@
 #define GL_GPU_DISJOINT_EXT 0x8FBB
 #endif
 
-static void android_ogl_gpu_timer_store_result(
-    const struct android_ogl_gpu_timer_state *state,
-    GLuint ns)
+/* One timer per engine library. The current query joins the pending
+ * queue only at flip, after all views have finished drawing. */
+enum { GPU_QUERY_COUNT = 3 };
+static GLuint queries[GPU_QUERY_COUNT];
+static int next_query;
+static int pending;
+static int in_flight;
+int g_gpu_time_us;
+
+void android_ogl_gpu_timer_forget_context(void)
 {
+	/* Query names from the lost context are invalid in the new one. */
+	memset(queries, 0, sizeof(queries));
+	next_query = 0;
+	pending = 0;
+	in_flight = 0;
+	g_gpu_time_us = 0;
+}
+
+static void read_oldest_query(void)
+{
+	const int oldest = (next_query + GPU_QUERY_COUNT - pending) % GPU_QUERY_COUNT;
+	GLuint available = 0, ns = 0;
 	GLint disjoint = 0;
 
-	if (!state || !state->gpu_time_us)
+	glGetQueryObjectuiv(queries[oldest], GL_QUERY_RESULT_AVAILABLE, &available);
+	if (!available)
 		return;
 
+	glGetQueryObjectuiv(queries[oldest], GL_QUERY_RESULT, &ns);
 	glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
 	if (!disjoint)
-		*state->gpu_time_us = (int) (ns / 1000);
+		g_gpu_time_us = (int) (ns / 1000);
+	--pending;
 }
 
-void android_ogl_gpu_timer_begin_frame(struct android_ogl_gpu_timer_state *state)
+void android_ogl_gpu_timer_begin_frame(void)
 {
-	int read_idx;
-
-	if (!state || !state->queries || state->query_capacity <= 0 ||
-	    !state->query_write || !state->query_count || !state->query_in_flight)
+	/* A game frame can start more than one 3D view before the single flip. */
+	if (in_flight)
 		return;
-	/* A game frame can start more than one 3D view before the single flip */
-	if (*state->query_in_flight)
+	if (!queries[0]) {
+		glGenQueries(GPU_QUERY_COUNT, queries);
+		if (!queries[0])
+			return;
+	}
+	if (pending)
+		read_oldest_query();
+
+	/* Profiling must not wait for the GPU. Skip a sample if every slot is busy. */
+	if (pending == GPU_QUERY_COUNT)
 		return;
 
-	if (!state->queries[0])
-		glGenQueries(state->query_capacity, state->queries);
-
-	if (*state->query_count > 0) {
-		GLuint avail = 0;
-
-		read_idx = (*state->query_write - *state->query_count + state->query_capacity) % state->query_capacity;
-		glGetQueryObjectuiv(state->queries[read_idx], GL_QUERY_RESULT_AVAILABLE, &avail);
-		if (avail) {
-			GLuint ns = 0;
-
-			glGetQueryObjectuiv(state->queries[read_idx], GL_QUERY_RESULT, &ns);
-			android_ogl_gpu_timer_store_result(state, ns);
-			(*state->query_count)--;
-		}
-	}
-
-	/* Profiling must not wait for the GPU: skip a sample if every slot is busy */
-	if (*state->query_count < state->query_capacity) {
-		glBeginQuery(GL_TIME_ELAPSED_EXT, state->queries[*state->query_write]);
-		*state->query_in_flight = 1;
-	}
+	glBeginQuery(GL_TIME_ELAPSED_EXT, queries[next_query]);
+	in_flight = 1;
 }
 
-void android_ogl_gpu_timer_end_frame(struct android_ogl_gpu_timer_state *state)
+void android_ogl_gpu_timer_end_frame(void)
 {
-	if (!state || state->query_capacity <= 0 || !state->query_write ||
-	    !state->query_count || !state->query_in_flight)
-		return;
-	if (!*state->query_in_flight)
+	if (!in_flight)
 		return;
 
 	glEndQuery(GL_TIME_ELAPSED_EXT);
-	*state->query_write = (*state->query_write + 1) % state->query_capacity;
-	(*state->query_count)++;
-	*state->query_in_flight = 0;
+	next_query = (next_query + 1) % GPU_QUERY_COUNT;
+	++pending;
+	in_flight = 0;
 }
 
 #endif

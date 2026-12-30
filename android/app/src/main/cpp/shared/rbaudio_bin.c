@@ -51,7 +51,7 @@
 #include "ignorecase.h"
 #include "track_names.h"
 #include "../extract/cd_read_contract.h"
-#include "../extract/cue_parser.h"
+#include "cd_pcm.h"
 
 #ifdef ANDROID
 #include <android/log.h>
@@ -66,9 +66,6 @@
 
 /* ── Constants ───────────────────────────────────────────────────────── */
 
-#define SECTOR_SIZE        2352
-#define CD_SAMPLE_RATE     44100
-#define FRAMES_PER_SECTOR  (SECTOR_SIZE / 4) /* 588 stereo frames */
 #define MAX_TRACKS         100
 #define MAX_SOURCES        8
 #define MAX_SOURCE_BINS    CUE_MAX_FILES
@@ -325,16 +322,7 @@ static void (*s_finished_hook)(void) = NULL;
 static unsigned int s_source_finished_generation = 0;
 static unsigned int s_finished_generation = 0;
 
-/* ── PCM input buffer (raw CD audio before resampling) ───────────────── */
-
-#define PCM_BUF_FRAMES (FRAMES_PER_SECTOR * 16) /* 9408 frames ≈ 213 ms */
-
-static short s_pcm_buf[PCM_BUF_FRAMES * 2]; /* stereo interleaved */
-static int s_pcm_len = 0;                   /* valid frames in buffer  */
-static int s_pcm_pos = 0;                   /* current read position   */
-
-/* Resampling accumulator (fractional input position, 0.0–1.0) */
-static double s_resample_frac = 0.0;
+static struct cd_pcm s_pcm;
 
 /* ── Ring buffer (identical pattern to TSF music) ────────────────────── */
 
@@ -1003,9 +991,9 @@ static int parse_cue_file(void)
 
 	/* Compute track lengths from successive start positions */
 	file_size = bh_length(&s_gog_handle);
-	if (file_size <= 0 || file_size / SECTOR_SIZE > INT_MAX)
+	if (file_size <= 0 || file_size / CUE_SECTOR_SIZE > INT_MAX)
 		goto malformed_cue;
-	total_sectors = (int) (file_size / SECTOR_SIZE);
+	total_sectors = (int) (file_size / CUE_SECTOR_SIZE);
 
 	for (i = 0; i < s_num_tracks; i++) {
 		if (s_tracks[i].start_sector < 0 ||
@@ -1060,9 +1048,6 @@ malformed_cue:
 
 /* ── Sector I/O ──────────────────────────────────────────────────────── */
 
-/* Refill s_pcm_buf with raw CD audio frames.  Returns the number of new
- * stereo frames appended, 0 when the current track range is done, or -1
- * after a source I/O failure with no newly appended frames. */
 static void record_source_io_error(int operation, const bin_handle_t *source)
 {
 	int source_index = -1;
@@ -1096,26 +1081,18 @@ static int find_audio_track(int first, int last)
 	return 0;
 }
 
+/* Return new stereo frames, zero after the last track, or -1 on a source error */
 static int refill_pcm(unsigned int request_generation)
 {
 	int frames_read = 0;
 	if (__atomic_load_n(&s_terminal_state, __ATOMIC_ACQUIRE) == RBA_TERMINAL_IO_ERROR)
 		return -1;
 
-	/* Shift unconsumed data to front */
-	if (s_pcm_pos > 0 && s_pcm_pos < s_pcm_len) {
-		int remaining = s_pcm_len - s_pcm_pos;
-		memmove(s_pcm_buf, s_pcm_buf + s_pcm_pos * 2, remaining * 2 * sizeof(short));
-		s_pcm_len = remaining;
-	} else if (s_pcm_pos >= s_pcm_len) {
-		s_pcm_len = 0;
-	}
-	s_pcm_pos = 0;
-
-	while (s_pcm_len + FRAMES_PER_SECTOR <= PCM_BUF_FRAMES) {
-		unsigned char raw[SECTOR_SIZE];
+	cd_pcm_compact(&s_pcm);
+	while (cd_pcm_has_space(&s_pcm)) {
+		unsigned char raw[CUE_SECTOR_SIZE];
 		PHYSFS_sint64 offset;
-		int i;
+
 		if (!__atomic_load_n(&s_render_running, __ATOMIC_ACQUIRE) ||
 		    request_generation != __atomic_load_n(&s_request_generation, __ATOMIC_ACQUIRE))
 			return frames_read;
@@ -1156,14 +1133,14 @@ static int refill_pcm(unsigned int request_generation)
 				record_source_io_error(RBA_IO_HANDLE, src);
 				break;
 			}
-			offset = (PHYSFS_sint64) s_read_sector * SECTOR_SIZE;
+			offset = (PHYSFS_sint64) s_read_sector * CUE_SECTOR_SIZE;
 			if (!bh_seek(src, offset)) {
 				if (request_generation != __atomic_load_n(&s_request_generation, __ATOMIC_ACQUIRE))
 					return frames_read;
 				record_source_io_error(RBA_IO_SEEK, src);
 				break;
 			}
-			if (!bh_read(src, raw, SECTOR_SIZE)) {
+			if (!bh_read(src, raw, CUE_SECTOR_SIZE)) {
 				if (request_generation != __atomic_load_n(&s_request_generation, __ATOMIC_ACQUIRE))
 					return frames_read;
 				record_source_io_error(RBA_IO_READ, src);
@@ -1172,14 +1149,8 @@ static int refill_pcm(unsigned int request_generation)
 		}
 		__atomic_add_fetch(&s_source_sectors_read_total, 1, __ATOMIC_RELAXED);
 
-		/* Decode 16-bit LE stereo PCM */
-		for (i = 0; i < FRAMES_PER_SECTOR; i++) {
-			int b = i * 4;
-			s_pcm_buf[(s_pcm_len + i) * 2] = (short) ((unsigned short) raw[b] | ((unsigned short) raw[b + 1] << 8));
-			s_pcm_buf[(s_pcm_len + i) * 2 + 1] = (short) ((unsigned short) raw[b + 2] | ((unsigned short) raw[b + 3] << 8));
-		}
-		s_pcm_len += FRAMES_PER_SECTOR;
-		frames_read += FRAMES_PER_SECTOR;
+		cd_pcm_append(&s_pcm, raw);
+		frames_read += CD_FRAMES_PER_SECTOR;
 		s_read_sector++;
 	}
 
@@ -1195,15 +1166,14 @@ static int refill_pcm(unsigned int request_generation)
 static int render_cd_frames(short *out, int max_frames, unsigned int request_generation,
                             int *source_finished)
 {
-	const double ratio = (double) CD_SAMPLE_RATE / (double) s_output_rate;
 	int written = 0;
 
 	while (written < max_frames && s_playing &&
 	       request_generation == __atomic_load_n(&s_request_generation, __ATOMIC_ACQUIRE)) {
-		/* Need more input? */
-		if (s_pcm_pos >= s_pcm_len - 1) {
+		if (cd_pcm_needs_input(&s_pcm)) {
 			int refill_result = refill_pcm(request_generation);
-			if (refill_result <= 0 && s_pcm_pos >= s_pcm_len - 1) {
+			if (refill_result > 0) continue;
+			if (refill_result < 0 || s_pcm.position >= s_pcm.frames) {
 				if (request_generation != __atomic_load_n(&s_request_generation, __ATOMIC_ACQUIRE))
 					break;
 				pthread_mutex_lock(&s_background_mutex);
@@ -1220,33 +1190,8 @@ static int render_cd_frames(short *out, int max_frames, unsigned int request_gen
 			}
 		}
 
-		/* Linear interpolation */
-		{
-			int p0 = s_pcm_pos + (int) s_resample_frac;
-			double frac = s_resample_frac - (int) s_resample_frac;
-
-			if (p0 + 1 < s_pcm_len) {
-				short l0 = s_pcm_buf[p0 * 2], r0 = s_pcm_buf[p0 * 2 + 1];
-				short l1 = s_pcm_buf[(p0 + 1) * 2], r1 = s_pcm_buf[(p0 + 1) * 2 + 1];
-				out[written * 2] = (short) (l0 + (int) ((l1 - l0) * frac));
-				out[written * 2 + 1] = (short) (r0 + (int) ((r1 - r0) * frac));
-			} else if (p0 < s_pcm_len) {
-				out[written * 2] = s_pcm_buf[p0 * 2];
-				out[written * 2 + 1] = s_pcm_buf[p0 * 2 + 1];
-			} else {
-				out[written * 2] = out[written * 2 + 1] = 0;
-			}
-		}
-
-		written++;
-		s_resample_frac += ratio;
-
-		/* Advance integer part of input position */
-		{
-			int consumed = (int) s_resample_frac;
-			s_pcm_pos += consumed;
-			s_resample_frac -= consumed;
-		}
+		cd_pcm_emit(&s_pcm, out + 2 * written, s_output_rate);
+		++written;
 	}
 	return written;
 }
@@ -1265,9 +1210,7 @@ static int apply_pending_request(void)
 	if (generation == s_applied_request_generation)
 		return 0;
 	s_applied_request_generation = generation;
-	s_pcm_len = 0;
-	s_pcm_pos = 0;
-	s_resample_frac = 0.0;
+	cd_pcm_reset(&s_pcm);
 	pcm_ring_discard(&s_rb);
 	if (request.operation == RBA_REQUEST_STOP)
 		return 0;
@@ -2027,46 +1970,42 @@ void RBAEnable(void)
 
 /* ── Track control functions (multi-source) ──────────────────────────── */
 
-/* Find next audio track after the current one, wrapping around */
+int RBAFindAdjacentAudioTrack(int current, int direction)
+{
+	if (!s_initialised || (direction != 1 && direction != -1))
+		return 0;
+	if (current < 1 || current > s_num_tracks)
+		current = 1;
+	for (int i = 0; i < s_num_tracks; ++i) {
+		current += direction;
+		if (current < 1)
+			current = s_num_tracks;
+		else if (current > s_num_tracks)
+			current = 1;
+		if (RBAIsAudioTrack(current))
+			return current;
+	}
+	return 0;
+}
+
+static int play_adjacent_track(int direction)
+{
+	int current = __atomic_load_n(&s_logical_track, __ATOMIC_ACQUIRE);
+	return RBAPlayTrack(RBAFindAdjacentAudioTrack(current, direction));
+}
+
 int RBANextTrack(void)
 {
-	int i, start;
-	int logical_track = __atomic_load_n(&s_logical_track, __ATOMIC_ACQUIRE);
-	if (!s_initialised || s_num_tracks == 0) return -1;
-	start = (logical_track >= 1 && logical_track <= s_num_tracks)
-	            ? logical_track
-	            : 1;
-	for (i = 1; i <= s_num_tracks; i++) {
-		int idx = ((start - 1 + i) % s_num_tracks);
-		if (s_tracks[idx].type == 1)
-			return RBAPlayTrack(idx + 1);
-	}
-	return -1;
+	return play_adjacent_track(1);
 }
 
-/* Find previous audio track before the current one, wrapping around */
 int RBAPrevTrack(void)
 {
-	int i, start;
-	int logical_track = __atomic_load_n(&s_logical_track, __ATOMIC_ACQUIRE);
-	if (!s_initialised || s_num_tracks == 0) return -1;
-	start = (logical_track >= 1 && logical_track <= s_num_tracks)
-	            ? logical_track
-	            : 1;
-	for (i = 1; i <= s_num_tracks; i++) {
-		int idx = ((start - 1 - i + s_num_tracks) % s_num_tracks);
-		if (s_tracks[idx].type == 1)
-			return RBAPlayTrack(idx + 1);
-	}
-	return -1;
+	return play_adjacent_track(-1);
 }
 
-/* Play a specific audio track by number (1-based) */
 int RBAPlaySpecificTrack(int track)
 {
-	if (!s_initialised) return -1;
-	if (track < 1 || track > s_num_tracks) return -1;
-	if (s_tracks[track - 1].type != 1) return -1;
 	return RBAPlayTrack(track);
 }
 

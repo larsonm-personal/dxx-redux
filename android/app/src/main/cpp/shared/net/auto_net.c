@@ -6,34 +6,33 @@
 #include "auto_net.h"
 
 #if defined(ANDROID) || defined(__ANDROID__)
+#include <stdio.h>
 #include <string.h>
-#include "coop_save.h"
+#include "pstypes.h"
+#include "playsave_android_shared.h"
 #endif
 
 #ifdef ANDROID
 const char *auto_net_config_last_player(const char *current, const char *saved)
 {
-	int keep_saved = !current[0] || !strcmp(current, COOP_AUTOSAVE_CALLSIGN);
+	int keep_saved = !android_is_real_pilot_callsign(current);
 #ifdef __ANDROID__
 	keep_saved = keep_saved || auto_net_is_transient_callsign(current);
 #endif
 	if (!keep_saved)
 		return current;
-	return saved[0] && strcmp(saved, COOP_AUTOSAVE_CALLSIGN) ? saved : "";
+	return android_is_real_pilot_callsign(saved) ? saved : "";
 }
 #endif
 
 #ifdef __ANDROID__
 
-#include <limits.h>
 #include <SDL.h>
 
 #include "android_log.h"
-#include "args.h"
 #include "config.h"
 #include "console.h"
-#include "kconfig.h"
-#include "physfsx.h"
+#include "android_gamepad_config.h"
 #include "player.h"
 #include "playsave.h"
 #include "strutil.h"
@@ -90,89 +89,41 @@ int auto_net_is_transient_callsign(const char *callsign)
 	return auto_net_callsign[0] && callsign && !d_stricmp(callsign, auto_net_callsign);
 }
 
-static int auto_net_can_load_pilot_callsign(const char *callsign, int allow_transient)
+int auto_net_should_mirror_player_file(const char *callsign)
 {
-	return callsign && callsign[0] &&
-	       d_stricmp(callsign, COOP_AUTOSAVE_CALLSIGN) &&
-	       (allow_transient || !auto_net_is_transient_callsign(callsign));
+	return auto_net_is_transient_callsign(callsign) &&
+	       android_is_real_pilot_callsign(GameCfg.LastPlayer) &&
+	       d_stricmp(GameCfg.LastPlayer, callsign);
 }
 
-static int auto_net_is_real_pilot_callsign(const char *callsign)
-{
-	return auto_net_can_load_pilot_callsign(callsign, 0);
-}
-
-static int auto_net_find_fallback_pilot(char *callsign)
-{
-	char **list;
-	char **entry;
-	int found = 0;
-	static const char *const types[] = { ".plr", NULL };
-
-	if (!callsign)
-		return 0;
-	callsign[0] = '\0';
-	list = PHYSFSX_findFiles(GameArg.SysUsePlayersDir ? "Players/" : "", types);
-	if (!list)
-		return 0;
-	for (entry = list; *entry; entry++) {
-		char candidate[CALLSIGN_LEN + 1];
-		char filename[PATH_MAX];
-		char *dot = strstr(*entry, ".plr");
-		size_t len;
-
-		if (!dot || dot == *entry || dot[4])
-			continue;
-		len = (size_t) (dot - *entry);
-		if (len > CALLSIGN_LEN)
-			continue;
-		memset(candidate, 0, sizeof(candidate));
-		memcpy(candidate, *entry, len);
-		if (!auto_net_is_real_pilot_callsign(candidate))
-			continue;
-		snprintf(filename, sizeof(filename), GameArg.SysUsePlayersDir ? "Players/%s" : "%s", *entry);
-		if (!plr_is_selectable(filename))
-			continue;
-		strncpy(callsign, candidate, CALLSIGN_LEN);
-		callsign[CALLSIGN_LEN] = '\0';
-		found = 1;
-		break;
-	}
-	PHYSFS_freeList(list);
-	return found;
-}
-
-static int auto_net_load_prefs_from_callsign(const char *callsign, int allow_transient)
+static int auto_net_load_prefs_from_callsign(const char *callsign)
 {
 	char original[CALLSIGN_LEN + 1];
 	int result;
 
-	if (!auto_net_can_load_pilot_callsign(callsign, allow_transient))
-		return 0;
 	memcpy(original, Players[Player_num].callsign, sizeof(original));
-	strncpy(Players[Player_num].callsign, callsign, CALLSIGN_LEN);
-	Players[Player_num].callsign[CALLSIGN_LEN] = '\0';
+	strcpy(Players[Player_num].callsign, callsign);
 	result = read_player_file() == EZERO;
 	memcpy(Players[Player_num].callsign, original, sizeof(original));
-	if (result && !auto_net_is_transient_callsign(callsign)) {
-		strncpy(GameCfg.LastPlayer, callsign, CALLSIGN_LEN);
-		GameCfg.LastPlayer[CALLSIGN_LEN] = '\0';
-	}
 	return result;
 }
 
 static int auto_net_load_recent_pilot_prefs(void)
 {
 	char fallback[CALLSIGN_LEN + 1];
-	int last_is_transient = auto_net_is_transient_callsign(GameCfg.LastPlayer);
+	const char *last = GameCfg.LastPlayer;
+	int has_last = android_is_real_pilot_callsign(last);
+	int last_is_transient = has_last && auto_net_is_transient_callsign(last);
 
-	if (!last_is_transient && auto_net_load_prefs_from_callsign(GameCfg.LastPlayer, 0))
+	if (has_last && !last_is_transient && auto_net_load_prefs_from_callsign(last))
 		return 1;
-	if (auto_net_find_fallback_pilot(fallback))
-		return auto_net_load_prefs_from_callsign(fallback, 0);
-	if (last_is_transient)
-		return auto_net_load_prefs_from_callsign(GameCfg.LastPlayer, 1);
-	return 0;
+	if (android_find_fallback_pilot(fallback, auto_net_callsign)) {
+		if (!auto_net_load_prefs_from_callsign(fallback))
+			return 0;
+		strcpy(GameCfg.LastPlayer, fallback);
+		return 1;
+	}
+	return last_is_transient && auto_net_load_prefs_from_callsign(last);
 }
 
 int auto_create_pilot(void)
@@ -190,18 +141,12 @@ int auto_create_pilot(void)
 	strncpy(Players[Player_num].callsign, auto_net_callsign, CALLSIGN_LEN);
 	Players[Player_num].callsign[CALLSIGN_LEN] = 0;
 	loaded_recent_prefs = auto_net_load_recent_pilot_prefs();
-	if (!loaded_recent_prefs)
-		new_player_config();
-
-#ifdef ANDROID
 	if (!loaded_recent_prefs) {
-		extern void android_apply_gamepad_defaults(void);
-
+		new_player_config();
+#ifdef ANDROID
 		android_apply_gamepad_defaults();
-		/* Refresh the active input table after replacing new-pilot defaults */
-		kc_set_controls();
-	}
 #endif
+	}
 
 	write_player_file();
 	return 1;

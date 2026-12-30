@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "ogl_init.h"
 #include "ogl_gpu_timer_android.h"
 
 static int ready[3];
@@ -9,6 +10,8 @@ static int active;
 static int begins;
 static int reads;
 static int disjoint;
+static int allocations;
+static int fail_allocation;
 
 #define CHECK(condition)                                                                      \
 	do {                                                                                      \
@@ -21,6 +24,9 @@ static int disjoint;
 void glGenQueries(GLsizei count, GLuint *queries)
 {
 	CHECK(count == 3);
+	++allocations;
+	if (fail_allocation)
+		return;
 	for (int i = 0; i < count; ++i)
 		queries[i] = i + 1;
 }
@@ -46,6 +52,7 @@ void glGetQueryObjectuiv(GLuint query, GLenum name, GLuint *value)
 
 void glBeginQuery(GLenum target, GLuint query)
 {
+	CHECK(query >= 1 && query <= 3);
 	CHECK(target == 0x88BF && !active && !pending[query - 1]);
 	active = (int) query;
 	ready[query - 1] = 0;
@@ -61,31 +68,48 @@ void glEndQuery(GLenum target)
 
 int main(void)
 {
-	GLuint queries[3] = { 0 };
-	int write = 0, count = 0, in_flight = 0, gpu_us = 0;
-	struct android_ogl_gpu_timer_state state = {
-		queries, 3, &write, &count, &in_flight, &gpu_us
-	};
-	/* Several delayed GPU frames must fill the ring without forcing a result read */
+	/* Never begin query zero. Retry allocation on the next frame. */
+	fail_allocation = 1;
+	android_ogl_gpu_timer_begin_frame();
+	android_ogl_gpu_timer_end_frame();
+	CHECK(!begins && !active && allocations == 1);
+	fail_allocation = 0;
+
+	/* Several delayed GPU frames must fill the ring without forcing a result read. */
 	for (int frame = 0; frame < 12; ++frame) {
-		android_ogl_gpu_timer_begin_frame(&state);
-		android_ogl_gpu_timer_begin_frame(&state);
-		android_ogl_gpu_timer_end_frame(&state);
+		android_ogl_gpu_timer_begin_frame();
+		android_ogl_gpu_timer_begin_frame();
+		android_ogl_gpu_timer_end_frame();
 	}
-	CHECK(count == 3 && begins == 3 && reads == 0 && !in_flight);
-	/* Retire completed queries in order, recycle their slots, and survive wraparound */
+	CHECK(allocations == 2 && begins == 3 && reads == 0 && !active);
+	CHECK(pending[0] && pending[1] && pending[2]);
+
+	/* Retire in order, recycle each slot, and survive wraparound. */
 	for (int frame = 0; frame < 9; ++frame) {
-		int oldest = (write - count + 3) % 3;
+		const int oldest = frame % 3;
+		const int prior_gpu_us = g_gpu_time_us;
 		ready[oldest] = 1;
 		disjoint = frame == 8;
-		int prior_gpu_us = gpu_us;
-		android_ogl_gpu_timer_begin_frame(&state);
-		CHECK(gpu_us == (disjoint ? prior_gpu_us : (oldest + 1) * 1000));
-		CHECK(count == 2 && in_flight);
-		android_ogl_gpu_timer_end_frame(&state);
-		CHECK(count == 3 && !in_flight);
+		android_ogl_gpu_timer_begin_frame();
+		CHECK(g_gpu_time_us == (disjoint ? prior_gpu_us : (oldest + 1) * 1000));
+		CHECK(active == oldest + 1 && !pending[oldest]);
+		android_ogl_gpu_timer_end_frame();
+		CHECK(pending[oldest] && !active);
 	}
-	CHECK(reads == 9 && begins == 12);
+	CHECK(reads == 9 && begins == 12 && g_gpu_time_us == 2000);
+
+	/* A context can disappear between views. A late flip must not end
+	 * the old query or try to read results from that context. */
+	ready[0] = 1;
+	android_ogl_gpu_timer_begin_frame();
+	CHECK(active == 1);
+	active = pending[0] = pending[1] = pending[2] = 0;
+	android_ogl_gpu_timer_forget_context();
+	android_ogl_gpu_timer_end_frame();
+	CHECK(!g_gpu_time_us);
+	android_ogl_gpu_timer_begin_frame();
+	CHECK(active == 1 && allocations == 3);
+	android_ogl_gpu_timer_end_frame();
 	puts("PASS");
 	return 0;
 }

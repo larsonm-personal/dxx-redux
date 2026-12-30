@@ -167,9 +167,11 @@ static GLint u_debug_mode;
  * 3 = texcoord visualization */
 volatile int gles3_shim_debug_mode = 0;
 
-#define ATTR_POS      0 /* matches OGL_APOS */
-#define ATTR_COLOR    1 /* matches OGL_ACOLOR */
-#define ATTR_TEXCOORD 2 /* matches OGL_ATEXCOORD */
+#define ATTR_POS       0 /* matches OGL_APOS */
+#define ATTR_COLOR     1 /* matches OGL_ACOLOR */
+#define ATTR_TEXCOORD  2 /* matches OGL_ATEXCOORD */
+#define ATTR_TEXCOORD2 3 /* second texture in external merge shaders */
+#define ATTR_COUNT     4
 
 /* Vertex shader -- GLES 3.0 (ESSL 300) */
 static const char *vs_src =
@@ -274,37 +276,17 @@ static GLenum alpha_func_val = GL_ALWAYS;
 
 static float flat_color[4] = { 1, 1, 1, 1 };
 
-/* Client state for attribute arrays */
-static int vertex_array_enabled;
-static int color_array_enabled;
-static int texcoord_array_enabled;
+/* Each deferred pointer belongs to the buffer bound when it was specified */
+struct client_array {
+	GLint size;
+	GLenum type;
+	GLsizei stride;
+	const void *ptr;
+	GLuint buffer;
+	int enabled;
+};
 
-/* Deferred vertex array pointers */
-static GLint va_size;
-static GLenum va_type;
-static GLsizei va_stride;
-static const void *va_ptr;
-static GLuint va_buffer;
-
-static GLint ca_size;
-static GLenum ca_type;
-static GLsizei ca_stride;
-static const void *ca_ptr;
-static GLuint ca_buffer;
-
-static GLint ta_size;
-static GLenum ta_type;
-static GLsizei ta_stride;
-static const void *ta_ptr;
-static GLuint ta_buffer;
-
-static GLint ta2_size;
-static GLenum ta2_type;
-static GLsizei ta2_stride;
-static const void *ta2_ptr;
-static GLuint ta2_buffer;
-
-static int state_dirty = 1;
+static struct client_array client_arrays[ATTR_COUNT];
 static GLuint external_prog;
 static GLuint current_prog;
 static GLuint shim_vbo;
@@ -317,17 +299,10 @@ static int gl_type_size(GLenum type)
 		case GL_BYTE:
 		case GL_UNSIGNED_BYTE: return 1;
 		case GL_SHORT:
-		case GL_UNSIGNED_SHORT: return 2;
+		case GL_UNSIGNED_SHORT:
+		case GL_HALF_FLOAT: return 2;
 		default: return 4; /* GL_FLOAT, GL_INT, GL_UNSIGNED_INT */
 	}
-}
-
-static int client_array_bytes(int vertices, int size, GLenum type, int stride)
-{
-	const int packed = size * gl_type_size(type);
-	/* Attribute pointers may start inside an interleaved vertex. The final
-	 * vertex contributes only its attribute, never the trailing stride */
-	return vertices > 0 ? (vertices - 1) * (stride ? stride : packed) + packed : 0;
 }
 
 static struct gles3_shim_draw_stats draw_stats;
@@ -375,7 +350,6 @@ void gles3_shim_init(void)
 	mat4_identity(mv_stack.m[0]);
 	mat4_identity(proj_stack.m[0]);
 	mvp_dirty = 1;
-	state_dirty = 1;
 	external_prog = 0;
 	current_prog = 0;
 
@@ -386,17 +360,7 @@ void gles3_shim_init(void)
 	soft_surface_pass = 0;
 	flat_color[0] = flat_color[1] = flat_color[2] = flat_color[3] = 1.0f;
 
-	vertex_array_enabled = 0;
-	color_array_enabled = 0;
-	texcoord_array_enabled = 0;
-	va_buffer = 0;
-	ca_buffer = 0;
-	ta_buffer = 0;
-	ta2_size = 0;
-	ta2_type = GL_FLOAT;
-	ta2_stride = 0;
-	ta2_ptr = NULL;
-	ta2_buffer = 0;
+	memset(client_arrays, 0, sizeof(client_arrays));
 
 	GLuint vs = compile_shader(GL_VERTEX_SHADER, vs_src);
 	GLuint fs = compile_shader(GL_FRAGMENT_SHADER, fs_src);
@@ -475,7 +439,6 @@ void gles3_shim_shutdown(void)
 	}
 	current_prog = 0;
 	external_prog = 0;
-	state_dirty = 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -621,60 +584,53 @@ static void compute_mvp(void)
 /* Client-state vertex arrays                                          */
 /* ------------------------------------------------------------------ */
 
-void gles3_shim_enable_client_state(GLenum cap)
+static void set_client_state(GLenum cap, int enabled)
 {
 	switch (cap) {
-		case GL_VERTEX_ARRAY: vertex_array_enabled = 1; break;
-		case GL_COLOR_ARRAY: color_array_enabled = 1; break;
-		case GL_TEXTURE_COORD_ARRAY: texcoord_array_enabled = 1; break;
+		case GL_VERTEX_ARRAY: client_arrays[ATTR_POS].enabled = enabled; break;
+		case GL_COLOR_ARRAY: client_arrays[ATTR_COLOR].enabled = enabled; break;
+		case GL_TEXTURE_COORD_ARRAY: client_arrays[ATTR_TEXCOORD].enabled = enabled; break;
 	}
-	state_dirty = 1;
+}
+
+void gles3_shim_enable_client_state(GLenum cap)
+{
+	set_client_state(cap, 1);
 }
 
 void gles3_shim_disable_client_state(GLenum cap)
 {
-	switch (cap) {
-		case GL_VERTEX_ARRAY: vertex_array_enabled = 0; break;
-		case GL_COLOR_ARRAY: color_array_enabled = 0; break;
-		case GL_TEXTURE_COORD_ARRAY: texcoord_array_enabled = 0; break;
-	}
-	state_dirty = 1;
+	set_client_state(cap, 0);
+}
+
+static void set_array_pointer(int attribute, GLint size, GLenum type, GLsizei stride, const void *ptr)
+{
+	struct client_array *array = &client_arrays[attribute];
+	array->size = size;
+	array->type = type;
+	array->stride = stride;
+	array->ptr = ptr;
+	array->buffer = current_array_buffer;
 }
 
 void gles3_shim_vertex_pointer(GLint size, GLenum type, GLsizei stride, const void *ptr)
 {
-	va_size = size;
-	va_type = type;
-	va_stride = stride;
-	va_ptr = ptr;
-	va_buffer = current_array_buffer;
+	set_array_pointer(ATTR_POS, size, type, stride, ptr);
 }
 
 void gles3_shim_color_pointer(GLint size, GLenum type, GLsizei stride, const void *ptr)
 {
-	ca_size = size;
-	ca_type = type;
-	ca_stride = stride;
-	ca_ptr = ptr;
-	ca_buffer = current_array_buffer;
+	set_array_pointer(ATTR_COLOR, size, type, stride, ptr);
 }
 
 void gles3_shim_texcoord_pointer(GLint size, GLenum type, GLsizei stride, const void *ptr)
 {
-	ta_size = size;
-	ta_type = type;
-	ta_stride = stride;
-	ta_ptr = ptr;
-	ta_buffer = current_array_buffer;
+	set_array_pointer(ATTR_TEXCOORD, size, type, stride, ptr);
 }
 
 void gles3_shim_external_texcoord2_pointer(GLint size, GLenum type, GLsizei stride, const void *ptr)
 {
-	ta2_size = size;
-	ta2_type = type;
-	ta2_stride = stride;
-	ta2_ptr = ptr;
-	ta2_buffer = current_array_buffer;
+	set_array_pointer(ATTR_TEXCOORD2, size, type, stride, ptr);
 }
 
 /* ------------------------------------------------------------------ */
@@ -687,14 +643,12 @@ void gles3_shim_color4f(GLfloat r, GLfloat g, GLfloat b, GLfloat a)
 	flat_color[1] = g;
 	flat_color[2] = b;
 	flat_color[3] = a;
-	state_dirty = 1;
 }
 
 int gles3_shim_set_soft_surface_pass(int pass)
 {
 	const int previous = soft_surface_pass;
 	soft_surface_pass = pass >= 1 && pass <= 2 ? pass : 0;
-	state_dirty = 1;
 	return previous;
 }
 
@@ -707,7 +661,6 @@ int gles3_shim_set_binary_texture(int enabled)
 {
 	const int previous = binary_texture;
 	binary_texture = enabled != 0;
-	state_dirty = 1;
 	return previous;
 }
 
@@ -715,7 +668,6 @@ void gles3_shim_alpha_func(GLenum func, GLfloat ref)
 {
 	alpha_func_val = func;
 	alpha_ref = ref;
-	state_dirty = 1;
 }
 
 GLfloat gles3_shim_set_alpha_reference(GLfloat reference)
@@ -742,10 +694,8 @@ void gles3_shim_glEnable(GLenum cap)
 {
 	if (cap == GL_TEXTURE_2D) {
 		tex2d_enabled = 1;
-		state_dirty = 1;
 	} else if (cap == GL_ALPHA_TEST) {
 		alpha_test_enabled = 1;
-		state_dirty = 1;
 	} else {
 		glEnable(cap);
 	}
@@ -755,10 +705,8 @@ void gles3_shim_glDisable(GLenum cap)
 {
 	if (cap == GL_TEXTURE_2D) {
 		tex2d_enabled = 0;
-		state_dirty = 1;
 	} else if (cap == GL_ALPHA_TEST) {
 		alpha_test_enabled = 0;
-		state_dirty = 1;
 	} else {
 		glDisable(cap);
 	}
@@ -783,11 +731,9 @@ void gles3_shim_flush_state(void)
 	glUniform1i(u_binary_texture, binary_texture);
 	glUniform1i(u_soft_surface_pass, soft_surface_pass);
 
-	glUniform1i(u_use_color_attr, color_array_enabled);
+	glUniform1i(u_use_color_attr, client_arrays[ATTR_COLOR].enabled);
 	glUniform4fv(u_flat_color, 1, flat_color);
 	glUniform1i(u_debug_mode, gles3_shim_debug_mode);
-
-	state_dirty = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -803,12 +749,7 @@ void gles3_shim_use_external(GLuint prog)
 		if (mvp_dirty) compute_mvp();
 	} else {
 		external_prog = 0;
-		ta2_ptr = NULL;
-		ta2_size = 0;
-		ta2_stride = 0;
-		ta2_type = GL_FLOAT;
-		ta2_buffer = 0;
-		state_dirty = 1;
+		client_arrays[ATTR_TEXCOORD2] = (struct client_array) { 0 };
 	}
 }
 
@@ -841,11 +782,17 @@ GLuint gles3_shim_get_stream_vbo(void)
 
 void gles3_shim_log_merge_probe(unsigned int serial, const char *stage)
 {
+	const struct client_array *vertex = &client_arrays[ATTR_POS];
+	const struct client_array *color = &client_arrays[ATTR_COLOR];
+	const struct client_array *uv = &client_arrays[ATTR_TEXCOORD];
+	const struct client_array *uv2 = &client_arrays[ATTR_TEXCOORD2];
 	debug_log_force(DLOG_TEXTURE,
 	                "[mwall_create] serial=%u stage=%s shim_program=%u external=%u stream=%u vertex=%p/%u/%d/%d color=%p/%u/%d/%d uv=%p/%u/%d/%d uv2=%p/%u/%d/%d mvp_dirty=%d",
 	                serial, stage, current_prog, external_prog, shim_vbo,
-	                va_ptr, va_buffer, va_size, va_stride, ca_ptr, ca_buffer, ca_size, ca_stride,
-	                ta_ptr, ta_buffer, ta_size, ta_stride, ta2_ptr, ta2_buffer, ta2_size, ta2_stride, mvp_dirty);
+	                vertex->ptr, vertex->buffer, vertex->size, vertex->stride,
+	                color->ptr, color->buffer, color->size, color->stride,
+	                uv->ptr, uv->buffer, uv->size, uv->stride,
+	                uv2->ptr, uv2->buffer, uv2->size, uv2->stride, mvp_dirty);
 }
 
 static int probe_interleaved_client_arrays(void)
@@ -901,15 +848,7 @@ int gles3_shim_probe_vbo_arrays(void)
 		{ 0.4f, -0.4f, 0.0f, 1.0f, 0.0f },
 		{ 0.0f, 0.4f, 0.0f, 0.5f, 1.0f }
 	};
-	struct {
-		GLint size;
-		GLenum type;
-		GLsizei stride;
-		const void *ptr;
-		GLuint buffer;
-	} saved_va = { va_size, va_type, va_stride, va_ptr, va_buffer },
-	  saved_ca = { ca_size, ca_type, ca_stride, ca_ptr, ca_buffer },
-	  saved_ta = { ta_size, ta_type, ta_stride, ta_ptr, ta_buffer };
+	struct client_array saved_arrays[ATTR_COUNT];
 	GLint previous_buffer;
 	GLint previous_framebuffer;
 	GLint previous_copy_read_buffer;
@@ -934,15 +873,12 @@ int gles3_shim_probe_vbo_arrays(void)
 	int saved_mvp_dirty = mvp_dirty;
 	int saved_tex2d_enabled = tex2d_enabled;
 	int saved_alpha_test_enabled = alpha_test_enabled;
-	int saved_vertex_enabled = vertex_array_enabled;
-	int saved_color_enabled = color_array_enabled;
-	int saved_texcoord_enabled = texcoord_array_enabled;
-	int saved_state_dirty = state_dirty;
 	GLint observed_buffer;
 	int passed;
 
 	if (external_prog)
 		return 0;
+	memcpy(saved_arrays, client_arrays, sizeof(saved_arrays));
 	memcpy(saved_mvp, mvp, sizeof(saved_mvp));
 	memcpy(saved_flat_color, flat_color, sizeof(saved_flat_color));
 	while (glGetError() != GL_NO_ERROR);
@@ -987,7 +923,6 @@ int gles3_shim_probe_vbo_arrays(void)
 	tex2d_enabled = 0;
 	alpha_test_enabled = 0;
 	flat_color[0] = flat_color[1] = flat_color[2] = flat_color[3] = 1.0f;
-	state_dirty = 1;
 	glGenBuffers(1, &probe_vbo);
 	gles3_shim_bind_buffer(GL_ARRAY_BUFFER, probe_vbo);
 	glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
@@ -1020,24 +955,7 @@ int gles3_shim_probe_vbo_arrays(void)
 	glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &observed_buffer);
 	passed = passed && current_array_buffer == 0 && observed_buffer == 0;
 
-	va_size = saved_va.size;
-	va_type = saved_va.type;
-	va_stride = saved_va.stride;
-	va_ptr = saved_va.ptr;
-	va_buffer = saved_va.buffer;
-	ca_size = saved_ca.size;
-	ca_type = saved_ca.type;
-	ca_stride = saved_ca.stride;
-	ca_ptr = saved_ca.ptr;
-	ca_buffer = saved_ca.buffer;
-	ta_size = saved_ta.size;
-	ta_type = saved_ta.type;
-	ta_stride = saved_ta.stride;
-	ta_ptr = saved_ta.ptr;
-	ta_buffer = saved_ta.buffer;
-	vertex_array_enabled = saved_vertex_enabled;
-	color_array_enabled = saved_color_enabled;
-	texcoord_array_enabled = saved_texcoord_enabled;
+	memcpy(client_arrays, saved_arrays, sizeof(client_arrays));
 	mv_stack = saved_mv_stack;
 	proj_stack = saved_proj_stack;
 	cur_stack = saved_cur_stack;
@@ -1046,7 +964,6 @@ int gles3_shim_probe_vbo_arrays(void)
 	tex2d_enabled = saved_tex2d_enabled;
 	alpha_test_enabled = saved_alpha_test_enabled;
 	memcpy(flat_color, saved_flat_color, sizeof(flat_color));
-	state_dirty = saved_state_dirty;
 	gles3_shim_bind_buffer(GL_ARRAY_BUFFER, (GLuint) previous_buffer);
 	gles3_shim_delete_buffers(1, &probe_vbo);
 	gles3_shim_bind_buffer(GL_COPY_READ_BUFFER, (GLuint) previous_copy_read_buffer);
@@ -1070,172 +987,90 @@ int gles3_shim_probe_vbo_arrays(void)
 /* Draw wrapper                                                        */
 /* ------------------------------------------------------------------ */
 
+/* GLES 3.0 uses buffer objects for vertex data. Pack the active client
+ * arrays into a single stream, preserving each array's original stride */
+static int upload_client_arrays(const struct gles3_shim_array_source *sources, int count, int vertices,
+                                struct gles3_shim_stream_range *ranges)
+{
+	int total = 0;
+	for (int i = 0; i < count; ++i) {
+		if (!sources[i].active)
+			continue;
+		const struct client_array *array = &client_arrays[i];
+		if (array->size < 1 || array->size > 4 ||
+		    !gles3_shim_append_stream_range(vertices, array->size * gl_type_size(array->type),
+		                                    array->stride, &total, &ranges[i])) {
+			LOGE("Invalid client array dimensions for attribute %d", i);
+			return 0;
+		}
+	}
+
+	gles3_shim_reserve_stream_data(total);
+	int end = 0;
+	for (int i = 0; i < count; ++i) {
+		if (!sources[i].active)
+			continue;
+		const struct gles3_shim_stream_range range = ranges[i];
+		if (range.offset > end)
+			memset(shim_stream_data + end, 0, range.offset - end);
+		memcpy(shim_stream_data + range.offset, client_arrays[i].ptr, range.bytes);
+		end = range.offset + range.bytes;
+	}
+	gles3_shim_bind_buffer(GL_ARRAY_BUFFER, shim_vbo);
+	if (total)
+		glBufferData(GL_ARRAY_BUFFER, total, shim_stream_data, GL_STREAM_DRAW);
+	return 1;
+}
+
 void gles3_shim_draw_arrays(GLenum mode, GLint first, GLsizei count)
 {
-	GLint previous_buffer;
-	GLuint draw_buffer = 0;
-	int va_active = external_prog ? (va_ptr != NULL || va_buffer != 0) : vertex_array_enabled && (va_ptr != NULL || va_buffer != 0);
-	int ca_active = external_prog ? (ca_ptr != NULL || ca_buffer != 0) : color_array_enabled && (ca_ptr != NULL || ca_buffer != 0);
-	int ta_active = external_prog ? (ta_ptr != NULL || ta_buffer != 0) : texcoord_array_enabled && (ta_ptr != NULL || ta_buffer != 0);
-	int ta2_active = external_prog && (ta2_ptr != NULL || ta2_buffer != 0);
-	const struct gles3_shim_array_source sources[] = {
-		{ va_active, va_buffer },
-		{ ca_active, ca_buffer },
-		{ ta_active, ta_buffer },
-		{ ta2_active, ta2_buffer }
-	};
-	int source_kind = gles3_shim_choose_array_source(sources, 4, &draw_buffer);
+	if (first < 0 || count <= 0 || first > INT_MAX - count)
+		return;
 
-	previous_buffer = (GLint) current_array_buffer;
+	/* Merge shaders specify their own arrays, including a second UV set.
+	 * An offset of zero is valid when a caller's VBO was bound */
+	const int attributes = external_prog ? ATTR_COUNT : ATTR_TEXCOORD2;
+	struct gles3_shim_array_source sources[ATTR_COUNT];
+	for (int i = 0; i < attributes; ++i) {
+		const struct client_array *array = &client_arrays[i];
+		sources[i].active = (external_prog || array->enabled) && (array->ptr || array->buffer);
+		sources[i].buffer = array->buffer;
+	}
 
+	GLuint draw_buffer;
+	const int source_kind = gles3_shim_choose_array_source(sources, attributes, &draw_buffer);
 	if (source_kind == GLES3_SHIM_ARRAY_SOURCE_REJECT) {
 		LOGE("Rejected draw with mixed client arrays or array-buffer bindings");
 		return;
 	}
-	draw_stats.calls++;
-	if (mode == GL_LINES) draw_stats.line_vertices += count;
-	if (mode == GL_TRIANGLES || mode == GL_TRIANGLE_FAN) draw_stats.triangle_vertices += count;
+
+	const GLuint previous_buffer = current_array_buffer;
+	struct gles3_shim_stream_range ranges[ATTR_COUNT];
+	if (source_kind == GLES3_SHIM_ARRAY_SOURCE_BUFFER)
+		gles3_shim_bind_buffer(GL_ARRAY_BUFFER, draw_buffer);
+	else if (!upload_client_arrays(sources, attributes, first + count, ranges))
+		return;
 
 	if (!external_prog)
 		gles3_shim_flush_state();
-
-	if (source_kind == GLES3_SHIM_ARRAY_SOURCE_BUFFER) {
-		gles3_shim_bind_buffer(GL_ARRAY_BUFFER, draw_buffer);
-		if (va_active) {
-			glVertexAttribPointer(ATTR_POS, va_size, va_type, GL_FALSE, va_stride, va_ptr);
-			glEnableVertexAttribArray(ATTR_POS);
-		} else {
-			glDisableVertexAttribArray(ATTR_POS);
+	for (int i = 0; i < attributes; ++i) {
+		if (!sources[i].active) {
+			glDisableVertexAttribArray(i);
+			continue;
 		}
-		if (ca_active) {
-			glVertexAttribPointer(ATTR_COLOR, ca_size, ca_type, GL_FALSE, ca_stride, ca_ptr);
-			glEnableVertexAttribArray(ATTR_COLOR);
-		} else {
-			glDisableVertexAttribArray(ATTR_COLOR);
-		}
-		if (ta_active) {
-			glVertexAttribPointer(ATTR_TEXCOORD, ta_size, ta_type, GL_FALSE, ta_stride, ta_ptr);
-			glEnableVertexAttribArray(ATTR_TEXCOORD);
-		} else {
-			glDisableVertexAttribArray(ATTR_TEXCOORD);
-		}
-		if (external_prog) {
-			if (ta2_active) {
-				glVertexAttribPointer(3, ta2_size, ta2_type, GL_FALSE, ta2_stride, ta2_ptr);
-				glEnableVertexAttribArray(3);
-			} else {
-				glDisableVertexAttribArray(3);
-			}
-		}
-		glDrawArrays(mode, first, count);
-		gles3_shim_bind_buffer(GL_ARRAY_BUFFER, (GLuint) previous_buffer);
-		if (external_prog)
-			glDisableVertexAttribArray(3);
-		return;
+		const struct client_array *array = &client_arrays[i];
+		const void *ptr = source_kind == GLES3_SHIM_ARRAY_SOURCE_BUFFER
+		                      ? array->ptr
+		                      : (const void *) (intptr_t) ranges[i].offset;
+		glVertexAttribPointer(i, array->size, array->type, GL_FALSE, array->stride, ptr);
+		glEnableVertexAttribArray(i);
 	}
 
-	if (!external_prog) {
-		/* GLES 3.0 requires vertex data in buffer objects -- no client-side
-		 * arrays.  Upload the deferred client pointers to our streaming VBO. */
-		GLsizei nverts = first + count;
-		int va_bytes = (vertex_array_enabled && va_ptr) ? client_array_bytes(nverts, va_size, va_type, va_stride) : 0;
-		int ca_bytes = (color_array_enabled && ca_ptr) ? client_array_bytes(nverts, ca_size, ca_type, ca_stride) : 0;
-		int ta_bytes = (texcoord_array_enabled && ta_ptr) ? client_array_bytes(nverts, ta_size, ta_type, ta_stride) : 0;
-		int total = va_bytes + ca_bytes + ta_bytes;
-		int off = 0;
-
-		gles3_shim_bind_buffer(GL_ARRAY_BUFFER, shim_vbo);
-		gles3_shim_reserve_stream_data(total);
-
-		if (va_bytes) {
-			memcpy(shim_stream_data + off, va_ptr, va_bytes);
-			glVertexAttribPointer(ATTR_POS, va_size, va_type, GL_FALSE,
-			                      va_stride, (const void *) (intptr_t) off);
-			glEnableVertexAttribArray(ATTR_POS);
-			off += va_bytes;
-		} else {
-			glDisableVertexAttribArray(ATTR_POS);
-		}
-
-		if (ca_bytes) {
-			memcpy(shim_stream_data + off, ca_ptr, ca_bytes);
-			glVertexAttribPointer(ATTR_COLOR, ca_size, ca_type, GL_FALSE,
-			                      ca_stride, (const void *) (intptr_t) off);
-			glEnableVertexAttribArray(ATTR_COLOR);
-			off += ca_bytes;
-		} else {
-			glDisableVertexAttribArray(ATTR_COLOR);
-		}
-
-		if (ta_bytes) {
-			memcpy(shim_stream_data + off, ta_ptr, ta_bytes);
-			glVertexAttribPointer(ATTR_TEXCOORD, ta_size, ta_type, GL_FALSE,
-			                      ta_stride, (const void *) (intptr_t) off);
-			glEnableVertexAttribArray(ATTR_TEXCOORD);
-			off += ta_bytes;
-		} else {
-			glDisableVertexAttribArray(ATTR_TEXCOORD);
-		}
-		if (total > 0)
-			glBufferData(GL_ARRAY_BUFFER, total, shim_stream_data, GL_STREAM_DRAW);
-	} else {
-		GLsizei nverts = first + count;
-		int va_bytes = va_ptr ? client_array_bytes(nverts, va_size, va_type, va_stride) : 0;
-		int ca_bytes = ca_ptr ? client_array_bytes(nverts, ca_size, ca_type, ca_stride) : 0;
-		int ta_bytes = ta_ptr ? client_array_bytes(nverts, ta_size, ta_type, ta_stride) : 0;
-		int ta2_bytes = ta2_ptr ? client_array_bytes(nverts, ta2_size, ta2_type, ta2_stride) : 0;
-		int total = va_bytes + ca_bytes + ta_bytes + ta2_bytes;
-		int off = 0;
-
-		gles3_shim_bind_buffer(GL_ARRAY_BUFFER, shim_vbo);
-		gles3_shim_reserve_stream_data(total);
-
-		if (va_bytes) {
-			memcpy(shim_stream_data + off, va_ptr, va_bytes);
-			glVertexAttribPointer(ATTR_POS, va_size, va_type, GL_FALSE,
-			                      va_stride, (const void *) (intptr_t) off);
-			glEnableVertexAttribArray(ATTR_POS);
-			off += va_bytes;
-		} else {
-			glDisableVertexAttribArray(ATTR_POS);
-		}
-
-		if (ca_bytes) {
-			memcpy(shim_stream_data + off, ca_ptr, ca_bytes);
-			glVertexAttribPointer(ATTR_COLOR, ca_size, ca_type, GL_FALSE,
-			                      ca_stride, (const void *) (intptr_t) off);
-			glEnableVertexAttribArray(ATTR_COLOR);
-			off += ca_bytes;
-		} else {
-			glDisableVertexAttribArray(ATTR_COLOR);
-		}
-
-		if (ta_bytes) {
-			memcpy(shim_stream_data + off, ta_ptr, ta_bytes);
-			glVertexAttribPointer(ATTR_TEXCOORD, ta_size, ta_type, GL_FALSE,
-			                      ta_stride, (const void *) (intptr_t) off);
-			glEnableVertexAttribArray(ATTR_TEXCOORD);
-			off += ta_bytes;
-		} else {
-			glDisableVertexAttribArray(ATTR_TEXCOORD);
-		}
-
-		if (ta2_bytes) {
-			memcpy(shim_stream_data + off, ta2_ptr, ta2_bytes);
-			glVertexAttribPointer(3, ta2_size, ta2_type, GL_FALSE,
-			                      ta2_stride, (const void *) (intptr_t) off);
-			glEnableVertexAttribArray(3);
-			off += ta2_bytes;
-		} else {
-			glDisableVertexAttribArray(3);
-		}
-		if (total > 0)
-			glBufferData(GL_ARRAY_BUFFER, total, shim_stream_data, GL_STREAM_DRAW);
-	}
-
+	draw_stats.calls++;
+	if (mode == GL_LINES) draw_stats.line_vertices += count;
+	if (mode == GL_TRIANGLES || mode == GL_TRIANGLE_FAN) draw_stats.triangle_vertices += count;
 	glDrawArrays(mode, first, count);
-
-	gles3_shim_bind_buffer(GL_ARRAY_BUFFER, (GLuint) previous_buffer);
+	gles3_shim_bind_buffer(GL_ARRAY_BUFFER, previous_buffer);
 	if (external_prog)
-		glDisableVertexAttribArray(3);
+		glDisableVertexAttribArray(ATTR_TEXCOORD2);
 }

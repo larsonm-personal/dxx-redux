@@ -10,6 +10,14 @@ import java.io.File
 
 class GameFileFormatsTest {
     @Test
+    fun bothHmiExtensionsUseTheHmpDecoder() {
+        for (name in listOf("song.hmp", "SONG.HMQ", "song.Hmp")) {
+            assertTrue(GameFileFormats.isHmpExtension(GameFileFormats.extensionOf(name)))
+        }
+        assertFalse(GameFileFormats.isHmpExtension("mid"))
+    }
+
+    @Test
     fun admitsSupportedImportArchiveNames() {
         for (extension in listOf("zip", "7z", "rar", "sit", "hqx")) {
             for (suffix in listOf(
@@ -39,7 +47,7 @@ class GameFileFormatsTest {
         for ((descriptor, level) in listOf("msn" to "rdl", "mn2" to "rl2")) {
             for ((origins, first) in listOf("1" to 1, "2" to 2, "1,2" to 1, "2,1" to 2)) {
                 val parsed =
-                    GameFileFormats.parseMissionDescriptor(
+                    MissionDescriptorPolicy.parse(
                         "sample.$descriptor",
                         "name = Sample\nnum_levels = 2\none.$level\ntwo.$level\nnum_secrets = 1\nsecret.$level,$origins\n",
                     )
@@ -49,7 +57,7 @@ class GameFileFormatsTest {
             for (token in listOf("", "bad", "2147483648", "-2147483649", "4294967297", "0", "-1", "3")) {
                 for (origins in listOf(token, "$token,2", "1,$token", "1,$token,2")) {
                     val parsed =
-                        GameFileFormats.parseMissionDescriptor(
+                        MissionDescriptorPolicy.parse(
                             "sample.$descriptor",
                             "name = Sample\nnum_levels = 2\none.$level\ntwo.$level\nnum_secrets = 1\nsecret.$level,$origins\n",
                         )
@@ -108,7 +116,7 @@ class GameFileFormatsTest {
     @Test
     fun parsesMissionDescriptorsWithDeclaredLevelsAndGameHints() {
         val mission =
-            GameFileFormats.parseMissionDescriptor(
+            MissionDescriptorPolicy.parse(
                 "missions/Uneasy4.mn2",
                 """
                 name = Uneasy 4
@@ -141,7 +149,7 @@ class GameFileFormatsTest {
     @Test
     fun parsesExplicitMissionModeFlagsWithoutReadmeInterpretation() {
         val mission =
-            GameFileFormats.parseMissionDescriptor(
+            MissionDescriptorPolicy.parse(
                 "headband.mn2",
                 """
                 name = Headband
@@ -161,7 +169,7 @@ class GameFileFormatsTest {
     @Test
     fun stripsInlineCommentsFromMissionDescriptorLevelLists() {
         val mission =
-            GameFileFormats.parseMissionDescriptor(
+            MissionDescriptorPolicy.parse(
                 "missions/HUMIL2.MSN",
                 """
                 name = Humility ver1.2
@@ -182,7 +190,7 @@ class GameFileFormatsTest {
     @Test
     fun acceptsSeveralEntryLevelsForOneSecretLevel() {
         val mission =
-            GameFileFormats.parseMissionDescriptor(
+            MissionDescriptorPolicy.parse(
                 "KKR.MN2",
                 """
                 name = Kryllidian Krusade

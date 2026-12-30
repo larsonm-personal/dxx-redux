@@ -164,9 +164,13 @@ function Invoke-SecretAreaDump {
     $targetDir = Split-Path -Parent $OutPath
     New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
     Write-Host "Secret-area baseline: dumping $Name ($DataEdition)"
-    & $Exe -hogdir $ResolvedDataDir -secretarea-json-out $OutPath | Out-Host
+    & $Exe -hogdir $ResolvedDataDir -secretarea-json-out $OutPath -showmeminfo 2>&1 |
+        Tee-Object -Variable diagnostics | Out-Host
     if ($LASTEXITCODE -ne 0) {
         throw "Secret-area dump failed for $Name"
+    }
+    if ($diagnostics -match 'Warning: MEM:|MEM_FREE_NULL|MEM_LEAKAGE') {
+        throw "Secret-area dump reported a memory cleanup failure for $Name"
     }
     $dump = Get-Content -LiteralPath $OutPath -Raw | ConvertFrom-Json
     Write-CanonicalJsonFile -Value $dump -Path $OutPath

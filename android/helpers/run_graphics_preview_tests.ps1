@@ -53,7 +53,7 @@ try {
             $template = Get-Content (Join-Path $script:ANDROID_ROOT 'game_scripts/test_graphics_preview_eligibility.jsonc') -Raw
             $action = if ($kind -eq 'robot') { 'launch_base_robot_preview' } else { 'launch_random_level_preview' }
             $hog = if ($gameId -eq 'd1') { 'descent.hog' } else { 'descent2.hog' }
-            $steps = $template.Replace('${PREVIEW_ACTION}', $action).Replace('${GAME}', $gameId).Replace('${BASE_HOG}', $hog) | ConvertFrom-Json -NoEnumerate
+            $steps = $template.Replace('${PREVIEW_ACTION}', $action).Replace('${GAME}', $gameId).Replace('${BASE_HOG}', $hog) | ConvertFrom-CompatibleJsonValue
             $scriptPath = Join-Path $outputDirectory "$caseName.json"
             ConvertTo-Json -InputObject $steps -Depth 30 | Set-Content $scriptPath -Encoding utf8NoBOM
             Invoke-PreviewDevice @('push', $scriptPath, '/data/local/tmp/graphics_preview.json') | Out-Null
@@ -75,6 +75,14 @@ try {
             if (-not $first.level_preview.active -or $first.msaa.flip_serial -le 0) { throw 'No live preview frames' }
             if ($first.graphics_safety.phase -ne 'disabled') { throw 'Preview initialized graphics confirmation' }
             $first | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputDirectory "$caseName-before.json") -Encoding utf8NoBOM
+            $selection = Read-PreviewJson "files/${kind}_preview_smoke_selection.json"
+            $requestId = [guid]$selection.request_id
+            $cachePath = "cache/${kind}_preview/$requestId"
+            $request = Read-PreviewJson "$cachePath/request.json"
+            if ($request.game -cne $gameId -or $request.request_id -cne $selection.request_id -or
+                $request.schema -cne "dxx-$kind-preview-request-v1") {
+                throw "Active preview request does not match $caseName"
+            }
             $record = Assert-PreviewRecord
             $configs = @{}
             foreach ($path in @('files/descent.cfg', 'files/d1x-redux/descent.cfg', 'files/d2x-redux/descent.cfg')) {
@@ -101,6 +109,7 @@ try {
             $after | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputDirectory "$caseName-after.json") -Encoding utf8NoBOM
             Invoke-PreviewDevice @('shell', 'input', 'keyevent', 'KEYCODE_BACK') | Out-Null
             if (-not (Wait-SetupActivityReady)) { throw 'Preview did not return to launcher' }
+            Invoke-PreviewDevice @('shell', 'run-as', $script:PACKAGE, 'test', '!', '-e', $cachePath) | Out-Null
             Assert-PreviewRecord | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $outputDirectory "$caseName-record.json") -Encoding utf8NoBOM
             foreach ($path in $configs.Keys) {
                 if ((Invoke-PreviewDevice @('shell', 'run-as', $script:PACKAGE, 'cat', $path)) -cne $configs[$path]) { throw "Preview rewrote staged config: $path" }

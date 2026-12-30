@@ -1,0 +1,223 @@
+{
+  "scope": "GuideBot normal-exit regressions",
+  "reasons": {
+    "missing_member": "The advertised level file is absent from the selected package.",
+    "missing_textures": "Forest declares replacement textures absent from this package.",
+    "no_authored_exit": "The audited XL original has no wall or object exit action.",
+    "no_normal_exit": "The original contains no ordinary or secret exit trigger.",
+    "secret_exit_only": "The original contains secret exits only.",
+    "sealed_normal_exit": "The only ordinary exit is a locked reactor door with no operable alternative. The classic level has no reachable reactor or boss to release it."
+  },
+  "editions": [
+    {
+      "archive": "bratmaze.zip",
+      "archive_sha256": "8c9842c50d8f5f88b3baf3b880e8c78c03c24b5eb4a67972d16f44f1c4a443eb",
+      "metadata_sha256": "01c3b782c0d0e89ddae4865154238b7ad3eb674716b3819f9f771e4d8b04e232",
+      "levels": [
+        {"target_index": 0, "descriptor": "bratmaze.msn", "ordinal": 5, "member": "serenity.rdl", "reason": "no_normal_exit", "member_sha256": "96b7eda0c174ce36f90a43ed8b83cc54fe5cee45d6d064bddc7ac433dc0601c4", "trigger_count": 100, "d1_trigger_flag_counts": {"1": 8, "64": 91, "65": 1}}
+      ]
+    },
+    {
+      "archive": "d2xxl_downloads/BoilingPoint-XL.zip",
+      "archive_sha256": "0994e8a70a91988a5ecf9a05f593b6960514a6579a9fa2fe762138808775f5f8",
+      "levels": [
+        {"target_index": 0, "descriptor": "boilpnt.mn2", "ordinal": 7, "member": "control2.rl2", "reason": "no_authored_exit", "member_sha256": "cfdfdd6d46eb2a4e933478f9ae37ea5cd7533ec2f7e53e649221fb6fc67c30ef", "wall_exit_actions": 0, "object_exit_actions": 0}
+      ]
+    },
+    {
+      "archive": "d2xxl_downloads/boilpnt.7z",
+      "archive_sha256": "c16004c8e08354bd554f629a1f29f060207dbfbb5ff9786f73ab5a55ccba25d2",
+      "levels": [
+        {"target_index": 0, "descriptor": "boilpnt.mn2", "ordinal": 7, "member": "control2.rl2", "reason": "no_authored_exit", "member_sha256": "28a21f68d71a7c76e2ed63da036e07f3d7e8522c9437ea49f01ad5b38ee2693c", "wall_exit_actions": 0, "object_exit_actions": 0}
+      ]
+    },
+    {
+      "archive": "d2xxl_downloads/eaf.7z",
+      "archive_sha256": "5c84f123edb1d9d593b22f136b092fe57fc0934f0c782f0e341b2356f5944ead",
+      "metadata_sha256": "a07a421a5bd74243cd80eae444170f7a4cae00c10ec99ebe8696669409e4f77c",
+      "levels": [
+        {"target_index": 0, "descriptor": "eaf.mn2", "ordinal": 5, "member": "encoun5.rl2", "reason": "no_normal_exit", "member_sha256": "ed43adfb1655a78e1d24a0f3ae5260380159b12c00481872c22f18c6d9ed9f48", "trigger_count": 0}
+      ]
+    },
+    {
+      "archive": "d2xxl_downloads/levelpack.7z",
+      "archive_sha256": "b4b519dc5755b795fd49cc3786a0421b96cd099dcc8f002925ddfd7c038b2719",
+      "metadata_sha256": "04141ae447c75bfbc6e7c399f2229744aa1a5803e21f269821a317c863216902",
+      "levels": [
+        {"target_index": 0, "descriptor": "1999mg.mn2", "ordinal": 0, "member": "1999mg.rl2", "reason": "no_normal_exit", "member_sha256": "6c322e30a7287d88763a122a93c7ea2647725671bc7d4dbee0c45dad2e3ccba6", "trigger_count": 0},
+        {"target_index": 7, "descriptor": "acat-xl.mn2", "ordinal": 0, "member": "acat-xl.rl2", "reason": "no_authored_exit", "member_sha256": "b59c381c079eddeae4934ab99ca8e81e5795f30055aca0206490525d49ef1e16", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 12, "descriptor": "ambushed.mn2", "ordinal": 0, "member": "ambushed.rl2", "reason": "no_normal_exit", "member_sha256": "b0eb32d50cade44461f430c01b8680d89c27bc9ba829464fc525a0f3f59b1443", "trigger_count": 0},
+        {"target_index": 18, "descriptor": "ariel.mn2", "ordinal": 0, "member": "ariel.rl2", "reason": "sealed_normal_exit", "member_sha256": "1147a94f5d7026585903bfbb1be5e1f15dcfa4a41b17ecf30b5393bbbc6d0af6", "exit_face": [251, 4], "reactor_rooms": [462]},
+        {"target_index": 19, "descriptor": "azure.mn2", "ordinal": 0, "member": "azure.rl2", "reason": "no_normal_exit", "member_sha256": "4ecd3b787905e7183b447e795f48489eaffa6e75c210a80b96aca8d6ec3a2dfd", "trigger_count": 0},
+        {"target_index": 20, "descriptor": "azurewps.mn2", "ordinal": 0, "member": "azure.rl2", "reason": "no_normal_exit", "member_sha256": "0f4e5aadc0b47d89be17a1ff6920cac196b6c79b7f8e10cb68b1515f7f551d6e", "trigger_count": 0},
+        {"target_index": 26, "descriptor": "biohzrd.mn2", "ordinal": 0, "member": "biohzrd.rl2", "reason": "no_authored_exit", "member_sha256": "3c54bc1a6aceac7c76a18755227c0f3a3ccae56c113a21fc2a4aa09d0c238c61", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 27, "descriptor": "boilpnt.mn2", "ordinal": 7, "member": "control2.rl2", "reason": "no_authored_exit", "member_sha256": "cfdfdd6d46eb2a4e933478f9ae37ea5cd7533ec2f7e53e649221fb6fc67c30ef", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 28, "descriptor": "booyah.mn2", "ordinal": 0, "member": "booyah.rl2", "reason": "no_normal_exit", "member_sha256": "1e0d8cffc65aa012424db3dce4c9cb5ef621f62515ea2d39811951b861d16e9e", "trigger_count": 0},
+        {"target_index": 32, "descriptor": "bttlheat.mn2", "ordinal": 0, "member": "bttlheat.rl2", "reason": "no_authored_exit", "member_sha256": "305f03df5512d09e89cca3f0f4cf3d75ff3a42662d13de358e2f2153f03ce9e5", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 33, "descriptor": "bttlhtur.mn2", "ordinal": 0, "member": "bttlhtur.rl2", "reason": "no_authored_exit", "member_sha256": "1e397a239c0bdb9f33852e46957b18fc62fb04a9d8ceed70eebe14dfe568b4dd", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 35, "descriptor": "circmax.mn2", "ordinal": 0, "member": "circmax.rl2", "reason": "no_normal_exit", "member_sha256": "d5560837b5a136bf5fa37cceafb1026c0ed349f585f91b476c46211de799afc1", "trigger_count": 0},
+        {"target_index": 38, "descriptor": "colossus.msn", "ordinal": 0, "member": "colossus.rdl", "reason": "no_normal_exit", "member_sha256": "47ddb2ccc5d268784e070007a6d1c174026a655476fb21176119cd62448b2682", "trigger_count": 0},
+        {"target_index": 42, "descriptor": "crown.mn2", "ordinal": 0, "member": "crown.rl2", "reason": "no_normal_exit", "member_sha256": "12a7eb307ca61a6e0f1f01b93797ab26fe1d90eca7107028a750accddd426eef", "trigger_count": 0},
+        {"target_index": 43, "descriptor": "crownx.mn2", "ordinal": 0, "member": "crownx.rl2", "reason": "no_authored_exit", "member_sha256": "133b35216f4e537a46abb8735bd86a992f300656b3d8ca5d7f3c52ee0b944eec", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 55, "descriptor": "dam.mn2", "ordinal": 0, "member": "dam.rl2", "reason": "no_normal_exit", "member_sha256": "1a93e979ca79cc404d78b7ea5cb9222a7938637db2f7daab832d82f9d030f771", "trigger_count": 14, "trigger_types": [9, 9, 10, 10, 9, 9, 10, 9, 10, 9, 9, 9, 9, 10]},
+        {"target_index": 66, "descriptor": "dmnsions.mn2", "ordinal": 0, "member": "dmnsions.rl2", "reason": "no_normal_exit", "member_sha256": "0b7bac9501b9006b83e2b3c2ec74557bde0cc256c8ef351d1c128991b88fd1bc", "trigger_count": 2, "trigger_types": [9, 9]},
+        {"target_index": 67, "descriptor": "dogfight.mn2", "ordinal": 0, "member": "dogfight.rl2", "reason": "no_authored_exit", "member_sha256": "dca441935b481954362de3e32e8bacbd8ae66020ec8e20f46d6d88b71dab21b9", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 77, "descriptor": "emtombz.mn2", "ordinal": 0, "member": "emtombz.rl2", "reason": "no_authored_exit", "member_sha256": "771c2e519ef0d6599b2fd1f12ba5f9b8bfd5afd2c5e6ff75c82512f2ac5195bf", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 81, "descriptor": "etombz.mn2", "ordinal": 0, "member": "etombz.rl2", "reason": "no_authored_exit", "member_sha256": "a92021b2bd3f290c20f6aa449095eaa1475595584f9324e5cb654b19f0fa9262", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 1, "member": "pdl8.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 2, "member": "pdl9.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 3, "member": "pdl10.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 4, "member": "pdl11.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 5, "member": "pdl12.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 6, "member": "pdl13.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 7, "member": "pdl14.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 8, "member": "pdl15.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 9, "member": "pdl16.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 10, "member": "pdl17.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 11, "member": "pdl18.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 12, "member": "pdl19.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 13, "member": "pdl20.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 14, "member": "pdl21.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 15, "member": "pdl22.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 16, "member": "pdl23.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 17, "member": "pdl24.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 18, "member": "aquaphnx.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 19, "member": "pdl25-1.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 20, "member": "pdl25-2.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 21, "member": "pdl26.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 22, "member": "pdl27.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 23, "member": "pdl28.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 24, "member": "pdl29.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 25, "member": "pdl30.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 26, "member": "pdl31.rl2", "reason": "missing_member"},
+        {"target_index": 83, "descriptor": "ffyl.mn2", "ordinal": 27, "member": "pdl32.rl2", "reason": "missing_member"},
+        {"target_index": 86, "descriptor": "firsteel.mn2", "ordinal": 0, "member": "firsteel.rl2", "reason": "no_normal_exit", "member_sha256": "7f84dd2dcff211e2ada868e41b6f378c3268aebfe7903a710937de99d4d78dc0", "trigger_count": 0},
+        {"target_index": 87, "descriptor": "forest.mn2", "ordinal": 0, "member": "forest.rl2", "reason": "missing_textures", "member_sha256": "5958c735b5d4185c49b705a46847fe60dcfaa76442062abdf091a4f02039a9ef"},
+        {"target_index": 88, "descriptor": "fortress.mn2", "ordinal": 0, "member": "fortress.rl2", "reason": "no_normal_exit", "member_sha256": "0702b3b6113dfcf66c8bbc4e6119840b1a044e30d0bf54b4e88600df83a490be", "trigger_count": 0},
+        {"target_index": 90, "descriptor": "fubar.mn2", "ordinal": 0, "member": "fubar.rl2", "reason": "no_normal_exit", "member_sha256": "5f943b8824e1637e24389ea778423e8cb53a244836f2c3f362ef3be43ef8dc8e", "trigger_count": 0},
+        {"target_index": 91, "descriptor": "fusion-b.mn2", "ordinal": 0, "member": "fusion-b.rl2", "reason": "sealed_normal_exit", "member_sha256": "9ea47c5f5078c88f61b9d0200c65342995c9063ccc2cfa2372b015b5d059bf4c", "exit_face": [51, 2], "reactor_rooms": [64]},
+        {"target_index": 93, "descriptor": "g-house.mn2", "ordinal": 0, "member": "g-house.rl2", "reason": "no_authored_exit", "member_sha256": "848f233f938bf4215e8ce7917077dcefd34ebea2e58ab201a3a7b663a2348de3", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 96, "descriptor": "glenbow.mn2", "ordinal": 0, "member": "glenbow.rl2", "reason": "no_normal_exit", "member_sha256": "10f2d16da2605e397de9db8b975343a3bdf8b52dd2c3fc757f3c2039708ac777", "trigger_count": 0},
+        {"target_index": 99, "descriptor": "guided11.mn2", "ordinal": 0, "member": "guided11.rl2", "reason": "no_normal_exit", "member_sha256": "412ae144025897d7ec8c38920a661580d7d5df3e985f614d3148115e6534dd41", "trigger_count": 0},
+        {"target_index": 105, "descriptor": "hivewolf.mn2", "ordinal": 0, "member": "hivewolf.rl2", "reason": "no_normal_exit", "member_sha256": "3bb1b2f5aee66082cdd99591fa7910052f6681f087cb8ddd21b925fcddd035db", "trigger_count": 0},
+        {"target_index": 107, "descriptor": "hod.mn2", "ordinal": 0, "member": "hod.rl2", "reason": "no_normal_exit", "member_sha256": "d5d0528cbf67c10d0cd3294a7c82dd1fb981d878d1e8938371c1259feea6f8b5", "trigger_count": 0},
+        {"target_index": 108, "descriptor": "hunthall.mn2", "ordinal": 0, "member": "hunthall.rl2", "reason": "no_normal_exit", "member_sha256": "4fe2741a474e561959fa8dd8c481f765427bcd546077844e0aa990fc7a17e927", "trigger_count": 0},
+        {"target_index": 127, "descriptor": "kadence.mn2", "ordinal": 0, "member": "kadence.rl2", "reason": "no_normal_exit", "member_sha256": "e12347c4193f18232bd6a625dfd9bc9c623b6599f4ed4e2d64f9c617726d6cf8", "trigger_count": 3, "trigger_types": [9, 10, 10]},
+        {"target_index": 132, "descriptor": "kantata.mn2", "ordinal": 0, "member": "kantata.rl2", "reason": "no_normal_exit", "member_sha256": "34b327db763ec1cc58cbbf32d837fd7d92540a657d454219cb5897be3d320b06", "trigger_count": 0},
+        {"target_index": 133, "descriptor": "kastlek.mn2", "ordinal": 0, "member": "kastlek.rl2", "reason": "no_normal_exit", "member_sha256": "17f5009b36e9fc2b75db400643d77b523a9032837796849c3e3e878932b050df", "trigger_count": 0},
+        {"target_index": 137, "descriptor": "kegparty.mn2", "ordinal": 0, "member": "kegparty.rl2", "reason": "no_normal_exit", "member_sha256": "e880ce2a7642d10535726cfa399c9fcfa07438af9fb3361963fade366552c998", "trigger_count": 0},
+        {"target_index": 148, "descriptor": "kordial.mn2", "ordinal": 0, "member": "kordial.rl2", "reason": "no_normal_exit", "member_sha256": "7dd57b2c428b208f308f500c7dd29286b44f591ce0b9ed2bc56195016feabe73", "trigger_count": 0},
+        {"target_index": 150, "descriptor": "korpo-xl.mn2", "ordinal": 0, "member": "korpo-xl.rl2", "reason": "no_authored_exit", "member_sha256": "53d0e7a4cd4dfcdeea3472a30c3bd8070f193ce28afd1d6b0dff181513930184", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 151, "descriptor": "korporal.mn2", "ordinal": 0, "member": "korporal.rl2", "reason": "no_normal_exit", "member_sha256": "cffb5d34da27dc8f2387f07628d036925513b87c2a8a9c2ae8276524f9c3a6d7", "trigger_count": 0},
+        {"target_index": 152, "descriptor": "kort12.mn2", "ordinal": 0, "member": "kort12.rl2", "reason": "no_normal_exit", "member_sha256": "5c95bc7f8c13717a70f88d8b45af323b5dc86538a739e777a5f39c4a430b3a73", "trigger_count": 0},
+        {"target_index": 153, "descriptor": "kortege2.mn2", "ordinal": 0, "member": "kortege2.rl2", "reason": "no_normal_exit", "member_sha256": "97fcc7719ebd12191770efa5be1b803431ed2fe81439145590c5096b666f55cb", "trigger_count": 0},
+        {"target_index": 154, "descriptor": "kparty99.mn2", "ordinal": 0, "member": "kparty99.rl2", "reason": "no_normal_exit", "member_sha256": "07dabec7b08081777e9d2f35e7a9a72d57474d5d789f38df9517bb63050d8429", "trigger_count": 0},
+        {"target_index": 170, "descriptor": "lsrbase4.mn2", "ordinal": 0, "member": "lsrbase4.rl2", "reason": "no_normal_exit", "member_sha256": "95ebb6dda9adf421ff056e9c810cd8b55f3c65dec035819603d574b6b7073cca", "trigger_count": 1, "trigger_types": [12]},
+        {"target_index": 171, "descriptor": "lsrbases.mn2", "ordinal": 0, "member": "lsrbases.rl2", "reason": "secret_exit_only", "member_sha256": "728a9ff75659f29c14e40381a016952abf61e1cbac5a76ee37bbc4e9347a0592", "trigger_count": 8, "trigger_types": [4, 10, 0, 9, 9, 4, 9, 4]},
+        {"target_index": 177, "descriptor": "mb-arena.mn2", "ordinal": 0, "member": "mb-arena.rl2", "reason": "no_authored_exit", "member_sha256": "3b728148f397a1edb859fd827a0745681f9a75c28a0e1441ec41705ff83b9a23", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 178, "descriptor": "midgard.mn2", "ordinal": 0, "member": "midgard.rl2", "reason": "no_normal_exit", "member_sha256": "0c3febc0fa9e7656b44d2140d8b08dafc3e1219159d718c3072cd4178e3d51ff", "trigger_count": 0},
+        {"target_index": 179, "descriptor": "min2wolf.mn2", "ordinal": 0, "member": "min2wolf.rl2", "reason": "no_normal_exit", "member_sha256": "a8fc8729dbc3bb5d7ed101cc7cd2e754acdf679238a8be0609210015374fe624", "trigger_count": 10, "trigger_types": [9, 10, 10, 10, 10, 0, 0, 1, 1, 1]},
+        {"target_index": 180, "descriptor": "minastir.mn2", "ordinal": 0, "member": "minastir.rl2", "reason": "no_normal_exit", "member_sha256": "d39a3bb392708afd062735a2f8ba5b5f4273885e7a0ccc00d58f39718f0e93cb", "trigger_count": 0},
+        {"target_index": 182, "descriptor": "mothball.msn", "ordinal": 0, "member": "mothball.rdl", "reason": "no_normal_exit", "member_sha256": "a428a672f5274b487eb6e7bfa1ad63170c849d54d122bf897e28a940d68d2465", "trigger_count": 0},
+        {"target_index": 184, "descriptor": "mtmortus.mn2", "ordinal": 0, "member": "mtmortus.rl2", "reason": "no_normal_exit", "member_sha256": "5b25bc20dd09840967c1a71c1567862dad2cf43fbd30f1edb5d359ec91e7101c", "trigger_count": 0},
+        {"target_index": 185, "descriptor": "mtombz.mn2", "ordinal": 0, "member": "mtombz.rl2", "reason": "no_normal_exit", "member_sha256": "e958df0182db886f3082907052321e3e22462252e640379080e59c0f706a493d", "trigger_count": 0},
+        {"target_index": 195, "descriptor": "observe.mn2", "ordinal": 0, "member": "observe.rl2", "reason": "no_normal_exit", "member_sha256": "ff904d79114c1946e0c5aaf2815c176eaa7832872efeee0b929d3f966940e4ce", "trigger_count": 0},
+        {"target_index": 197, "descriptor": "obsrv-xl.mn2", "ordinal": 0, "member": "obsrv-xl.rl2", "reason": "no_authored_exit", "member_sha256": "edf4bcf7db90a979028f883ba9b72d5c584821f0ef22b00cadf6009e409be5df", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 208, "descriptor": "picasso.mn2", "ordinal": 0, "member": "picasso.rl2", "reason": "missing_member"},
+        {"target_index": 210, "descriptor": "playgdd2.mn2", "ordinal": 0, "member": "playgdd2.rl2", "reason": "no_normal_exit", "member_sha256": "5facb1a78b3945ecd66c0766b1d794238fc48299f2459a052f4ef385f03159de", "trigger_count": 0},
+        {"target_index": 211, "descriptor": "playgdd3.mn2", "ordinal": 0, "member": "playgdxl.rl2", "reason": "no_authored_exit", "member_sha256": "2665829dcc29c2af54df358da90ea853423af88f3b6b91a1c5e968f52694b9b0", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 212, "descriptor": "playgdxl.mn2", "ordinal": 0, "member": "playgdxl.rl2", "reason": "no_authored_exit", "member_sha256": "72cfab9fddb4d144eb35458c6994c66aece5af1c0044487774ffd4b3da7ec68a", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 213, "descriptor": "playgrnd.mn2", "ordinal": 0, "member": "playgrnd.rl2", "reason": "no_normal_exit", "member_sha256": "5bc5c1ea2a9112fc3213283f10e333047a3286422a670d88c27d8facdd78a367", "trigger_count": 0},
+        {"target_index": 216, "descriptor": "pmaniac.mn2", "ordinal": 0, "member": "pmaniac.rl2", "reason": "no_authored_exit", "member_sha256": "90897d767111cd722fbf3d459a105f8834e935c5a1e91d013d4fbcb777528bfd", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 217, "descriptor": "pmanicd2.mn2", "ordinal": 0, "member": "pmanicd2.rl2", "reason": "no_authored_exit", "member_sha256": "74d287ff4eee46163c085855ef977bacacf5bff9b012994259b02b3e297cb163", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 220, "descriptor": "pray.mn2", "ordinal": 0, "member": "pray.rl2", "reason": "no_normal_exit", "member_sha256": "5650aaa9a4945f12af2e07a2904e8c38eb3583b70252032bfc0aa95c3cc89b8b", "trigger_count": 0},
+        {"target_index": 222, "descriptor": "ptech-d3.mn2", "ordinal": 0, "member": "ptech-d3.rl2", "reason": "no_authored_exit", "member_sha256": "3d656218fc87d4c417b1791008fdda705c90d91ce5bd2d75fba30e1b4013f123", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 223, "descriptor": "ptech-xl.mn2", "ordinal": 0, "member": "ptech-xl.rl2", "reason": "no_authored_exit", "member_sha256": "704c2c61e9cd661a1165fe6c768f741c396b624207f674cc6839f5645c5ab908", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 226, "descriptor": "pyrodrom.mn2", "ordinal": 0, "member": "pyrodrom.rl2", "reason": "no_normal_exit", "member_sha256": "70a7a80f5808700e307bf820af5c3fa026431532fce32448977d2e33bf38d60c", "trigger_count": 0},
+        {"target_index": 227, "descriptor": "pyrotech.mn2", "ordinal": 0, "member": "pyrotech.rl2", "reason": "no_normal_exit", "member_sha256": "d3198f65f75c6069ec467e7ab9b80b5b29214252732372eefe5142ceadda3e96", "trigger_count": 0},
+        {"target_index": 228, "descriptor": "qhunt.mn2", "ordinal": 0, "member": "qhunt.rl2", "reason": "no_normal_exit", "member_sha256": "dfb9d1df24779e08d94772ffbf0d60c29b468828cafeabf8064545dd902df66a", "trigger_count": 0},
+        {"target_index": 229, "descriptor": "qhunt1o1.mn2", "ordinal": 0, "member": "qhunt1o1.rl2", "reason": "no_normal_exit", "member_sha256": "d1c1a371aa568efb206ab2ebcb084be1479885a923622d365981308f92a77c1e", "trigger_count": 0},
+        {"target_index": 230, "descriptor": "qtox1on1.mn2", "ordinal": 0, "member": "qtox1on1.rl2", "reason": "no_normal_exit", "member_sha256": "133d944f90a872f5634896b0761a582005f2869219970d2ed0e083d650eaa202", "trigger_count": 0},
+        {"target_index": 231, "descriptor": "qtoxic.mn2", "ordinal": 0, "member": "qtoxic.rl2", "reason": "no_authored_exit", "member_sha256": "946f89f369fe195fb0e35aca78df7e712aefb46ad712cbf2a02acda79f6935cc", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 233, "descriptor": "r-p-s.mn2", "ordinal": 0, "member": "r-p-s.rl2", "reason": "no_normal_exit", "member_sha256": "f9aca0690795caedceffc029fa8abf44eb1b341859dcd7187548ad23b8b1acc0", "trigger_count": 2, "trigger_types": [10, 9]},
+        {"target_index": 236, "descriptor": "reflux.mn2", "ordinal": 0, "member": "reflux.rl2", "reason": "missing_member"},
+        {"target_index": 239, "descriptor": "rtarena.mn2", "ordinal": 0, "member": "rtarena.rl2", "reason": "no_authored_exit", "member_sha256": "5d456eb26f603d942e565a7944c3837741613dccbed6573323bcd56874133392", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 245, "descriptor": "shipwar.mn2", "ordinal": 0, "member": "shipwar.rl2", "reason": "no_normal_exit", "member_sha256": "34af13f4e6e59dc5d07261406c0ee958cf8c303a9e89d70349c3c31eca449a22", "trigger_count": 0},
+        {"target_index": 250, "descriptor": "speed.mn2", "ordinal": 0, "member": "speed.rl2", "reason": "no_authored_exit", "member_sha256": "214ece9a00ee6f08f2c929d5ebd813e330fec68fd41a30ca1b3dc8780a33bc3c", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 256, "descriptor": "starship.mn2", "ordinal": 0, "member": "starship.rl2", "reason": "no_normal_exit", "member_sha256": "d4c3c3bcccb53bb72762af0655ea8e7ca22ffc8f3ac71d06725c2ed6dfa6f023", "trigger_count": 0},
+        {"target_index": 257, "descriptor": "steel-xl.mn2", "ordinal": 0, "member": "steel-xl.rl2", "reason": "no_authored_exit", "member_sha256": "7ea57df89f657b4a4e012e3bc7320fa2ea6b17a1e7c3b756ee5dc179641bc5e0", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 259, "descriptor": "styx-d3.mn2", "ordinal": 0, "member": "styx.rl2", "reason": "no_authored_exit", "member_sha256": "2a3679ac920b1347922b3b971b4caf0922744fbe58d16a32e03d67ae54be23a1", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 260, "descriptor": "styx.mn2", "ordinal": 0, "member": "styx.rl2", "reason": "no_authored_exit", "member_sha256": "bce52583000527dab4f0bb4e0be2d08df92cca408cf8ebe9520b81a13de353dd", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 261, "descriptor": "subspace.mn2", "ordinal": 0, "member": "subspace.rl2", "reason": "no_authored_exit", "member_sha256": "2bb8f8359ccc81db2ac6b7ee3973c766c434338bcf37da96956be3affd5a292a", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 264, "descriptor": "tango2.mn2", "ordinal": 0, "member": "tango2.rl2", "reason": "no_normal_exit", "member_sha256": "660f34124e1dd348fd7a727c0cb24576e79911771ab084e1b72cbf293617a582", "trigger_count": 0},
+        {"target_index": 265, "descriptor": "tankboy.mn2", "ordinal": 0, "member": "tankboy.rl2", "reason": "no_authored_exit", "member_sha256": "389105fe9e6d2bfc7dcc771654cb6235767c81f42a3b28bb7fa16454e4ded47e", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 267, "descriptor": "tearoom.mn2", "ordinal": 0, "member": "tearoom.rl2", "reason": "no_normal_exit", "member_sha256": "75ce7bdba0a6148248811f7b7f5cd4f42a63a1495e24159d536c9b4cac03e0cc", "trigger_count": 0},
+        {"target_index": 272, "descriptor": "thustk.mn2", "ordinal": 0, "member": "thustk.rl2", "reason": "sealed_normal_exit", "member_sha256": "faee0a5f4b33ca3893c9b1094fa698b6ff9641d0cff150f06955753f0ef4fb59", "exit_face": [665, 3], "reactor_rooms": []},
+        {"target_index": 273, "descriptor": "tombz-d3.mn2", "ordinal": 0, "member": "tombz-d3.rl2", "reason": "no_authored_exit", "member_sha256": "6d57c39f13d911ad2ae20bb5731a10bfa99bcb47fe52762da4ab01155020546f", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 274, "descriptor": "tombz.mn2", "ordinal": 0, "member": "tombz.rl2", "reason": "no_authored_exit", "member_sha256": "babe639e0046d31e6dec8b668539348b4d5d6321932243feadfc4415dfcf0f42", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 276, "descriptor": "toxic-d3.mn2", "ordinal": 0, "member": "toxic-d3.rl2", "reason": "no_authored_exit", "member_sha256": "a73a09432943f2892e1a663bf44a07357822eb81e0e87c13428e5b4e3620d558", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 283, "descriptor": "unreald2.mn2", "ordinal": 0, "member": "unreald2.rl2", "reason": "no_normal_exit", "member_sha256": "81ce67b1e514d471f6b8615db2deb4181953a15464d47e24b78b4b6bfad44c1d", "trigger_count": 0},
+        {"target_index": 295, "descriptor": "vuck.mn2", "ordinal": 0, "member": "vuck.rl2", "reason": "no_normal_exit", "member_sha256": "bad1b4c793ec49f6d7f03594347548415f8ca26c4044686b08694784c8b53c84", "trigger_count": 0},
+        {"target_index": 296, "descriptor": "wfc.mn2", "ordinal": 0, "member": "wfc.rl2", "reason": "missing_member"},
+        {"target_index": 297, "descriptor": "wfc20.mn2", "ordinal": 0, "member": "wfc20.rl2", "reason": "no_authored_exit", "member_sha256": "c408d09a90c00cbeb84986c8670f9f63088701c6b87d1bfe7112d0d7cb545500", "wall_exit_actions": 0, "object_exit_actions": 0},
+        {"target_index": 299, "descriptor": "wlfhavoc.mn2", "ordinal": 1, "member": "wlfhav1.rl2", "reason": "no_normal_exit", "member_sha256": "ad2c52dcf353370cb269d165bf0ae0c36b4d32e5beb066cb4a5c234da899ea47", "trigger_count": 0},
+        {"target_index": 299, "descriptor": "wlfhavoc.mn2", "ordinal": 2, "member": "wlfhav2.rl2", "reason": "no_normal_exit", "member_sha256": "c196eae2d5e6efb44fb4d5e09f44ed945c0fb737336c06e6e1177a2d4c436e80", "trigger_count": 0},
+        {"target_index": 299, "descriptor": "wlfhavoc.mn2", "ordinal": 3, "member": "wlfhav3.rl2", "reason": "no_normal_exit", "member_sha256": "64ee5c6e55dc4e6b8f0ab7bee521024b0b1166c35fce56e3f4022f571193e3a2", "trigger_count": 0},
+        {"target_index": 299, "descriptor": "wlfhavoc.mn2", "ordinal": 4, "member": "wlfhav4.rl2", "reason": "no_normal_exit", "member_sha256": "4e494085557b61ef2c4db1ab81eb7e2794f1502532c9be0daaf0ae038e04b449", "trigger_count": 0},
+        {"target_index": 299, "descriptor": "wlfhavoc.mn2", "ordinal": 5, "member": "wlfhav5.rl2", "reason": "no_normal_exit", "member_sha256": "73487a0fd71882dbe48265faaaac2ad5fd4098e3e55b778612e9745e65c98790", "trigger_count": 0},
+        {"target_index": 299, "descriptor": "wlfhavoc.mn2", "ordinal": 6, "member": "wlfhav6.rl2", "reason": "no_normal_exit", "member_sha256": "d8f123443ac689f1df95f467472c4a04158e347fdfc311da5fd6d3f28f536953", "trigger_count": 0},
+        {"target_index": 302, "descriptor": "wtaurus.mn2", "ordinal": 0, "member": "wtaurus.rl2", "reason": "no_normal_exit", "member_sha256": "76ade5b88422769488174e8e0f2d74165f642c12856aa44d225e06c6a60440c3", "trigger_count": 0},
+        {"target_index": 303, "descriptor": "xabadu.mn2", "ordinal": 0, "member": "xabadu.rl2", "reason": "no_normal_exit", "member_sha256": "9b6f2a1d468dc88c059ba792cc4a844c421d48c741d7384fab050dedc6a35a12", "trigger_count": 0},
+        {"target_index": 304, "descriptor": "yearoftt.mn2", "ordinal": 0, "member": "yearoftt.rl2", "reason": "no_authored_exit", "member_sha256": "06ba6513c61bb576a6519bf9542cc32fadf7663f08c720b94dea6762d160228b", "wall_exit_actions": 0, "object_exit_actions": 0}
+      ]
+    },
+    {
+      "archive": "d2xxl_downloads/pmines_v11.7z",
+      "archive_sha256": "82c8cc4cfc740c8169f9d21a961c9ac5d2518342b3e27ac3ac438c91ca8f2ddf",
+      "owner_hog_sha256": "6e3e723e549897188a8fdc19db8b04630de9d428d2b31f8e3f48af108915b043",
+      "descriptor_sha256": "45b4138e0a0d49ab8ee09334b7cfa97c0ec75ac6c6b6406b21eba28ddaa19cfd",
+      "levels": [
+        {"target_index": 0, "descriptor": "pmines.mn2", "ordinal": 10, "member": "mvend.rl2", "reason": "no_authored_exit", "member_sha256": "bf264e39ca754b524dd5bc090ee01223b6e3d2baa0bf7fcaa61e7d1dc5568dc2", "wall_exit_actions": 0, "object_exit_actions": 0}
+      ]
+    },
+    {
+      "archive": "d2xxl_downloads/po2.7z",
+      "archive_sha256": "ede6996e708a91764a954a977c857b213c868cd35522cdb9ffc7ef430997bfb0",
+      "metadata_sha256": "b1e0e77caf3813c9d1cf05e098f140f3763da3ef0b491ef41e8f2ace780f7e06",
+      "levels": [
+        {"target_index": 2, "descriptor": "space1.mn2", "ordinal": 0, "member": "van.rl2", "reason": "no_normal_exit", "member_sha256": "2495d68bd49b101367d435c5cccb03932ccb1da4f82c6f179763a0358832decc", "trigger_count": 0}
+      ]
+    },
+    {
+      "archive": "d2xxl_downloads/wshock20.7z",
+      "archive_sha256": "7eddb40763cbbaf4df732052a5cce01452ab5698e740908d489e9868d172e8ab",
+      "levels": [
+        {"target_index": 0, "descriptor": "wshock20.mn2", "ordinal": 5, "member": "volcano.rl2", "reason": "no_authored_exit", "member_sha256": "a3503c8959cc01a764c310acdcf535e9a9d112ceecee6156cdb58764dacdc6e4", "wall_exit_actions": 0, "object_exit_actions": 0}
+      ]
+    },
+    {
+      "archive": "Disint_Beta_3.zip",
+      "archive_sha256": "9acb7c048490a9063af84778d6d76b2ec84cd7342bebd3f2b8b9fd05c94afc1e",
+      "metadata_sha256": "1156774005ae5879c4ddc616e4001b3fe43144207aa6eeb55e7ab251bb7e0446",
+      "levels": [
+        {"target_index": 0, "descriptor": "d2disint.mn2", "ordinal": -4, "member": "1stwo.rl2", "reason": "no_normal_exit", "member_sha256": "238b826fa342319fcff5952579219e607072abeaf760058cecca83f0d4721060", "trigger_count": 0}
+      ]
+    },
+    {
+      "archive": "EAF.zip",
+      "archive_sha256": "7d8832a03b0cb90aa3c8753ca77393e0fbdb17fb12fa18e14d897663accd41f7",
+      "metadata_sha256": "68d8ca5fbbd08769a0e0f0ebc74b30df7eb4486e56a96371d0f2125c683caaff",
+      "levels": [
+        {"target_index": 0, "descriptor": "encoun.mn2", "ordinal": 5, "member": "encoun5.rl2", "reason": "no_normal_exit", "member_sha256": "0078b5ae14ee4a6c1d7e232d181ebf3e3d7a878964b69b37ac391e7b70fa9c0b", "trigger_count": 0}
+      ]
+    },
+    {
+      "archive": "KCXF2RMv11.7z",
+      "archive_sha256": "c2aa754df2462376cd77b7afb75125c0096ba04f870fcff4d41182995762848f",
+      "metadata_sha256": "581b6ce8b22c82414f4349056b2cb001b8ebc8e293b77012a4505e3fd1ef155e",
+      "levels": [
+        {"target_index": 0, "descriptor": "kcxf2rm.mn2", "ordinal": -1, "member": "kcxf2_s0.rl2", "reason": "missing_member", "owner_hog": "KCXF2RM.hog"}
+      ]
+    }
+  ]
+}

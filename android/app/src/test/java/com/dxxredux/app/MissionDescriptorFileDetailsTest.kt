@@ -2,15 +2,17 @@ package com.dxxredux.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class MissionDescriptorFileDetailsTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun parsesStandaloneMn2DetailsFromSetDirectory() {
-        val setDir = File("build/test-mission-descriptor-details").absoluteFile
-        setDir.deleteRecursively()
-        setDir.mkdirs()
+        val setDir = temporaryFolder.root
         File(setDir, "Uneasy4.mn2").writeText(
             """
             name = Uneasy 4
@@ -42,9 +44,7 @@ class MissionDescriptorFileDetailsTest {
 
     @Test
     fun ignoresNonMissionDescriptorFiles() {
-        val setDir = File("build/test-mission-descriptor-details-ignore").absoluteFile
-        setDir.deleteRecursively()
-        setDir.mkdirs()
+        val setDir = temporaryFolder.root
 
         val details =
             missionDescriptorForStatus(

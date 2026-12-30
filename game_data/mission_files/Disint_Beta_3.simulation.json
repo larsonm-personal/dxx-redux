@@ -8,7 +8,7 @@
   "status": "partial",
   "level_counts": {
     "ok": 10,
-    "failed": 2,
+    "failed": 1,
     "timeout": 1,
     "unsupported": 4
   },
@@ -594,7 +594,9 @@
         "state": 1775811865,
         "calls": 40
       }
-    },
+    }
+  ],
+  "excluded_levels": [
     {
       "level_num": -4,
       "level_file": "1stwo.rl2",
@@ -610,7 +612,8 @@
         "state": 1452336924,
         "calls": 91
       },
-      "problem": "live Guide-Bot route has no actionable goal"
+      "problem": "live Guide-Bot route has no actionable goal",
+      "exclusion_reason": "no_normal_exit"
     }
   ]
 }

@@ -31,8 +31,6 @@ object NativeAutoselectPatcher {
     }
 
     // -- D1 native methods (bound to libdxx-redux-d1.so) --
-    @JvmStatic external fun nativeReadAutoselectD1(filesDir: String): IntArray
-
     @JvmStatic external fun nativeReadAutoselectSummaryD1(filesDir: String): IntArray
 
     @JvmStatic external fun nativeWriteAutoselectD1(
@@ -52,8 +50,6 @@ object NativeAutoselectPatcher {
     @JvmStatic external fun nativeGetSecondaryWeaponEntriesD1(): Array<String>
 
     // -- D2 native methods (bound to libdxx-redux-d2.so) --
-    @JvmStatic external fun nativeReadAutoselectD2(filesDir: String): IntArray
-
     @JvmStatic external fun nativeReadAutoselectSummaryD2(filesDir: String): IntArray
 
     @JvmStatic external fun nativeWriteAutoselectD2(
@@ -76,7 +72,7 @@ object NativeAutoselectPatcher {
     fun readAutoselect(
         game: String,
         filesDir: String,
-    ): IntArray = if (game == "d1") nativeReadAutoselectD1(filesDir) else nativeReadAutoselectD2(filesDir)
+    ): IntArray = readAutoselectSummary(game, filesDir)?.let { it.primary + it.secondary } ?: intArrayOf()
 
     fun readAutoselectSummary(
         game: String,

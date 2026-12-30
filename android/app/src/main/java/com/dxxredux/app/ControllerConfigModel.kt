@@ -1,8 +1,5 @@
 package com.dxxredux.app
 
-import android.content.Context
-import org.json.JSONObject
-
 // Virtual button indices for each physical button control.
 internal val BUTTON_CONTROLS =
     linkedMapOf(
@@ -51,72 +48,66 @@ internal val AXIS_BUTTON_SDL =
         "GAS" to Pair(30, 31),
     )
 
-/*
- * Joystick function -> kc_joystick[] index maps.
- * IMPORTANT: These indices mirror the kc_joystick[] array layout in
- * d2/main/kconfig.c and d1/main/kconfig.c (primary BT_JOY_BUTTON / BT_JOY_AXIS slots).
- * D1 has 48 entries, D2 has 56. Key differences: Automap is at index 27 in D1
- * but index 50 in D2; D2 has Afterburner/Headlight/Energy-Shield/Toggle Bomb
- * which don't exist in D1; Cycle Primary/Secondary are at 44/45 in D1 but 28/29 in D2.
- * Update both locations together. Search for "BUTTON_KC_INDEX" in kconfig.h.
- *
- * Axis entries: the axis value is at the listed index; the invert flag is at index+1.
- * Invert indices (14, 16, 18, 20, 22, 24) default to 0 in the C fill function.
- */
-private val D2_BUTTON_KC_INDEX =
-    linkedMapOf(
-        "Fire Primary" to 0,
-        "Fire Secondary" to 1,
-        "Accelerate" to 2,
-        "Reverse" to 3,
-        "Fire Flare" to 4,
-        "Slide On" to 5,
-        "Slide Left" to 6,
-        "Slide Right" to 7,
-        "Slide Up" to 8,
-        "Slide Down" to 9,
-        "Bank On" to 10,
-        "Bank Left" to 11,
-        "Bank Right" to 12,
-        "Rear View" to 25,
-        "Drop Bomb" to 26,
-        "Afterburner" to 27,
-        "Cycle Primary" to 28,
-        "Cycle Secondary" to 29,
-        "Headlight" to 30,
-        "Automap" to 50,
-        "Energy\u2192Shield" to 52,
-        "Toggle Bomb" to 54,
-    )
+// Mirror both columns of BT_JOY_BUTTON in d1/main/kconfig.c and d2/main/kconfig.c.
+// Keep the engine's spelling for introspection and the launcher's labels for saved bindings
+internal data class JoystickButtonSlots(
+    val primary: Int,
+    val secondary: Int,
+    val nativeName: String,
+)
 
-private val D1_BUTTON_KC_INDEX =
-    linkedMapOf(
-        "Fire Primary" to 0,
-        "Fire Secondary" to 1,
-        "Accelerate" to 2,
-        "Reverse" to 3,
-        "Fire Flare" to 4,
-        "Slide On" to 5,
-        "Slide Left" to 6,
-        "Slide Right" to 7,
-        "Slide Up" to 8,
-        "Slide Down" to 9,
-        "Bank On" to 10,
-        "Bank Left" to 11,
-        "Bank Right" to 12,
-        "Rear View" to 25,
-        "Drop Bomb" to 26,
-        "Automap" to 27,
-        "Cycle Primary" to 44,
-        "Cycle Secondary" to 45,
-    )
+private fun joystickButtons(d1: Boolean) =
+    buildMap<String, JoystickButtonSlots> {
+        fun button(
+            label: String,
+            primary: Int,
+            secondary: Int,
+            nativeName: String = label,
+        ) {
+            put(label, JoystickButtonSlots(primary, secondary, nativeName))
+        }
 
-internal fun buttonKcIndex(gameVariant: String): LinkedHashMap<String, Int> =
-    if (gameVariant == "d1") D1_BUTTON_KC_INDEX else D2_BUTTON_KC_INDEX
+        // The first thirteen secondary buttons form a contiguous block in each game
+        val second = if (d1) 29 else 31
+        button("Fire Primary", 0, second, "Fire primary")
+        button("Fire Secondary", 1, second + 1, "Fire secondary")
+        button("Accelerate", 2, second + 2)
+        button("Reverse", 3, second + 3, if (d1) "Reverse" else "reverse")
+        button("Fire Flare", 4, second + 4, "Fire flare")
+        button("Slide On", 5, second + 5, "Slide on")
+        button("Slide Left", 6, second + 6, "Slide left")
+        button("Slide Right", 7, second + 7, "Slide right")
+        button("Slide Up", 8, second + 8, "Slide up")
+        button("Slide Down", 9, second + 9, "Slide down")
+        button("Bank On", 10, second + 10, "Bank on")
+        button("Bank Left", 11, second + 11, "Bank left")
+        button("Bank Right", 12, second + 12, "Bank right")
+        if (d1) {
+            button("Rear View", 25, 42, "Rear view")
+            button("Drop Bomb", 26, 43, "Drop bomb")
+            button("Automap", 27, 28)
+            button("Cycle Primary", 44, 46)
+            button("Cycle Secondary", 45, 47)
+        } else {
+            button("Rear View", 25, 44, "REAR VIEW")
+            button("Drop Bomb", 26, 45)
+            button("Afterburner", 27, 46)
+            button("Cycle Primary", 28, 47)
+            button("Cycle Secondary", 29, 48)
+            button("Headlight", 30, 49)
+            button("Automap", 50, 51)
+            button("Energy\u2192Shield", 52, 53, "Energy->Shield")
+            button("Toggle Bomb", 54, 55)
+        }
+    }
 
-// Default to D2 for contexts where gameVariant is unknown.
-private val BUTTON_KC_INDEX = D2_BUTTON_KC_INDEX
+private val D1_BUTTONS = joystickButtons(d1 = true)
+private val D2_BUTTONS = joystickButtons(d1 = false)
 
+internal fun joystickButtons(game: String): Map<String, JoystickButtonSlots> =
+    if (game == "d1") D1_BUTTONS else D2_BUTTONS
+
+// Each axis value is followed by its invert flag
 internal val AXIS_KC_INDEX =
     linkedMapOf(
         "Pitch U/D" to 13,
@@ -127,40 +118,7 @@ internal val AXIS_KC_INDEX =
         "Throttle" to 23,
     )
 
-/*
- * Keyboard function -> kc_keyboard[] secondary-slot index.
- * IMPORTANT: These mirror the odd-indexed entries of kc_keyboard[] in
- * d2/main/kconfig.c. Update both locations together.
- */
-private val KB_KC_INDEX =
-    linkedMapOf(
-        "Pitch Forward" to 1,
-        "Pitch Backward" to 3,
-        "Turn Left" to 5,
-        "Turn Right" to 7,
-        "Slide Left" to 11,
-        "Slide Right" to 13,
-        "Slide Up" to 15,
-        "Slide Down" to 17,
-        "Bank Left" to 21,
-        "Bank Right" to 23,
-        "Fire Primary" to 25,
-        "Fire Secondary" to 27,
-        "Fire Flare" to 29,
-        "Accelerate" to 31,
-        "Reverse" to 33,
-        "Drop Bomb" to 35,
-        "Rear View" to 37,
-        "Automap" to 45,
-        "Afterburner" to 47,
-        "Cycle Primary" to 49,
-        "Cycle Secondary" to 51,
-        "Headlight" to 53,
-        "Energy\u2192Shield" to 55,
-        "Toggle Bomb" to 56,
-    )
-
-internal val BUTTON_FUNCTIONS = BUTTON_KC_INDEX.keys.toList()
+internal val BUTTON_FUNCTIONS = D2_BUTTONS.keys.toList()
 internal val AXIS_FUNCTIONS = AXIS_KC_INDEX.keys.toList()
 
 // D-pad direction -> virtual joystick button index (must match DPAD_BUTTON_BASE in joy.c).
@@ -172,21 +130,33 @@ internal val DPAD_CONTROLS =
         "DRight" to 25,
     )
 
-internal val KB_FUNCTIONS = KB_KC_INDEX.keys.toList()
-
-internal fun loadDefaultBindings(context: Context): Map<String, String> =
-    try {
-        val json =
-            context.assets.open("configs/controller/default.json").bufferedReader().use {
-                JSONObject(it.readText())
-            }
-        val result = HumanReadableConfig.humanJsonToControllerConfig(json)
-        result.warnings.forEach { android.util.Log.w("ControllerConfig", it) }
-        result.value?.bindings ?: emptyMap()
-    } catch (e: Exception) {
-        android.util.Log.e("ControllerConfig", "Failed to load default bindings", e)
-        emptyMap()
-    }
+internal val DPAD_FUNCTIONS =
+    listOf(
+        "Pitch Forward",
+        "Pitch Backward",
+        "Turn Left",
+        "Turn Right",
+        "Slide Left",
+        "Slide Right",
+        "Slide Up",
+        "Slide Down",
+        "Bank Left",
+        "Bank Right",
+        "Fire Primary",
+        "Fire Secondary",
+        "Fire Flare",
+        "Accelerate",
+        "Reverse",
+        "Drop Bomb",
+        "Rear View",
+        "Automap",
+        "Afterburner",
+        "Cycle Primary",
+        "Cycle Secondary",
+        "Headlight",
+        "Energy\u2192Shield",
+        "Toggle Bomb",
+    )
 
 internal fun hasControllerMenuBinding(bindings: Map<String, String>): Boolean =
     bindings.values.any { TouchBindings.metaActionIdForLabel(it) == TouchBindings.META_MENU_CYCLE }
@@ -248,17 +218,6 @@ internal fun clampedControllerAxisResponses(
     return result
 }
 
-// Axis functions that implicitly cover discrete button functions.
-internal val AXIS_COVERS_BUTTONS =
-    mapOf(
-        "Pitch U/D" to listOf("Pitch Up", "Pitch Down"),
-        "Turn L/R" to listOf("Turn Left", "Turn Right"),
-        "Slide L/R" to listOf("Slide Left", "Slide Right"),
-        "Slide U/D" to listOf("Slide Up", "Slide Down"),
-        "Bank L/R" to listOf("Bank Left", "Bank Right"),
-        "Throttle" to listOf("Accelerate", "Reverse"),
-    )
-
 // Half-axis map: button function -> (axis function, isPositive).
 // isPositive means this button corresponds to the positive half of the
 // axis under the non-inverted sign convention in kconfig_read_controls().
@@ -281,57 +240,9 @@ internal val HALF_AXIS_MAP =
         "Reverse" to Pair("Throttle", true),
     )
 
+internal val AXIS_COVERS_BUTTONS =
+    HALF_AXIS_MAP.keys.groupBy { HALF_AXIS_MAP.getValue(it).first }
+
 // Ordered list of half-axis options shown in the trigger picker dialog.
 // These are direction-specific names for single-direction trigger assignment.
 internal val TRIGGER_HALF_AXIS_OPTIONS = HALF_AXIS_MAP.keys.toList()
-
-internal fun assignButtonFunction(
-    bindings: MutableMap<String, String>,
-    controlId: String,
-    funcLabel: String?,
-) {
-    if (funcLabel == null) {
-        bindings.remove(controlId)
-        return
-    }
-    val existing =
-        bindings.entries.find {
-            it.value == funcLabel && it.key != controlId && it.key in BUTTON_CONTROLS
-        }
-    if (existing != null) bindings.remove(existing.key)
-    bindings[controlId] = funcLabel
-}
-
-internal fun assignAxisFunction(
-    bindings: MutableMap<String, String>,
-    axisControlId: String,
-    funcLabel: String?,
-) {
-    if (funcLabel == null) {
-        bindings.remove(axisControlId)
-        return
-    }
-    val existing =
-        bindings.entries.find {
-            it.value == funcLabel && it.key != axisControlId && it.key in AXIS_CONTROLS
-        }
-    if (existing != null) bindings.remove(existing.key)
-    bindings[axisControlId] = funcLabel
-}
-
-internal fun assignDpadFunction(
-    bindings: MutableMap<String, String>,
-    controlId: String,
-    funcLabel: String?,
-) {
-    if (funcLabel == null) {
-        bindings.remove(controlId)
-        return
-    }
-    val existing =
-        bindings.entries.find {
-            it.value == funcLabel && it.key != controlId && it.key in DPAD_CONTROLS
-        }
-    if (existing != null) bindings.remove(existing.key)
-    bindings[controlId] = funcLabel
-}

@@ -62,13 +62,16 @@
         },
     },
 
+    { "action": "tap_button", "text": "Settings", "exact": true },
+    { "action": "tap_button", "text": "Files & content", "exact": true },
     // Expand the four file sections, including music, in screen order. Their controls
     // intentionally share the Show Files label.
     { "action": "tap_button", "text": "Show Files", "exact": true, "post_delay_ms": 200 },
     { "action": "tap_button", "text": "Show Files", "exact": true, "post_delay_ms": 200 },
     { "action": "tap_button", "text": "Show Files", "exact": true, "post_delay_ms": 300 },
     { "action": "tap_button", "text": "Show Files", "exact": true, "post_delay_ms": 300 },
-    { "action": "assert_button", "text": "Demos" },
+    { "action": "tap_button", "text": "Demos" },
+    { "action": "tap_button", "text": "Close", "exact": true },
 
     {
         "action": "setup_command",

@@ -60,7 +60,6 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "playsave.h"
 
 #ifdef ANDROID
-#include "kconfig_android_shared.h"
 #include "android_log.h"
 #include "android_controller_response.h"
 #include "android_menu_scale.h"
@@ -2208,58 +2207,6 @@ void kconfig_get_joystick_item(int idx, const char **name, int *type, int *value
 	*value = kc_joystick[idx].value;
 }
 #endif
-
-#ifdef ANDROID
-/*
- * Fill a MAX_CONTROLS-byte joystick KeySettings array from (index, value) pairs.
- * BT_INVERT slots default to 0; all other slots default to 0xFF (unbound).
- *
- * The indices are kc_joystick[] positions — shared with BUTTON_KC_INDEX /
- * AXIS_KC_INDEX in ControllerConfigPage.kt.  Update both when the layout changes.
- */
-void kconfig_fill_joy_settings(const int *indices, const int *values, int count, ubyte *out)
-{
-	kconfig_android_fill_joy_settings(
-		kconfig_android_get_layout(KCONFIG_ANDROID_D2), indices, values,
-		count, out, MAX_CONTROLS);
-	/* Touch overlay (col2 entries) is NOT applied here because:
-	 * 1. kc_set_controls() applies it at runtime, so it's redundant
-	 * 2. This function is called from NativePilotPatcher (always D2 lib)
-	 *    but the output may be for D1, which has different col2 indices */
-}
-
-/*
- * Fill a MAX_CONTROLS-byte keyboard KeySettings array from (index, value) pairs.
- * All slots default to 0xFF (unbound).
- */
-void kconfig_fill_kb_settings(const int *indices, const int *values, int count, ubyte *out)
-{
-	kconfig_android_fill_kb_settings(DefaultKeySettings[0], indices, values,
-		count, out, MAX_CONTROLS);
-}
-
-/*
- * Fill all three KeySettings arrays with engine defaults.
- * Joystick array gets the touch overlay column-2 entries as well.
- */
-void kconfig_get_default_settings(ubyte *kb_out, ubyte *joy_out, ubyte *mouse_out)
-{
-	memcpy(kb_out, DefaultKeySettings[0], MAX_CONTROLS);
-	memcpy(joy_out, DefaultKeySettings[1], MAX_CONTROLS);
-	memcpy(mouse_out, DefaultKeySettings[2], MAX_CONTROLS);
-
-	kconfig_android_apply_default_overrides(
-		kconfig_android_get_layout(KCONFIG_ANDROID_D2), joy_out, MAX_CONTROLS);
-}
-
-void kconfig_set_joystick_item(int idx, int value)
-{
-	if (idx < 0 || idx >= NUM_JOYSTICK_CONTROLS)
-		return;
-	kc_joystick[idx].value = value;
-	PlayerCfg.KeySettings[1][idx] = value;
-}
-#endif /* ANDROID */
 
 #ifdef INTROSPECT_ON
 void kconfig_get_menu_state(void *data, int *selected, int *changing)

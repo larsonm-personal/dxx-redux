@@ -6,7 +6,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -15,10 +17,11 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class MissionZipExtractionStoreTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun metadataTargetsKeepTheSelectedMissionsModDirectoryInScope() {
-        val filesDir = File("build/test-mission-zip-extraction/metadata-scoped-mod").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.newFolder()
         val archive = File(filesDir, "mods/scoped.zip")
         requireNotNull(archive.parentFile).mkdirs()
         ZipOutputStream(archive.outputStream()).use { zip ->
@@ -50,8 +53,7 @@ class MissionZipExtractionStoreTest {
 
     @Test
     fun metadataTargetsIncludeOwnedDxaOutsideMissionDirectory() {
-        val filesDir = File("build/test-mission-zip-extraction/metadata-dxa").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.newFolder()
         val archive = File(filesDir, "mods/preview.zip")
         requireNotNull(archive.parentFile).mkdirs()
         val dxa =
@@ -89,8 +91,7 @@ class MissionZipExtractionStoreTest {
 
     @Test
     fun concurrentManagersDoNotReplaceEachOthersStagingDirectory() {
-        val filesDir = File("build/test-mission-zip-extraction/concurrent-publication").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.newFolder()
         val archive = File(filesDir, "mods/preview.zip")
         requireNotNull(archive.parentFile).mkdirs()
         writeMissionArchive(archive, emptyList())
@@ -139,8 +140,7 @@ class MissionZipExtractionStoreTest {
 
     @Test
     fun launchFreshnessChecksMetadataWhileIntegrityAuditChecksBytes() {
-        val filesDir = File("build/test-mission-zip-extraction/launch-freshness").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.newFolder()
         val archive = File(filesDir, "mods/preview.zip")
         requireNotNull(archive.parentFile).mkdirs()
         writeMissionArchive(archive, listOf("docs/readme.txt" to "original"))
@@ -159,8 +159,7 @@ class MissionZipExtractionStoreTest {
 
     @Test
     fun freshRecordRejectsSameSizeArchiveWithChangedModificationTime() {
-        val filesDir = File("build/test-mission-zip-extraction/freshness").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.newFolder()
         val modsDir = File(filesDir, "mods").apply { mkdirs() }
         val archive = File(modsDir, "preview.zip")
         ZipOutputStream(archive.outputStream()).use { zip ->
@@ -190,8 +189,7 @@ class MissionZipExtractionStoreTest {
 
     @Test
     fun freshRecordRejectsChangedArchiveWithRestoredSizeAndModificationTime() {
-        val filesDir = File("build/test-mission-zip-extraction/source-content").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.newFolder()
         val modsDir = File(filesDir, "mods").apply { mkdirs() }
         val archive = File(modsDir, "preview.zip")
         writeMissionArchive(archive, listOf("docs/readme.txt" to "original"))
@@ -210,8 +208,7 @@ class MissionZipExtractionStoreTest {
 
     @Test
     fun freshRecordRejectsSameSizeExtractedFileReplacement() {
-        val filesDir = File("build/test-mission-zip-extraction/output-content").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.newFolder()
         val modsDir = File(filesDir, "mods").apply { mkdirs() }
         val archive = File(modsDir, "preview.zip")
         writeMissionArchive(archive, listOf("docs/readme.txt" to "original"))
@@ -229,8 +226,7 @@ class MissionZipExtractionStoreTest {
 
     @Test
     fun extractedTargetPreservesParsedMissionDisplayName() {
-        val filesDir = File("build/test-mission-zip-extraction/display-name").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.newFolder()
         val modsDir = File(filesDir, "mods").apply { mkdirs() }
         val archive = File(modsDir, "preview.zip")
         ZipOutputStream(archive.outputStream()).use { zip ->
@@ -269,8 +265,7 @@ class MissionZipExtractionStoreTest {
 
     @Test
     fun collidingReplacementPreservesPreviousPublishedGeneration() {
-        val filesDir = File("build/test-mission-zip-extraction/collision-preserves-generation").absoluteFile
-        filesDir.deleteRecursively()
+        val filesDir = temporaryFolder.newFolder()
         val modsDir = File(filesDir, "mods").apply { mkdirs() }
         val archive = File(modsDir, "preview.zip")
         writeMissionArchive(archive, listOf("docs/readme.txt" to "original"))
@@ -298,9 +293,7 @@ class MissionZipExtractionStoreTest {
 
     @Test
     fun generatedRootSongAliasDoesNotCollideWithMissionDirectoryFile() {
-        val filesDir = File("build/test-mission-zip-extraction/generated-alias-collision").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
         val archive = File(filesDir, "rooted.zip")
         ZipOutputStream(archive.outputStream()).use { zip ->
             zip.writeEntry("missions/rooted.mn2", missionDescriptor("Rooted"))
@@ -320,9 +313,7 @@ class MissionZipExtractionStoreTest {
 
     @Test
     fun exposesOnlySelectedRebirthSiblingToMissionDirectory() {
-        val filesDir = File("build/test-mission-zip-extraction/rebirth-variant").absoluteFile
-        filesDir.deleteRecursively()
-        filesDir.mkdirs()
+        val filesDir = temporaryFolder.newFolder()
         val archive = File(filesDir, "variants.zip")
         ZipOutputStream(archive.outputStream()).use { zip ->
             for (variant in listOf("D2X", "DOS", "REBIRTH")) {
@@ -370,25 +361,18 @@ class MissionZipExtractionStoreTest {
 
     @Test
     fun rejectsCaseFoldedMissionTextureCollisions() {
-        val root =
-            java.nio.file.Files
-                .createTempDirectory("xl-texture-collision")
-                .toFile()
-        try {
-            val archive = File(root, "textures.zip")
-            writeMissionArchive(
-                archive,
-                listOf(
-                    "mods/preview/textures/CEIL002.TGA" to "first",
-                    "mods/preview/textures/ceil002.tga" to "second",
-                ),
-            )
-            val scan = requireNotNull(MissionZip.inspect(archive))
-            val message = collisionMessage { extractZipToRoot(archive, File(root, "output"), scan) }
-            assertTrue(message.contains("colliding", ignoreCase = true))
-        } finally {
-            root.deleteRecursively()
-        }
+        val root = temporaryFolder.root
+        val archive = File(root, "textures.zip")
+        writeMissionArchive(
+            archive,
+            listOf(
+                "mods/preview/textures/CEIL002.TGA" to "first",
+                "mods/preview/textures/ceil002.tga" to "second",
+            ),
+        )
+        val scan = requireNotNull(MissionZip.inspect(archive))
+        val message = collisionMessage { extractZipToRoot(archive, File(root, "output"), scan) }
+        assertTrue(message.contains("colliding", ignoreCase = true))
     }
 
     private fun file(

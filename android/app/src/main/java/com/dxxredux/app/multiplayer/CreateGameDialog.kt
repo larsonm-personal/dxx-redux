@@ -1,25 +1,16 @@
 package com.dxxredux.app.multiplayer
 
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dxxredux.app.Button
 import com.dxxredux.app.OutlinedButton
+import com.dxxredux.app.SharedScrollArrows
 import com.dxxredux.app.TextButton
 import com.dxxredux.app.VisualReplacementPolicy
 import com.dxxredux.app.dpadTextFieldNavigation
@@ -61,31 +53,29 @@ internal fun CreateGameDialog(
     title: String = "Create Game",
     confirmLabel: String = "Create",
     missionDownloadSupported: Boolean = false,
-    onCreate: (
-        game: String,
-        mission: String?,
-        missionRequirement: MissionRequirement,
-        mode: String,
-        maxPlayers: Int,
-        difficulty: Int,
-        levelNum: Int,
-        coopQol: Boolean,
-        duplicateEnergyShields: Boolean,
-        fullDeathSpew: Boolean,
-        coopBriefings: Boolean,
-        allowSecretWarps: Boolean,
-        playerSpewNoExpire: Boolean,
-        clientsCanRequestRewind: Boolean,
-        restrictNonCoopFovToBase: Boolean,
-    ) -> Unit,
+    onCreate: (HostGameSettings, MissionRequirement) -> Unit,
     onDismiss: () -> Unit,
+    recentSave: CoopSaveEntry? = null,
     loadCatalog: suspend (
         android.content.Context,
         String,
     ) -> MissionCatalog = { context, game -> MissionCatalog.load(context, game) },
 ) {
     val context = LocalContext.current
-    val defaults = remember { HostGameDefaults.load(context) }
+    val defaults =
+        remember {
+            val saved = HostGameDefaults.load(context)
+            if (recentSave == null) {
+                saved
+            } else {
+                saved.copy(
+                    game = recentSave.game,
+                    mission = recentSave.mission,
+                    mode = "coop",
+                    levelNum = recentSave.hostedLevel,
+                )
+            }
+        }
     var game by remember { mutableStateOf(defaults.game) }
     var mission by remember { mutableStateOf(defaults.mission) }
     var mode by remember { mutableStateOf(defaults.mode) }
@@ -151,8 +141,13 @@ internal fun CreateGameDialog(
         catalogState.loading || saveState.loading ||
             (catalog != null && saveState.value == null && saveState.error == null)
     val loadError = catalogState.error ?: saveState.error
+    val requestedSave =
+        recentSave?.takeIf {
+            mode == "coop" && it.game == game &&
+                it.mission.equals(mission, ignoreCase = true)
+        }
     var selectedSave by remember(game, mission, mode, saveState.value) {
-        mutableStateOf(initialCoopSaveSelection(coopSaves))
+        mutableStateOf(initialCoopSaveSelection(coopSaves, requestedSave))
     }
     var launchWarning by remember(game, mission, selectedSave) { mutableStateOf<String?>(null) }
     val createScope = key(game, mission, mode, selectedSave, catalog) { rememberCoroutineScope() }
@@ -201,6 +196,9 @@ internal fun CreateGameDialog(
                             .verticalScroll(scrollState),
                 ) {
                     if (loading) Text("Loading missions and saves...")
+                    if (!loading && loadError == null && requestedSave != null && requestedSave !in coopSaves) {
+                        Text("The selected save is no longer available.", color = MaterialTheme.colorScheme.error)
+                    }
                     launchWarning?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (loadError != null) {
                         Text(loadError, color = MaterialTheme.colorScheme.error)
@@ -594,7 +592,7 @@ internal fun CreateGameDialog(
                         }
                     }
                 }
-                ScrollArrows(scrollState)
+                SharedScrollArrows(scrollState)
             }
         },
         confirmButton = {
@@ -603,6 +601,25 @@ internal fun CreateGameDialog(
             Button(
                 onClick = {
                     if (validating) return@Button
+                    val settings =
+                        HostGameSettings(
+                            game = game,
+                            mission = mission,
+                            mode = mode,
+                            difficulty = difficulty,
+                            levelNum = levelNum,
+                            maxPlayers = maxPlayers,
+                            coopQol = coopQol,
+                            duplicateEnergyShields = duplicateEnergyShields,
+                            fullDeathSpew = fullDeathSpew,
+                            coopBriefings = coopBriefings,
+                            allowSecretWarps = allowSecretWarps,
+                            playerSpewNoExpire = playerSpewNoExpire,
+                            clientsCanRequestRewind = clientsCanRequestRewind,
+                            restrictNonCoopFovToBase = restrictNonCoopFovToBase,
+                            offerMissionDownload = offerMissionDownload,
+                        )
+                    val save = selectedSave
                     validating = true
                     createScope.launch {
                         try {
@@ -610,73 +627,38 @@ internal fun CreateGameDialog(
                                 withContext(Dispatchers.IO) {
                                     CoopSaveCompatibility.warning(
                                         context.filesDir,
-                                        game,
-                                        mission,
-                                        selectedSave,
+                                        settings.game,
+                                        settings.mission,
+                                        save,
                                         catalog,
                                     )
                                 }
                             if (launchWarning != null) return@launch
-                            HostGameDefaults.save(
-                                context,
-                                HostGameDefaults.Defaults(
-                                    game = game,
-                                    mission = mission,
-                                    mode = mode,
-                                    difficulty = difficulty,
-                                    levelNum = levelNum,
-                                    maxPlayers = maxPlayers,
-                                    coopQol = coopQol,
-                                    duplicateEnergyShields = duplicateEnergyShields,
-                                    fullDeathSpew = fullDeathSpew,
-                                    coopBriefings = coopBriefings,
-                                    allowSecretWarps = allowSecretWarps,
-                                    playerSpewNoExpire = playerSpewNoExpire,
-                                    clientsCanRequestRewind = clientsCanRequestRewind,
-                                    restrictNonCoopFovToBase = restrictNonCoopFovToBase,
-                                    offerMissionDownload = offerMissionDownload,
-                                ),
-                            )
-                            val restoreSave = restoreSaveForHostedLevel(selectedSave, levelNum)
+                            HostGameDefaults.save(context, settings)
+                            val restoreSave = restoreSaveForHostedLevel(save, levelNum)
                             val restoreSlot = restoreSave?.slot
-                            if (restoreSave?.checkpointId != null) {
-                                writeCoopRestoreCheckpoint(context.filesDir, game, restoreSave.checkpointId)
-                            } else {
-                                writeCoopRestoreSlot(context.filesDir, game, restoreSlot)
-                            }
-                            if (mode == "coop") {
-                                val selectedSlot = selectedSave?.slot ?: -1
-                                val selectedLevel = selectedSave?.level ?: -1
+                            writeCoopRestoreChoice(context.filesDir, settings.game, restoreSave?.restoreSelection())
+                            if (settings.mode == "coop") {
+                                val selectedSlot = save?.slot ?: -1
+                                val selectedLevel = save?.level ?: -1
                                 val restoredSlot = restoreSlot ?: -1
                                 val restoredLevel = restoreSave?.level ?: -1
                                 CoopDesyncLog.log(
-                                    "create host restore selection: game=$game mission=$mission level=$levelNum " +
+                                    "create host restore selection: game=${settings.game} " +
+                                        "mission=${settings.mission} level=$levelNum " +
                                         "selected_slot=$selectedSlot selected_level=$selectedLevel " +
                                         "restore_slot=$restoredSlot restore_level=$restoredLevel " +
                                         "save_count=${coopSaves.size}",
                                 )
                             }
-                            MultiplayerResumePrefs.saveRestoreSelection(context, game, restoreSave, levelNum)
+                            MultiplayerResumePrefs.saveRestoreSelection(context, settings.game, restoreSave, levelNum)
                             onCreate(
-                                game,
-                                mission,
+                                settings,
                                 MissionScanner.requirement(
-                                    game,
+                                    settings.game,
                                     checkNotNull(selectedMissionInfo),
-                                    offerMissionDownload && missionDownloadSupported,
+                                    settings.offerMissionDownload && missionDownloadSupported,
                                 ),
-                                mode,
-                                maxPlayers,
-                                difficulty,
-                                levelNum,
-                                coopQol,
-                                duplicateEnergyShields,
-                                fullDeathSpew,
-                                coopBriefings,
-                                allowSecretWarps,
-                                playerSpewNoExpire,
-                                clientsCanRequestRewind,
-                                restrictNonCoopFovToBase,
                             )
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
@@ -705,37 +687,3 @@ internal fun coopLevelTextAfterSaveSelection(
     currentLevelText: String,
     selectedSave: CoopSaveEntry?,
 ): String = selectedSave?.hostedLevel?.takeIf { it > 0 }?.toString() ?: currentLevelText
-
-@Composable
-private fun BoxScope.ScrollArrows(scrollState: ScrollState) {
-    if (scrollState.canScrollBackward) {
-        Surface(
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            shadowElevation = 2.dp,
-        ) {
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowUp,
-                contentDescription = "Scroll up",
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-    if (scrollState.canScrollForward) {
-        Surface(
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            shadowElevation = 2.dp,
-        ) {
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = "Scroll down",
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}

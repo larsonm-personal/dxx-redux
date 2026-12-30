@@ -187,7 +187,6 @@ void net_udp_send_pdata();
 void net_udp_process_pdata ( ubyte *data, int data_len, struct _sockaddr sender_addr );
 void net_udp_read_pdata_packet(UDP_frame_info *pd);
 void net_udp_timeout_check(fix64 time);
-int net_udp_get_new_player_num (UDP_sequence_packet *their);
 void net_udp_noloss_add_queue_pkt(uint32_t pkt_num, fix64 time, ubyte *data, ushort data_size, ubyte pnum, ubyte player_ack[MAX_PLAYERS]);
 void net_udp_noloss_obs_add_queue_pkt(uint32_t pkt_num, fix64 time, ubyte* data, ushort data_size, ubyte pnum, ubyte observer_ack[MAX_OBSERVERS]);
 int net_udp_noloss_validate_mdata(uint32_t pkt_num, ubyte sender_pnum, struct _sockaddr sender_addr);
@@ -2610,9 +2609,8 @@ static int net_udp_defer_join(const UDP_sequence_packet *their, int authenticate
 }
 #endif
 
-void net_udp_welcome_player(UDP_sequence_packet *their,
-                            int authenticated_player_num,
-                            int reconnect_proven, int is_proxy)
+static void net_udp_welcome_player(UDP_sequence_packet *their, int authenticated_player_num,
+                                   int reconnect_proven, int is_proxy, int requested_team)
 {
 	// Add a player to a game already in progress
 	int existing_player_num;
@@ -2689,12 +2687,12 @@ void net_udp_welcome_player(UDP_sequence_packet *their,
 #ifdef __ANDROID__
 		join_transfer_committed = 0;
 #endif
-		android_net_udp_prepare_observer_join(&UDP_sync_player,
-		                                     &UDP_sync_obsnum,
-		                                     &Network_send_objects,
-		                                     &Network_send_objnum,
-		                                     timer_query(),
-		                                     &Netgame);
+		if (!android_net_udp_prepare_observer_join(&UDP_sync_player, &UDP_sync_obsnum,
+		                                            &Network_send_objects, &Network_send_objnum,
+		                                            timer_query(), &Netgame)) {
+			net_udp_dump_join_request(their, DUMP_FULL);
+			return;
+		}
 
 		HUD_init_message(HM_MULTI, "%s is now observing.", UDP_sync_player.player.callsign);
 
@@ -2755,11 +2753,10 @@ void net_udp_welcome_player(UDP_sequence_packet *their,
 	}
 #endif
 
-	if (existing_player_num == -1)
-	{
-		// Player is new to this game
-	}
-	else
+	// Assign a new player's team only after admission has selected the actual slot
+	const int assigned_team = existing_player_num == -1 &&
+	                          android_net_udp_assign_team(&Netgame, player_num, requested_team);
+	if (existing_player_num != -1)
 	{
 		// Player is reconnecting
 
@@ -2813,6 +2810,8 @@ void net_udp_welcome_player(UDP_sequence_packet *their,
 	                                   &Netgame.players[player_num].LastPacketTime);
 
 	net_udp_send_objects();
+	if (assigned_team)
+		net_udp_send_netgame_update();
 }
 
 int net_udp_objnum_is_past(int objnum)
@@ -5298,7 +5297,7 @@ void net_udp_process_packet(ubyte *data, struct _sockaddr sender_addr, int lengt
 #else
 					    -1,
 #endif
-					    0, is_proxy);
+					    0, is_proxy, 0);
 			}
 			break;
 
@@ -5393,7 +5392,7 @@ void net_udp_process_packet(ubyte *data, struct _sockaddr sender_addr, int lengt
 					} else {
 						net_udp_welcome_player(
 						    &reconnect_request, reconnect_player_num,
-						    1, is_proxy);
+						    1, is_proxy, 0);
 					}
 				}
 			}
@@ -6578,7 +6577,7 @@ int load_preset_menu_handler( listbox *lb, d_event *event, void *userdata )
 
 int load_preset(newmenu *menu_settings)
 {
-	char **list, **newlist, *p;
+	char **list, *p;
 	static const char *const types[] = { PRESET_EXT, NULL };
 	int NumItems;
 
@@ -6609,7 +6608,6 @@ void save_preset()
 	char filename[PATH_MAX];
 	newmenu_item m[2];
 	int menu_ret;
-	int len;
 
 	m[0].type=NM_TYPE_INPUT; m[0].text_len = sizeof(name) - 1; m[0].text = name;
 	m[1].type=NM_TYPE_MENU; m[1].text = TXT_OK;
@@ -6769,22 +6767,14 @@ int net_udp_setup_game()
 }
 
 void net_udp_reset_connection_statuses() {
-	for(int i = 0; i < MAX_PLAYERS; i++) {
+	for (int i = 0; i < MAX_PLAYERS; ++i)
 		connection_statuses[i] = CONNECTION_NONE;
-		connection_statuses[i].holepunch_attempts = 0;
-		connection_statuses[i].proxy_through = 0;
-		connection_statuses[i].last_direct_pong = 0;  
 
-		count_pdata_received[i] = 0;
-		last_pdata_received_at[0] = 0; 
-		for(int j = 0; j < MAX_LOSS_BUFFER; j++) {
-			pdata_received[i][j] = 0;
-		}
-
-		for(int j = 0; j < MAX_PLAYERS; j++) {
-			last_direct_attempt[i][j] = 0; 
-		}
-	}
+	memset(count_pdata_received, 0, sizeof(count_pdata_received));
+	memset(last_pdata_received, 0, sizeof(last_pdata_received));
+	memset(last_pdata_received_at, 0, sizeof(last_pdata_received_at));
+	memset(pdata_received, 0, sizeof(pdata_received));
+	memset(last_direct_attempt, 0, sizeof(last_direct_attempt));
 
 	netgame_token = my_player_token = generate_token(); 
 	con_printf(CON_DEBUG, "Generated token %d in net_udp_reset_connection_statuses\n", netgame_token); 
@@ -7141,11 +7131,12 @@ int
 net_udp_select_teams(void)
 {
 	newmenu_item m[MAX_PLAYERS+7];
-	int choice, opt, opt_team_b;
+	int choice, opt;
 	ubyte team_vector = 0;
 	struct select_teams_menu_data menu_data;
 	int i;
-	int pnums[MAX_PLAYERS+2];
+
+	if (N_players < 0 || N_players > MAX_PLAYERS) return 0;
 
 	// One-time initialization
 
@@ -7182,12 +7173,10 @@ net_udp_select_teams(void)
 			{
 				m[opt].type = NM_TYPE_MENU;
 				m[opt].text = Netgame.players[i].callsign;
-				pnums[opt] = i;
+				m[opt].value = i;
 				opt++;
 			}
 		}
-
-		opt_team_b = opt;
 
 		m[opt].type = NM_TYPE_TEXT;
 		m[opt].text = "";
@@ -7213,7 +7202,7 @@ net_udp_select_teams(void)
 			{
 				m[opt].type = NM_TYPE_MENU;
 				m[opt].text = Netgame.players[i].callsign;
-				pnums[opt] = i;
+				m[opt].value = i;
 				opt++;
 			}
 		}
@@ -7240,14 +7229,11 @@ net_udp_select_teams(void)
 			return 1;
 		}
 
-		else if ((choice > 0) && (choice < opt_team_b)) {
-			team_vector |= (1 << pnums[choice]);
-		}
-		else if ((choice > opt_team_b) && (choice < opt-2)) {
-			team_vector &= ~(1 << pnums[choice]);
-		}
-		else if (choice == -1)
+		if (choice < 0 || choice >= opt)
 			return 0;
+		// Only player rows carry a player number. Editing a name or color leaves teams intact
+		if (m[choice].type == NM_TYPE_MENU)
+			team_vector ^= 1u << m[choice].value;
 	}
 }
 
@@ -9880,7 +9866,7 @@ void net_udp_process_pdata ( ubyte *data, int data_len, struct _sockaddr sender_
 		modular_packet_num += MAX_LOSS_BUFFER; 
 	}
 	if(modular_packet_num > MAX_LOSS_BUFFER - 10) {
-		if(last_pdata_received_at != 0 && last_received != 0) {
+		if (last_pdata_received_at[pd.Player_num] != 0 && last_received != 0) {
 			received_pdata_num(pd.Player_num, packet_num);
 			char err_mess[200]; 
 			snprintf(err_mess, 200, "out-of-order packet %d (last received %d).", packet_num, last_received); 
@@ -10250,7 +10236,7 @@ void net_udp_do_refuse_stuff(UDP_sequence_packet *their,
                              int authenticated_player_num,
                              int is_proxy)
 {
-	int i,new_player_num;
+	int i;
 	int identity_match;
 
 #ifdef __ANDROID__
@@ -10281,7 +10267,7 @@ void net_udp_do_refuse_stuff(UDP_sequence_packet *their,
 	if(their->player.observer) {
 		if(Netgame.numobservers < Netgame.max_numobservers) {
 			net_udp_welcome_player(
-			    their, authenticated_player_num, 0, is_proxy);
+			    their, authenticated_player_num, 0, is_proxy, 0);
 		} else {
 			net_udp_dump_join_request(their, DUMP_FULL);
 		}
@@ -10292,7 +10278,7 @@ void net_udp_do_refuse_stuff(UDP_sequence_packet *their,
 		MPDIAG("refuse_stuff: '%s' matches existing player %d, welcoming\n",
 		       their->player.callsign, identity_match);
 		net_udp_welcome_player(
-		    their, identity_match, 0, is_proxy);
+		    their, identity_match, 0, is_proxy, 0);
 		return;
 	}
 
@@ -10308,7 +10294,7 @@ void net_udp_do_refuse_stuff(UDP_sequence_packet *their,
 			if (identity_match >= 0)
 			{
 				net_udp_welcome_player(
-				    their, identity_match, 0, is_proxy);
+				    their, identity_match, 0, is_proxy, 0);
 				return;
 			}
 		
@@ -10348,7 +10334,7 @@ void net_udp_do_refuse_stuff(UDP_sequence_packet *their,
 		if (identity_match >= 0)
 		{
 			net_udp_welcome_player(
-			    their, identity_match, 0, is_proxy);
+			    their, identity_match, 0, is_proxy, 0);
 			return;
 		}
 	
@@ -10363,22 +10349,8 @@ void net_udp_do_refuse_stuff(UDP_sequence_packet *their,
 			RefuseThisPlayer=0;
 			WaitForRefuseAnswer=0;
 			if (Game_mode & GM_TEAM)
-			{
-				new_player_num=net_udp_get_new_player_num (their);
-	
-				Assert (RefuseTeam==1 || RefuseTeam==2);        
-			
-				if (RefuseTeam==1)      
-					Netgame.team_vector &=(~(1<<new_player_num));
-				else
-					Netgame.team_vector |=(1<<new_player_num);
-				net_udp_welcome_player(their, -1, 0, is_proxy);
-				net_udp_send_netgame_update();
-			}
-			else
-			{
-				net_udp_welcome_player(their, -1, 0, is_proxy);
-			}
+				Assert(RefuseTeam == 1 || RefuseTeam == 2);
+			net_udp_welcome_player(their, -1, 0, is_proxy, (Game_mode & GM_TEAM) ? RefuseTeam : 0);
 			return;
 		}
 
@@ -10400,37 +10372,6 @@ void net_udp_do_refuse_stuff(UDP_sequence_packet *their,
 		}
 	}
 }
-
-int net_udp_get_new_player_num (UDP_sequence_packet *their)
-  {
-	 int i;
-	
-	 their=their;
-	
-		if ( N_players < Netgame.max_numplayers)
-			return (N_players);
-		
-		else
-		{
-			// Slots are full but game is open, see if anyone is
-			// disconnected and replace the oldest player with this new one
-		
-			int oldest_player = -1;
-			fix64 oldest_time = timer_query();
-
-			Assert(N_players == Netgame.max_numplayers);
-
-			for (i = 0; i < N_players; i++)
-			{
-				if ( (!Players[i].connected) && (Netgame.players[i].LastPacketTime < oldest_time))
-				{
-					oldest_time = Netgame.players[i].LastPacketTime;
-					oldest_player = i;
-				}
-			}
-	    return (oldest_player);
-	  }
-  }
 
 void net_udp_send_extras ()
 {
@@ -10674,7 +10615,7 @@ int net_udp_show_game_info()
 
 	info+=sprintf(info,"\nConnected to\n\"%s\"\n",netgame->game_name);
 
-	if(!netgame->mission_title)
+	if (!netgame->mission_title[0])
 		info+=sprintf(info,"Descent2: CounterStrike");
 	else
 		info+=sprintf(info,"%s",netgame->mission_title);
@@ -10685,7 +10626,7 @@ int net_udp_show_game_info()
 	info+=sprintf (info,"\nGame Mode: %s",gamemode < (sizeof(GMNames) / sizeof(GMNames[0])) ? GMNames[gamemode] : "INVALID");
 	info+=sprintf (info,"\nPlayers: %i/%i",netgame->numconnected,netgame->max_numplayers);
 
-	c=nm_messagebox1("WELCOME", (int (*)(newmenu *, d_event *, void *))show_game_info_handler, netgame, 3, "JOIN GAME", "OBSERVE", "GAME INFO", rinfo);
+	c=nm_messagebox1("WELCOME", (int (*)(newmenu *, d_event *, void *))show_game_info_handler, netgame, 3, "JOIN GAME", "OBSERVE", "GAME INFO", "%s", rinfo);
 	if (c==0)
 		return 1;
 	if (c == 1)

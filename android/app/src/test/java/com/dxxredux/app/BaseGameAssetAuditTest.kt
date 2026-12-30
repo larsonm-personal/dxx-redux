@@ -101,8 +101,12 @@ class BaseGameAssetAuditTest {
     @Test
     fun actualMacAndGogPigFilesReplaceEachOtherWithoutMasking() =
         runBlocking {
-            val mac = File("../../game_data/CD images/d2 mac/data_tracks")
-            val gog = File("../../temp/mac-edition-support/gog-d2/{app}")
+            val mac = gameDataFixtures.resolve("CD images/d2 mac/data_tracks")
+            val gog =
+                gameDataFixtures
+                    .resolve("gog installers/setup_descent_2_1.1_(16596)/extracted/{app}")
+                    .takeIf { it.isDirectory }
+                    ?: File("../../temp/mac-edition-support/gog-d2/{app}")
             assumeTrue("Local extracted Mac and GOG fixtures required", mac.isDirectory && gog.isDirectory)
             val set = temporaryFolder.newFolder("real")
             val rows =

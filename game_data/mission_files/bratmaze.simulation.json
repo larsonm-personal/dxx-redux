@@ -6,10 +6,9 @@
   "generation": 4,
   "fixed_hz": 60,
   "seed": 1,
-  "status": "partial",
+  "status": "ok",
   "level_counts": {
-    "ok": 4,
-    "failed": 1
+    "ok": 4
   },
   "levels": [
     {
@@ -239,7 +238,9 @@
         "simulated_seconds": 39.699997,
         "difficulty": 2
       }
-    },
+    }
+  ],
+  "excluded_levels": [
     {
       "level_num": 5,
       "level_file": "serenity.rdl",
@@ -255,7 +256,8 @@
         "state": 1024943020,
         "calls": 139
       },
-      "problem": "live Guide-Bot route has no actionable goal"
+      "problem": "live Guide-Bot route has no actionable goal",
+      "exclusion_reason": "no_normal_exit"
     }
   ]
 }

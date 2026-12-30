@@ -26,32 +26,49 @@ class ConfigSlotRepositoryTest {
                     requireNotNull(parentFile).mkdirs()
                     writeText("d2-old")
                 }
-            assertEquals(
-                -1,
-                writePilotPreferencesToAll(root, {
-                    d1.writeText("d1-new")
-                    1
-                }, {
-                    d2.writeText("d2-new")
-                    -1
-                }),
-            )
+            check(d1.setLastModified(120000L) && d2.setLastModified(100000L))
+            val result =
+                writePilotPreferencesToAll(root) { game ->
+                    if (game == "d1") {
+                        d1.writeText("d1-new")
+                        1
+                    } else {
+                        d2.writeText("d2-new")
+                        -1
+                    }
+                }
+            assertEquals(-1, result)
             assertEquals("d1-old", d1.readText())
             assertEquals("d2-old", d2.readText())
+            assertEquals(120000L, d1.lastModified())
+            assertEquals(100000L, d2.lastModified())
 
-            var d2Called = false
+            val calls = mutableListOf<String>()
             assertEquals(
                 -1,
-                writePilotPreferencesToAll(root, {
+                writePilotPreferencesToAll(root) { game ->
+                    calls.add(game)
                     d1.writeText("partial")
                     -1
-                }, {
-                    d2Called = true
-                    1
-                }),
+                },
             )
             assertEquals("d1-old", d1.readText())
-            assertFalse(d2Called)
+            assertEquals(listOf("d1"), calls)
+
+            val failure =
+                runCatching {
+                    writePilotPreferencesToAll(root) { game ->
+                        if (game == "d2") {
+                            d2.writeText("partial")
+                            error("second writer threw")
+                        }
+                        d1.writeText("partial")
+                        1
+                    }
+                }.exceptionOrNull()
+            assertEquals("second writer threw", failure?.message)
+            assertEquals("d1-old", d1.readText())
+            assertEquals("d2-old", d2.readText())
         } finally {
             root.deleteRecursively()
         }
@@ -156,7 +173,7 @@ class ConfigSlotRepositoryTest {
 
     @Test
     fun controllerSlotsRejectMalformedEntriesWithoutCompactingActiveIdentity() {
-        val config = controllerConfigStateToHumanJson(ControllerConfigState())
+        val config = HumanReadableConfig.controllerConfigToHumanJson(ControllerConfigState())
         val slots =
             JSONArray()
                 .put(JSONObject().put("name", "first").put("config", config))

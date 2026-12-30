@@ -4,18 +4,39 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.SequenceInputStream
-import java.nio.file.Files
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipException
 import java.util.zip.ZipOutputStream
 
 class ArchiveInputStreamsTest {
+    @get:Rule
+    val staging = TemporaryFolder()
+
+    private fun assertRejectedZip(
+        input: InputStream,
+        maxSourceBytes: Long = ExtractionLimits.MAX_ZIP_SOURCE_BYTES,
+    ): ZipException {
+        val error =
+            assertThrows(ZipException::class.java) {
+                withStagedZip(input, staging.root, maxSourceBytes) { _, _ -> error("Unexpected ZIP reader callback") }
+            }
+        assertTrue(
+            staging.root
+                .listFiles()
+                .orEmpty()
+                .isEmpty(),
+        )
+        return error
+    }
+
     @Test
     fun acceptsLegacyNamesAndUtf8Names() {
         for (charset in listOf(
@@ -32,7 +53,7 @@ class ArchiveInputStreamsTest {
                 zip.write("game data".toByteArray())
                 zip.closeEntry()
             }
-            openZipInputStreamSkippingPreamble(ByteArrayInputStream(bytes.toByteArray())).use { zip ->
+            withStagedZip(ByteArrayInputStream(bytes.toByteArray())) { zip, _ ->
                 assertEquals("caf\u00e9/readme.txt", zip.nextEntry.name)
                 zip.closeEntry()
                 assertEquals("descent.hog", zip.nextEntry.name)
@@ -46,7 +67,7 @@ class ArchiveInputStreamsTest {
         for (method in listOf(ZipEntry.STORED, ZipEntry.DEFLATED)) {
             val archive = makeZip(method)
             archive[7] = (archive[7].toInt() or 0x80).toByte()
-            openZipInputStreamSkippingPreamble(ByteArrayInputStream(archive)).use { zip ->
+            withStagedZip(ByteArrayInputStream(archive)) { zip, _ ->
                 assertEquals("DESCENT1.SOW", zip.nextEntry.name)
                 assertEquals("payload", zip.readBytes().toString(Charsets.US_ASCII))
                 assertEquals(null, zip.nextEntry)
@@ -60,9 +81,7 @@ class ArchiveInputStreamsTest {
             val archive = makeZip()
             archive[7] = (archive[7].toInt() or 0x80).toByte()
             archive[6] = (archive[6].toInt() xor flag).toByte()
-            assertThrows(ZipException::class.java) {
-                openZipInputStreamSkippingPreamble(ByteArrayInputStream(archive))
-            }
+            assertRejectedZip(ByteArrayInputStream(archive))
         }
     }
 
@@ -70,7 +89,7 @@ class ArchiveInputStreamsTest {
     fun opensZipAfterSelfExtractorPreamble() {
         val archive = "MZ fake self extractor".toByteArray(Charsets.US_ASCII) + makeZip()
 
-        openZipInputStreamSkippingPreamble(ByteArrayInputStream(archive)).use { zip ->
+        withStagedZip(ByteArrayInputStream(archive)) { zip, _ ->
             val entry = zip.nextEntry
             assertNotNull(entry)
             assertEquals("DESCENT1.SOW", entry.name)
@@ -80,9 +99,7 @@ class ArchiveInputStreamsTest {
 
     @Test
     fun rejectsStreamsWithoutZipLocalHeader() {
-        assertThrows(ZipException::class.java) {
-            openZipInputStreamSkippingPreamble(ByteArrayInputStream("not a zip".toByteArray()))
-        }
+        assertRejectedZip(ByteArrayInputStream("not a zip".toByteArray()))
     }
 
     @Test
@@ -95,7 +112,7 @@ class ArchiveInputStreamsTest {
                 plausibleEmptyHeader +
                 makeZip()
 
-        openZipInputStreamSkippingPreamble(ByteArrayInputStream(archive)).use { zip ->
+        withStagedZip(ByteArrayInputStream(archive)) { zip, _ ->
             val entry = zip.nextEntry
             assertNotNull(entry)
             assertEquals("DESCENT1.SOW", entry.name)
@@ -107,24 +124,15 @@ class ArchiveInputStreamsTest {
     fun rejectsAnExcessiveSelfExtractorPreamble() {
         val archive = makeZip()
         val source = sourceAtSize(ExtractionLimits.MAX_ZIP_PREAMBLE_BYTES + 1 + archive.size, archive)
-        val stageDir = Files.createTempDirectory("dxx-zip-test-").toFile()
-        try {
-            val error =
-                assertThrows(ZipException::class.java) {
-                    openZipInputStreamSkippingPreamble(source, stageDir)
-                }
-            assertTrue(error.message.orEmpty().startsWith("ZIP preamble exceeds"))
-            assertTrue(stageDir.listFiles().orEmpty().isEmpty())
-        } finally {
-            stageDir.deleteRecursively()
-        }
+        val error = assertRejectedZip(source)
+        assertTrue(error.message.orEmpty().startsWith("ZIP preamble exceeds"))
     }
 
     @Test
     fun acceptsExactSelfExtractorPreambleLimit() {
         val archive = makeZip()
         val source = sourceAtSize(ExtractionLimits.MAX_ZIP_PREAMBLE_BYTES + archive.size, archive)
-        openZipInputStreamSkippingPreamble(source).use { zip ->
+        withStagedZip(source) { zip, _ ->
             assertEquals("DESCENT1.SOW", zip.nextEntry.name)
             assertEquals("payload", zip.readBytes().toString(Charsets.US_ASCII))
         }
@@ -142,8 +150,7 @@ class ArchiveInputStreamsTest {
     }
 
     private fun assertExtractsStoredPayload(payloadBytes: Long) {
-        val stageDir = Files.createTempDirectory("dxx-zip-test-").toFile()
-        val archive = stageDir.resolve("game-data.zip")
+        val archive = staging.root.resolve("game-data.zip")
         val buffer = ByteArray(64 * 1024) { (it % 251).toByte() }
         val crc = CRC32()
         var remaining = payloadBytes
@@ -152,67 +159,78 @@ class ArchiveInputStreamsTest {
             crc.update(buffer, 0, count)
             remaining -= count
         }
-        try {
-            ZipOutputStream(archive.outputStream()).use { zip ->
-                zip.putNextEntry(
-                    ZipEntry("descent.hog").apply {
-                        method = ZipEntry.STORED
-                        size = payloadBytes
-                        compressedSize = payloadBytes
-                        this.crc = crc.value
-                    },
-                )
-                remaining = payloadBytes
-                while (remaining > 0) {
-                    val count = minOf(buffer.size.toLong(), remaining).toInt()
-                    zip.write(buffer, 0, count)
-                    remaining -= count
-                }
-                zip.closeEntry()
-                zip.writeEntry("DESCENT1.SOW", "payload")
+        ZipOutputStream(archive.outputStream()).use { zip ->
+            zip.putNextEntry(
+                ZipEntry("descent.hog").apply {
+                    method = ZipEntry.STORED
+                    size = payloadBytes
+                    compressedSize = payloadBytes
+                    this.crc = crc.value
+                },
+            )
+            remaining = payloadBytes
+            while (remaining > 0) {
+                val count = minOf(buffer.size.toLong(), remaining).toInt()
+                zip.write(buffer, 0, count)
+                remaining -= count
             }
-            assertTrue(archive.length() > ExtractionLimits.MAX_ZIP_PREAMBLE_BYTES)
-            archive.inputStream().use { input ->
-                openZipInputStreamSkippingPreamble(input, stageDir).use { zip ->
-                    val entry = zip.nextEntry
-                    assertEquals("descent.hog", entry.name)
-                    val budget = ExtractionBudget()
-                    budget.registerEntry(entry.size, entry.compressedSize, entry.name)
-                    val extractedCrc = CRC32()
-                    var extractedBytes = 0L
-                    while (true) {
-                        val count = zip.read(buffer)
-                        if (count < 0) break
-                        extractedBytes += count
-                        budget.accountActual(count, extractedBytes, entry.compressedSize, entry.name)
-                        extractedCrc.update(buffer, 0, count)
-                    }
-                    assertEquals(payloadBytes, extractedBytes)
-                    assertEquals(crc.value, extractedCrc.value)
-                    assertEquals("DESCENT1.SOW", zip.nextEntry.name)
-                    assertEquals("payload", zip.readBytes().toString(Charsets.US_ASCII))
-                    assertEquals(null, zip.nextEntry)
-                }
-            }
-            assertEquals(listOf(archive), stageDir.listFiles().orEmpty().toList())
-        } finally {
-            stageDir.deleteRecursively()
+            zip.closeEntry()
+            zip.writeEntry("DESCENT1.SOW", "payload")
         }
+        assertTrue(archive.length() > ExtractionLimits.MAX_ZIP_PREAMBLE_BYTES)
+        withStagedZip(archive.inputStream(), staging.root) { zip, sourceBytes ->
+            assertEquals(archive.length(), sourceBytes)
+            val entry = zip.nextEntry
+            assertEquals("descent.hog", entry.name)
+            val budget = ExtractionBudget()
+            budget.registerEntry(entry.size, entry.compressedSize, entry.name)
+            val extractedCrc = CRC32()
+            var extractedBytes = 0L
+            while (true) {
+                val count = zip.read(buffer)
+                if (count < 0) break
+                extractedBytes += count
+                budget.accountActual(count, extractedBytes, entry.compressedSize, entry.name)
+                extractedCrc.update(buffer, 0, count)
+            }
+            assertEquals(payloadBytes, extractedBytes)
+            assertEquals(crc.value, extractedCrc.value)
+            assertEquals("DESCENT1.SOW", zip.nextEntry.name)
+            assertEquals("payload", zip.readBytes().toString(Charsets.US_ASCII))
+            assertEquals(null, zip.nextEntry)
+        }
+        assertEquals(
+            listOf(archive),
+            staging.root
+                .listFiles()
+                .orEmpty()
+                .toList(),
+        )
     }
 
     @Test
     fun forgedLocalHeaderDoesNotLiftStreamingLimit() {
         val source = PrefixThenZerosInputStream(makeLocalHeader(method = 0, name = "forged"))
-        val stageDir = Files.createTempDirectory("dxx-zip-test-").toFile()
-        try {
-            assertThrows(ZipException::class.java) {
-                openZipInputStreamSkippingPreamble(source, stageDir, maxSourceBytes = 64 * 1024L)
+        assertRejectedZip(source, maxSourceBytes = 64 * 1024L)
+        assertEquals(64 * 1024L + 1, source.bytesRead)
+        assertTrue(source.closed)
+    }
+
+    @Test
+    fun largestSourceLimitStillRequestsANonemptyBuffer() {
+        val source =
+            object : ByteArrayInputStream(makeZip()) {
+                override fun read(
+                    buffer: ByteArray,
+                    offset: Int,
+                    length: Int,
+                ): Int {
+                    check(length > 0) { "ZIP staging must read at least one byte" }
+                    return super.read(buffer, offset, length)
+                }
             }
-            assertEquals(64 * 1024L + 1, source.bytesRead)
-            assertTrue(source.closed)
-            assertTrue(stageDir.listFiles().orEmpty().isEmpty())
-        } finally {
-            stageDir.deleteRecursively()
+        withStagedZip(source, maxSourceBytes = Long.MAX_VALUE) { zip, _ ->
+            assertEquals("DESCENT1.SOW", zip.nextEntry.name)
         }
     }
 
@@ -220,17 +238,24 @@ class ArchiveInputStreamsTest {
     fun acceptsExactStreamingLimitAndCleansStageOnClose() {
         val archive = makeZip()
         val source = sourceAtSize(64 * 1024L, archive)
-        val stageDir = Files.createTempDirectory("dxx-zip-test-").toFile()
-        try {
-            openZipInputStreamSkippingPreamble(source, stageDir, maxSourceBytes = 64 * 1024L).use { zip ->
-                assertEquals("DESCENT1.SOW", zip.nextEntry.name)
-                assertEquals("payload", zip.readBytes().toString(Charsets.US_ASCII))
-                assertEquals(1, stageDir.listFiles().orEmpty().size)
-            }
-            assertTrue(stageDir.listFiles().orEmpty().isEmpty())
-        } finally {
-            stageDir.deleteRecursively()
+        withStagedZip(source, staging.root, maxSourceBytes = 64 * 1024L) { zip, bytes ->
+            assertEquals(64 * 1024L, bytes)
+            assertEquals("DESCENT1.SOW", zip.nextEntry.name)
+            assertEquals("payload", zip.readBytes().toString(Charsets.US_ASCII))
+            assertEquals(
+                1,
+                staging.root
+                    .listFiles()
+                    .orEmpty()
+                    .size,
+            )
         }
+        assertTrue(
+            staging.root
+                .listFiles()
+                .orEmpty()
+                .isEmpty(),
+        )
     }
 
     @Test
@@ -238,31 +263,33 @@ class ArchiveInputStreamsTest {
         val archive = makeZip()
         val exact = sourceAtSize(64 * 1024L, archive)
         val source = SequenceInputStream(exact, ByteArrayInputStream(byteArrayOf(0)))
-        val stageDir = Files.createTempDirectory("dxx-zip-test-").toFile()
-        try {
-            assertThrows(ZipException::class.java) {
-                openZipInputStreamSkippingPreamble(source, stageDir, maxSourceBytes = 64 * 1024L)
-            }
-            assertTrue(stageDir.listFiles().orEmpty().isEmpty())
-        } finally {
-            stageDir.deleteRecursively()
-        }
+        assertRejectedZip(source, maxSourceBytes = 64 * 1024L)
     }
 
     @Test
     fun rejectsMalformedZipStructureAndCleansStage() {
-        val stageDir = Files.createTempDirectory("dxx-zip-test-").toFile()
-        try {
-            assertThrows(ZipException::class.java) {
-                openZipInputStreamSkippingPreamble(
-                    ByteArrayInputStream(makeLocalHeader(method = 0, name = "forged")),
-                    stageDir,
-                )
+        assertRejectedZip(ByteArrayInputStream(makeLocalHeader(method = 0, name = "forged")))
+    }
+
+    @Test
+    fun removesStageWhenReaderThrows() {
+        val archive = makeZip()
+        val failure = IllegalStateException("reader stopped")
+        val thrown =
+            assertThrows(IllegalStateException::class.java) {
+                withStagedZip(ByteArrayInputStream(archive), staging.root) { zip, sourceBytes ->
+                    assertEquals(archive.size.toLong(), sourceBytes)
+                    assertEquals("DESCENT1.SOW", zip.nextEntry.name)
+                    throw failure
+                }
             }
-            assertTrue(stageDir.listFiles().orEmpty().isEmpty())
-        } finally {
-            stageDir.deleteRecursively()
-        }
+        assertEquals(failure, thrown)
+        assertTrue(
+            staging.root
+                .listFiles()
+                .orEmpty()
+                .isEmpty(),
+        )
     }
 
     private fun ZipOutputStream.writeEntry(

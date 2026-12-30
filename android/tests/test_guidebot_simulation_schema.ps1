@@ -176,6 +176,21 @@ $partialRecord = New-GuidebotMissionSimulationRecord -Mission $mission -Levels @
 )
 Assert-True ($partialRecord.status -eq 'partial') 'mixed mission summary did not normalize to partial'
 
+$negative = $partialRecord.levels[1].PSObject.Copy()
+$negative | Add-Member -NotePropertyName exclusion_reason -NotePropertyValue 'no_normal_exit'
+$mixed = New-GuidebotMissionSimulationRecord -Mission $mission -Levels @($levelResult) -ExcludedLevels @($negative)
+Assert-True ($mixed.status -eq 'ok' -and $mixed.level_counts.ok -eq 1 -and $null -eq $mixed.level_counts.not_run) `
+    'Excluded levels changed the status or counts of an eligible mission'
+Assert-True ((Test-GuidebotMissionSimulationRecord -Record $mixed).Valid) 'Mixed record failed validation'
+$duplicate = New-GuidebotMissionSimulationRecord -Mission $mission -Levels @($negative) -ExcludedLevels @($negative)
+Assert-True (-not (Test-GuidebotMissionSimulationRecord -Record $duplicate).Valid) 'One level entered both partitions'
+$misplaced = New-GuidebotMissionSimulationRecord -Mission $mission -Levels @($negative)
+Assert-True (-not (Test-GuidebotMissionSimulationRecord -Record $misplaced).Valid) 'Excluded result counted as eligible'
+$badDiagnostic = $negative.PSObject.Copy()
+$badDiagnostic.status = 'invalid'
+$invalidExcluded = New-GuidebotMissionSimulationRecord -Mission $mission -Levels @() -ExcludedLevels @($badDiagnostic)
+Assert-True (-not (Test-GuidebotMissionSimulationRecord -Record $invalidExcluded).Valid) 'Invalid excluded result passed validation'
+
 $json1 = ConvertTo-GuidebotNormalizedJsonText -Value $record
 $json2 = ConvertTo-GuidebotNormalizedJsonText -Value $record
 Assert-True ($json1 -ceq $json2) 'normalized JSON is not byte-stable'
@@ -222,7 +237,7 @@ Assert-True ((New-GuidebotMissionSimulationRecord -Mission $emptyMission -Levels
 # Exercise the actual finalization writer without launching any engine processes
 $runnerPath = Join-Path $repoRoot 'android\helpers\regenerate_all_guidebot_simulations.ps1'
 $runnerAst = [Management.Automation.Language.Parser]::ParseFile($runnerPath, [ref]$null, [ref]$null)
-foreach ($functionName in @('Get-GuidebotMissionEntries', 'Get-ExistingGuidebotLevelMap', 'Write-GuidebotSimulationFile', 'New-GuidebotInfrastructureErrorResult', 'Test-GuidebotExpectedProcessTimeout')) {
+foreach ($functionName in @('Get-ExistingGuidebotLevelMap', 'Write-GuidebotSimulationFile', 'New-GuidebotNotRunResult', 'New-GuidebotInfrastructureErrorResult', 'Test-GuidebotExpectedProcessTimeout')) {
     $definition = $runnerAst.Find({
             param($node)
             $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName
@@ -284,6 +299,19 @@ Assert-True ($published.Count -eq 2 -and $published[0].levels[0].status -eq 'tim
     'Repeated publication did not retain the latest collection result'
 Assert-True ((ConvertTo-GuidebotNormalizedJsonText $published[1]) -ceq $untouched) `
     'Publishing one mission changed another mission in the collection'
+
+$writeCollection = @{ MetadataFile = Get-Item $collectionMetadata; Destination = $collectionOutput; ResultsByIdentity = @{} }
+$reject = @{ 'collection.json|0|fixture|1|fixture-1.rl2' = 'no_normal_exit' }
+Write-GuidebotSimulationFile @writeCollection -RoutingExclusions $reject
+$segregated = @(ConvertFrom-CompatibleJsonItems -Json (Get-Content $collectionOutput -Raw))
+Assert-True ($segregated[0].status -eq 'excluded' -and $segregated[0].levels.Count -eq 0 -and
+    $segregated[0].excluded_levels[0].exclusion_reason -eq 'no_normal_exit' -and
+    $segregated[0].excluded_levels[0].status -eq 'timeout') 'An excluded mission lost its original diagnostic'
+Assert-True ((ConvertTo-GuidebotNormalizedJsonText $segregated[1]) -ceq $untouched) 'A different target was excluded'
+Write-GuidebotSimulationFile @writeCollection
+$readmitted = @(ConvertFrom-CompatibleJsonItems -Json (Get-Content $collectionOutput -Raw))
+Assert-True ($readmitted[0].levels[0].status -eq 'stale' -and $null -eq $readmitted[0].excluded_levels) `
+    'A readmitted level reused an excluded simulation result'
 
 $failureCases = @(
     @{ Text = 'Route engine infrastructure failure for fixture, exit -1073741819, log={0}'; Problem = 'Route engine infrastructure failure'; Exit = -1073741819 },

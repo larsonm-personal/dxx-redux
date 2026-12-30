@@ -3,220 +3,135 @@
 # run_automation.sh - Push and execute automation test scripts on Android.
 #
 # Usage:
-#   ./android/helpers/run_automation.sh [script.jsonc]          # run a single test
-#   ./android/helpers/run_automation.sh                         # run default test
-#   ./android/helpers/run_automation.sh --all                   # run all game_scripts/test_*.jsonc
-#   ./android/helpers/run_automation.sh --watch script.json     # run + keep tailing logcat
+#   ./android/helpers/run_automation.sh                          # probe the running game
+#   ./android/helpers/run_automation.sh script.jsonc [more ...]  # raw engine steps
+#   ./android/helpers/run_automation.sh --watch script.json      # run + keep tailing logcat
 #
-# The script is pushed to the app's files directory, then a broadcast
-# triggers the native automation engine to load and execute it.
+# Use android/run_all_tests.ps1 for game_scripts, including tests that
+# need launcher steps, parameter expansion or a multiplayer test owner.
 #
-# The runner monitors logcat for SCRIPT_RESULT: PASS or SCRIPT_RESULT: FAIL.
+# The script runs in an already started game. The result file survives a
+# game exit and identifies the run even when the previous result is present.
 # Exit code 0 = all tests pass, 1 = at least one test failed.
 
 set -euo pipefail
 
-PACKAGE="com.dxxredux.app"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-ANDROID_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-
-# Find adb: honour $ADB, then PATH, then common Windows SDK locations
-if [[ -n "${ADB:-}" ]]; then
-    : # already set
-elif command -v adb &>/dev/null; then
-    ADB="adb"
-elif [[ -x "/mnt/c/local/android-sdk/platform-tools/adb.exe" ]]; then
-    ADB="/mnt/c/local/android-sdk/platform-tools/adb.exe"
-elif [[ -x "/c/local/android-sdk/platform-tools/adb.exe" ]]; then
-    ADB="/c/local/android-sdk/platform-tools/adb.exe"
-elif [[ -n "${LOCALAPPDATA:-}" && -x "${LOCALAPPDATA}/Android/Sdk/platform-tools/adb.exe" ]]; then
-    ADB="${LOCALAPPDATA}/Android/Sdk/platform-tools/adb.exe"
-else
-    echo "ERROR: adb not found. Set ADB= or add it to PATH" >&2
-    exit 1
-fi
-GAME_SCRIPTS_DIR="$ANDROID_DIR/game_scripts"
-DEFAULT_SCRIPT="$GAME_SCRIPTS_DIR/test_launch_to_automap.jsonc"
-TIMEOUT_SEC=120 # max time to wait for a single test
-
+GAME_SCRIPTS_DIR="$SCRIPT_DIR/../game_scripts"
+TIMEOUT_SEC=120
 WATCH=false
-WATCH=false
-RUN_ALL=false
 SCRIPTS=()
 
-# shellcheck disable=SC2034  # WATCH reserved for future watch-and-rerun mode
+catalog_usage() {
+    echo "Use android/run_all_tests.ps1 for catalog tests (-Filter selects a test)." >&2
+    echo "This helper sends raw steps to an already running game." >&2
+    exit 1
+}
+
 for arg in "$@"; do
     case "$arg" in
     --watch | -w) WATCH=true ;;
-    --all | -a) RUN_ALL=true ;;
-    *) SCRIPTS+=("$arg") ;;
+    --all | -a) catalog_usage ;;
+    *)
+        # Check the whole batch before sending its first step, including
+        # relative paths to tests in the project catalog.
+        if [[ ${arg##*/} == test_*.jsonc && $arg -ef "$GAME_SCRIPTS_DIR/${arg##*/}" ]]; then catalog_usage; fi
+        SCRIPTS+=("$arg")
+        ;;
     esac
 done
 
-if $RUN_ALL; then
-    SCRIPTS=()
-    for f in "$GAME_SCRIPTS_DIR"/test_*.jsonc; do
-        [ -f "$f" ] && SCRIPTS+=("$f")
-    done
-    if [ ${#SCRIPTS[@]} -eq 0 ]; then
-        echo "ERROR: No test_*.jsonc files found in $GAME_SCRIPTS_DIR" >&2
-        exit 1
-    fi
-elif [ ${#SCRIPTS[@]} -eq 0 ]; then
-    SCRIPTS=("$DEFAULT_SCRIPT")
+if [[ ${#SCRIPTS[@]} == 0 ]]; then
+    SCRIPTS=("$SCRIPT_DIR/live_game_probe.jsonc")
 fi
 
-# -- Helpers -------------------------------------------------------------
-
-push_script() {
-    local script="$1"
-    local basename
-    basename="$(basename "$script")"
-    local device_tmp="/data/local/tmp/$basename"
-
-    "$ADB" push "$script" "$device_tmp" >/dev/null 2>&1
-    "$ADB" shell "run-as $PACKAGE cp $device_tmp files/$basename" 2>/dev/null
-    "$ADB" shell "rm -f $device_tmp" 2>/dev/null
-    echo "$basename"
+source "$SCRIPT_DIR/adb.sh"
+python=$(find_python3) || {
+    echo "ERROR: Python 3 is needed to check automation result files" >&2
+    exit 1
 }
 
-run_single_test() {
-    local script="$1"
-    local test_name
-    test_name="$(basename "$script" .json)"
+# Match Test-AutomationResultComplete in test_helpers.ps1
+result_status() {
+    "$python" -c '
+import json, sys
+data = json.load(sys.stdin)
+done = data.get("steps_completed")
+total = data.get("total_steps")
+if data.get("run_id") != sys.argv[1] or data.get("result") == "LAUNCHER_CONTINUE":
+    print("WAIT")
+elif data.get("result") == "PASS" and type(done) is int and type(total) is int and done == total > 0:
+    print("PASS")
+else:
+    print("FAIL")
+' "$1"
+}
 
-    if [ ! -f "$script" ]; then
+run_single_test() (
+    local script=$1 run_id="shell-$$-$RANDOM-$RANDOM"
+    local remote="files/$run_id.jsonc" report status start
+    echo "TEST: ${script##*/}"
+    if [[ ! -f $script ]]; then
         echo "ERROR: Script not found: $script" >&2
         return 1
     fi
 
-    echo "----------------------------------------"
-    echo "TEST: $test_name"
-    echo "  Script: $script"
+    # Use a unique file inside this installation. No intermediate shared copy.
+    trap '"$ADB" shell run-as "$PACKAGE" rm -f "$remote" >/dev/null 2>&1 || true' EXIT
+    if ! "$ADB" shell -T run-as "$PACKAGE" tee "$remote" <"$script" >/dev/null; then
+        echo "ERROR: Could not transfer $script" >&2
+        return 1
+    fi
+    if ! app_broadcast com.dxxredux.AUTOMATE --es script "${remote#files/}" --es run_id "$run_id"; then
+        echo "ERROR: Could not start $script" >&2
+        return 1
+    fi
 
-    # Push the script
-    local basename
-    basename=$(push_script "$script")
-
-    # Clear logcat buffer to get clean output
-    "$ADB" logcat -c 2>/dev/null || true
-
-    # Send the broadcast
-    "$ADB" shell "am broadcast -a com.dxxredux.AUTOMATE --es script $basename" >/dev/null 2>&1
-
-    echo "  Running... (timeout: ${TIMEOUT_SEC}s)"
-
-    # Monitor logcat for SCRIPT_RESULT (PASS or FAIL)
-    local result=""
-    local fail_detail=""
-    local start_time=$SECONDS
-
-    # Create a temp file for logcat output
-    local logcat_tmp
-    logcat_tmp=$(mktemp)
-
-    # Start logcat in background, filtered for our tags
-    "$ADB" logcat -s "DXX-Automate:*" >"$logcat_tmp" 2>/dev/null &
-    local logcat_pid=$!
-
-    while [ $((SECONDS - start_time)) -lt $TIMEOUT_SEC ]; do
-        # Check for PASS
-        if grep -q "SCRIPT_RESULT: PASS" "$logcat_tmp" 2>/dev/null; then
-            result="PASS"
-            break
+    start=$SECONDS
+    while ((SECONDS - start < TIMEOUT_SEC)); do
+        report=$(app_file automation_result.json 2>/dev/null) || report=
+        if [[ $report == *"$run_id"* ]]; then
+            status=$(result_status "$run_id" <<<"$report") || status=FAIL
+            case "$status" in
+            PASS)
+                echo "  RESULT: PASS"
+                return 0
+                ;;
+            FAIL)
+                echo "  RESULT: FAIL $report" >&2
+                break
+                ;;
+            esac
         fi
-        # Check for FAIL
-        if grep -q "SCRIPT_RESULT: FAIL" "$logcat_tmp" 2>/dev/null; then
-            result="FAIL"
-            # Extract the failure detail
-            fail_detail=$(grep "SCRIPT_RESULT: FAIL" "$logcat_tmp" | head -1 | sed 's/.*SCRIPT_RESULT: FAIL/FAIL/')
-            # Also capture ASSERT_FAIL lines
-            local assert_lines
-            assert_lines=$(grep "ASSERT_FAIL\|ASSERT_EXPECTED" "$logcat_tmp" 2>/dev/null || true)
-            if [ -n "$assert_lines" ]; then
-                fail_detail="$fail_detail
-$assert_lines"
-            fi
-            break
-        fi
-        # Check if process died (crash)
-        if ! "$ADB" shell "pidof $PACKAGE" >/dev/null 2>&1; then
-            result="CRASH"
-            fail_detail="Game process died during test"
+        if ! "$ADB" shell pidof "$PACKAGE:game" >/dev/null 2>&1; then
+            echo "  Game exited without a matching result" >&2
             break
         fi
         sleep 1
     done
-
-    # Kill the background logcat
-    kill "$logcat_pid" 2>/dev/null || true
-    wait "$logcat_pid" 2>/dev/null || true
-
-    if [ -z "$result" ]; then
-        result="TIMEOUT"
-        fail_detail="Test did not complete within ${TIMEOUT_SEC}s"
+    if ((SECONDS - start >= TIMEOUT_SEC)); then
+        echo "  RESULT: TIMEOUT after ${TIMEOUT_SEC}s" >&2
     fi
-
-    # Print result
-    case "$result" in
-    PASS)
-        echo "  RESULT: PASS"
-        rm -f "$logcat_tmp"
-        return 0
-        ;;
-    FAIL)
-        echo "  RESULT: FAIL"
-        # shellcheck disable=SC2001  # sed is clearer for multi-line prefix
-        echo "$fail_detail" | sed 's/^/    /'
-        rm -f "$logcat_tmp"
-        return 1
-        ;;
-    CRASH)
-        echo "  RESULT: CRASH"
-        echo "    $fail_detail"
-        rm -f "$logcat_tmp"
-        return 1
-        ;;
-    TIMEOUT)
-        echo "  RESULT: TIMEOUT"
-        echo "    $fail_detail"
-        # Dump last logcat lines for debugging
-        echo "    Last automation log lines:"
-        tail -5 "$logcat_tmp" 2>/dev/null | sed 's/^/      /' || true
-        rm -f "$logcat_tmp"
-        return 1
-        ;;
-    esac
-}
-
-# -- Main ----------------------------------------------------------------
+    app_file automation_log.jsonl 2>/dev/null | tail -n 5 >&2 || true
+    return 1
+)
 
 echo "=== DXX-Redux Test Runner ==="
-echo "Tests to run: ${#SCRIPTS[@]}"
-echo ""
-
-passed=0
-failed=0
 failed_names=()
-
 for script in "${SCRIPTS[@]}"; do
-    if run_single_test "$script"; then
-        ((passed++))
-    else
-        ((failed++))
-        failed_names+=("$(basename "$script" .json)")
+    if ! run_single_test "$script"; then
+        failed_names+=("${script##*/}")
     fi
-    echo ""
 done
 
-echo "========================================"
-if [ $failed -eq 0 ]; then
-    echo "ALL TESTS PASS ($passed/$passed)"
-    exit 0
+total=${#SCRIPTS[@]}
+failed=${#failed_names[@]}
+if ((failed)); then
+    echo "TESTS FAILED: $failed of $total"
+    printf '  FAIL: %s\n' "${failed_names[@]}"
 else
-    echo "TESTS FAILED: $failed of $((passed + failed))"
-    for name in "${failed_names[@]}"; do
-        echo "  FAIL: $name"
-    done
-    exit 1
+    echo "ALL TESTS PASS ($total/$total)"
 fi
+
+if $WATCH; then "$ADB" logcat -s "DXX-Automate:*"; fi
+((failed == 0))

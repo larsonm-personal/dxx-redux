@@ -1,12 +1,7 @@
 include_guard(GLOBAL)
-if(POLICY CMP0169)
-    cmake_policy(SET CMP0169 OLD)
-endif()
 include(${CMAKE_CURRENT_LIST_DIR}/dxx-verified-dependencies.cmake)
-dxx_verified_fetchcontent_declare(ymfm YMFM)
-dxx_verified_fetchcontent_declare(ymfmidi YMFMIDI)
-FetchContent_Populate(ymfm)
-FetchContent_Populate(ymfmidi)
+dxx_verified_source_tree(ymfm YMFM)
+dxx_verified_source_tree(ymfmidi YMFMIDI)
 add_library(
     music_ymfm STATIC ${ymfm_SOURCE_DIR}/src/ymfm_opl.cpp ${ymfm_SOURCE_DIR}/src/ymfm_adpcm.cpp
                       ${ymfm_SOURCE_DIR}/src/ymfm_pcm.cpp)

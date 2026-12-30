@@ -10,7 +10,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -19,114 +21,102 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class MissionZipTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun extractsDeflate64DescriptorWithItsOwnedLevel() {
-        val directory =
-            java.nio.file.Files
-                .createTempDirectory("mission-deflate64")
-                .toFile()
-        try {
-            val archive = File(directory, "legacy.zip")
-            val descriptor = "name = Legacy\nnum_levels = 1\nlegacy.rl2\n".toByteArray()
-            val hog = hogBytes("legacy.rl2")
-            ZipArchiveOutputStream(archive).use { zip ->
-                val size = descriptor.size
-                // A final uncompressed block is valid in both Deflate encodings
-                val raw = byteArrayOf(1, size.toByte(), 0, size.inv().toByte(), -1) + descriptor
-                val entry =
-                    ZipArchiveEntry("legacy.mn2").apply {
-                        method = ZipMethod.ENHANCED_DEFLATED.code
-                        this.size = size.toLong()
-                        compressedSize = raw.size.toLong()
-                        crc = CRC32().apply { update(descriptor) }.value
-                    }
-                zip.addRawArchiveEntry(entry, raw.inputStream())
-                zip.putArchiveEntry(ZipArchiveEntry("legacy.hog"))
-                zip.write(hog)
-                zip.closeArchiveEntry()
-            }
-            val scan = requireNotNull(MissionZip.inspect(archive))
-            assertEquals("Legacy", scan.mission.displayName)
-            assertEquals("zip", scan.archiveFormat)
-            assertEquals("extracted_bundle", scan.importMode)
-            val record = MissionZipExtractionStore(directory).ensureExtracted(archive.name, archive, scan)
-            for ((name, expected) in mapOf("legacy.mn2" to descriptor, "legacy.hog" to hog)) {
-                val extracted = record.files.single { it.entryPath == name }
-                assertTrue(File(record.rootDir, extracted.relativePath).readBytes().contentEquals(expected))
-            }
-            val bytes = archive.readBytes()
-            val offset =
-                (0..bytes.size - descriptor.size).single { start ->
-                    descriptor.indices.all { bytes[start + it] == descriptor[it] }
+        val directory = temporaryFolder.root
+        val archive = File(directory, "legacy.zip")
+        val descriptor = "name = Legacy\nnum_levels = 1\nlegacy.rl2\n".toByteArray()
+        val hog = hogBytes("legacy.rl2")
+        ZipArchiveOutputStream(archive).use { zip ->
+            val size = descriptor.size
+            // A final uncompressed block is valid in both Deflate encodings
+            val raw = byteArrayOf(1, size.toByte(), 0, size.inv().toByte(), -1) + descriptor
+            val entry =
+                ZipArchiveEntry("legacy.mn2").apply {
+                    method = ZipMethod.ENHANCED_DEFLATED.code
+                    this.size = size.toLong()
+                    compressedSize = raw.size.toLong()
+                    crc = CRC32().apply { update(descriptor) }.value
                 }
-            bytes[offset] = 'N'.code.toByte()
-            val damaged = File(directory, "damaged.zip").apply { writeBytes(bytes) }
-            org.junit.Assert.assertThrows(java.io.IOException::class.java) {
-                ArchiveFiles.open(damaged).use { zip ->
-                    zip.openInputStream(requireNotNull(zip.findEntry("legacy.mn2"))).use { it.readBytes() }
-                }
+            zip.addRawArchiveEntry(entry, raw.inputStream())
+            zip.putArchiveEntry(ZipArchiveEntry("legacy.hog"))
+            zip.write(hog)
+            zip.closeArchiveEntry()
+        }
+        val scan = requireNotNull(MissionZip.inspect(archive))
+        assertEquals("Legacy", scan.mission.displayName)
+        assertEquals("zip", scan.archiveFormat)
+        assertEquals("extracted_bundle", scan.importMode)
+        val record = MissionZipExtractionStore(directory).ensureExtracted(archive.name, archive, scan)
+        for ((name, expected) in mapOf("legacy.mn2" to descriptor, "legacy.hog" to hog)) {
+            val extracted = record.files.single { it.entryPath == name }
+            assertTrue(File(record.rootDir, extracted.relativePath).readBytes().contentEquals(expected))
+        }
+        val bytes = archive.readBytes()
+        val offset =
+            (0..bytes.size - descriptor.size).single { start ->
+                descriptor.indices.all { bytes[start + it] == descriptor[it] }
             }
-        } finally {
-            directory.deleteRecursively()
+        bytes[offset] = 'N'.code.toByte()
+        val damaged = File(directory, "damaged.zip").apply { writeBytes(bytes) }
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) {
+            ArchiveFiles.open(damaged).use { zip ->
+                zip.openInputStream(requireNotNull(zip.findEntry("legacy.mn2"))).use { it.readBytes() }
+            }
         }
     }
 
     @Test
     fun secretOriginAdmissionPreservesRegisteredOwner() {
         File("build").mkdirs()
-        val filesDir =
-            java.nio.file.Files
-                .createTempDirectory(File("build").toPath(), "secret-origins-")
-                .toFile()
-        try {
-            for ((descriptor, level) in listOf("msn" to "rdl", "mn2" to "rl2")) {
-                fun archiveFor(origins: String): File {
-                    val file = File.createTempFile("secret-origin-", ".zip", filesDir)
-                    ZipOutputStream(file.outputStream()).use { zip ->
-                        zip.putNextEntry(ZipEntry("sample.$descriptor"))
-                        zip.write(
-                            "name = Sample\nnum_levels = 2\none.$level\ntwo.$level\nnum_secrets = 1\nsecret.$level,$origins\n"
-                                .toByteArray(),
-                        )
-                        zip.closeEntry()
-                        zip.putNextEntry(ZipEntry("sample.hog"))
-                        zip.write(hogBytes("one.$level", "two.$level", "secret.$level"))
-                        zip.closeEntry()
-                    }
-                    return file
+        val filesDir = temporaryFolder.root
+        for ((descriptor, level) in listOf("msn" to "rdl", "mn2" to "rl2")) {
+            fun archiveFor(origins: String): File {
+                val file = File.createTempFile("secret-origin-", ".zip", filesDir)
+                ZipOutputStream(file.outputStream()).use { zip ->
+                    zip.putNextEntry(ZipEntry("sample.$descriptor"))
+                    zip.write(
+                        "name = Sample\nnum_levels = 2\none.$level\ntwo.$level\nnum_secrets = 1\nsecret.$level,$origins\n"
+                            .toByteArray(),
+                    )
+                    zip.closeEntry()
+                    zip.putNextEntry(ZipEntry("sample.hog"))
+                    zip.write(hogBytes("one.$level", "two.$level", "secret.$level"))
+                    zip.closeEntry()
                 }
-                for ((origins, first) in listOf("1" to 1, "2" to 2, "1,2" to 1, "2,1" to 2)) {
-                    val archive = archiveFor(origins)
-                    assertEquals(listOf(first), requireNotNull(MissionZip.inspect(archive)).mission.secretLevelOrigins)
-                    archive.inputStream().use {
-                        assertEquals(listOf(first), requireNotNull(MissionZip.inspect(it)).mission.secretLevelOrigins)
-                    }
-                }
-                val manager = ModManager(File(filesDir, descriptor))
-                requireNotNull(manager.importMissionZipFile(archiveFor("2,1"), "prior.zip"))
-                val prior = manager.listMods()
-
-                fun ownedFiles() =
-                    manager.importDirectory().walkTopDown().filter { it.isFile }.associate {
-                        it.relativeTo(manager.importDirectory()).path to (it.readBytes().toList() to it.lastModified())
-                    }
-                val ownedBefore = ownedFiles()
-                for (token in listOf("", "bad", "2147483648", "-2147483649", "4294967297", "0", "-1", "3")) {
-                    for (origins in listOf(token, "$token,2", "1,$token", "1,$token,2")) {
-                        val archive = archiveFor(origins)
-                        val sourceBefore = archive.readBytes().toList() to archive.lastModified()
-                        assertNull("$descriptor origins '$origins'", MissionZip.inspect(archive))
-                        archive.inputStream().use { assertNull(MissionZip.inspect(it)) }
-                        assertNull(manager.importMissionZipFile(archive, "prior.zip"))
-                        assertEquals(prior, manager.listMods())
-                        assertEquals(ownedBefore, ownedFiles())
-                        assertEquals(sourceBefore, archive.readBytes().toList() to archive.lastModified())
-                    }
-                }
-                assertEquals(prior, ModManager(File(filesDir, descriptor)).listMods())
+                return file
             }
-        } finally {
-            filesDir.deleteRecursively()
+            for ((origins, first) in listOf("1" to 1, "2" to 2, "1,2" to 1, "2,1" to 2)) {
+                val archive = archiveFor(origins)
+                assertEquals(listOf(first), requireNotNull(MissionZip.inspect(archive)).mission.secretLevelOrigins)
+                archive.inputStream().use {
+                    assertEquals(listOf(first), requireNotNull(MissionZip.inspect(it)).mission.secretLevelOrigins)
+                }
+            }
+            val manager = ModManager(File(filesDir, descriptor))
+            requireNotNull(manager.importMissionZipFile(archiveFor("2,1"), "prior.zip"))
+            val prior = manager.listMods()
+
+            fun ownedFiles() =
+                manager.importDirectory().walkTopDown().filter { it.isFile }.associate {
+                    it.relativeTo(manager.importDirectory()).path to (it.readBytes().toList() to it.lastModified())
+                }
+            val ownedBefore = ownedFiles()
+            for (token in listOf("", "bad", "2147483648", "-2147483649", "4294967297", "0", "-1", "3")) {
+                for (origins in listOf(token, "$token,2", "1,$token", "1,$token,2")) {
+                    val archive = archiveFor(origins)
+                    val sourceBefore = archive.readBytes().toList() to archive.lastModified()
+                    assertNull("$descriptor origins '$origins'", MissionZip.inspect(archive))
+                    archive.inputStream().use { assertNull(MissionZip.inspect(it)) }
+                    assertNull(manager.importMissionZipFile(archive, "prior.zip"))
+                    assertEquals(prior, manager.listMods())
+                    assertEquals(ownedBefore, ownedFiles())
+                    assertEquals(sourceBefore, archive.readBytes().toList() to archive.lastModified())
+                }
+            }
+            assertEquals(prior, ModManager(File(filesDir, descriptor)).listMods())
         }
     }
 
@@ -227,8 +217,7 @@ class MissionZipTest {
 
     @Test
     fun keepsSameNamedMissionAssetsWithinEachVariantDirectory() {
-        val zipFile = File.createTempFile("mission-variants", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             for (variant in listOf("D2X", "DOS", "Rebirth")) {
                 zip.putNextEntry(ZipEntry("$variant/ULTERIOR.hog"))
@@ -258,8 +247,7 @@ class MissionZipTest {
 
     @Test
     fun doesNotSelectWhenSameNamedSiblingHasUnknownVariantLabel() {
-        val zipFile = File.createTempFile("mission-unknown-variant", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             for (variant in listOf("D2X", "Rebirth", "OtherPort")) {
                 zip.putNextEntry(ZipEntry("$variant/ULTERIOR.hog"))
@@ -279,8 +267,7 @@ class MissionZipTest {
 
     @Test
     fun selectsDosWhenOnlyDosAndD2xEquivalentSiblingsExist() {
-        val zipFile = File.createTempFile("mission-dos-variant", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             for (variant in listOf("D2X", "DOS")) {
                 zip.putNextEntry(ZipEntry("$variant/ULTERIOR.hog"))
@@ -304,8 +291,7 @@ class MissionZipTest {
 
     @Test
     fun selectsEquivalentRebirthSiblingAndPreservesCompleteInventory() {
-        val zipFile = File.createTempFile("mission-rebirth-variant", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             for (variant in listOf("D2X", "DOS", "REBIRTH")) {
                 zip.putNextEntry(ZipEntry("$variant/ULTERIOR.hog"))
@@ -414,12 +400,16 @@ class MissionZipTest {
         assertNotNull(scan)
         assertEquals("d2", scan!!.game)
         assertEquals("Uneasy 4", scan.mission.displayName)
+
+        val fromFile = requireNotNull(MissionZip.inspect(zipFile))
+        assertEquals(fromFile.constituents, scan.constituents)
+        assertEquals(zipFile.length(), scan.totalSizeBytes)
+        assertEquals(fromFile.importMode, scan.importMode)
     }
 
     @Test
     fun ignoresPlainZipWithoutMissionDescriptor() {
-        val zipFile = File.createTempFile("plain", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("readme.txt"))
             zip.write("hello".toByteArray())
@@ -434,8 +424,7 @@ class MissionZipTest {
         val malformed = createMissionZip("bad.mn2", "name = Bad\nnum_levels = 1\n")
         assertNull(MissionZip.inspect(malformed))
 
-        val orphan = File.createTempFile("orphan-mission", ".zip")
-        orphan.deleteOnExit()
+        val orphan = temporaryFolder.newMissionArchive()
         ZipOutputStream(orphan.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("orphan.mn2"))
             zip.write("name = Orphan\nnum_levels = 1\norphan01.rl2\n".toByteArray())
@@ -451,8 +440,7 @@ class MissionZipTest {
 
     @Test
     fun keepsValidMissionAndOmitsOrphanInSameArchive() {
-        val zipFile = File.createTempFile("partial-mission", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             for (stem in listOf("valid", "orphan")) {
                 zip.putNextEntry(ZipEntry("$stem.mn2"))
@@ -470,8 +458,7 @@ class MissionZipTest {
 
     @Test
     fun rejectsSameStemArchivesWithoutEveryDeclaredLevel() {
-        val zipFile = File.createTempFile("incomplete-mission", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("pack.mn2"))
             zip.write("name = Pack\nnum_levels = 2\nlevel01.rl2\nlevel02.rl2\n".toByteArray())
@@ -503,8 +490,7 @@ class MissionZipTest {
 
     @Test
     fun acceptsMissionWithAllOrdinaryLevelsAndMissingOptionalSecret() {
-        val zipFile = File.createTempFile("missing-secret-mission", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("pack.mn2"))
             zip.write(
@@ -523,8 +509,7 @@ class MissionZipTest {
 
     @Test
     fun acceptsDeclaredLevelsFromValidatedHogDxaOrLooseFiles() {
-        val zipFile = File.createTempFile("combined-mission", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("missions/pack.mn2"))
             zip.write("name = Pack\nnum_levels = 3\nlevel01.rl2\nlevel02.rl2\nlevel03.rl2\n".toByteArray())
@@ -553,8 +538,7 @@ class MissionZipTest {
 
     @Test
     fun rejectsTruncatedSameStemHog() {
-        val zipFile = File.createTempFile("truncated-hog-mission", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("pack.mn2"))
             zip.write("name = Pack\nnum_levels = 1\nlevel01.rl2\n".toByteArray())
@@ -569,8 +553,7 @@ class MissionZipTest {
 
     @Test
     fun importCandidateRecognizesRebirthChildZip() {
-        val zipFile = File.createTempFile("parent-missionzip", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("ewithin-xl.zip"))
             zip.write(byteArrayOf(1, 2, 3, 4))
@@ -587,8 +570,7 @@ class MissionZipTest {
     @Test
     fun importCandidateUsesSharedNestedVariantPolicy() {
         fun parentZip(childName: String): File {
-            val zipFile = File.createTempFile("parent-variant-candidate", ".zip")
-            zipFile.deleteOnExit()
+            val zipFile = temporaryFolder.newMissionArchive()
             ZipOutputStream(zipFile.outputStream()).use { zip ->
                 zip.putNextEntry(ZipEntry(childName))
                 zip.write(byteArrayOf(1, 2, 3, 4))
@@ -603,8 +585,7 @@ class MissionZipTest {
 
     @Test
     fun importCandidateIgnoresPlainZip() {
-        val zipFile = File.createTempFile("plain-candidate", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("readme.txt"))
             zip.write("hello".toByteArray())
@@ -616,8 +597,7 @@ class MissionZipTest {
 
     @Test
     fun importCandidateAcceptsArchiveLargerThanPreambleLimitByDefault() {
-        val zipFile = File.createTempFile("large-candidate", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         val fillerBytes = ExtractionLimits.MAX_ZIP_PREAMBLE_BYTES + 1L
         val buffer = ByteArray(64 * 1024)
         val crc = CRC32()
@@ -884,10 +864,9 @@ class MissionZipTest {
         missionName: String,
         missionText: String,
     ): File {
-        val zipFile = File.createTempFile("missionzip", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         val stem = missionName.substringBeforeLast('.')
-        val mission = GameFileFormats.parseMissionDescriptor(missionName, missionText)
+        val mission = MissionDescriptorPolicy.parse(missionName, missionText)
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("$stem.dxa"))
             zip.write(byteArrayOf(1, 2, 3, 4))
@@ -909,10 +888,9 @@ class MissionZipTest {
         missionText: String,
         extraEntries: List<Pair<String, String>> = emptyList(),
     ): File {
-        val archive = File.createTempFile("missionzip", ".7z")
-        archive.deleteOnExit()
+        val archive = temporaryFolder.newMissionArchive(".7z")
         val stem = missionName.substringBeforeLast('.')
-        val mission = GameFileFormats.parseMissionDescriptor(missionName, missionText)
+        val mission = MissionDescriptorPolicy.parse(missionName, missionText)
         SevenZOutputFile(archive).use { sevenZ ->
             sevenZ.writeEntry("$stem.dxa", byteArrayOf(1, 2, 3, 4))
             sevenZ.writeEntry("$stem.hog", hogBytes(*(mission.levelNames + mission.secretLevelNames).toTypedArray()))
@@ -943,10 +921,7 @@ class MissionZipTest {
         docs: List<Pair<String, String>>,
         binaryDocs: List<Pair<String, ByteArray>> = emptyList(),
     ): File {
-        val dir = File("build/test-missionzip-readme-rules").absoluteFile
-        dir.mkdirs()
-        val zipFile = File(dir, filename)
-        zipFile.delete()
+        val zipFile = File(temporaryFolder.newFolder(), filename)
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("Uneasy4.dxa"))
             zip.write(byteArrayOf(1, 2, 3, 4))
@@ -971,7 +946,6 @@ class MissionZipTest {
                 zip.closeEntry()
             }
         }
-        zipFile.deleteOnExit()
         return zipFile
     }
 
@@ -1031,8 +1005,7 @@ class MissionZipTest {
         )
 
     private fun createArchiveZip(entries: List<Pair<String, ByteArray>>): File {
-        val zipFile = File.createTempFile("mission-entry-order", ".zip")
-        zipFile.deleteOnExit()
+        val zipFile = temporaryFolder.newMissionArchive()
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             for ((name, bytes) in entries) {
                 zip.putNextEntry(ZipEntry(name))
@@ -1044,8 +1017,7 @@ class MissionZipTest {
     }
 
     private fun createArchive7z(entries: List<Pair<String, ByteArray>>): File {
-        val archive = File.createTempFile("mission-entry-order", ".7z")
-        archive.deleteOnExit()
+        val archive = temporaryFolder.newMissionArchive(".7z")
         SevenZOutputFile(archive).use { sevenZ ->
             for ((name, bytes) in entries) sevenZ.writeEntry(name, bytes)
         }
@@ -1053,7 +1025,7 @@ class MissionZipTest {
     }
 
     private fun inspectExtractedEntries(entries: List<Pair<String, ByteArray>>): MissionZip.ScanResult? {
-        val root = File("build/test-mission-entry-order/${System.nanoTime()}").absoluteFile.apply { mkdirs() }
+        val root = temporaryFolder.newFolder()
         val files =
             entries.map { (name, bytes) ->
                 File(root, name).apply {

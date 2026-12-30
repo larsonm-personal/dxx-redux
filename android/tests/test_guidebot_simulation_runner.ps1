@@ -114,6 +114,24 @@ try {
     if ($secret.Count -ne 1 -or $secret[0].identity -notlike 'Counterstrike.json|0|-1|*') {
         throw 'Exact route selection must preserve signed secret-level identities'
     }
+    Invoke-DryRun -Name excluded_ffyl -MissionJson 'd2xxl_downloads/levelpack.json' -ExactMissionJson -MissionTargetIndex 83 | Out-Null
+    if ([IO.File]::ReadAllText((Join-Path $tempRoot 'excluded_ffyl.json')).Trim() -ne '[]') {
+        throw 'The incomplete Levelpack FFYL edition must emit an empty routing selection'
+    }
+    $excludedRoot = Join-Path $tempRoot 'excluded-only'
+    & $runner -NoBuild -ExactMissionJson -MissionJson 'bratmaze.json' -Level 5 -OutputRoot $excludedRoot `
+        -HeadlessExecutable (Join-Path $tempRoot 'no-engine.exe') | Out-Null
+    $summary = Get-Content -LiteralPath (Join-Path $excludedRoot 'summary.json') -Raw | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $summary.selected_work_items.Count -ne 0 -or $summary.changed_files.Count -ne 0 -or
+        $summary.excluded_work_items.Count -ne 1 -or $summary.excluded_work_items[0].identity -ne 'bratmaze.json|0|5|serenity.rdl' -or
+        $summary.excluded_work_items[0].reason -ne 'no_normal_exit') {
+        throw 'An excluded-only selection must report its reason without running the engine or writing regressions'
+    }
+    $prior = Join-Path $repoRoot 'game_data/mission_files/bratmaze.simulation.json'
+    $result = Join-Path $excludedRoot 'results/bratmaze.simulation.json'
+    if ((Get-FileHash -LiteralPath $prior).Hash -ne (Get-FileHash -LiteralPath $result).Hash) {
+        throw 'An excluded-only replay changed the recorded diagnostics'
+    }
     $routingSet = @(Invoke-DryRun -Name routing_set -RoutingDevelopmentSet)
     $routingFiles = @($routingSet.identity | ForEach-Object { $_.Split('|')[0] } | Select-Object -Unique)
     if (($routingFiles -join ',') -cne 'af_d1_beta.json,Bahagad.json,bitesize.json,castaway_redux.json,CD - Descent II - The Vertigo Series (USA).json,Counterstrike.json,descent_maximum_fixed.json,diehard.json,EAF.json,EAF2.json,Entropy2.json,FFYL.json,FirstStrike.json,Lostlvls.json,Mandrill.json,Obsidian.json,plutonia.json,TEW.json,Vignettes.json') {
@@ -132,10 +150,10 @@ try {
     if ($maximum.Count -ne 36 -or $af.Count -ne 10 -or $mandrill.Count -ne 7) {
         throw 'The expanded set must include both Descent Maximum variants, ten AF levels, and seven Mandrill levels'
     }
-    if ($routingSet.Count -ne 389 -or $tew.Count -ne 32 -or $plutonia.Count -ne 32 -or $vertigo.Count -ne 24 -or $vignettes.Count -ne 27 -or $entropy2.Count -ne 6) {
-        throw 'The nineteen-mission set must include 389 total levels'
+    if ($routingSet.Count -ne 388 -or $tew.Count -ne 32 -or $plutonia.Count -ne 32 -or $vertigo.Count -ne 24 -or $vignettes.Count -ne 27 -or $entropy2.Count -ne 6) {
+        throw 'The nineteen-mission set must include 388 eligible levels'
     }
-    foreach ($entry in @(@{ Name = 'Lostlvls'; Count = 25 }, @{ Name = 'EAF2'; Count = 10 }, @{ Name = 'EAF'; Count = 5 }, @{ Name = 'Bahagad'; Count = 10 }, @{ Name = 'diehard'; Count = 19 }, @{ Name = 'FFYL'; Count = 27 })) {
+    foreach ($entry in @(@{ Name = 'Lostlvls'; Count = 25 }, @{ Name = 'EAF2'; Count = 10 }, @{ Name = 'EAF'; Count = 4 }, @{ Name = 'Bahagad'; Count = 10 }, @{ Name = 'diehard'; Count = 19 }, @{ Name = 'FFYL'; Count = 27 })) {
         if (@($routingSet | Where-Object { $_.identity -like "$($entry.Name).json|*" }).Count -ne $entry.Count) {
             throw "Expanded set omitted levels from $($entry.Name)"
         }

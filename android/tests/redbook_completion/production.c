@@ -120,8 +120,8 @@ static void prepare(int sectors, int rate, int range)
 	s_sources[0].num_bins = 1;
 	FILE *file = fopen("redbook-tail.bin", "w+b");
 	require(file != NULL, "create ordinary CD audio fixture");
-	short sector[SECTOR_SIZE / sizeof(short)];
-	for (int i = 0; i < SECTOR_SIZE / (int) sizeof(short); ++i) sector[i] = 1234;
+	short sector[CUE_SECTOR_SIZE / sizeof(short)];
+	for (int i = 0; i < CUE_SECTOR_SIZE / (int) sizeof(short); ++i) sector[i] = 1234;
 	for (int i = 0; i < sectors; ++i)
 		require(fwrite(sector, sizeof(sector), 1, file) == 1, "write complete audio sector");
 	require(fflush(file) == 0, "flush fixture");
@@ -181,8 +181,26 @@ static int drain(int expected, int dispatch)
 	return delivered;
 }
 
+static void check_track_navigation(void)
+{
+	s_initialised = 1;
+	s_num_tracks = 5;
+	memset(s_tracks, 0, sizeof(s_tracks));
+	require(!RBAFindAdjacentAudioTrack(1, 1) && !RBAFindAdjacentAudioTrack(1, -1), "no audio tracks");
+	s_tracks[1].type = 1;
+	require(RBAFindAdjacentAudioTrack(2, -1) == 2, "one audio track wraps to itself");
+	s_tracks[3].type = 1;
+	require(RBAFindAdjacentAudioTrack(2, 1) == 4 && RBAFindAdjacentAudioTrack(4, -1) == 2, "skip data tracks");
+	require(RBAFindAdjacentAudioTrack(4, 1) == 2 && RBAFindAdjacentAudioTrack(2, -1) == 4, "wrap in both directions");
+	require(RBAFindAdjacentAudioTrack(0, 1) == 2 && RBAFindAdjacentAudioTrack(6, -1) == 4, "no current track");
+	require(!RBAFindAdjacentAudioTrack(2, 0) && RBAPlaySpecificTrack(1) == -1, "reject invalid direction and data");
+	s_initialised = 0;
+	require(!RBAFindAdjacentAudioTrack(2, 1), "unloaded disc");
+}
+
 int run_redbook_completion(const char *trace_path)
 {
+	check_track_navigation();
 	static const char *names[] = { "short", "full-chunk", "equal-ring", "longer-ring", "pause", "stop", "replace-blocked", "replace-complete", "range", "stop-complete" };
 	FILE *trace = fopen(trace_path, "w");
 	require(trace != NULL, "open trace");
@@ -194,7 +212,7 @@ int run_redbook_completion(const char *trace_path)
 		                                                : 1;
 		int rate = scenario == 1 ? 38400 : scenario == 2 || scenario == 3 ? 32768
 		                                                                  : 44100;
-		int expected = (int) ceil((sectors * FRAMES_PER_SECTOR - 1) * (double) rate / CD_SAMPLE_RATE) * 2;
+		int expected = (int) ceil(sectors * CD_FRAMES_PER_SECTOR * (double) rate / CD_SAMPLE_RATE) * 2;
 		int delivered = 0;
 		gate_on_read = scenario == 5 || scenario == 6;
 		gate_write = scenario <= 1 || scenario == 4 ? 1 : 0;

@@ -29,48 +29,6 @@ function Write-NormalizedJsoncFile {
     Write-Utf8NoBomTextAtomically -Path $Path -Text $formatted
 }
 
-function ConvertTo-WindowsProcessArgument {
-    param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$Argument)
-
-    if (-not $Argument) { return '""' }
-    if ($Argument -notmatch '[\s"]') { return $Argument }
-
-    $quoted = [System.Text.StringBuilder]::new()
-    [void]$quoted.Append('"')
-    $backslashes = 0
-    foreach ($character in $Argument.ToCharArray()) {
-        if ($character -eq '\') {
-            $backslashes++
-        } elseif ($character -eq '"') {
-            [void]$quoted.Append(('\' * (($backslashes * 2) + 1)))
-            [void]$quoted.Append('"')
-            $backslashes = 0
-        } else {
-            [void]$quoted.Append(('\' * $backslashes))
-            [void]$quoted.Append($character)
-            $backslashes = 0
-        }
-    }
-    [void]$quoted.Append(('\' * ($backslashes * 2)))
-    [void]$quoted.Append('"')
-    return $quoted.ToString()
-}
-
-function Set-CompatibleProcessArguments {
-    param(
-        [Parameter(Mandatory = $true)][System.Diagnostics.ProcessStartInfo]$StartInfo,
-        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Arguments
-    )
-
-    if ($StartInfo.PSObject.Properties.Name -contains "ArgumentList") {
-        foreach ($argument in $Arguments) {
-            [void]$StartInfo.ArgumentList.Add($argument)
-        }
-    } else {
-        $StartInfo.Arguments = ($Arguments | ForEach-Object { ConvertTo-WindowsProcessArgument $_ }) -join ' '
-    }
-}
-
 function ConvertTo-NormalizedJsonText {
     param(
         [Parameter(Mandatory = $true)][string]$Text,

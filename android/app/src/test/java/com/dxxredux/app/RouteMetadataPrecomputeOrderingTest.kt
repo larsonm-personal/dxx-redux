@@ -29,7 +29,7 @@ class RouteMetadataPrecomputeOrderingTest {
     fun exactRecentSaveLevelWinsBeforeItsGame() {
         val jobs = listOf(job("d1", "", 1), job("d2", "custom", 2), job("d2", "custom", 7))
         val recent =
-            ResumeSaveBridge.ResumeSaveCandidate(
+            SaveSummary(
                 path = "save.sg0",
                 relativePath = "save.sg0",
                 game = "d2",
@@ -51,7 +51,6 @@ class RouteMetadataPrecomputeOrderingTest {
                 thumbnailWidth = 0,
                 thumbnailHeight = 0,
                 metadataBacked = true,
-                thumbnailRgb6 = null,
             )
 
         val ordered = RouteMetadataPrecomputeOrdering.order(jobs, recent)
@@ -209,7 +208,7 @@ class RouteMetadataPrecomputeOrderingTest {
     private fun recentSave(
         mission: String,
         level: Int,
-    ) = ResumeSaveBridge.ResumeSaveCandidate(
+    ) = SaveSummary(
         path = "save.sg0",
         relativePath = "save.sg0",
         game = "d2",
@@ -231,6 +230,5 @@ class RouteMetadataPrecomputeOrderingTest {
         thumbnailWidth = 0,
         thumbnailHeight = 0,
         metadataBacked = true,
-        thumbnailRgb6 = null,
     )
 }
