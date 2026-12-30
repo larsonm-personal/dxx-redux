@@ -4,6 +4,8 @@ import pathlib
 import re
 import unittest
 
+from native_source import function_body, require_order
+
 
 REPO_ROOT = pathlib.Path(__file__).parents[2]
 EXTRACT_DIR = REPO_ROOT / "android" / "app" / "src" / "main" / "cpp" / "extract"
@@ -48,8 +50,20 @@ class InnoCapabilityDocumentationTests(unittest.TestCase):
         self.assertIn("Encrypted chunks | Unsupported and rejected", self.docs)
         self.assertIn("nonzero return cancels extraction", self.docs)
         self.assertIn("A nonzero return cancels extraction", self.header)
-        self.assertIsNotNone(re.search(r"if\s*\(\s*progress\s*\(", self.source))
-        self.assertIn("return DXX_EXTRACT_CANCELLED", self.source)
+        self.assertIn("after validation and before replacing the destination", self.docs)
+        # The initial callback precedes the Galaxy size pass. Completion can still cancel publication.
+        require_order(
+            self,
+            function_body(self.source, "inno_extract_file"),
+            "progress(",
+            "return DXX_EXTRACT_CANCELLED",
+            "stream_gog_galaxy_file(",
+            "open_temporary_output(",
+            "fclose(out)",
+            "progress(",
+            "result = DXX_EXTRACT_CANCELLED",
+            "commit_temporary_output(",
+        )
 
 
 if __name__ == "__main__":
