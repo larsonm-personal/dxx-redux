@@ -433,12 +433,12 @@ fun AddToSetDialog(
                             modifier = Modifier.size(20.dp).tvFocusBorder(),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Copy files to app storage", fontSize = 13.sp)
+                        Text("Copy individual tracks to app storage", fontSize = 13.sp)
                     }
                     if (!copyToStorage) {
                         Text(
-                            "Files will be referenced in place. If the original files " +
-                                "are moved or deleted, playback will fail",
+                            "Keep individual tracks in their original locations for playback. " +
+                                "Tracks inside archives are always copied",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

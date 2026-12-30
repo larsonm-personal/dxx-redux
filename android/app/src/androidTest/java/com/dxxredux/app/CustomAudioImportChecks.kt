@@ -56,6 +56,15 @@ internal fun checkCustomAudioImport(context: Context) =
             check(saved.files == listOf(track.name, "second.ogg"))
             check(saved.label == set.label)
             check(File(destination, "second.ogg").readBytes().contentEquals(bytes))
+
+            // The link option applies only to loose files in a mixed selection
+            val linked = uri("seekable", track)
+            check(importAudioFiles(context, audio, "Mixed", selection + linked, copyToStorage = false))
+            val mixed = CustomAudioSetManager(folder).getSets().single { it.label == "Mixed" }
+            check(mixed.files == listOf("second.ogg", track.name)) { "Missing mixed import: ${mixed.files}" }
+            check(mixed.referencedUris == mapOf(track.name to linked.toString()))
+            check(!File(audio.setDir(mixed.id), track.name).exists())
+            check(File(audio.setDir(mixed.id), "second.ogg").readBytes().contentEquals(bytes))
         } finally {
             archive.delete()
             track.delete()

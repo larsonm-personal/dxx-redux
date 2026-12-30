@@ -20,9 +20,9 @@ private const val TAG = "DXX-MusicPicker"
 private val AUDIO_EXTENSIONS = setOf("mp3", "ogg", "flac")
 private val ARCHIVE_EXTENSIONS = setOf("zip", "dxa", "7z")
 
-internal fun isCustomAudioFile(name: String): Boolean = name.substringAfterLast('.').lowercase() in AUDIO_EXTENSIONS
+internal fun isCustomAudioFile(name: String): Boolean = GameFileFormats.extensionOf(name) in AUDIO_EXTENSIONS
 
-private fun isArchiveFile(name: String): Boolean = name.substringAfterLast('.').lowercase() in ARCHIVE_EXTENSIONS
+private fun isArchiveFile(name: String): Boolean = GameFileFormats.extensionOf(name) in ARCHIVE_EXTENSIONS
 
 internal fun createCopiedAudioImportAttemptDir(destDir: File): File {
     val parent = destDir.parentFile ?: throw IOException("Audio set directory has no parent")
@@ -67,7 +67,7 @@ internal suspend fun importAudioFiles(
                 ensureActive()
                 onProgress(it.label, it.bytesDone, it.bytesTotal)
             }
-            val attempt = if (copyToStorage) createCopiedAudioImportAttemptDir(destDir) else null
+            val attempt = lazy { createCopiedAudioImportAttemptDir(destDir) }
             val imported = mutableListOf<String>()
             val staged = mutableMapOf<String, File>()
             val references = mutableMapOf<String, String>()
@@ -76,18 +76,16 @@ internal suspend fun importAudioFiles(
                     ensureActive()
                     try {
                         val name = requireSafeProviderDisplayName(customAudioDisplayName(ctx, uri) ?: continue)
-                        if (attempt != null) {
-                            // A failed archive must never overwrite a completed track from another URI.
-                            val directory = File(attempt, index.toString())
+                        if (!copyToStorage && isCustomAudioFile(name)) {
+                            persistReadPermissionForUri(ctx, uri)
+                            references[name] = uri.toString()
+                            imported.add(name)
+                        } else if (isArchiveFile(name) || isCustomAudioFile(name)) {
+                            // Each archive owns its extraction directory, including in a mixed selection
+                            val directory = File(attempt.value, index.toString())
                             val names = stageAudioSource(ctx, uri, name, directory, report)
                             for (track in names) staged[track] = File(directory, track)
                             imported.addAll(names)
-                        } else if (isCustomAudioFile(name)) {
-                            if (!persistReadPermissionForUri(ctx, uri)) {
-                                Log.w(TAG, "Could not persist URI permission for $name")
-                            }
-                            references[name] = uri.toString()
-                            imported.add(name)
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -109,7 +107,7 @@ internal suspend fun importAudioFiles(
                 Log.i(TAG, "Imported ${imported.size} files into set '$setId'")
                 true
             } finally {
-                attempt?.deleteRecursively()
+                if (attempt.isInitialized()) attempt.value.deleteRecursively()
             }
         }
     } catch (e: CancellationException) {
@@ -183,7 +181,6 @@ private fun stageAudioSource(
     directory: File,
     report: (LauncherCopyProgress) -> Unit,
 ): List<String> {
-    if (!isArchiveFile(name) && !isCustomAudioFile(name)) return emptyList()
     if (!directory.mkdirs()) throw IOException("Could not create audio staging directory")
     if (isCustomAudioFile(name)) {
         LauncherFileCopy.copyUriToFile(ctx, uri, File(directory, name), name, ExtractionLimits.MAX_ENTRY_BYTES, report)
@@ -216,7 +213,7 @@ internal fun extractZipAudio(
     report: (LauncherCopyProgress) -> Unit,
 ): List<String> =
     buildList {
-        ZipInputStream(input).use { zip ->
+        ZipInputStream(input, legacyZipCharset).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 val name = normalizeArchivePath(entry.name).substringAfterLast('/')

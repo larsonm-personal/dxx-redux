@@ -85,7 +85,7 @@ class CustomAudioSetManager(
 
     fun hasUsableTrack(canAccessUri: (String) -> Boolean = { false }): Boolean =
         getEnabledSets().any { set ->
-            set.files.any { name ->
+            set.levelTracks().any { name ->
                 val uri = set.referencedUris[name]
                 if (uri != null) canAccessUri(uri) else File(setDir(set.id), name).isFile
             }
@@ -217,57 +217,48 @@ class CustomAudioSetManager(
         val names = mutableListOf<MusicNameSidecar.Record>()
         val embeddedNameUpdates = mutableMapOf<String, MutableMap<String, String>>()
         val stageDir = File(filesDir, "custom_music_stage")
-        // Preserve set order. Resolve each playable track once for both the playlist and its names
-        for (set in getLevelMusicSets()) {
-            val dir = setDir(set.id)
-            for (filename in set.files.sorted()) {
-                val refUri = set.referencedUris[filename]
-                val staged = refUri != null && referenceStager != null
-                val file = if (staged) File(stageDir, "${set.id}_$filename") else File(dir, filename)
-                if (staged) {
-                    stageDir.mkdirs()
-                    try {
-                        referenceStager(refUri, file, filename)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: InsufficientStorageException) {
-                        throw e
-                    } catch (e: Exception) {
-                        logWarn("Failed to stage referenced file $filename: ${e.message}")
-                        continue
-                    }
+        for (track in getDetailedTrackList()) {
+            val filename = track.filename
+            val uri = track.referencedUri
+            val file =
+                if (uri == null) track.file else File(stageDir, "${track.setId}_$filename")
+            if (uri != null) {
+                if (referenceStager == null) continue
+                stageDir.mkdirs()
+                try {
+                    referenceStager(uri, file, filename)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: InsufficientStorageException) {
+                    throw e
+                } catch (e: Exception) {
+                    logWarn("Failed to stage referenced file $filename: ${e.message}")
+                    continue
                 }
-                if (!file.isFile) continue
-                paths += file.absolutePath
-                if (staged) {
-                    try {
-                        embeddedNameReader(file, GameFileFormats.extensionOf(filename)).usableTrackName()?.let {
-                            embeddedNameUpdates.getOrPut(set.id) { mutableMapOf() }[filename] = it
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        logWarn("Could not read embedded title for $filename: ${e.message}")
-                    }
-                }
-                val name =
-                    set.trackNames[filename].usableTrackName()
-                        ?: embeddedNameUpdates[set.id]?.get(filename)
-                        ?: set.embeddedTrackNames[filename].usableTrackName()
-                        ?: continue
-                names += MusicNameSidecar.Record(listOf(file.absolutePath), emptyList(), name)
             }
+            if (!file.isFile) continue
+            paths += file.absolutePath
+            var embedded = track.embeddedName
+            if (uri != null) {
+                try {
+                    embeddedNameReader(file, GameFileFormats.extensionOf(filename)).usableTrackName()?.let {
+                        embedded = it
+                        embeddedNameUpdates.getOrPut(track.setId) { mutableMapOf() }[filename] = it
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logWarn("Could not read embedded title for $filename: ${e.message}")
+                }
+            }
+            val name = track.matchedName ?: embedded ?: continue
+            names += MusicNameSidecar.Record(listOf(file.absolutePath), emptyList(), name)
         }
         if (paths.isEmpty()) return null
         val playlist = File(filesDir, PLAYLIST_FILE)
         val namesFile = File(filesDir, NAMES_FILE)
         val m3u = paths.joinToString("\n", prefix = "# Custom audio playlist\n", postfix = "\n")
-        if (names.isEmpty()) {
-            AtomicFilePublication.writeUtf8(playlist, m3u)
-            namesFile.delete()
-        } else {
-            AtomicFilePublication.writeUtf8Batch(listOf(playlist to m3u, namesFile to MusicNameSidecar.encode(names)))
-        }
+        AtomicFilePublication.writeUtf8Batch(listOf(playlist to m3u, namesFile to MusicNameSidecar.encode(names)))
         if (embeddedNameUpdates.isNotEmpty()) {
             withCurrentSets {
                 save(
@@ -296,17 +287,14 @@ class CustomAudioSetManager(
     )
 
     // Descent Maximum's Zophar archive prefixes movie soundtracks with "(mov)"
-    private fun getLevelMusicSets(): List<AudioSet> =
-        getEnabledSets().map { set ->
-            set.copy(files = set.files.filterNot { it.startsWith("(mov)", ignoreCase = true) })
-        }
+    private fun AudioSet.levelTracks() = files.asSequence().filterNot { it.startsWith("(mov)", ignoreCase = true) }
 
     /** Get detailed track list including fingerprint-matched names */
     fun getDetailedTrackList(): List<TrackDetail> {
         val tracks = mutableListOf<TrackDetail>()
-        for (set in getLevelMusicSets()) {
+        for (set in getEnabledSets()) {
             val dir = setDir(set.id)
-            for (filename in set.files.sorted()) {
+            for (filename in set.levelTracks().sorted()) {
                 tracks +=
                     TrackDetail(
                         filename = filename,
