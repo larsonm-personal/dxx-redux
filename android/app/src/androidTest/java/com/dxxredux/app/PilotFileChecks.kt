@@ -2,6 +2,7 @@ package com.dxxredux.app
 
 import android.content.Context
 import android.content.ContextWrapper
+import com.dxxredux.app.multiplayer.HostGameDefaults
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -160,12 +161,19 @@ private fun checkConfigImport(context: Context) {
             .put("type", "combined_config")
             .put("version", 3)
             .put("app_settings", JSONObject().put("render_resolution", "640x480"))
-            .put("host_defaults", JSONObject().put("max_players", 3))
+            .put(
+                "host_defaults",
+                JSONObject()
+                    .put("max_players", 3)
+                    .put("offer_mission_download", false)
+                    .put("restrict_noncoop_fov_to_base", true),
+            )
     val prepared = PreparedConfigImport(json, "combined_config")
     val result = runBlocking { ConfigImportExport.importPrepared(context, prepared) }
     check(!result.contains("failed", ignoreCase = true)) { result }
     val prefs = context.getSharedPreferences("dxx_prefs", Context.MODE_PRIVATE)
-    check(prefs.getInt("host_max_players", 0) == 3)
+    val host = HostGameDefaults.load(context)
+    check(host.maxPlayers == 3 && !host.offerMissionDownload && host.restrictNonCoopFovToBase)
     check(prefs.getString("render_resolution", null) == "640x480")
     check(readConfigValueForGame(context.filesDir, "d2", "ResolutionX") == "640") {
         "An imported resolution must reach descent.cfg even without a descent_cfg section"
@@ -196,13 +204,28 @@ private fun checkConfigImport(context: Context) {
         ),
     )
     json.put("active_controller_config_slot", 1)
-    json.put("host_defaults", JSONObject().put("max_players", 5))
-    json.put("app_settings", JSONObject().put("descent_cfg", JSONObject().put("MainViewFov", "120")))
+    json.put(
+        "host_defaults",
+        JSONObject()
+            .put("max_players", 5)
+            .put("offer_mission_download", true)
+            .put("restrict_noncoop_fov_to_base", false),
+    )
+    json.put(
+        "app_settings",
+        JSONObject()
+            .put("render_resolution", "800x600")
+            .put("descent_cfg", JSONObject().put("MainViewFov", "120")),
+    )
     check(ConfigImportExport.validateCombinedConfig(json) == null)
     val failed = runBlocking { ConfigImportExport.importPrepared(context, prepared) }
     check(failed.contains("Combined config import failed")) { failed }
     check(slots.readBytes().contentEquals(originalSlots) && active.readBytes().contentEquals(originalActive))
     check(blocked.isDirectory && cfg.readBytes().contentEquals(originalCfg))
-    check(prefs.getInt("host_max_players", 0) == 3 && unrelated.lastModified() == 100000L)
+    check(HostGameDefaults.load(context) == host && unrelated.lastModified() == 100000L)
     check(blocked.delete())
+    check(NativeGraphicsSafety.recover(context.filesDir) != 0)
+    check(readConfigResolution(context.filesDir) == "640x480" && cfg.readBytes().contentEquals(originalCfg)) {
+        "Graphics recovery reapplied settings from a failed import"
+    }
 }

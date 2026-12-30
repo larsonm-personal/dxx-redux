@@ -187,7 +187,8 @@ class ConfigImportExportPreferenceTest {
     fun hostDefaultsUseTheirStoredNamesAndRoundTripEveryDeclaredType() {
         val fields = ConfigImportExport.HOST_PREFERENCES
         val defaults = ConfigImportExport.exportPreferenceValues(emptyMap<String, Any>(), fields)
-        assertEquals(14, defaults.length())
+        assertTrue(defaults.getBoolean("offer_mission_download"))
+        assertFalse(defaults.getBoolean("restrict_noncoop_fov_to_base"))
         assertEquals("d2", defaults.getString("game"))
         assertEquals("coop", defaults.getString("mode"))
         assertEquals("", defaults.getString("mission_d1"))

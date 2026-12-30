@@ -1,5 +1,6 @@
 package com.dxxredux.app
 
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 
@@ -28,14 +29,10 @@ internal object NativeGraphicsSafety {
 
     fun install() {
         GraphicsConfigSerialization.nativeRead = ::read
-        GraphicsConfigSerialization.nativeTransaction = { root, block ->
+        GraphicsConfigSerialization.nativeLock = { root ->
             val lock = nativeLock(root.absolutePath)
             if (lock == 0L) throw IOException("Could not lock graphics configuration")
-            try {
-                block()
-            } finally {
-                nativeUnlock(lock)
-            }
+            Closeable { nativeUnlock(lock) }
         }
         GraphicsConfigSerialization.nativeStage = { root, updates ->
             val result =

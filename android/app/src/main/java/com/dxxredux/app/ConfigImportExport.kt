@@ -93,6 +93,12 @@ object ConfigImportExport {
                     clientsCanRequestRewind,
                 ),
                 ExportedPreference(
+                    "restrict_noncoop_fov_to_base",
+                    ExportedPreferenceType.BOOLEAN,
+                    restrictNonCoopFovToBase,
+                ),
+                ExportedPreference("offer_mission_download", ExportedPreferenceType.BOOLEAN, offerMissionDownload),
+                ExportedPreference(
                     "mission_d1",
                     ExportedPreferenceType.STRING,
                     HostGameDefaults.defaultMissionForGame("d1"),
@@ -547,18 +553,22 @@ object ConfigImportExport {
         import: () -> String,
     ): String =
         AtomicFilePublication.transaction {
-            val backup =
-                try {
-                    ImportBackup(context, json)
-                } catch (error: Exception) {
-                    return@transaction "Combined config import failed: could not back up settings. ${error.message}"
-                }
-
+            val settings = json.optJSONObject("app_settings")
+            val writesConfig = settings != null && (settings.has("descent_cfg") || settings.has("render_resolution"))
+            // Keep the game process out until the journal and its config files agree again
             try {
-                import()
-            } catch (failure: Throwable) {
-                backup.restore(failure)
-                if (failure !is Exception || failure is CancellationException) throw failure
+                val lock = if (writesConfig) GraphicsConfigSerialization.nativeLock?.invoke(context.filesDir) else null
+                lock.use {
+                    val backup = ImportBackup(context, json, writesConfig)
+                    try {
+                        import()
+                    } catch (failure: Throwable) {
+                        backup.restore(failure)
+                        throw failure
+                    }
+                }
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
                 val reason = failure.message ?: failure.javaClass.simpleName
                 if (failure.suppressed.isNotEmpty()) {
                     Log.e(TAG, "Config import rollback was incomplete", failure)
@@ -572,6 +582,7 @@ object ConfigImportExport {
     private class ImportBackup(
         context: Context,
         json: JSONObject,
+        writesConfig: Boolean,
     ) {
         private val prefs = context.getSharedPreferences("dxx_prefs", Context.MODE_PRIVATE)
         private val preferenceValues =
@@ -600,9 +611,10 @@ object ConfigImportExport {
                     add(ControllerConfigSlotRepository.slotsFile(root))
                     add(ControllerConfigSlotRepository.activeFile(root))
                 }
-                val settings = json.optJSONObject("app_settings")
-                if (settings != null && (settings.has("descent_cfg") || settings.has("render_resolution"))) {
+                if (writesConfig) {
                     addAll(descentConfigFiles(root))
+                    // graphics_safety_store.cpp retries a pending write on the next launch
+                    add(File(root, "graphics_safety.json"))
                 }
             }
         private val originals = files.filter(File::isFile).associateWith(File::readBytes)

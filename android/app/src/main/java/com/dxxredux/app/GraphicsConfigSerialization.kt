@@ -1,11 +1,12 @@
 package com.dxxredux.app
 
+import java.io.Closeable
 import java.io.File
 import java.io.RandomAccessFile
 
 /** Application installs the native lock/stager; host JVM fixtures use the file-only backend */
 internal object GraphicsConfigSerialization {
-    var nativeTransaction: ((File, () -> Unit) -> Unit)? = null
+    var nativeLock: ((File) -> Closeable)? = null
     var nativeStage: ((File, List<Pair<String, String>>) -> Unit)? = null
     var nativeRead: ((File) -> Map<String, Int>)? = null
 
@@ -29,9 +30,9 @@ internal object GraphicsConfigSerialization {
         block: () -> Unit,
     ) = AtomicFilePublication.transaction {
         root.mkdirs()
-        val native = nativeTransaction
+        val native = nativeLock
         if (native != null) {
-            native(root, block)
+            native(root).use { block() }
         } else {
             RandomAccessFile(File(root, ".graphics_safety.lock"), "rw").use { file ->
                 file.channel.lock().use { block() }
