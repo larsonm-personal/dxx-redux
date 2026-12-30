@@ -8124,6 +8124,15 @@ static void test_death_sound_timing()
 	require(PHYSFS_delete("descent2.s11") && PHYSFS_delete("descent2.ham") && PHYSFS_delete("mission.hog") && PHYSFS_setWriteDir(original.c_str()) && PHYSFS_unmount(directory.c_str()), "restore death sound fixture filesystem");
 }
 
+static void write_exit_bitmap(const char *name, int height)
+{
+	bytes pixels(64 * height);
+	unsigned char palette[768] = {};
+	grs_bitmap bitmap = {};
+	gr_init_bitmap(&bitmap, BM_LINEAR, 0, 0, 64, height, 64, pixels.data());
+	require(iff_write_bitmap(const_cast<char *>(name), &bitmap, palette) == IFF_NO_ERROR, "write exit bitmap");
+}
+
 static void make_robot_fixtures()
 {
 	bytes ham;
@@ -8187,12 +8196,8 @@ static void make_robot_fixtures()
 	append(exit, model_record(90 * F1_0));
 	append(exit, bytes(4));
 	write_fixture("exit.ham", exit);
-	unsigned char pixels[64 * 64] = {};
-	unsigned char palette[768] = {};
-	grs_bitmap bitmap = {};
-	gr_init_bitmap(&bitmap, BM_LINEAR, 0, 0, 64, 64, 64, pixels);
 	for (const char *name : { "steel1.bbm", "rbot061.bbm", "rbot062.bbm", "rbot063.bbm" })
-		require(iff_write_bitmap(const_cast<char *>(name), &bitmap, palette) == IFF_NO_ERROR, "write exit bitmap");
+		write_exit_bitmap(name, 64);
 }
 
 static void test_robot_reload()
@@ -8296,7 +8301,10 @@ static void test_robot_reload()
 		require(Objects[2].size == 2 * F1_0, "next level removes previous HXM");
 		require(load_exit_models() == 1, "load actual exit assets");
 		require(Polygon_models[166].rad == 80 * F1_0 && Robot_replacements_loaded, "exit replaced robot model and marked tables dirty");
-		reset_level_robots_file();
+		if (pass == 1)
+			require(d1_in_d2_load_mission_assets() != 0, "reselect mission while the exit textures are still active");
+		else
+			reset_level_robots_file();
 		require(N_polygon_models == 167 && Polygon_models[166].rad == 2 * F1_0, "HAM/V-HAM restored before initial verification");
 		require(N_ObjBitmaps == 422, "exit bitmap cleanup preserves mission bitmap count");
 	}
@@ -8306,6 +8314,10 @@ static void test_robot_reload()
 	require(N_polygon_models == 166, "a missing exit model index preserves the base model registry");
 	require(N_ObjBitmaps == 422 && !GameBitmaps[Num_bitmap_files].bm_data,
 	        "a partial exit load releases its extra bitmaps and preserves the mission count");
+	write_exit_bitmap("rbot063.bbm", 32);
+	require(!load_exit_models(), "skip the optional exit sequence if an image has the wrong size");
+	require(N_ObjBitmaps == 422 && !GameBitmaps[Num_bitmap_files + 5].bm_data,
+	        "release the rejected exit image as well as the preceding textures");
 	load_level_robots_file("plain.rl2");
 	require(Objects[2].size == 2 * F1_0 && Polygon_models[166].model_data, "recover after failed exit load");
 	require(Gamesave_num_org_robots == 1 && Gamesave_num_players == 4, "refresh preserves counts");

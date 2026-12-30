@@ -314,6 +314,8 @@ static bm_ham_destination bm_live_ham_destination(void)
 
 static void bm_read_all_internal(PHYSFS_file *fp, int apply_global_patch)
 {
+	// Retire exit textures before replacing the object bitmap count
+	bm_free_extra_objbitmaps();
 	const bm_ham_destination destination = bm_live_ham_destination();
 	bm_read_ham_data(fp, Piggy_hamfile_version, &destination, bm_read_live_model);
 	if (apply_global_patch) dxa_metadata_patch_apply_d2_ham();
@@ -348,6 +350,7 @@ void bm_install_xl_ham(bm_ham_destination *source)
 {
 	int i;
 	free_polygon_models();
+	bm_free_extra_objbitmaps();
 #define BM_COPY_COUNT(name) name = *source->name
 #define BM_COPY_TABLE(name) memcpy(name, source->name, sizeof(name))
 	BM_COPY_COUNT(NumTextures);
@@ -636,13 +639,14 @@ void bm_free_extra_objbitmaps()
 	}
 }
 
-void bm_free_extra_models()
+static void bm_free_extra_models(void)
 {
 	int first_extra = N_D2_POLYGON_MODELS;
 	if (exit_modelnum >= 0 && exit_modelnum < first_extra)
 		first_extra = exit_modelnum;
 	while (N_polygon_models > first_extra)
 		free_model(&Polygon_models[--N_polygon_models]);
+	bm_free_extra_objbitmaps();
 }
 
 /* Shared native extra-HAM record decoder; callers validate and own destinations */
@@ -755,7 +759,6 @@ static int bm_read_extra_robots_internal(const char *fname, int type, int xl_sta
 	(void)version; // NOTE: we do not need it, but keep it for possible further use
 
 	bm_free_extra_models();
-	bm_free_extra_objbitmaps();
 
 	const bm_ham_destination destination = bm_live_ham_destination();
 	int bitmap_count, pointer_count;
@@ -924,8 +927,11 @@ static int bm_load_extra_objbitmap(const char *name)
 	if (!read_extra_bitmap_iff(filename, bitmap) && !read_extra_bitmap_d1_pig(name, bitmap))
 		return 0;
 
-	if (bitmap->bm_w != 64 || bitmap->bm_h != 64)
-		Error("Bitmap <%s> is not 64x64", filename);
+	if (bitmap->bm_w != 64 || bitmap->bm_h != 64) {
+		con_printf(CON_NORMAL, "Exit bitmap <%s> is not 64x64\n", filename);
+		gr_free_bitmap_data(bitmap);
+		return 0;
+	}
 	bitmap->avg_color = 0;
 	ObjBitmaps[N_ObjBitmaps].index = slot;
 	ObjBitmapPtrs[N_ObjBitmaps] = N_ObjBitmaps;
@@ -952,7 +958,6 @@ int load_exit_models()
 
 	Robot_replacements_loaded = 1; // extra robots need reloading even if exit assets are missing
 	bm_free_extra_models();
-	bm_free_extra_objbitmaps();
 
 	start_num = N_ObjBitmaps;
 	if (N_polygon_models > MAX_POLYGON_MODELS - 2)
