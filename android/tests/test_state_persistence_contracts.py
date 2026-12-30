@@ -61,13 +61,22 @@ class StatePersistenceContractsTest(unittest.TestCase):
             self.assertIn("state_android_save_to_path(filename, desc", body)
             self.assertIn("ANDROID_SAVE_META_KIND_MANUAL", body)
 
-        start = self.coop.index("int coop_autosave(void)")
-        body = self.coop[start : self.coop.index("static void coop_write_autosave_history", start)]
-        save = body.index("state_android_save_to_path")
-        notify = body.index("multi_send_save_game")
-        self.assertLess(save, notify)
-        self.assertLess(notify, body.index("coop_write_autosave_history"))
-        self.assertIn("return 0;", body[save:notify])
+        require_order(
+            self, function_body(self.coop, "coop_autosave"), "state_checkpoint_drain()", "coop_save_rotating_slot"
+        )
+        require_order(
+            self,
+            function_body(self.coop, "coop_save_rotating_slot"),
+            "coop_capture_autosave_history",
+            "COOP_AUTOSAVE_CALLSIGN",
+            "state_android_save_to_path",
+            "state_game_id = saved_id",
+            "memcpy(Players[Player_num].callsign, callsign",
+            "if (!accepted)",
+            "return 0;",
+            "++coop_autosave_next_slot",
+            "state_checkpoint_publish_attachments",
+        )
 
     def test_progress_is_saved_only_after_an_ordinary_level_advance(self) -> None:
         for target, transition in (

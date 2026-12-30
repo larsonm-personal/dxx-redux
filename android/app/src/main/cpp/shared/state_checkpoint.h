@@ -21,6 +21,8 @@ typedef struct state_checkpoint_attachment {
 	/* -1 replaces text; nonnegative merges an autosave entry into a slot history */
 	int history_slot;
 } state_checkpoint_attachment;
+/* An explicit save publishes the same metadata after draining older jobs */
+int state_checkpoint_publish_attachments(const state_checkpoint_attachment *attachments, unsigned count);
 int state_checkpoint_submit_disk(const char *description, int save_kind, const char *filename,
                                  const state_checkpoint_attachment *attachments, unsigned attachment_count,
                                  uint64_t token, state_checkpoint_callback callback);

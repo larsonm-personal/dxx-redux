@@ -1,11 +1,13 @@
 // Exercise the same save catalog as the launcher in an isolated native fixture
 #include "save_catalog.hpp"
+#include <unistd.h>
 
 extern "C" {
 #include "android_save_format.h"
 #include "android_save_meta.h"
 #include "android_save_set.h"
 #include "coop/coop_recovery.h"
+#include "coop/coop_save_history.h"
 #include "gameseq.h"
 #include "mission.h"
 #include "multi.h"
@@ -101,6 +103,35 @@ static void start_coop(const json &choice)
 	require(!PHYSFS_exists(path), "consume each launcher choice once");
 }
 
+static void test_coop_history()
+{
+	const char *name = "coop_autosave_history.json";
+	const auto old = R"([{"mission":"Earlier","slot":5},{"mission":"Mine","slot":6},
+	                      {"mission":"mine","slot":6},{"slot":5,"mission":"Mine"},{"slot":7}])";
+	auto *file = PHYSFS_openWrite(name);
+	require(file && PHYSFS_writeBytes(file, old, strlen(old)) == static_cast<PHYSFS_sint64>(strlen(old)) &&
+	            PHYSFS_close(file),
+	        "prepare recent games in a different field order");
+	coop_autosave_history history{};
+	require(coop_capture_autosave_history(5, &history), "capture a rotating save");
+	require(state_checkpoint_publish_attachments(history.files, COOP_AUTOSAVE_FILE_COUNT), "publish the captured history");
+	char text[4096]{};
+	file = PHYSFS_openRead(name);
+	require(file && PHYSFS_readBytes(file, text, sizeof(text) - 1) > 0 && PHYSFS_close(file), "read merged game history");
+	const auto games = json::parse(text);
+	require(games.size() == 3 && games[0].at("slot") == 5 && games[0].at("mission") == "Mine" &&
+	            games[1].at("mission") == "Earlier" && games[2].at("slot") == 6,
+	        "slot reuse replaces only the same mission in the recent list");
+	require(games[0].at("num_players") == 2 && games[0].at("total_score") == 8800 &&
+	            games[0].at("callsigns") == json::array({ "Pilot", "Wing" }),
+	        "autosave history matches the playing roster");
+	file = PHYSFS_openRead("coop_autosave_info.json");
+	memset(text, 0, sizeof(text));
+	require(file && PHYSFS_readBytes(file, text, sizeof(text) - 1) > 0 && PHYSFS_close(file) &&
+	            json::parse(text).at("num_players") == 2,
+	        "summary and history agree on the playing roster");
+}
+
 static void test_coop_progress()
 {
 	Mission mission{};
@@ -121,6 +152,7 @@ static void test_coop_progress()
 	std::strcpy(Players[1].callsign, "Wing");
 	Players[1].score = 1600;
 	Players[2].connected = CONNECT_DISCONNECTED;
+	test_coop_history();
 	coop_save_level_progress(0);
 	coop_save_level_progress(-1);
 	coop_save_level_progress(1);
@@ -330,5 +362,8 @@ static void test_save_catalog()
 	catalog_fixture::test_game_data();
 	catalog_fixture::test_repair(false);
 	catalog_fixture::test_repair(true);
+	char path[PATH_MAX];
+	require(getcwd(path, sizeof(path)) && PHYSFS_setWriteDir(path), "use the absolute checkpoint root");
 	catalog_fixture::test_coop_progress();
+	require(PHYSFS_setWriteDir("."), "restore the fixture write directory");
 }

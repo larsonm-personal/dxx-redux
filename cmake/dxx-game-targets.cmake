@@ -54,6 +54,7 @@ function(dxx_add_udp_sources target)
             PRIVATE ${DXX_SHARED_GAME_DIR}/net/auto_net.c
                     ${DXX_SHARED_GAME_DIR}/coop/coop_save.c
                     ${DXX_SHARED_GAME_DIR}/coop/coop_restore_choice.cpp
+                    ${DXX_SHARED_GAME_DIR}/coop/coop_save_history.cpp
                     ${DXX_SHARED_GAME_DIR}/coop/coop_level_restart.c
                     ${DXX_SHARED_GAME_DIR}/coop/coop_warp.c
                     ${DXX_SHARED_GAME_DIR}/net/net_udp_android_autonet_shared.c)
