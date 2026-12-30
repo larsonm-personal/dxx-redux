@@ -193,6 +193,16 @@ private fun zipFileEntry(
     )
 }
 
+// ZipFile does not promise the checksum verification provided by ZipInputStream
+private fun ZipEntry.checkedStream(input: InputStream): InputStream =
+    ChecksumInputStream
+        .builder()
+        .setInputStream(input)
+        .setChecksum(CRC32())
+        .setCountThreshold(size)
+        .setExpectedChecksumValue(crc)
+        .get()
+
 private class ZipReadableArchive(
     file: File,
 ) : ReadableArchiveFile {
@@ -215,7 +225,10 @@ private class ZipReadableArchive(
             throw error
         }
 
-    override fun openInputStream(entry: ArchiveFileEntry): InputStream = zip.getInputStream(entry.handle as ZipEntry)
+    override fun openInputStream(entry: ArchiveFileEntry): InputStream {
+        val member = entry.handle as ZipEntry
+        return member.checkedStream(zip.getInputStream(member))
+    }
 
     override fun close() = zip.close()
 }
@@ -265,13 +278,7 @@ private class Deflate64ReadableArchive(
 
     override fun openInputStream(entry: ArchiveFileEntry): InputStream {
         val member = entry.handle as ZipArchiveEntry
-        return ChecksumInputStream
-            .builder()
-            .setInputStream(zip.getInputStream(member))
-            .setChecksum(CRC32())
-            .setCountThreshold(member.size)
-            .setExpectedChecksumValue(member.crc)
-            .get()
+        return member.checkedStream(zip.getInputStream(member))
     }
 
     override fun close() = zip.close()

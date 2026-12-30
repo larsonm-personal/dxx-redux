@@ -9,12 +9,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.Charset
 import java.util.zip.CRC32
@@ -57,17 +59,45 @@ class MissionZipTest {
             val extracted = record.files.single { it.entryPath == name }
             assertTrue(File(record.rootDir, extracted.relativePath).readBytes().contentEquals(expected))
         }
+        assertDescriptorChecksumChecked(archive, descriptor)
+    }
+
+    @Test
+    fun ordinaryZipRejectsDamagedMissionMetadataInThePickerAndOnDisk() {
+        val archive = temporaryFolder.newMissionArchive()
+        val descriptor = "name = Legacy\nnum_levels = 1\nlegacy.rl2\n".toByteArray()
+        ZipOutputStream(archive.outputStream()).use { zip ->
+            val entry =
+                ZipEntry("legacy.mn2").apply {
+                    method = ZipEntry.STORED
+                    size = descriptor.size.toLong()
+                    crc = CRC32().apply { update(descriptor) }.value
+                }
+            zip.putNextEntry(entry)
+            zip.write(descriptor)
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("legacy.hog"))
+            zip.write(hogBytes("legacy.rl2"))
+            zip.closeEntry()
+        }
+        assertNotNull(MissionZip.inspect(archive))
+        assertDescriptorChecksumChecked(archive, descriptor)
+    }
+
+    private fun assertDescriptorChecksumChecked(
+        archive: File,
+        descriptor: ByteArray,
+    ) {
         val bytes = archive.readBytes()
         val offset =
             (0..bytes.size - descriptor.size).single { start ->
                 descriptor.indices.all { bytes[start + it] == descriptor[it] }
             }
         bytes[offset] = 'N'.code.toByte()
-        val damaged = File(directory, "damaged.zip").apply { writeBytes(bytes) }
-        org.junit.Assert.assertThrows(java.io.IOException::class.java) {
-            ArchiveFiles.open(damaged).use { zip ->
-                zip.openInputStream(requireNotNull(zip.findEntry("legacy.mn2"))).use { it.readBytes() }
-            }
+        val damaged = temporaryFolder.newMissionArchive().apply { writeBytes(bytes) }
+        assertThrows(IOException::class.java) { MissionZip.inspect(damaged) }
+        assertThrows(IOException::class.java) {
+            damaged.inputStream().use { MissionZip.isImportCandidate(it, temporaryFolder.root) }
         }
     }
 
