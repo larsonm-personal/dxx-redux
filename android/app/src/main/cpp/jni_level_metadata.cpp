@@ -126,11 +126,6 @@ static std::string levelmeta_content_game;
 
 static json failed_result(const json &request, const char *problem);
 
-static std::string dump_metadata_json(const json &value)
-{
-	return metadata_json_dump(value);
-}
-
 static const char *physfs_last_error(void)
 {
 	const char *error = PHYSFS_getErrorByCode(PHYSFS_getLastErrorCode());
@@ -140,9 +135,9 @@ static const char *physfs_last_error(void)
 
 static std::string request_mission_display_name(const json &request)
 {
-	const std::string display_name = request.value("mission_display_name", "");
+	const std::string display_name = level_request::text(request, "mission_display_name");
 
-	return display_name.empty() ? request.value("mission_name", "") : display_name;
+	return display_name.empty() ? level_request::text(request, "mission_name") : display_name;
 }
 
 static std::string leaf_name(const std::string &path)
@@ -1364,17 +1359,17 @@ static json failed_result(const json &request, const char *problem)
 	/* Preserve Android failures after the launcher disposes the request directory */
 #ifdef __ANDROID__
 	debug_log_force(DLOG_GAME, "Level metadata failed request=%s ready=%d poisoned=%d: %s",
-	                request.value("request_id", "").c_str(), levelmeta_runtime_ready,
+	                level_request::text(request, "request_id").c_str(), levelmeta_runtime_ready,
 	                levelmeta_runtime_poisoned, problem ? problem : "analysis failed");
 #endif
 	json root;
 	root["schema"] = "dxx-level-metadata-v1";
 	root["status"] = "failed";
-	root["request_id"] = request.value("request_id", "");
-	root["game"] = request.value("game", "");
-	root["source"] = request.value("source_name", "");
+	root["request_id"] = level_request::text(request, "request_id");
+	root["game"] = level_request::text(request, "game");
+	root["source"] = level_request::text(request, "source_name");
 	root["mission_name"] = request_mission_display_name(request);
-	root["mission_filename"] = request.value("mission_filename", "");
+	root["mission_filename"] = level_request::text(request, "mission_filename");
 	root["levels"] = json::array();
 	root["failure_kind"] = "analysis_failed";
 	// Consumed by LevelMetadataAnalysisService and helpers/host_metadata_worker.ps1
@@ -1539,6 +1534,25 @@ static json analyze_request(levelmeta_env env, levelmeta_context context, const 
 	return finish_levelmeta_request(mounts, request, analyze_loaded_mission(request), error, sizeof(error));
 }
 
+static json analyze_request_text(levelmeta_env env, levelmeta_context context, const char *text)
+{
+	json request;
+	try {
+		request = json::parse(text ? text : "");
+		if (!request.is_object())
+			return failed_result(request, "expected a metadata request object");
+
+		breadcrumb_metadata_request(request, "begin");
+		write_checkpoint(request, "begin", request.value("source_name", "").c_str());
+		json result = analyze_request(env, context, request);
+		write_checkpoint(request, "done", result.value("status", "").c_str());
+		breadcrumb_metadata_request(request, result.value("status", "").c_str());
+		return result;
+	} catch (const std::exception &e) {
+		return failed_result(request, e.what());
+	}
+}
+
 #ifdef __ANDROID__
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_dxxredux_app_LevelMetadataNativeBridge_nativeAnalyzeLevelMetadata(JNIEnv *env,
@@ -1547,50 +1561,18 @@ Java_com_dxxredux_app_LevelMetadataNativeBridge_nativeAnalyzeLevelMetadata(JNIEn
                                                                            jstring jrequest)
 {
 	char *request_chars;
-	json request;
-	json result;
-	std::string dumped;
-
-	if (!jrequest)
+	if (!jrequest || !dxx_jni_string_to_utf8(env, jrequest, &request_chars))
 		return NULL;
-	if (!dxx_jni_string_to_utf8(env, jrequest, &request_chars))
-		return NULL;
-	try {
-		request = json::parse(request_chars);
-	} catch (const std::exception &e) {
-		request = json::object();
-		result = failed_result(request, e.what());
-		free(request_chars);
-		dumped = dump_metadata_json(result);
-		return dxx_jni_string_from_utf8_n(env, dumped.data(), dumped.size());
-	}
+	const json result = analyze_request_text(env, jcontext ? jcontext : thiz, request_chars);
 	free(request_chars);
-	try {
-		breadcrumb_metadata_request(request, "begin");
-		write_checkpoint(request, "begin", request.value("source_name", "").c_str());
-		result = analyze_request(env, jcontext ? jcontext : thiz, request);
-		write_checkpoint(request, "done", result.value("status", "").c_str());
-		breadcrumb_metadata_request(request, result.value("status", "").c_str());
-	} catch (const std::exception &e) {
-		result = failed_result(request, e.what());
-	}
-	dumped = dump_metadata_json(result);
+	const auto dumped = metadata_json_dump(result);
 	return dxx_jni_string_from_utf8_n(env, dumped.data(), dumped.size());
 }
 #else
 extern "C" const char *dxx_level_metadata_analyze_json(const char *request_text)
 {
 	static thread_local std::string dumped;
-	json request;
-	json result;
-	try {
-		request = json::parse(request_text ? request_text : "{}");
-		write_checkpoint(request, "begin", request.value("source_name", "").c_str());
-		result = analyze_request(nullptr, nullptr, request);
-		write_checkpoint(request, "done", result.value("status", "").c_str());
-	} catch (const std::exception &e) {
-		result = failed_result(request, e.what());
-	}
+	const json result = analyze_request_text(nullptr, nullptr, request_text);
 	dumped = result.dump(-1, ' ', false, json::error_handler_t::replace);
 	return dumped.c_str();
 }

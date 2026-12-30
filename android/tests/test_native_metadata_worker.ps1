@@ -60,6 +60,9 @@ $observed = [Collections.Generic.List[object]]::new()
 $worker = New-MetadataWorker -Executable $Executable
 try {
     $outputTask = $worker.Process.StandardOutput.ReadToEndAsync()
+    # Bad input must produce one error per line without touching the game runtime
+    $invalid = @('{', 'null', '[]', '{"request_id":"bad-field","source_name":false,"game":23,"mission_name":{}}')
+    foreach ($line in $invalid) { $worker.Process.StandardInput.WriteLine($line) }
     foreach ($requestId in @('first-init-failure', 'repeated-init')) {
         $worker.Process.StandardInput.WriteLine(([ordered]@{
                     request_id = $requestId; game = $Game; source_type = 'level'; data_dir = $emptyDirectory
@@ -71,9 +74,17 @@ try {
     if (-not $worker.Process.WaitForExit($TimeoutSeconds * 1000)) { throw 'Native initialization guard hung' }
     $text = $outputTask.GetAwaiter().GetResult()
     $results = @($text -split '\r?\n' | Where-Object { $_.StartsWith("DXXMETA`t") } | ForEach-Object { $_.Substring(8) | ConvertFrom-Json })
-    if ($worker.Process.ExitCode -ne 0 -or $results.Count -ne 2 -or
-        -not $results[0].worker_restart_required -or -not $results[1].worker_restart_required -or
-        $results[1].problems[0] -cne 'metadata worker requires restart') {
+    if ($worker.Process.ExitCode -ne 0 -or $results.Count -ne ($invalid.Count + 2)) {
+        throw 'Native worker did not answer each metadata request'
+    }
+    foreach ($result in $results[0..($invalid.Count - 1)]) {
+        if ($result.status -ne 'failed' -or $result.failure_kind -ne 'analysis_failed' -or -not $result.problems.Count) {
+            throw 'Invalid request did not return a structured failure'
+        }
+    }
+    if ($results[$invalid.Count - 1].request_id -cne 'bad-field') { throw 'Invalid request lost its valid request ID' }
+    if (-not $results[-2].worker_restart_required -or -not $results[-1].worker_restart_required -or
+        $results[-1].problems[0] -cne 'metadata worker requires restart') {
         throw 'Native worker repeated partial initialization instead of returning a structured failure'
     }
 } finally {
