@@ -51,6 +51,41 @@ try {
         (Get-Item -LiteralPath $latest).LastWriteTimeUtc = [datetime]'2000-01-02'
         Assert-Equal $latest (Get-AndroidTestApkPath -Instrumentation:($relative.StartsWith('androidTest'))) 'Select fresh APK for base and instrumentation'
     }
+    # An existing game data tree can provision a linked worktree without regenerating either index
+    & {
+        $previousRepo = $script:REPO_ROOT
+        $previousData = $env:DXX_TEST_GAME_DATA_ROOT
+        $previousIndex = $script:GameDataIndex
+        try {
+            $script:REPO_ROOT = $fixture
+            $script:GameDataIndex = $null
+            $env:DXX_TEST_GAME_DATA_ROOT = Join-Path $fixture 'external media'
+            $local = Join-Path $fixture 'game_data'
+            New-Item -ItemType Directory -Path $env:DXX_TEST_GAME_DATA_ROOT, $local | Out-Null
+            $asset = Join-Path $env:DXX_TEST_GAME_DATA_ROOT 'Test mine.hog'
+            Set-Content -LiteralPath $asset -Value 'fixture'
+            $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash
+            $externalIndex = Join-Path $env:DXX_TEST_GAME_DATA_ROOT 'game_data_index.txt'
+            Set-Content -LiteralPath $externalIndex -Value "$hash  game_data/Test mine.hog"
+            $localIndex = Join-Path $local 'game_data_index.txt'
+            Set-Content -LiteralPath $localIndex -Value "$hash  game_data/missing.hog"
+            function Update-GameDataIndex { throw 'External media must not regenerate the local index' }
+            function Try-ExtractLocalGameDataSources { throw 'External media must not run extractors' }
+            $index = Read-GameDataIndex
+            Assert-Equal $asset $index[$hash] 'External game data lookup'
+            Remove-Item -LiteralPath $asset
+            $script:GameDataIndex = $null
+            $deps = @(@{ file = 'Test mine.hog'; sha256 = $hash })
+            Assert-Equal $false (Resolve-GameDataDeps -Deps $deps) 'Do not provision missing external files'
+            Assert-Equal "$hash  game_data/missing.hog" (Get-Content -LiteralPath $localIndex) 'Keep the worktree index intact'
+            Assert-Equal "$hash  game_data/Test mine.hog" (Get-Content -LiteralPath $externalIndex) 'Keep the source index intact'
+        } finally {
+            $script:REPO_ROOT = $previousRepo
+            $script:GameDataIndex = $previousIndex
+            $env:DXX_TEST_GAME_DATA_ROOT = $previousData
+        }
+    }
+
     # Use the real installer and data wrapper. Only the device calls are simulated.
     & {
         $pair = [ordered]@{ 'emulator-1' = 'First'; 'emulator-2' = 'Second' }

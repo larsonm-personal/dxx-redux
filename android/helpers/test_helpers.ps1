@@ -1092,52 +1092,43 @@ function Wait-GameStarted {
 $script:GameDataIndex = $null
 
 function Read-GameDataIndex {
-    # Parse game_data/game_data_index.txt into a hashtable: sha256 -> full path.
-    # Cached in $script:GameDataIndex after first call.
     if ($script:GameDataIndex) { return $script:GameDataIndex }
-    $repoRoot = $script:REPO_ROOT
-    $indexFile = Join-RegressionPath $repoRoot "game_data" "game_data_index.txt"
-    $generator = Join-RegressionPath $repoRoot "game_data" "generate_game_data_index.ps1"
 
-    for ($attempt = 0; $attempt -lt 2; $attempt++) {
-        if (-not (Test-Path $indexFile)) {
-            if (Test-Path -LiteralPath $generator) {
-                Write-Status "game_data_index.txt not found -- generating it now" "Yellow"
-                $pwsh = Get-RegressionCurrentPwshPath
-                & $pwsh -NoProfile -ExecutionPolicy Bypass -File $generator | ForEach-Object { Write-Status "  $_" "DarkGray" }
-            }
-        }
-
-        if (-not (Test-Path $indexFile)) {
-            Write-Status "WARN: game_data_index.txt not found -- run generate_game_data_index.ps1" "Yellow"
+    # Linked worktrees can share a read-only game_data directory, including its index
+    $external = $env:DXX_TEST_GAME_DATA_ROOT
+    $directory = if ($external) { $external } else { Join-Path $script:REPO_ROOT 'game_data' }
+    $indexFile = Join-Path $directory 'game_data_index.txt'
+    if (-not (Test-Path -LiteralPath $indexFile -PathType Leaf)) {
+        if ($external -or -not (Update-GameDataIndex)) {
+            Write-Status "WARN: No game data index at $indexFile" "Yellow"
             return $null
         }
-
-        $ht = @{}
-        $staleCount = 0
-        foreach ($line in (Get-Content $indexFile)) {
-            if ($line -match '^\s*#' -or $line -match '^\s*$') { continue }
-            $parts = $line -split '\s{2}', 2
-            if ($parts.Count -eq 2) {
-                $resolvedPath = Join-Path $repoRoot $parts[1]
-                $ht[$parts[0]] = $resolvedPath
-                if (-not (Test-Path -LiteralPath $resolvedPath)) {
-                    $staleCount++
-                }
-            }
-        }
-
-        if ($staleCount -eq 0 -or -not (Test-Path -LiteralPath $generator) -or $attempt -eq 1) {
-            $script:GameDataIndex = $ht
-            return $ht
-        }
-
-        Write-Status "game_data_index.txt has $staleCount stale path(s) -- regenerating it now" "Yellow"
-        $pwsh = Get-RegressionCurrentPwshPath
-        & $pwsh -NoProfile -ExecutionPolicy Bypass -File $generator | ForEach-Object { Write-Status "  $_" "DarkGray" }
     }
 
-    return $null
+    for ($attempt = 0; $attempt -lt 2; $attempt++) {
+        $index = @{}
+        $staleCount = 0
+        foreach ($line in (Get-Content -LiteralPath $indexFile)) {
+            if ($line -match '^\s*(#|$)') { continue }
+            $parts = $line -split '\s{2}', 2
+            if ($parts.Count -ne 2) { continue }
+            if ($external) {
+                # Generated paths are relative to the repository containing game_data
+                if ($parts[1] -notmatch '^game_data[/\\](.+)$') { continue }
+                $path = Join-Path $directory $Matches[1]
+            } else {
+                $path = Join-Path $script:REPO_ROOT $parts[1]
+            }
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $staleCount++ }
+            $index[$parts[0]] = $path
+        }
+
+        if ($external -or -not $staleCount -or $attempt) { break }
+        Write-Status "game_data_index.txt has $staleCount stale path(s) -- regenerating it now" "Yellow"
+        if (-not (Update-GameDataIndex)) { break }
+    }
+    $script:GameDataIndex = $index
+    return $index
 }
 
 function Test-GameDataDepsResolvedByIndex {
@@ -1500,6 +1491,10 @@ function Resolve-GameDataDeps {
     }
 
     if (-not (Test-GameDataDepsResolvedByIndex -Deps $Deps -Index $idx)) {
+        if ($env:DXX_TEST_GAME_DATA_ROOT) {
+            Write-Status "FAIL: Missing required game data under $env:DXX_TEST_GAME_DATA_ROOT" "Red"
+            return $false
+        }
         Write-Status "Required game data is not indexed yet; checking local installers/images for extractable files" "Yellow"
         Update-GameDataIndex | Out-Null
         $idx = Read-GameDataIndex
