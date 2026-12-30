@@ -1,7 +1,6 @@
 package com.dxxredux.app.multiplayer
 
 import com.dxxredux.app.FileSetManager
-import org.json.JSONObject
 import java.io.File
 
 internal object CoopSaveCompatibility {
@@ -41,26 +40,13 @@ internal object CoopSaveCompatibility {
         mission: String?,
         selection: CoopRestoreSelection,
     ): File? {
-        if (selection.slot == null && selection.checkpointId == null) return null
-        val root = File(filesDir, if (game == "d1") "d1x-redux" else "d2x-redux").canonicalFile
-        val path =
-            if (selection.checkpointId != null) {
-                root
-                    .listFiles { file -> file.name.startsWith("coop_level_start_") && file.extension == "json" }
-                    ?.firstNotNullOfOrNull { manifest ->
-                        val json = runCatching { JSONObject(manifest.readText()) }.getOrNull()
-                        if (json?.optString("checkpoint_id") == selection.checkpointId &&
-                            json.optString("mission").equals(mission, ignoreCase = true)
-                        ) {
-                            File(root, json.getString("save_path")).canonicalFile
-                        } else {
-                            null
-                        }
-                    }
-            } else {
-                File(nativeSlotPath(root.path, mission.orEmpty(), checkNotNull(selection.slot))).canonicalFile
-            }
-        return path?.takeIf { it.path.startsWith(root.path + File.separator) }
+        val root = coopGameDirectory(filesDir, game).canonicalFile
+        if (selection.checkpointId != null) {
+            return coopLevelStarts(root, mission.orEmpty()).firstOrNull { it.id == selection.checkpointId }?.file
+        }
+        val slot = selection.slot ?: return null
+        val path = File(nativeSlotPath(root.path, mission.orEmpty(), slot)).canonicalFile
+        return path.takeIf { it.path.startsWith(root.path + File.separator) }
     }
 
     // No catalog scan or save parsing: poll only the chosen file and selection

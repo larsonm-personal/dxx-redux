@@ -181,12 +181,45 @@ class MultiplayerResumePrefsTest {
     }
 
     @Test
+    fun firstStrikeKeepsItsEmptyMissionAndHasASelectableCheckpoint() {
+        val dir = tempFolder.newFolder()
+        val gameDir = dir.resolve("d1x-redux")
+        val savePath = "Players/save_sets/coop/default/level_start_highest.sav"
+        val save = gameDir.resolve(savePath)
+        save.parentFile?.mkdirs()
+        // Match the engine capture fixture, including its single-byte save
+        save.writeBytes(byteArrayOf(6))
+        val manifest = gameDir.resolve("coop_level_start_default.json")
+
+        fun offers(id: String): List<CoopSaveEntry> {
+            manifest.writeText(
+                """
+                {
+                    "type":"level_start_highest", "checkpoint_id":$id, "mission":"", "level":3,
+                    "client_ids":["local"], "save_path":"$savePath", "size":1, "checksum":51141113
+                }
+                """.trimIndent(),
+            )
+            return readRestorableCoopSaves(dir, "d1", "", "local")
+        }
+
+        val entry = offers("\"default\"").single()
+        assertEquals("", entry.mission)
+        writeCoopRestoreChoice(dir, "d1", entry.restoreSelection())
+        assertEquals(CoopRestoreSelection(null, "default"), readCoopRestoreSelection(dir, "d1"))
+        assertTrue(offers("null").isEmpty())
+        assertTrue(offers("5").isEmpty())
+        save.writeBytes(byteArrayOf(7))
+        assertTrue(offers("\"default\"").isEmpty())
+    }
+
+    @Test
     fun retainedLevelStartOfferRequiresMatchingSaveChecksum() {
         val filesDir = tempFolder.newFolder()
         val gameDir = filesDir.resolve("d2x-redux")
         val savePath = "savesets/coop/d2/level_start_highest.sav"
         val save = gameDir.resolve(savePath)
-        val bytes = "level-start-state".toByteArray()
+        val bytes = ByteArray(2 * 8192 + 31) { it.toByte() }
         save.parentFile?.mkdirs()
         save.writeBytes(bytes)
         gameDir.resolve("coop_level_start_d2.json").writeText(
@@ -202,7 +235,7 @@ class MultiplayerResumePrefsTest {
                 "client_ids":["local-id","peer-id"],
                 "save_path":"$savePath",
                 "size":${bytes.size},
-                "checksum":${coopLevelStartChecksum(bytes)}
+                "checksum":1437798456
             }
             """.trimIndent(),
         )
@@ -324,6 +357,9 @@ class MultiplayerResumePrefsTest {
             "-2",
             "{",
             """{"kind":"slot"}""",
+            """{"kind":"slot","slot":1.5}""",
+            """{"kind":"slot","slot":4294967297}""",
+            """{"kind":"level_start_highest","checkpoint_id":42}""",
             """{"kind":"level_start_highest","checkpoint_id":null}""",
         )) {
             file.writeText(bad)

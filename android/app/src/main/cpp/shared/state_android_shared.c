@@ -312,8 +312,7 @@ static int state_android_format_last_save_set(int coop, char *filename,
 	if (!filename || !text || !pilot[0] ||
 	    !state_android_last_save_set_path(filename, filename_size, coop))
 		return 0;
-	/* D1's built-in mission has an empty filename, but the reader needs two names */
-	length = snprintf(text, text_size, "%s\n%s\n", pilot, mission[0] ? mission : "default");
+	length = snprintf(text, text_size, "%s\n%s\n", pilot, android_save_set_mission_id(mission));
 	return length > 0 && (size_t) length < text_size ? length : 0;
 }
 

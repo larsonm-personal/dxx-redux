@@ -8,6 +8,14 @@
 #define ANDROID_SAVE_SET_COOP_CALLSIGN "coopsave"
 #define ANDROID_SAVE_SET_SECRET_SUFFIX "secret.sgc"
 
+/* The original D1 campaign has an empty filename, but its directory and pointers need a name */
+#define ANDROID_SAVE_SET_DEFAULT_MISSION "default"
+
+static inline const char *android_save_set_mission_id(const char *mission)
+{
+	return mission && mission[0] ? mission : ANDROID_SAVE_SET_DEFAULT_MISSION;
+}
+
 void android_save_set_sanitize_component(char *dst, size_t dst_size,
                                          const char *src,
                                          const char *fallback);

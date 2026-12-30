@@ -3,6 +3,7 @@ package com.dxxredux.app.multiplayer
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
 /** A full save, retained level start or progress marker offered by the host dialog. */
 internal data class CoopSaveEntry(
@@ -29,20 +30,17 @@ internal data class CoopSaveEntry(
         get() = if (secretAreaNumber != null) 1 else level
 }
 
-private fun gameDirectory(
+internal fun coopGameDirectory(
     filesDir: File,
     game: String,
-): File =
-    File(
-        filesDir,
-        if (game ==
-            "d1"
-        ) {
-            "d1x-redux"
-        } else {
-            "d2x-redux"
-        },
-    )
+): File {
+    val directory = if (game == "d1") "d1x-redux" else "d2x-redux"
+    return File(filesDir, directory)
+}
+
+private fun JSONObject.checkpointId(): String? = (opt("checkpoint_id") as? String)?.takeIf { it.isNotBlank() }
+
+private fun JSONObject.saveSlot(): Int? = (opt("slot") as? Int)?.takeIf { it in 0..9 }
 
 private fun JSONObject.strings(
     key: String,
@@ -59,7 +57,7 @@ internal fun readCoopAutosaveHistory(
     myClientId: String,
     mission: String? = null,
 ): List<CoopSaveEntry> {
-    val file = File(gameDirectory(filesDir, game), "coop_autosave_history.json")
+    val file = File(coopGameDirectory(filesDir, game), "coop_autosave_history.json")
     if (!file.isFile) return emptyList()
     val history =
         try {
@@ -117,11 +115,8 @@ internal fun writeCoopRestoreChoice(
     val choice = JSONObject()
     when {
         selection?.checkpointId != null -> {
-            choice
-                .put(
-                    "kind",
-                    "level_start_highest",
-                ).put("checkpoint_id", selection.checkpointId)
+            choice.put("kind", "level_start_highest")
+            choice.put("checkpoint_id", selection.checkpointId)
         }
 
         selection?.slot != null -> {
@@ -132,7 +127,7 @@ internal fun writeCoopRestoreChoice(
             choice.put("kind", "fresh")
         }
     }
-    val dir = gameDirectory(filesDir, game)
+    val dir = coopGameDirectory(filesDir, game)
     dir.mkdirs()
     File(dir, "coop_restore_slot.txt").writeText(choice.toString())
 }
@@ -142,7 +137,7 @@ internal fun readCoopRestoreSelection(
     filesDir: File,
     game: String,
 ): CoopRestoreSelection? {
-    val file = File(gameDirectory(filesDir, game), "coop_restore_slot.txt")
+    val file = File(coopGameDirectory(filesDir, game), "coop_restore_slot.txt")
     if (!file.isFile) return null
     return try {
         val text = file.readText().trim()
@@ -155,28 +150,10 @@ internal fun readCoopRestoreSelection(
         }
         val json = JSONObject(text)
         when (json.optString("kind")) {
-            "slot" -> {
-                json.optInt("slot", -1).takeIf { it in 0..9 }?.let { CoopRestoreSelection(it) }
-            }
-
-            "level_start_highest" -> {
-                json
-                    .optString("checkpoint_id")
-                    .takeIf {
-                        it.isNotBlank() &&
-                            !json.isNull("checkpoint_id")
-                    }?.let {
-                        CoopRestoreSelection(null, it)
-                    }
-            }
-
-            "fresh" -> {
-                CoopRestoreSelection(null)
-            }
-
-            else -> {
-                null
-            }
+            "slot" -> json.saveSlot()?.let { CoopRestoreSelection(it) }
+            "level_start_highest" -> json.checkpointId()?.let { CoopRestoreSelection(null, it) }
+            "fresh" -> CoopRestoreSelection(null)
+            else -> null
         }
     } catch (_: Exception) {
         null
@@ -201,63 +178,80 @@ internal fun restoreSaveForHostedLevel(
         (it.slot >= 0 || it.checkpointId != null) && it.hostedLevel == levelNum
     }
 
+internal data class CoopLevelStart(
+    val id: String,
+    val file: File,
+    val manifest: JSONObject,
+)
+
+/** The host's compatibility check and the picker must resolve the same checkpoint. */
+internal fun coopLevelStarts(
+    directory: File,
+    mission: String,
+): List<CoopLevelStart> {
+    val manifests =
+        directory.listFiles { file ->
+            file.isFile && file.name.startsWith("coop_level_start_") && file.extension == "json"
+        } ?: return emptyList()
+    return manifests.mapNotNull { file ->
+        try {
+            val json = JSONObject(file.readText())
+            val id = json.checkpointId() ?: return@mapNotNull null
+            if (json.optString("type") != "level_start_highest" ||
+                !json.getString("mission").equals(mission, ignoreCase = true) ||
+                json.optInt("level", 0) <= 0
+            ) {
+                return@mapNotNull null
+            }
+            val save = File(directory, json.getString("save_path")).canonicalFile
+            if (!save.path.startsWith(directory.canonicalPath + File.separator)) return@mapNotNull null
+            CoopLevelStart(id, save, json)
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+
 internal fun readCoopLevelStartCheckpointsForClient(
     filesDir: File,
     game: String,
     mission: String,
     myClientId: String,
-): List<CoopSaveEntry> {
-    val dir = gameDirectory(filesDir, game)
-    return dir
-        .listFiles { file ->
-            file.isFile && file.name.startsWith("coop_level_start_") && file.name.endsWith(".json")
-        }?.mapNotNull { file ->
-            try {
-                val json = JSONObject(file.readText())
-                if (json.optString("type") != "level_start_highest" ||
-                    !json.optString("mission").equals(mission, ignoreCase = true) ||
-                    json.optInt("level", 0) <= 0
-                ) {
-                    return@mapNotNull null
-                }
-                val clientIds = json.strings("client_ids")
-                if (myClientId !in clientIds) return@mapNotNull null
-                val savePath = json.optString("save_path")
-                val saveFile = File(dir, savePath).canonicalFile
-                if (savePath.isBlank() ||
-                    !saveFile.path.startsWith(dir.canonicalPath + File.separator) ||
-                    !saveFile.isFile ||
-                    saveFile.length() != json.optLong("size", -1) ||
-                    coopLevelStartChecksum(saveFile.readBytes()) != json.optLong("checksum", -1)
-                ) {
-                    return@mapNotNull null
-                }
-                CoopSaveEntry(
-                    slot = -1,
-                    level = json.getInt("level"),
-                    timestamp = json.optLong("timestamp", 0),
-                    numPlayers = json.optInt("num_players", 0),
-                    callsigns = json.strings("callsigns", "?"),
-                    clientIds = clientIds,
-                    type = "level_start_highest",
-                    totalScore = json.optInt("total_score", 0),
-                    mission = json.optString("mission"),
-                    game = game,
-                    checkpointId = json.optString("checkpoint_id").takeIf { it.isNotBlank() },
-                ).takeIf { it.checkpointId != null }
-            } catch (_: Exception) {
-                null
+): List<CoopSaveEntry> =
+    coopLevelStarts(coopGameDirectory(filesDir, game), mission)
+        .mapNotNull { (id, file, json) ->
+            val clientIds = json.strings("client_ids")
+            if (myClientId !in clientIds || !file.isFile || file.length() != json.optLong("size", -1)) {
+                return@mapNotNull null
             }
-        }?.sortedByDescending { it.level } ?: emptyList()
-}
+            if (coopLevelStartChecksum(file) != json.optLong("checksum", -1)) return@mapNotNull null
+            CoopSaveEntry(
+                slot = -1,
+                level = json.getInt("level"),
+                timestamp = json.optLong("timestamp", 0),
+                numPlayers = json.optInt("num_players", 0),
+                callsigns = json.strings("callsigns", "?"),
+                clientIds = clientIds,
+                type = "level_start_highest",
+                totalScore = json.optInt("total_score", 0),
+                mission = json.getString("mission"),
+                game = game,
+                checkpointId = id,
+            )
+        }.sortedByDescending { it.level }
 
-internal fun coopLevelStartChecksum(data: ByteArray): Long {
-    var hash = 2166136261L
-    data.forEach { byte ->
-        hash = (hash xor (byte.toInt() and 0xff).toLong()) * 16777619L and 0xffffffffL
+private fun coopLevelStartChecksum(file: File): Long? =
+    try {
+        var hash = 2166136261L
+        file.forEachBlock { bytes, size ->
+            for (index in 0 until size) {
+                hash = (hash xor (bytes[index].toLong() and 0xff)) * 16777619L and 0xffffffffL
+            }
+        }
+        if (hash == 0L) 1L else hash
+    } catch (_: IOException) {
+        null
     }
-    return if (hash == 0L) 1L else hash
-}
 
 /** Legacy progress has no participant list. Newer progress belongs only to the listed players. */
 internal fun readCoopProgressAsEntry(
@@ -266,7 +260,7 @@ internal fun readCoopProgressAsEntry(
     mission: String,
     myClientId: String,
 ): CoopSaveEntry? {
-    val file = File(gameDirectory(filesDir, game), "coop_progress.json")
+    val file = File(coopGameDirectory(filesDir, game), "coop_progress.json")
     if (!file.isFile) return null
     return try {
         val json = JSONObject(file.readText())

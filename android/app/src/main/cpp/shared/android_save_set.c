@@ -69,7 +69,7 @@ static void android_save_set_mission_component(char *dst, size_t dst_size,
 	size_t i;
 	size_t prefix;
 
-	android_save_set_sanitize_component(full, sizeof(full), mission, "default");
+	android_save_set_sanitize_component(full, sizeof(full), mission, ANDROID_SAVE_SET_DEFAULT_MISSION);
 	if (strlen(full) < dst_size) {
 		snprintf(dst, dst_size, "%s", full);
 		return;

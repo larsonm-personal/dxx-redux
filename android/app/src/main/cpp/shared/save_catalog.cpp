@@ -298,7 +298,7 @@ static const char *save_metadata_path_identity_error(const SavePath &file,
 		return "metadata_save_kind_slot_mismatch";
 	if (!file.coop && !file.pilot.empty() && !text_identity_matches(file.pilot, meta.callsign, "player"))
 		return "metadata_pilot_path_mismatch";
-	if (!file.mission.empty() && !text_identity_matches(file.mission, meta.mission_name, "default"))
+	if (!file.mission.empty() && !text_identity_matches(file.mission, meta.mission_name, ANDROID_SAVE_SET_DEFAULT_MISSION))
 		return "metadata_mission_path_mismatch";
 	return nullptr;
 }
@@ -513,7 +513,7 @@ static bool last_save_set_matches(const std::string &path, const SavePath &file)
 	if (!end || end == mission || end[1])
 		return false;
 	*end = '\0';
-	return text_identity_matches(file.mission, mission, "default") &&
+	return text_identity_matches(file.mission, mission, ANDROID_SAVE_SET_DEFAULT_MISSION) &&
 	       (file.scope == "coop" || text_identity_matches(file.pilot, value, "player"));
 }
 
