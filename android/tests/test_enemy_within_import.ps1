@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $previousSerial = $env:ANDROID_SERIAL
 $Serial = Initialize-AndroidTestTarget -Serial $Serial
 Assert-IsolatedPhysicalTestApp
-$source = Join-Path $PSScriptRoot '../../game_data/mission_files/ewithin-versions.zip'
+$source = Join-Path (Get-TestGameDataRoot -RepoRoot $script:REPO_ROOT) 'mission_files/ewithin-versions.zip'
 if (-not (Test-Path -LiteralPath $source)) { throw "Required full Enemy Within archive missing: $source" }
 $remote = '/data/local/tmp/dxx-enemy-within-import.zip'
 $fixture = 'files/enemy-within-import-fixture.zip'

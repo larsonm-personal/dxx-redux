@@ -5,10 +5,11 @@ if ($PublicFirstPlay -and $PublicBasicUse) { throw 'Choose either full public fi
 . "$PSScriptRoot/../helpers/test_helpers.ps1"
 $previousSerial = $env:ANDROID_SERIAL
 $Serial = Initialize-AndroidTestTarget -Serial $Serial
+$sourceRoot = Join-Path (Get-TestGameDataRoot -RepoRoot $script:REPO_ROOT) 'demo installers'
 if ($PublicFirstPlay -or $PublicBasicUse) {
     try {
         . "$PSScriptRoot/demo_import_first_play_helpers.ps1"
-        Invoke-PublicFirstPlay -Serial $Serial -BasicUse:$PublicBasicUse
+        Invoke-PublicFirstPlay -Serial $Serial -InstallerRoot $sourceRoot -BasicUse:$PublicBasicUse
     } finally {
         if ($previousSerial) { $env:ANDROID_SERIAL = $previousSerial } else { Remove-Item Env:\ANDROID_SERIAL -ErrorAction SilentlyContinue }
     }
@@ -18,7 +19,6 @@ Assert-IsolatedPhysicalTestApp
 Ensure-EmulatorHealthy | Out-Null
 $oraclePath = "$PSScriptRoot/fixtures/demo_import_oracles.json"
 $oracles = Get-Content -LiteralPath $oraclePath -Raw | ConvertFrom-Json
-$sourceRoot = Join-Path $PSScriptRoot '../../game_data/demo installers'
 $remote = '/data/local/tmp/dxx-demo-import'
 try {
     Adb -AdbArgs @('shell', 'am', 'force-stop', $script:PACKAGE) | Out-Null

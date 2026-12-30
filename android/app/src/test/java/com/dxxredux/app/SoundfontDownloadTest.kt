@@ -152,6 +152,9 @@ class SoundfontDownloadTest {
                     downloader({ generatedBody(8, 12) }), // Truncated declared response
                     downloader({ generatedBody(1, SoundfontStore.MAX_BYTES + 1) }),
                     downloader({ generatedBody(SoundfontStore.MAX_BYTES + 1, -1) }),
+                    SoundfontDownloader(
+                        OkHttpClient.Builder().addInterceptor { throw IOException("Disconnected") }.build(),
+                    ),
                 )
             for ((index, candidate) in cases.withIndex()) {
                 var validated = false

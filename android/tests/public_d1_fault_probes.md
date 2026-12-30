@@ -82,39 +82,38 @@ copies only the selected pilot into its fresh child HOME. Pilot loading requires
 the full headed runtime; the native console backend deliberately does not load
 pilots. If an Xvfb wrapper itself establishes HOME, set HOME after that wrapper.
 
-## Known fault: animation startup phase
+## Animation startup phase regression
 
-The real monitor uses texture 349 / eclip 24 / `misc066.abm`; the adjacent monitor
-uses texture 352 / eclip 26 / `misc068.abm`. Native D1 initializes the eclip timers
-from each clip's frame time. The imported level publishes a freshly zero-initialized
-D1 asset generation after game initialization. `reset_special_effects` clears
-effect flags and restores bitmaps, but does not reset the timer or frame count.
-The first update therefore advances imported animation one frame early.
+The level-one monitors use texture 349 with eclip 24 (`misc066.abm`) and
+texture 352 with eclip 26 (`misc068.abm`). Native D1 starts each timer at
+its clip's frame time. Publishing the D1 asset table in D2 can replace the
+table that game initialization already warmed up. The publication path in
+`d2/main/d1_in_d2/d1_in_d2_assets.c` now calls `init_special_effects` on the
+replacement table, after adding any GuideBot clips.
 
-Relevant paths are `d1/main/effects.c`, `d2/main/effects.c`,
-`d2/main/d1_in_d2/d1_in_d2.c`, `d2/main/d1_in_d2/d1_in_d2_assets.c`, and
-`android/app/src/main/cpp/shared/effect_runtime_shared.c`. The first meaningful
-difference is the raw startup timer (native eclip 24: 4369, imported: 0), before
-any player movement. The next simulated state selects native bitmap 881 versus
-imported 882. This is a real authored texture, not one of the intentionally
-skipped shareware animation placeholders.
+Before the fix, eclip 24 started at 4369 in D1 and zero in imported D1.
+The first update selected bitmap 881 in D1 and 882 in imported D1.
+`reset_special_effects` clears flags and reapplies bitmaps. It leaves the
+timer and frame index alone, so the offset survived that reset.
 
-The capture report preserves every timer, frame index, bitmap identity and camera
-state. The phase checker compares these values exactly. Its explicit known-fault
-matcher verifies the particular startup-zero / subsequent-one-frame-offset
-pattern; a missing fault, wrong offset, camera difference, malformed trace or
-runner failure is not equivalent evidence. The ordinary comparison remains a
-failure even when that known pattern is matched.
+Use `DXX_PUBLIC_CAPTURE_SCREENSHOTS=1` to capture both profiles in separate
+directories. For each capture, compare the raw timers, frames, selected
+bitmaps, camera and controls against the unchanged native reference from
+the repository root.
 
-Existing replay world traces expose only a declared subset of this state:
-timer, frame count, flags and selected wall bitmap. The trace checker reports that
-scope and the unobserved fields rather than claiming complete asset parity. Raw
-object signatures, references and all other differences remain in the retained
-full evidence. Native console and headed runs can pass the phase scope while the
-imported headed run fails it.
+```sh
+python3 android/tests/check_public_effect_phase.py compare \
+  --oracle android/tests/fixtures/public_d1_fault_probes/d1-monitor-phase.detail.oracle.json \
+  --capture "$CAPTURE_DIR/capture.json" --demo "$CAPTURE_DIR/capture.dximdemo" \
+  --report "$CAPTURE_DIR/comparison.json"
+```
 
-The phase change is visible on the monitor during the stable view. Collision and
-transparency consequences are unproven. No engine repair is included here.
+Both profiles should pass. Reserve `--expect-known-imported-fault` for
+older captures with the exact startup-zero and one-frame-offset pattern.
+The monitor comparison covers the two observed animations. Continue to
+check fan collisions, transparency and the complete world traces separately.
+Inactive side numbers and bitmap IDs for excluded shareware animations
+still differ in the compact public scenes.
 
 ## Known fault: concussion force moves a live proximity mine
 
@@ -138,15 +137,15 @@ no-concussion input retains the ordinary route and mine drop. Its paired mine
 positions and velocities agree across all 25 raw samples. Both inputs remain
 under 100000 bytes and carry their actual RNG histories.
 
-The player signature and mine parent signature remain raw 1 in native D1 and 0
-in imported D1. Preserve those differences and verify each parent reference binds
-to the actual player in its own engine. A physically matching causal control is
-not full raw identity parity. Final admission requires repeated clean-source
-captures and explicit mine lifetime, identity and trajectory checks.
+The original pair recorded player and mine-parent signatures of 1 in native
+D1 and 0 in imported D1. The original SIM event contexts also differed only
+in the bound player's `ctx_sig`. Event order, algorithm values, object slots
+and frame-boundary RNG matched in those recordings.
 
-The mine pair also retains strict SIM event-context failures: the player actor's
-`ctx_sig` is 1 in native D1 and 0 in imported D1. Algorithm values, event order,
-object slots and frame-boundary carried RNG match in the observed pair. The
-causal gate accepts only that explicitly bound context-signature pattern and
-continues to report raw identity and strict SIM-context parity as failed. It does
-not claim complete SIM event parity from matching frame-boundary RNG.
+Current imported gameplay keeps the loader-assigned player signature in
+`d2/main/gamesave.c`. The historical mine and fan fault matchers deliberately
+require the old signature pattern. Keep them for that evidence. For new
+captures, bind parent references to each engine's actual player, compare
+the full SIM event stream, and measure the live mine trajectory independently.
+Recheck the blast and the control together before drawing a conclusion about
+current mine physics.

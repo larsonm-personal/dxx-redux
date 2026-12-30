@@ -8,7 +8,7 @@ class MissionArchiveProgressFormatTest {
     fun countProgressDoesNotUseByteUnits() {
         assertEquals(
             "4 / 8",
-            formatMissionArchiveProgressAmount("Identifying music tracks: Mission (game04.ogg)", 4L, 8L),
+            LauncherCopyProgress("Tracks", 4L, 8L, LauncherCopyProgress.Stage.TRACKS).formattedAmount(),
         )
     }
 
@@ -16,7 +16,7 @@ class MissionArchiveProgressFormatTest {
     fun byteProgressStillUsesSizeUnits() {
         assertEquals(
             "4 B / 8 B",
-            formatMissionArchiveProgressAmount("Copying level pack: Mission.zip", 4L, 8L),
+            LauncherCopyProgress("Identifying music tracks: Mission.zip", 4L, 8L).formattedAmount(),
         )
     }
 }

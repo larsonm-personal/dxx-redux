@@ -6,6 +6,7 @@ import java.util.Locale
 
 object MissionZip {
     const val KIND = "mission_zip"
+    const val EXTRACTED_BUNDLE = "extracted_bundle"
     const val CATEGORY_LEVELS = "levels"
     const val DURABLE_EXTRACT_THRESHOLD_BYTES = 10L * 1024L * 1024L
     const val SMALL_IN_MEMORY_LIMIT_BYTES = 100L * 1024L * 1024L
@@ -113,7 +114,7 @@ object MissionZip {
                 record.ownerFilename.substringBeforeLast('.'),
                 onRejectedMission,
                 includeIncompleteMissions,
-            )?.copy(importMode = record.importMode.ifBlank { "extracted_bundle" })
+            )?.copy(importMode = record.importMode.ifBlank { EXTRACTED_BUNDLE })
     }
 
     fun isImportCandidate(
@@ -256,7 +257,7 @@ object MissionZip {
                 ) {
                     "stored_zip"
                 } else {
-                    "extracted_bundle"
+                    EXTRACTED_BUNDLE
                 },
             readmes = chooseReadmes(sortedConstituents, zipStem),
             archiveFormat = archiveFormat,

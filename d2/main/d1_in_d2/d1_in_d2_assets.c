@@ -1443,6 +1443,8 @@ int d1_in_d2_publish_asset_data(d1_asset_generation *generation, const char **er
 	destroyed_exit_modelnum = generation->destroyed_exit_model;
 	Marker_model_num = -1;
 	d1_in_d2_publish_guidebot_extension(generation);
+	// A level can replace the effect table after init_game has initialized the original timers
+	init_special_effects();
 	Active_d1_assets = generation;
 #ifdef __ANDROID__
 	android_d1_mod_apply_properties();

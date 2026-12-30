@@ -1,6 +1,11 @@
 #!/usr/bin/env pwsh
 # Exercise the real replay wrapper against controlled child-process outcomes
+[CmdletBinding()]
+param(
+    [ValidateRange(0.01, 1048576)][double]$MinimumFreeSpaceGB = 4
+)
 $ErrorActionPreference = 'Stop'
+$diskReserve = $MinimumFreeSpaceGB.ToString([Globalization.CultureInfo]::InvariantCulture)
 $repoRoot = Split-Path (Split-Path $PSScriptRoot)
 . (Join-Path $repoRoot 'android/helpers/test_host_platform.ps1')
 $windowsHost = Test-RegressionWindowsHost
@@ -11,7 +16,7 @@ $compiler = if ($windowsHost) {
 }
 if (-not (Test-Path -LiteralPath $compiler)) { throw "Controlled replay child compiler is missing: $compiler" }
 $testRoot = Join-Path $repoRoot ('temp/input_demo_replay_failures_' + (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
-& (Join-Path $repoRoot 'android/helpers/retain-recent-artifacts.ps1') -Artifacts $testRoot
+& (Join-Path $repoRoot 'android/helpers/retain-recent-artifacts.ps1') -Artifacts $testRoot -MinimumFreeSpaceGB $MinimumFreeSpaceGB
 New-Item -ItemType Directory -Path $testRoot -Force | Out-Null
 $nativeSource = Join-Path $testRoot $(if ($windowsHost) { 'child.cs' } else { 'child.c' })
 $nativeExe = Join-Path $testRoot (Get-RegressionHostExecutableNames -BaseName 'child')[0]
@@ -205,7 +210,7 @@ int main(int argc, char **argv) {
                 $log = Join-Path $testRoot ($runner + '-' + $scenario + '.log')
                 $timeout = if ($scenario -eq 'delayed-success') { 12 } else { 2 }
                 & $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'run_input_demo_replay.ps1') `
-                    -AllowUnverifiedAssets -DemoPath $demo -DataDir $data -ExecutablePath $nativeExe -Runner $runner `
+                    -MinimumFreeSpaceGB $diskReserve -AllowUnverifiedAssets -DemoPath $demo -DataDir $data -ExecutablePath $nativeExe -Runner $runner `
                     -Mode accelerated -TimeoutSeconds $timeout -ResultCopyPath $result -StrictComparison -RequireCleanExit *> $log
                 $exitCode = $LASTEXITCODE
                 $archives = @(Get-ChildItem -LiteralPath $testRoot -Directory | Where-Object Name -Like ($runner + '-' + $scenario + '.result.json.failure_*'))
@@ -272,7 +277,7 @@ int main(int argc, char **argv) {
                             $arguments = @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'run_input_demo_replay.ps1'),
                                 '-DemoPath', $demo, '-DataDir', $data, '-ExecutablePath', $nativeExe, '-Runner', $runner,
                                 '-Mode', 'accelerated', '-TimeoutSeconds', '2', '-StrictComparison', '-RequireCleanExit',
-                                '-ReuseSandbox', '-KeepSandbox', '-AllowUnverifiedAssets')
+                                '-MinimumFreeSpaceGB', $diskReserve, '-ReuseSandbox', '-KeepSandbox', '-AllowUnverifiedAssets')
                             if ($selectedPilot) { $arguments += @('-Pilot', $selectedPilot) }
                             $log = Join-Path $testRoot ($gameName + '-' + $runner + '-home-' + $homes.Count + '.log')
                             & $pwsh @arguments *> $log

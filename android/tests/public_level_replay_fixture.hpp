@@ -120,12 +120,14 @@ static void capture_public_level_replay(const char *directory, const char *scena
 	        "imported public startup is scoped to explicit diagnostic fixtures");
 #ifdef DXX_BUILD_DESCENT_II
 	const char *game_name = "d2";
+	const bool d1_shareware = imported_d1;
 	const char *archive = imported_d1 ? "/descent.hog" : "/d2demo.hog";
 	char mission[8] = "d2demo";
 	if (imported_d1) std::strcpy(mission, "descent");
 #else
 	require(!imported_d1, "imported public startup requires the D2 engine");
 	const char *game_name = "d1";
+	const bool d1_shareware = true;
 	const char *archive = "/descent.hog";
 	char mission[] = "";
 #endif
@@ -221,6 +223,15 @@ static void capture_public_level_replay(const char *directory, const char *scena
 	if (authored_mission) {
 		require(Current_level_num == authored_level, "loaded requested authored level");
 		return;
+	}
+	if (level == 1) {
+		const int initial_player_signature = d1_shareware ? 1 : 0;
+		require(ConsoleObject == &Objects[0] && ConsoleObject->signature == initial_player_signature,
+		        "shareware level one uses the source game's player signature");
+		if (d1_shareware) {
+			for (int i = 0; i < Num_effects; ++i)
+				require(Effects[i].time_left == Effects[i].vc.frame_time, "D1 effects start with a full frame remaining");
+		}
 	}
 	if (std::strcmp(scenario, "fan-observe") == 0) {
 		observe_public_fan_resources(game_name);

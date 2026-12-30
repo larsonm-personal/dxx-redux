@@ -4,10 +4,12 @@ import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import kotlinx.coroutines.isActive
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.Locale
+import kotlin.coroutines.CoroutineContext
 
 internal data class SetupImportSnapshot(
     val kind: String = "",
@@ -787,6 +789,29 @@ internal fun openSeekableDiscImage(
     return SafDescriptorStager.openSeekable(source, context.cacheDir, image.first)
 }
 
+internal class DiscExtractionProgress(
+    private val context: CoroutineContext,
+    private val update: (String, Long, Long) -> Unit,
+) : DiscImportBridge.ExtractProgress {
+    override val cancelled: Boolean get() = !context.isActive
+
+    override fun onProgress(
+        currentFile: String,
+        bytesDone: Long,
+        bytesTotal: Long,
+    ): Int {
+        if (cancelled) return 1
+        val percent =
+            if (bytesTotal > 0L) {
+                (bytesDone.coerceIn(0L, bytesTotal).toDouble() * 100 / bytesTotal).toInt()
+            } else {
+                0
+            }
+        update("Extracting $currentFile ($percent%)", bytesDone, bytesTotal)
+        return 0
+    }
+}
+
 internal fun extractPickedCueDataTracks(
     context: Context,
     setDir: File,
@@ -794,26 +819,10 @@ internal fun extractPickedCueDataTracks(
     tracks: List<DiscImportBridge.CueTrack>,
     orderedBinUris: List<Pair<String, Uri>>,
     preparedImages: PreparedDiscImages,
-    postUpdate: (() -> Unit) -> Unit,
+    progress: DiscImportBridge.ExtractProgress,
     onStatus: (String) -> Unit,
-    onProgress: (Long, Long) -> Unit,
-): CueDataTrackExtractionResult {
-    val progress =
-        object : DiscImportBridge.ExtractProgress {
-            override fun onProgress(
-                currentFile: String,
-                bytesDone: Long,
-                bytesTotal: Long,
-            ): Int {
-                val pct = if (bytesTotal > 0L) ((bytesDone * 100L) / bytesTotal).toInt() else 0
-                postUpdate {
-                    onStatus("Extracting $currentFile ($pct%)")
-                    onProgress(bytesDone, bytesTotal)
-                }
-                return 0
-            }
-        }
-    return extractCueDataTracks(
+): CueDataTrackExtractionResult =
+    extractCueDataTracks(
         setDir = setDir,
         tracks = tracks,
         imageCount = orderedBinUris.size,
@@ -824,7 +833,7 @@ internal fun extractPickedCueDataTracks(
             if (image == null) {
                 CueDataTrackAttempt(-1, -1)
             } else {
-                postUpdate { onStatus("Extracting data track ${track.trackNum}...") }
+                onStatus("Extracting data track ${track.trackNum}...")
                 preparedImages.openSeekable(context, track.fileIndex, image).use {
                     val iso =
                         DiscImportBridge.extractIsoFiles(
@@ -843,7 +852,7 @@ internal fun extractPickedCueDataTracks(
                         } else if (iso > 0) {
                             0
                         } else if (track.sectorMode == DiscImportBridge.CUE_SECTOR_MODE1_2352) {
-                            postUpdate { onStatus("Trying Mac HFS track ${track.trackNum}...") }
+                            onStatus("Trying Mac HFS track ${track.trackNum}...")
                             DiscImportBridge.extractMacFiles(
                                 it.fd,
                                 track.startSector,
@@ -860,7 +869,6 @@ internal fun extractPickedCueDataTracks(
             }
         },
     )
-}
 
 private class CueDataTrackProgress(
     private val tracks: List<DiscImportBridge.CueTrack>,
@@ -871,7 +879,7 @@ private class CueDataTrackProgress(
     private val offsets =
         trackBytes.runningFold(0L) { total, bytes -> Math.addExact(total, bytes) }
     val totalBytes: Long = offsets.last()
-    var cancelled = false
+    var callbackCancelled = false
         private set
 
     fun forTrack(index: Int): DiscImportBridge.ExtractProgress? {
@@ -891,7 +899,7 @@ private class CueDataTrackProgress(
                         0L
                     }
                 val result = callback.onProgress(currentFile, offsets[index] + scaled, totalBytes)
-                if (result != 0) cancelled = true
+                if (result != 0) callbackCancelled = true
                 return result
             }
         }
@@ -966,74 +974,42 @@ internal fun extractCueDataTracks(
 
     val aggregateProgress = CueDataTrackProgress(dataTracks, progress)
     val attemptBudget = DiscExtractionAttempt()
-    var isoExtracted = 0
-    var macExtracted = 0
-    var processed = 0
+    var result = CueDataTrackExtractionResult(totalTracks = dataTracks.size)
+
+    fun cancelled() = aggregateProgress.callbackCancelled || attemptBudget.cancelled || progress?.cancelled == true
+
     try {
         for ((index, track) in dataTracks.withIndex()) {
-            val attempt =
-                extractTrack(track, stagingDir, aggregateProgress.forTrack(index), attemptBudget)
-            if (aggregateProgress.cancelled) {
-                return CueDataTrackExtractionResult(
-                    isoExtracted = isoExtracted,
-                    macExtracted = macExtracted,
-                    processedTracks = processed,
-                    totalTracks = dataTracks.size,
-                    failedTrackNumber = track.trackNum,
-                    cancelled = true,
-                )
+            if (cancelled()) return result.copy(failedTrackNumber = track.trackNum, cancelled = true)
+            val attempt = extractTrack(track, stagingDir, aggregateProgress.forTrack(index), attemptBudget)
+            val stopped =
+                cancelled() ||
+                    attempt.isoExtracted == DiscImportBridge.EXTRACT_CANCELLED ||
+                    attempt.macExtracted == DiscImportBridge.EXTRACT_CANCELLED
+            if (stopped || (attempt.isoExtracted < 0 && attempt.macExtracted < 0)) {
+                return result.copy(failedTrackNumber = track.trackNum, cancelled = stopped)
             }
-            if (attempt.isoExtracted < 0 && attempt.macExtracted < 0) {
-                return CueDataTrackExtractionResult(
-                    isoExtracted = isoExtracted,
-                    macExtracted = macExtracted,
-                    processedTracks = processed,
-                    totalTracks = dataTracks.size,
-                    failedTrackNumber = track.trackNum,
+            result =
+                result.copy(
+                    isoExtracted = result.isoExtracted + attempt.isoExtracted.coerceAtLeast(0),
+                    macExtracted = result.macExtracted + attempt.macExtracted.coerceAtLeast(0),
+                    processedTracks = index + 1,
                 )
-            }
-            isoExtracted += attempt.isoExtracted.coerceAtLeast(0)
-            macExtracted += attempt.macExtracted.coerceAtLeast(0)
-            processed++
         }
 
-        val primaryExtracted = isoExtracted + macExtracted
-        val sowExtracted =
-            if (primaryExtracted > 0) postProcess(stagingDir, progress, attemptBudget) else 0
-        if (sowExtracted < 0) {
-            return CueDataTrackExtractionResult(
-                isoExtracted = isoExtracted,
-                macExtracted = macExtracted,
-                sowExtracted = sowExtracted,
-                processedTracks = processed,
-                totalTracks = dataTracks.size,
-                failedTrackNumber = dataTracks.last().trackNum,
-            )
+        if (result.primaryExtracted == 0) return result
+        val nested = postProcess(stagingDir, progress, attemptBudget)
+        result = result.copy(sowExtracted = nested)
+        val stopped = cancelled() || nested == DiscImportBridge.EXTRACT_CANCELLED
+        if (stopped || nested < 0 || (!setDir.isDirectory && !setDir.mkdirs())) {
+            return result.copy(failedTrackNumber = dataTracks.last().trackNum, cancelled = stopped)
         }
-        if (primaryExtracted > 0 || sowExtracted > 0) {
-            if (!setDir.isDirectory && !setDir.mkdirs()) {
-                return CueDataTrackExtractionResult(
-                    isoExtracted = isoExtracted,
-                    macExtracted = macExtracted,
-                    sowExtracted = sowExtracted,
-                    processedTracks = processed,
-                    totalTracks = dataTracks.size,
-                    failedTrackNumber = dataTracks.last().trackNum,
-                )
-            }
-            if (sourceName != null) {
-                FileSetContentManager(setDir).publishDiscImport(stagingDir, sourceName)
-            } else {
-                publishStagedArchiveFiles(stagingDir, setDir)
-            }
+        if (sourceName != null) {
+            FileSetContentManager(setDir).publishDiscImport(stagingDir, sourceName)
+        } else {
+            publishStagedArchiveFiles(stagingDir, setDir)
         }
-        return CueDataTrackExtractionResult(
-            isoExtracted = isoExtracted,
-            macExtracted = macExtracted,
-            sowExtracted = sowExtracted,
-            processedTracks = processed,
-            totalTracks = dataTracks.size,
-        )
+        return result
     } finally {
         stagingDir.deleteRecursively()
     }
@@ -1192,10 +1168,11 @@ internal fun extractIsoDiscContent(
     check(staging.mkdirs()) { "Could not stage ISO import" }
     try {
         val extracted = extract(staging)
-        val nested = if (extracted > 0) postProcessImportedDiscFiles(staging, progress) else 0
-        if (extracted > 0 && nested >= 0) {
-            FileSetContentManager(setDir).publishDiscImport(staging, sourceName)
-        }
+        if (progress?.cancelled == true) return DiscImportBridge.EXTRACT_CANCELLED to 0
+        if (extracted <= 0) return extracted to 0
+        val nested = postProcessImportedDiscFiles(staging, progress)
+        if (progress?.cancelled == true) return extracted to DiscImportBridge.EXTRACT_CANCELLED
+        if (nested >= 0) FileSetContentManager(setDir).publishDiscImport(staging, sourceName)
         return extracted to nested
     } finally {
         staging.deleteRecursively()

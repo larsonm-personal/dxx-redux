@@ -7225,6 +7225,79 @@ void android_merged_wall_sample_snapshot_framebuffer(
 	                                    android_merged_wall_snapshot_value(avg_a));
 }
 
+struct merged_wall_snapshot_candidate {
+	int index;
+	int contains_center;
+	float dist2;
+	int projected_count;
+	float area;
+	int draw_order;
+	int draw_seq;
+};
+
+static int merged_wall_snapshot_candidate_better(const struct merged_wall_snapshot_candidate *candidate,
+                                                 const struct merged_wall_snapshot_candidate *best)
+{
+	if (candidate->contains_center != best->contains_center)
+		return candidate->contains_center;
+	if (candidate->dist2 < best->dist2 - 0.5f)
+		return 1;
+	if (!(candidate->dist2 <= best->dist2 + 0.5f))
+		return 0;
+	if (candidate->projected_count != best->projected_count)
+		return candidate->projected_count > best->projected_count;
+	if (candidate->area > best->area + 0.5f)
+		return 1;
+	if (!(candidate->area >= best->area - 0.5f))
+		return 0;
+	if (candidate->draw_order != best->draw_order)
+		return candidate->draw_order > best->draw_order;
+	return candidate->draw_seq > best->draw_seq;
+}
+
+static int merged_wall_select_snapshot_faces(float center_x, float center_y, int partial, int *selected)
+{
+	struct merged_wall_snapshot_candidate candidates[MERGED_WALL_TRACKED_FACE_MAX];
+	int count = 0;
+	int selected_count = 0;
+
+	for (int i = 0; i < merged_wall_tracked_face_count; i++) {
+		const struct merged_wall_tracked_face *track = &merged_wall_tracked_faces[i];
+		if (partial) {
+			if (track->bbox_valid || !track->projected_bbox_valid || track->projected_count <= 0)
+				continue;
+		} else if (!track->bbox_valid) {
+			continue;
+		}
+
+		const float min_x = partial ? track->projected_min_sx : track->min_sx;
+		const float max_x = partial ? track->projected_max_sx : track->max_sx;
+		const float min_y = partial ? track->projected_min_sy : track->min_sy;
+		const float max_y = partial ? track->projected_max_sy : track->max_sy;
+		struct merged_wall_snapshot_candidate *candidate = &candidates[count++];
+		candidate->index = i;
+		candidate->contains_center = merged_wall_bbox_contains_point(center_x, center_y, min_x, max_x, min_y, max_y);
+		candidate->dist2 = merged_wall_bbox_distance_sq(center_x, center_y, min_x, max_x, min_y, max_y);
+		candidate->projected_count = partial ? track->projected_count : 0;
+		candidate->area = partial ? track->projected_bbox_area : track->bbox_area;
+		candidate->draw_order = track->draw_order;
+		candidate->draw_seq = track->draw_seq;
+	}
+
+	// The half-unit tolerances make ties order-dependent, so keep the original scan order
+	while (selected_count < count && selected_count < MERGED_WALL_SNAPSHOT_FACE_MAX) {
+		struct merged_wall_snapshot_candidate *best = NULL;
+		for (int i = 0; i < count; i++) {
+			struct merged_wall_snapshot_candidate *candidate = &candidates[i];
+			if (candidate->index >= 0 && (!best || merged_wall_snapshot_candidate_better(candidate, best)))
+				best = candidate;
+		}
+		selected[selected_count++] = best->index;
+		best->index = -1;
+	}
+	return selected_count;
+}
+
 void android_merged_wall_finish_snapshot(int screen_w, int screen_h,
                                          int sample_r, int sample_g, int sample_b, int sample_a,
                                          int avg_r, int avg_g, int avg_b, int avg_a)
@@ -7239,14 +7312,14 @@ void android_merged_wall_finish_snapshot(int screen_w, int screen_h,
 	float canvas_center_y = center_y;
 	int selected[MERGED_WALL_SNAPSHOT_FACE_MAX];
 	int partial_selected[MERGED_WALL_SNAPSHOT_FACE_MAX];
-	int selected_count = 0;
+	int selected_count;
 	int partial_selected_count = 0;
 	int center_hit_count = 0;
 	int relevant_cover_logs = 0;
 	int omitted_cover_logs = 0;
 	int partial_face_count = 0;
 	const char *level_name = Current_level_name[0] ? Current_level_name : "<none>";
-	int i, pass;
+	int i;
 
 	if (grd_curcanv) {
 		canvas_x = grd_curcanv->cv_bitmap.bm_x;
@@ -7351,96 +7424,9 @@ void android_merged_wall_finish_snapshot(int screen_w, int screen_h,
 		return;
 	}
 
-	for (pass = 0; pass < 2 && selected_count < MERGED_WALL_SNAPSHOT_FACE_MAX; pass++) {
-		for (;;) {
-			int best_index = -1;
-			float best_dist2 = 0.0f;
-
-			for (i = 0; i < merged_wall_tracked_face_count; i++) {
-				const struct merged_wall_tracked_face *track = &merged_wall_tracked_faces[i];
-				int contains_center;
-				float dist2;
-
-				if (!track->bbox_valid || merged_wall_selected_rank(selected, selected_count, i))
-					continue;
-				contains_center = merged_wall_bbox_contains_point(center_x, center_y,
-				                                                  track->min_sx, track->max_sx, track->min_sy, track->max_sy);
-				if (pass == 0 && !contains_center)
-					continue;
-				if (pass == 1 && contains_center)
-					continue;
-				dist2 = merged_wall_bbox_distance_sq(center_x, center_y,
-				                                     track->min_sx, track->max_sx, track->min_sy, track->max_sy);
-				if (best_index < 0 || dist2 < best_dist2 - 0.5f ||
-				    (dist2 <= best_dist2 + 0.5f &&
-				     (track->bbox_area > merged_wall_tracked_faces[best_index].bbox_area + 0.5f ||
-				      (track->bbox_area >= merged_wall_tracked_faces[best_index].bbox_area - 0.5f &&
-				       (track->draw_order > merged_wall_tracked_faces[best_index].draw_order ||
-				        (track->draw_order == merged_wall_tracked_faces[best_index].draw_order &&
-				         track->draw_seq > merged_wall_tracked_faces[best_index].draw_seq)))))) {
-					best_index = i;
-					best_dist2 = dist2;
-				}
-			}
-
-			if (best_index < 0)
-				break;
-			selected[selected_count++] = best_index;
-			if (selected_count >= MERGED_WALL_SNAPSHOT_FACE_MAX)
-				break;
-		}
-	}
-
-	if (selected_count <= 0) {
-		for (pass = 0; pass < 2 && partial_selected_count < MERGED_WALL_SNAPSHOT_FACE_MAX; pass++) {
-			for (;;) {
-				int best_index = -1;
-				float best_dist2 = 0.0f;
-
-				for (i = 0; i < merged_wall_tracked_face_count; i++) {
-					const struct merged_wall_tracked_face *track = &merged_wall_tracked_faces[i];
-					int contains_center;
-					float dist2;
-
-					if (track->bbox_valid || !track->projected_bbox_valid || track->projected_count <= 0 ||
-					    merged_wall_selected_rank(partial_selected, partial_selected_count, i))
-						continue;
-					contains_center = merged_wall_bbox_contains_point(center_x, center_y,
-					                                                  track->projected_min_sx,
-					                                                  track->projected_max_sx,
-					                                                  track->projected_min_sy,
-					                                                  track->projected_max_sy);
-					if (pass == 0 && !contains_center)
-						continue;
-					if (pass == 1 && contains_center)
-						continue;
-					dist2 = merged_wall_bbox_distance_sq(center_x, center_y,
-					                                     track->projected_min_sx,
-					                                     track->projected_max_sx,
-					                                     track->projected_min_sy,
-					                                     track->projected_max_sy);
-					if (best_index < 0 || dist2 < best_dist2 - 0.5f ||
-					    (dist2 <= best_dist2 + 0.5f &&
-					     (track->projected_count > merged_wall_tracked_faces[best_index].projected_count ||
-					      (track->projected_count == merged_wall_tracked_faces[best_index].projected_count &&
-					       (track->projected_bbox_area > merged_wall_tracked_faces[best_index].projected_bbox_area + 0.5f ||
-					        (track->projected_bbox_area >= merged_wall_tracked_faces[best_index].projected_bbox_area - 0.5f &&
-					         (track->draw_order > merged_wall_tracked_faces[best_index].draw_order ||
-					          (track->draw_order == merged_wall_tracked_faces[best_index].draw_order &&
-					           track->draw_seq > merged_wall_tracked_faces[best_index].draw_seq)))))))) {
-						best_index = i;
-						best_dist2 = dist2;
-					}
-				}
-
-				if (best_index < 0)
-					break;
-				partial_selected[partial_selected_count++] = best_index;
-				if (partial_selected_count >= MERGED_WALL_SNAPSHOT_FACE_MAX)
-					break;
-			}
-		}
-	}
+	selected_count = merged_wall_select_snapshot_faces(center_x, center_y, 0, selected);
+	if (!selected_count)
+		partial_selected_count = merged_wall_select_snapshot_faces(center_x, center_y, 1, partial_selected);
 
 	merged_wall_log_snapshot_focus_covers(center_x, center_y,
 	                                      canvas_center_x, canvas_center_y,

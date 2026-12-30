@@ -36,6 +36,40 @@ class AtomicFilePublicationTest {
     }
 
     @Test
+    fun failedManifestUpdateRestoresTheArchiveAndItsExtractedDirectory() {
+        val archive = tmp.newFile("pack.7z").apply { writeText("old archive") }
+        val cache = tmp.newFolder("pack")
+        File(cache, "original").writeText("old files")
+        val incoming = tmp.newFile("new.7z").apply { writeText("new archive") }
+        val extracted = tmp.newFolder("new")
+        File(extracted, "replacement").writeText("new files")
+        val catalog = tmp.newFile("catalog.json").apply { writeText("old catalog") }
+
+        val failure =
+            assertThrows(IllegalStateException::class.java) {
+                AtomicFilePublication.writeBytesBatch(
+                    listOf(catalog to "new catalog".toByteArray()),
+                    stagedFiles = listOf(incoming to archive),
+                    stagedDirectory = extracted to cache,
+                ) { _, _, destination ->
+                    if (destination == catalog) {
+                        assertEquals("new archive", archive.readText())
+                        assertEquals("new files", File(cache, "replacement").readText())
+                        error("failed to write catalog")
+                    }
+                }
+            }
+
+        assertEquals("failed to write catalog", failure.message)
+        assertEquals("old archive", archive.readText())
+        assertEquals("old files", File(cache, "original").readText())
+        assertEquals("old catalog", catalog.readText())
+        assertEquals("new archive", incoming.readText())
+        assertEquals("new files", File(extracted, "replacement").readText())
+        assertEquals(5, tmp.root.listFiles()?.size)
+    }
+
+    @Test
     fun overlappingDestinationsLeaveStagedFilesAndCatalogUntouched() {
         val catalog = tmp.newFile("catalog.json").apply { writeText("original") }
         val first = tmp.newFile("first.tmp").apply { writeText("first") }

@@ -22,7 +22,10 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -254,12 +257,12 @@ internal fun SetManagementDialog(
 
 internal suspend fun setupDownloadFile(
     url: String,
-    destDir: File,
-    filename: String,
+    destination: File,
+    filesDir: File,
     onProgress: (Int) -> Unit,
-    onDone: (Boolean) -> Unit,
-) {
+): Boolean =
     withContext(Dispatchers.IO) {
+        val filename = destination.name
         var conn: HttpURLConnection? = null
         try {
             val connection = URL(url).openConnection() as HttpURLConnection
@@ -270,44 +273,40 @@ internal suspend fun setupDownloadFile(
 
             if (connection.responseCode != 200) {
                 Log.e("DXX-Setup", "Download failed: HTTP ${connection.responseCode} for $url")
-                withContext(Dispatchers.Main) { onDone(false) }
-                return@withContext
+                return@withContext false
             }
 
             val totalBytes = connection.getHeaderField("Content-Length")?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-            val destFile = File(destDir, filename)
             val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
             val downloaded =
                 LauncherFileCopy.copyInputToFile(
-                    dest = destFile,
+                    dest = destination,
                     expectedBytes = totalBytes,
                     label = "download $filename",
                     maxBytes = ExtractionLimits.MAX_TOTAL_BYTES,
                     onProgress = { progress ->
+                        ensureActive()
                         if (progress.bytesTotal > 0L) {
                             val pct =
                                 (progress.bytesDone * 100 / progress.bytesTotal)
                                     .toInt()
                                     .coerceIn(0, 100)
-                            mainHandler.post { onProgress(pct) }
+                            mainHandler.post { if (isActive) onProgress(pct) }
                         }
                     },
                 ) { connection.inputStream }
             Log.i("DXX-Setup", "Downloaded $filename ($downloaded bytes)")
-            withContext(Dispatchers.Main) { onDone(true) }
-        } catch (e: InsufficientStorageException) {
-            Log.e("DXX-Setup", "Not enough space to download $filename", e)
-            ImportStorageGuard.recordFailure(destDir.parentFile ?: destDir, "Download failed for $filename", e)
-            withContext(Dispatchers.Main) { onDone(false) }
+            true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("DXX-Setup", "Download error for $filename", e)
-            ImportStorageGuard.recordFailure(destDir.parentFile ?: destDir, "Download failed for $filename", e)
-            withContext(Dispatchers.Main) { onDone(false) }
+            ImportStorageGuard.recordFailure(filesDir, "Download failed for $filename", e)
+            false
         } finally {
             conn?.disconnect()
         }
     }
-}
 
 // -- GOG installer import dialog -------------------------------------------
 
@@ -385,6 +384,18 @@ internal fun publishStagedArchiveFiles(
     }
 }
 
+@Composable
+private fun rememberImportWorkspace(
+    filesDir: File,
+    source: Uri,
+): ImportWorkspace {
+    val workspace = remember(filesDir, source) { ImportWorkspace(filesDir) }
+    DisposableEffect(workspace) {
+        onDispose { workspace.close() }
+    }
+    return workspace
+}
+
 /**
  * Dialog for importing a GOG installer (.exe InnoSetup or .pkg Mac).
  *
@@ -405,6 +416,7 @@ internal fun GogImportDialog(
     onImported: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val workspace = rememberImportWorkspace(filesDir, installerUri)
     val scope = rememberCoroutineScope()
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     var status by remember { mutableStateOf("Analyzing installer\u2026") }
@@ -451,9 +463,7 @@ internal fun GogImportDialog(
                 val directExe = lowerName.endsWith(".exe")
 
                 suspend fun stageInstaller(copyStatus: String): Triple<String, String, List<GogImportBridge.GogFile>?> {
-                    val tmpDir = File(filesDir, "tmp")
-                    tmpDir.mkdirs()
-                    val tmpFile = File(tmpDir, requireSafeProviderDisplayName(installerName))
+                    val tmpFile = File(workspace.directory, requireSafeProviderDisplayName(installerName))
                     withContext(Dispatchers.Main) {
                         status = copyStatus
                         copyingInstaller = true
@@ -808,19 +818,11 @@ internal fun GogImportDialog(
 
     AlertDialog(
         onDismissRequest = {
-            if (!processing && !copyingInstaller) {
-                tempPath?.let { File(it).delete() }
-                cleanupTmpDir(filesDir)
-                onDismiss()
-            }
+            if (!processing && !copyingInstaller) onDismiss()
         },
         confirmButton = {
             if (!processing && !copyingInstaller) {
-                TextButton(onClick = {
-                    tempPath?.let { File(it).delete() }
-                    cleanupTmpDir(filesDir)
-                    onDismiss()
-                }) { Text("Close") }
+                TextButton(onClick = onDismiss) { Text("Close") }
             }
         },
         title = { Text("Import GOG Installer", fontWeight = FontWeight.Bold) },
@@ -980,11 +982,7 @@ internal fun GogImportDialog(
                 if (extractedCount > 0) {
                     Spacer(modifier = Modifier.height(8.dp))
                     TextButton(
-                        onClick = {
-                            tempPath?.let { File(it).delete() }
-                            cleanupTmpDir(filesDir)
-                            onImported()
-                        },
+                        onClick = onImported,
                         modifier = Modifier.fillMaxWidth().focusRequester(doneFocus),
                     ) {
                         Text("Done", fontSize = 13.sp)
@@ -1024,8 +1022,8 @@ internal fun SowImportDialog(
     onImported: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val workspace = rememberImportWorkspace(filesDir, sowUri)
     val scope = rememberCoroutineScope()
-    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     var status by remember { mutableStateOf("Preparing\u2026") }
     var processing by remember { mutableStateOf(false) }
     var copyingArchive by remember { mutableStateOf(true) }
@@ -1050,9 +1048,7 @@ internal fun SowImportDialog(
     LaunchedEffect(sowUri) {
         withContext(Dispatchers.IO) {
             try {
-                val tmpDir = File(filesDir, "tmp")
-                tmpDir.mkdirs()
-                val tmpFile = File(tmpDir, requireSafeProviderDisplayName(sowName))
+                val tmpFile = File(workspace.directory, requireSafeProviderDisplayName(sowName))
                 withContext(Dispatchers.Main) {
                     status = "Copying SOW archive..."
                     copyProgressBytes = 0L
@@ -1091,19 +1087,11 @@ internal fun SowImportDialog(
 
     AlertDialog(
         onDismissRequest = {
-            if (!processing && !copyingArchive) {
-                tempPath?.let { File(it).delete() }
-                cleanupTmpDir(filesDir)
-                onDismiss()
-            }
+            if (!processing && !copyingArchive) onDismiss()
         },
         confirmButton = {
             if (!processing && !copyingArchive) {
-                TextButton(onClick = {
-                    tempPath?.let { File(it).delete() }
-                    cleanupTmpDir(filesDir)
-                    onDismiss()
-                }) { Text("Close") }
+                TextButton(onClick = onDismiss) { Text("Close") }
             }
         },
         title = { Text("Import SOW Archive", fontWeight = FontWeight.Bold) },
@@ -1151,25 +1139,10 @@ internal fun SowImportDialog(
                                             "Could not create extraction staging directory"
                                         }
                                         val progress =
-                                            object : DiscImportBridge.ExtractProgress {
-                                                override fun onProgress(
-                                                    currentFile: String,
-                                                    bytesDone: Long,
-                                                    bytesTotal: Long,
-                                                ): Int {
-                                                    val pct =
-                                                        if (bytesTotal > 0L) {
-                                                            ((bytesDone * 100L) / bytesTotal).toInt()
-                                                        } else {
-                                                            0
-                                                        }
-                                                    mainHandler.post {
-                                                        status = "Extracting $currentFile ($pct%)"
-                                                        extractProgressBytes = bytesDone
-                                                        extractProgressTotal = bytesTotal
-                                                    }
-                                                    return 0
-                                                }
+                                            DiscExtractionProgress(coroutineContext) { message, done, total ->
+                                                status = message
+                                                extractProgressBytes = done
+                                                extractProgressTotal = total
                                             }
                                         val count =
                                             DiscImportBridge.extractSowFiles(
@@ -1177,6 +1150,7 @@ internal fun SowImportDialog(
                                                 stagingDir.absolutePath,
                                                 progress,
                                             )
+                                        coroutineContext.ensureActive()
                                         if (count > 0) {
                                             publishStagedArchiveFiles(stagingDir, setDir)
                                         }
@@ -1197,6 +1171,8 @@ internal fun SowImportDialog(
                                             status = "Not enough free space"
                                             storageFailureMessage = ImportStorageGuard.messageForFailure(e)
                                         }
+                                    } catch (e: CancellationException) {
+                                        throw e
                                     } catch (e: Exception) {
                                         Log.e("DXX-SowImport", "Extraction failed", e)
                                         withContext(Dispatchers.Main) {
@@ -1219,11 +1195,7 @@ internal fun SowImportDialog(
                 if (extractedCount > 0) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Button(
-                        onClick = {
-                            tempPath?.let { File(it).delete() }
-                            cleanupTmpDir(filesDir)
-                            onImported()
-                        },
+                        onClick = onImported,
                         modifier = Modifier.fillMaxWidth().focusRequester(doneFocus),
                     ) {
                         Text("Done", fontSize = 13.sp)
@@ -1270,6 +1242,7 @@ internal fun DiscImportDialog(
     onImported: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val workspace = rememberImportWorkspace(filesDir, cueUri)
     val scope = rememberCoroutineScope()
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     var status by remember { mutableStateOf("Ready to process") }
@@ -1320,9 +1293,7 @@ internal fun DiscImportDialog(
             try {
                 Log.i("DXX-DiscImport", "Starting disc import: cue=$cueName, bins=${binUris.size}")
                 // Copy CUE file to temp
-                val tmpDir = File(filesDir, "tmp")
-                tmpDir.mkdirs()
-                val tmpCue = File(tmpDir, requireSafeProviderDisplayName(cueName).lowercase(Locale.ROOT))
+                val tmpCue = File(workspace.directory, requireSafeProviderDisplayName(cueName).lowercase(Locale.ROOT))
                 LauncherFileCopy.copyUriToFile(
                     context,
                     cueUri,
@@ -1399,46 +1370,32 @@ internal fun DiscImportDialog(
 
     suspend fun extractGameFiles() {
         try {
-            val preparedImages =
-                withContext(Dispatchers.IO) {
-                    prepareDiscImages(
-                        context = context,
-                        tracks = tracks!!,
-                        imageUris = orderedBinUris,
-                        imageSizes = binSizes,
-                    )
-                }
-            try {
-                ImportStorageGuard.requireFreeSpace(
-                    setDir,
-                    cueDataTrackPeakStorageBytes(
-                        tracks!!,
-                        preparedImages.stagedImageBytes,
-                    ),
-                    "extract disc game files",
-                )
-            } catch (failure: Exception) {
-                preparedImages.close()
-                throw failure
-            }
+            val cueTracks = checkNotNull(tracks)
             status = "Extracting game files..."
             progressBytes = 0L
             progressTotal = 0L
             withContext(Dispatchers.IO) {
-                preparedImages.use { prepared ->
+                prepareDiscImages(context, cueTracks, orderedBinUris, binSizes).use { prepared ->
+                    ImportStorageGuard.requireFreeSpace(
+                        setDir,
+                        cueDataTrackPeakStorageBytes(cueTracks, prepared.stagedImageBytes),
+                        "extract disc game files",
+                    )
+                    val progress =
+                        DiscExtractionProgress(coroutineContext) { message, done, total ->
+                            status = message
+                            progressBytes = done
+                            progressTotal = total
+                        }
                     extractPickedCueDataTracks(
                         context = context,
                         setDir = setDir,
                         sourceName = cueName,
-                        tracks = tracks!!,
+                        tracks = cueTracks,
                         orderedBinUris = orderedBinUris,
                         preparedImages = prepared,
-                        postUpdate = { mainHandler.post(it) },
+                        progress = progress,
                         onStatus = { status = it },
-                        onProgress = { current, total ->
-                            progressBytes = current
-                            progressTotal = total
-                        },
                     )
                 }
             }.also { result ->
@@ -1467,6 +1424,8 @@ internal fun DiscImportDialog(
             Log.w("DXX-DiscImport", "Disc image extraction stopped for storage", e)
             storageFailureMessage = ImportStorageGuard.messageForFailure(e)
             status = "Not enough free space"
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("DXX-DiscImport", "Disc image extraction failed", e)
             status = "Cannot extract disc image: ${e.message}"
@@ -1663,10 +1622,7 @@ internal fun DiscImportDialog(
 
     AlertDialog(
         onDismissRequest = {
-            if (!processing && !stagingCue) {
-                tempCuePath?.let { File(it).delete() }
-                onDismiss()
-            }
+            if (!processing && !stagingCue) onDismiss()
         },
         confirmButton = {},
         title = { Text("Import Disc Image Set", fontWeight = FontWeight.Bold) },
@@ -1689,10 +1645,7 @@ internal fun DiscImportDialog(
                         // Done state
                         if (dataExtracted > 0 || audioRegistered) {
                             TextButton(
-                                onClick = {
-                                    tempCuePath?.let { File(it).delete() }
-                                    onImported()
-                                },
+                                onClick = onImported,
                                 modifier = Modifier.fillMaxWidth().focusRequester(doneFocus),
                             ) {
                                 Text("Done", fontSize = 13.sp)
@@ -1793,7 +1746,6 @@ internal fun IsoImportDialog(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     var status by remember { mutableStateOf("Ready to process") }
     var fileList by remember { mutableStateOf<List<DiscImportBridge.IsoFile>?>(null) }
     var processing by remember { mutableStateOf(false) }
@@ -1917,25 +1869,10 @@ internal fun IsoImportDialog(
                                         val pfd = context.contentResolver.openFileDescriptor(isoUri, "r")
                                         if (pfd != null) {
                                             val progress =
-                                                object : DiscImportBridge.ExtractProgress {
-                                                    override fun onProgress(
-                                                        currentFile: String,
-                                                        bytesDone: Long,
-                                                        bytesTotal: Long,
-                                                    ): Int {
-                                                        val pct =
-                                                            if (bytesTotal > 0L) {
-                                                                ((bytesDone * 100L) / bytesTotal).toInt()
-                                                            } else {
-                                                                0
-                                                            }
-                                                        mainHandler.post {
-                                                            status = "Extracting $currentFile ($pct%)"
-                                                            progressBytes = bytesDone
-                                                            progressTotal = bytesTotal
-                                                        }
-                                                        return 0
-                                                    }
+                                                DiscExtractionProgress(coroutineContext) { message, done, total ->
+                                                    status = message
+                                                    progressBytes = done
+                                                    progressTotal = total
                                                 }
                                             val (isoExtracted, sowExtracted) =
                                                 pfd.use {
@@ -1981,6 +1918,8 @@ internal fun IsoImportDialog(
                                                 status = "Could not open ISO image"
                                             }
                                         }
+                                    } catch (e: CancellationException) {
+                                        throw e
                                     } catch (e: Exception) {
                                         Log.e("DXX-DiscImport", "ISO extract failed", e)
                                         withContext(Dispatchers.Main) {

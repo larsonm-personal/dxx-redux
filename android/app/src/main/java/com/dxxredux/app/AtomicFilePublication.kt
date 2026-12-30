@@ -28,6 +28,7 @@ internal object AtomicFilePublication {
     fun writeBytesBatch(
         updates: List<Pair<File, ByteArray>>,
         stagedFiles: List<Pair<File, File>> = emptyList(),
+        stagedDirectory: Pair<File, File>? = null,
         beforePublish: (Int, File, File) -> Unit = { _, _, _ -> },
     ) = transaction {
         val staged = mutableListOf<BatchEntry>()
@@ -41,7 +42,8 @@ internal object AtomicFilePublication {
             // Publish large files first and their metadata last. On rollback
             // the caller still owns the files it supplied.
             val files = stagedFiles.map { (temporary, target) -> BatchEntry(temporary, target) }
-            publishLocked(files + staged, beforePublish = beforePublish)
+            val directory = stagedDirectory?.let { BatchEntry(it.first, it.second, directory = true) }
+            publishLocked(files + listOfNotNull(directory) + staged, beforePublish)
         } finally {
             staged.forEach { it.temporary.delete() }
         }
@@ -52,7 +54,7 @@ internal object AtomicFilePublication {
         target: File,
         beforePublish: (File, File) -> Unit = { _, _ -> },
     ) = transaction {
-        publishLocked(listOf(BatchEntry(temporary, target)), directory = true) { _, source, destination ->
+        publishLocked(listOf(BatchEntry(temporary, target, directory = true))) { _, source, destination ->
             beforePublish(source, destination)
         }
     }
@@ -80,6 +82,7 @@ internal object AtomicFilePublication {
     private class BatchEntry(
         val temporary: File,
         val target: File,
+        val directory: Boolean = false,
     ) {
         var backup: File? = null
         var published = false
@@ -87,7 +90,6 @@ internal object AtomicFilePublication {
 
     private fun publishLocked(
         entries: List<BatchEntry>,
-        directory: Boolean = false,
         beforePublish: (Int, File, File) -> Unit = { _, _, _ -> },
     ) {
         // Each rename needs its own source and destination, including during rollback
@@ -99,13 +101,13 @@ internal object AtomicFilePublication {
         try {
             for ((index, entry) in entries.withIndex()) {
                 val target = entry.target
-                check(if (directory) entry.temporary.isDirectory else entry.temporary.isFile) {
+                check(if (entry.directory) entry.temporary.isDirectory else entry.temporary.isFile) {
                     "Missing staged data for $target"
                 }
                 target.parentFile?.mkdirs()
                 beforePublish(index, entry.temporary, target)
                 if (target.exists()) {
-                    check(target.isDirectory == directory) { "Wrong destination type for $target" }
+                    check(target.isDirectory == entry.directory) { "Wrong destination type for $target" }
                     val backup = uniqueSibling(target, "old")
                     check(renameWithRetries(target, backup)) { "Could not retain the original $target" }
                     entry.backup = backup
@@ -117,7 +119,10 @@ internal object AtomicFilePublication {
             for (entry in entries.asReversed()) {
                 try {
                     if (entry.published && entry.target.exists()) {
-                        check(entry.target.isFile && renameWithRetries(entry.target, entry.temporary)) {
+                        check(
+                            entry.target.isDirectory == entry.directory &&
+                                renameWithRetries(entry.target, entry.temporary),
+                        ) {
                             "Could not undo publication of ${entry.target}"
                         }
                     }
@@ -135,7 +140,7 @@ internal object AtomicFilePublication {
         }
         for (entry in entries) {
             val backup = entry.backup ?: continue
-            if (directory) backup.deleteRecursively() else backup.delete()
+            if (entry.directory) backup.deleteRecursively() else backup.delete()
         }
     }
 

@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
+import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -795,16 +796,122 @@ internal suspend fun extractRarContents(
         ZipExtractionResult(results, foundAudio)
     }
 
-internal fun cleanupTmpDir(filesDir: File) {
-    val tmpDir = File(filesDir, "tmp")
-    if (tmpDir.exists()) tmpDir.deleteRecursively()
+// A picker result can stay on screen while a second installer is working
+internal class ImportWorkspace(
+    filesDir: File,
+) : Closeable {
+    private val root = File(filesDir, "tmp")
+    private var folder: File? = null
+    private var closed = false
+
+    // A seekable installer can use the provider directly and never needs a directory
+    val directory: File
+        get() =
+            synchronized(active) {
+                if (closed) throw CancellationException("Import already closed")
+                folder ?: OwnedCacheDirectories.create(root).also {
+                    folder = it
+                    active.add(it)
+                }
+            }
+
+    override fun close() {
+        val owned =
+            synchronized(active) {
+                closed = true
+                val dir = folder ?: return
+                folder = null
+                active.remove(dir)
+                dir
+            }
+        OwnedCacheDirectories.delete(root, owned)
+    }
+
+    companion object {
+        private val active = mutableSetOf<File>()
+
+        fun cleanStale(filesDir: File): List<String> {
+            val stale =
+                synchronized(active) {
+                    File(filesDir, "tmp").listFiles().orEmpty().filterNot { it in active }
+                }
+            // Include loose files left by older launcher versions
+            return stale.filter { it.deleteRecursively() }.map { it.name }
+        }
+    }
 }
 
-internal fun cleanupTmpDirWithReport(filesDir: File): List<String> {
-    val tmpDir = File(filesDir, "tmp")
-    val leftovers = tmpDir.listFiles()?.map { it.name } ?: emptyList()
-    if (leftovers.isNotEmpty()) tmpDir.deleteRecursively()
-    return leftovers
+internal data class PreparedArchiveImport(
+    val workspace: ImportWorkspace,
+    val files: List<ExtractedFile>,
+    val packageName: String?,
+    val audioUris: List<Uri>,
+    val errors: List<String>,
+)
+
+internal suspend fun prepareArchiveImport(
+    context: Context,
+    archives: List<Pair<String, Uri>>,
+    workspace: ImportWorkspace,
+    onProgress: (LauncherCopyProgress) -> Unit,
+): PreparedArchiveImport {
+    val allExtracted = mutableListOf<ExtractedFile>()
+    val zipExtractionBudget = ExtractionBudget()
+    var anyAudio = false
+    val archiveErrors = mutableListOf<String>()
+    for ((arcName, arcUri) in archives) {
+        currentCoroutineContext().ensureActive()
+        val archiveDir = OwnedCacheDirectories.create(workspace.directory)
+        val arcLower = portableGameFilenameIdentity(arcName)
+        val progress: suspend (String, Long, Long) -> Unit = { name, copied, total ->
+            currentCoroutineContext().ensureActive()
+            onProgress(LauncherCopyProgress("$arcName: $name", copied, total))
+        }
+        val result =
+            if (arcLower.endsWith(".7z")) {
+                extract7zContents(
+                    context,
+                    arcUri,
+                    archiveDir,
+                    ALL_GAME_FILENAMES,
+                    onProgress = progress,
+                )
+            } else if (arcLower.endsWith(".rar")) {
+                extractRarContents(context, arcUri, archiveDir, progress)
+            } else if (arcLower.endsWith(".sit") || arcLower.endsWith(".hqx")) {
+                extractStuffitContents(
+                    context,
+                    arcUri,
+                    archiveDir,
+                    archiveName = arcName,
+                    onProgress = progress,
+                )
+            } else {
+                extractZipContents(
+                    context,
+                    arcUri,
+                    archiveDir,
+                    budget = zipExtractionBudget,
+                    archiveName = arcName,
+                    wantedFiles = ALL_GAME_FILENAMES,
+                    onProgress = progress,
+                )
+            }
+        allExtracted.addAll(result.files)
+        if (result.hadAudioFiles) anyAudio = true
+        if (result.error != null) archiveErrors.add("$arcName: ${result.error}")
+    }
+    ambiguousLogicalImportName(allExtracted.map { it.name })?.let { collision ->
+        allExtracted.clear()
+        archiveErrors.add("Selected archives have colliding game-file output $collision")
+    }
+    return PreparedArchiveImport(
+        workspace,
+        allExtracted,
+        KnownVersions.identifyPackage(allExtracted.associate { it.name to it.sha256 }),
+        if (anyAudio) archives.map { it.second } else emptyList(),
+        archiveErrors,
+    )
 }
 
 internal suspend fun copyUriToFileWithProgress(

@@ -367,15 +367,16 @@ int verify_object( object * obj )	{
 	d1_in_d2_fixup_level_object(obj, Gamesave_current_version);
 
 	if ( obj->type == OBJ_PLAYER )	{
-		//int i;
-
-		//Assert(obj == Player);
-
-		if ( obj == ConsoleObject )		
+		if (obj == ConsoleObject) {
+			// D2 initializes its player with signature zero. D1 keeps the signature assigned by the level loader
+			const int signature = obj->signature;
 			init_player_object();
-		else
-			if (obj->render_type == RT_POLYOBJ)	//recover from Matt's pof file matchup bug
-				obj->rtype.pobj_info.model_num = Player_ship->model_num;
+			if (d1_in_d2_use_d1_gameplay())
+				obj->signature = signature;
+		} else if (obj->render_type == RT_POLYOBJ) {
+			// Recover from Matt's pof file matchup bug
+			obj->rtype.pobj_info.model_num = Player_ship->model_num;
+		}
 
 		//Make sure orient matrix is orthogonal
 		check_and_fix_matrix(&obj->orient);

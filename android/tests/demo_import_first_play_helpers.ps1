@@ -742,12 +742,12 @@ function Invoke-FirstPlayPhase {
 }
 
 function Invoke-PublicFirstPlay {
-    param([string]$Serial, [switch]$BasicUse)
+    param([string]$Serial, [Parameter(Mandatory)][string]$InstallerRoot, [switch]$BasicUse)
     . "$PSScriptRoot/../helpers/shareware_test_data.ps1"
     # Verify both pinned originals before touching the emulator; no implicit download or corpus expansion
     $configs = @('d1', 'd2') | ForEach-Object { Get-SharewareTestGameConfig -RepoRoot $script:REPO_ROOT -Game $_ }
     foreach ($config in $configs) {
-        $archive = Join-Path $script:REPO_ROOT "game_data/demo installers/$($config.Archive)"
+        $archive = Join-Path $InstallerRoot $config.Archive
         if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw "Original public first-play fixture missing: $archive" }
         Assert-DxxFileSha256 -Path $archive -ExpectedSha256 $config.ArchiveSha256 -Label $config.Archive | Out-Null
         if ((Get-Item -LiteralPath $archive).Length -ne $config.ArchiveSize) { throw "Original public installer size differs: $archive" }
@@ -769,7 +769,7 @@ function Invoke-PublicFirstPlay {
         # Only source files are staged; every active-set asset must pass through production import
         Adb -AdbArgs @('shell', 'run-as', $script:PACKAGE, 'mkdir', '-p', 'files/saf_provider_source') | Out-Null
         foreach ($config in $configs) {
-            Send-FirstPlaySource -Path (Join-Path $script:REPO_ROOT "game_data/demo installers/$($config.Archive)") `
+            Send-FirstPlaySource -Path (Join-Path $InstallerRoot $config.Archive) `
                 -Name $config.Archive -Sha256 $config.ArchiveSha256
         }
         foreach ($file in $configs[0].RequiredHashes) {

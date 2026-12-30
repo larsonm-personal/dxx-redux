@@ -13,7 +13,10 @@ data class LauncherCopyProgress(
     val label: String,
     val bytesDone: Long,
     val bytesTotal: Long,
+    val stage: Stage = Stage.COPY,
 ) {
+    enum class Stage { COPY, CACHE, TRACKS }
+
     val fraction: Float
         get() = if (bytesTotal > 0L) bytesDone.toFloat() / bytesTotal.toFloat() else 0f
 }

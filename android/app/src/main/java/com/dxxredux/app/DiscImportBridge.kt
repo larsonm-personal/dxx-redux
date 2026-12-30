@@ -166,6 +166,9 @@ object DiscImportBridge {
 
     /** Callback interface for extraction progress */
     interface ExtractProgress {
+        /** Check between native callbacks, especially before publishing staged files */
+        val cancelled: Boolean get() = false
+
         /** Called with current file name and byte progress. Return non-zero to cancel. */
         fun onProgress(
             currentFile: String,

@@ -1,5 +1,6 @@
 package com.dxxredux.app
 
+import kotlinx.coroutines.CancellationException
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
 import org.json.JSONObject
@@ -270,6 +271,79 @@ class ModManagerMissionZipTest {
         val stored = ModManager(root).listMods()
         assertEquals(listOf("First.zip", "Second.zip"), stored.map { it.filename })
         assertFalse(stored.first().enabled)
+    }
+
+    @Test
+    fun cancelledReplacementKeepsTheExistingLevelPackAndCache() {
+        val root = temporaryFolder.newFolder()
+        val manager = ModManager(root)
+        val name = "Campaign.7z"
+        val previous = requireNotNull(manager.importMissionZipFile(createMission7z(), name))
+        val store = manager.extractionStore()
+        val before = requireNotNull(store.freshRecord(name))
+        val incoming = createMission7z()
+        assertTrue(incoming.setLastModified(before.ownerLastModifiedMs + 5000))
+
+        assertThrows(CancellationException::class.java) {
+            manager.importMissionZipFileMovingSource(incoming, name) { progress ->
+                if (progress.bytesDone > 0) throw CancellationException()
+            }
+        }
+
+        assertTrue(incoming.isFile)
+        assertEquals(listOf(previous), ModManager(root).listMods())
+        assertEquals(before, store.freshRecord(name))
+        assertTrue(File(before.rootDir, "missions/Seven.hog").isFile)
+    }
+
+    @Test
+    fun failedCacheManifestUpdateKeepsThePublishedPackAndItsRecord() {
+        val root = temporaryFolder.newFolder()
+        val manager = ModManager(root)
+        val name = "Campaign.7z"
+        val previous = requireNotNull(manager.importMissionZipFile(createMission7z(), name))
+        val store = manager.extractionStore()
+        val before = requireNotNull(store.freshRecord(name))
+        val manifest = File(before.rootDir.parentFile, "manifest.json")
+        val savedManifest = File(root, "previous.json")
+        check(manifest.renameTo(savedManifest))
+        check(manifest.mkdir())
+        val incoming = createD2xxlModFolderMission7z()
+
+        assertThrows(IllegalStateException::class.java) {
+            manager.importMissionZipFileMovingSource(incoming, name)
+        }
+
+        assertTrue(incoming.isFile)
+        assertTrue(manifest.delete())
+        assertTrue(savedManifest.renameTo(manifest))
+        assertEquals(listOf(previous), ModManager(root).listMods())
+        assertEquals(before, store.freshRecord(name))
+        assertEquals(
+            setOf(name, "manifest.json"),
+            before.rootDir.parentFile!!
+                .list()!!
+                .toSet(),
+        )
+    }
+
+    @Test
+    fun replacingACachedArchiveWithAStoredZipRetiresOnlyItsCache() {
+        val root = temporaryFolder.newFolder()
+        val manager = ModManager(root)
+        val name = "Campaign.zip"
+        val store = manager.extractionStore()
+        requireNotNull(manager.importMissionZipFile(createLargePreambleMissionZip(), name))
+        val oldCache = requireNotNull(store.freshRecord(name)).rootDir
+        requireNotNull(manager.importMissionZipFile(createMission7z(), "Second.7z"))
+        val second = requireNotNull(store.freshRecord("Second.7z"))
+
+        val replacement = requireNotNull(manager.importMissionZipFile(createMissionZip(), name))
+
+        assertEquals("stored_zip", replacement.importMode)
+        assertFalse(oldCache.exists())
+        assertNull(store.freshRecord(name))
+        assertEquals(second, store.freshRecord("Second.7z"))
     }
 
     @Test

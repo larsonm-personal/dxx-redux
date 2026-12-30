@@ -200,7 +200,7 @@ function Save-ReplayFailureDiagnostics {
         Join-Path (Join-Path $outRoot 'failures') ($sandboxName + '_')
     }
     $destination = $prefix + (Get-Date -Format 'yyyyMMdd_HHmmss_fff')
-    & (Join-Path (Split-Path $PSScriptRoot) 'helpers/retain-recent-artifacts.ps1') -Artifacts $destination -RepositoryRoot $repoRoot
+    & (Join-Path (Split-Path $PSScriptRoot) 'helpers/retain-recent-artifacts.ps1') -Artifacts $destination -RepositoryRoot $repoRoot -MinimumFreeSpaceGB $MinimumFreeSpaceGB
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
     # Preserve diagnostics, not the staged executable and dependency package
     foreach ($name in @('gamelog.txt', 'stdout.txt', 'stderr.txt', 'sanitizer.log', 'descent.cfg', 'results/result.actual.json')) {

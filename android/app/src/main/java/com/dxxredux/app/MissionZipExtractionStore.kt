@@ -2,6 +2,7 @@ package com.dxxredux.app
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -34,7 +35,7 @@ internal data class MissionZipExtractionRecord(
     val rootDir: File,
     val files: List<MissionZipExtractedFile>,
     val archiveFormat: String = "zip",
-    val importMode: String = "extracted_bundle",
+    val importMode: String = MissionZip.EXTRACTED_BUNDLE,
     val sourceArchiveName: String = ownerFilename,
     val extractedSizeBytes: Long = files.sumOf { it.sizeBytes },
     val fileCount: Int = files.size,
@@ -58,7 +59,7 @@ internal class MissionZipExtractionStore(
     private val filesDir: File,
 ) {
     companion object {
-        // Managers for the same store share staging directories and one manifest
+        // Managers for the same store publish to one manifest
         private val publicationLocks = ConcurrentHashMap<String, Any>()
     }
 
@@ -81,45 +82,47 @@ internal class MissionZipExtractionStore(
     ): MissionZipExtractionRecord =
         synchronized(publicationLock) {
             freshRecord(ownerFilename, modFile)?.let { return it }
-            if (!modFile.isFile) throw IOException("Mission archive is missing: ${modFile.absolutePath}")
-            val ownerSizeBytes = modFile.length()
-            val ownerLastModifiedMs = modFile.lastModified()
-            val ownerSha256 = missionZipFileSha256(modFile)
-            val ownerRoot = extractedRoot(ownerFilename)
-            val tempRoot = File(rootDir, "${safeMissionZipDirName(ownerFilename)}.tmp")
-            tempRoot.deleteRecursively()
-            val extractedFiles =
-                try {
-                    extractZipToRoot(modFile, tempRoot, scan, onProgress)
-                } catch (e: Exception) {
-                    tempRoot.deleteRecursively()
-                    throw e
-                }
+            stageExtraction(ownerFilename, modFile, scan, onProgress).use { staged ->
+                publish(ownerFilename, staged)
+                staged.record
+            }
+        }
+
+    class StagedExtraction(
+        val temporary: File,
+        val record: MissionZipExtractionRecord,
+    ) : Closeable {
+        override fun close() {
+            temporary.deleteRecursively()
+        }
+    }
+
+    fun stageExtraction(
+        ownerFilename: String,
+        modFile: File,
+        scan: MissionZip.ScanResult,
+        onProgress: (Long, Long, String) -> Unit,
+    ): StagedExtraction {
+        if (!modFile.isFile) throw IOException("Mission archive is missing: ${modFile.absolutePath}")
+        val ownerSizeBytes = modFile.length()
+        val ownerLastModifiedMs = modFile.lastModified()
+        val ownerSha256 = missionZipFileSha256(modFile)
+        val ownerRoot = extractedRoot(ownerFilename)
+        val tempRoot = AtomicFilePublication.uniqueSibling(ownerRoot, "tmp")
+        try {
+            val extractedFiles = extractZipToRoot(modFile, tempRoot, scan, onProgress)
             val ownerSha256After = missionZipFileSha256(modFile)
             if (modFile.length() != ownerSizeBytes ||
                 modFile.lastModified() != ownerLastModifiedMs ||
                 ownerSha256After != ownerSha256
             ) {
-                tempRoot.deleteRecursively()
                 throw IOException("Mission archive changed during extraction: ${modFile.name}")
             }
             val files =
                 extractedFiles.map { file ->
                     val output = File(tempRoot, file.relativePath.replace('/', File.separatorChar))
-                    file.copy(contentSha256 = missionZipFileSha256(output))
+                    file.copy(contentSha256 = missionZipFileSha256(output), lastModifiedMs = output.lastModified())
                 }
-            try {
-                ownerRoot.deleteRecursively()
-                ownerRoot.parentFile?.mkdirs()
-                if (!tempRoot.renameTo(ownerRoot)) {
-                    tempRoot.copyRecursively(ownerRoot, overwrite = true)
-                    tempRoot.deleteRecursively()
-                }
-            } catch (e: Exception) {
-                ownerRoot.deleteRecursively()
-                tempRoot.deleteRecursively()
-                throw e
-            }
             val record =
                 MissionZipExtractionRecord(
                     ownerFilename = ownerFilename,
@@ -127,14 +130,40 @@ internal class MissionZipExtractionStore(
                     ownerLastModifiedMs = ownerLastModifiedMs,
                     ownerSha256 = ownerSha256,
                     rootDir = ownerRoot,
-                    files = files.map { it.copy(lastModifiedMs = File(ownerRoot, it.relativePath).lastModified()) },
+                    files = files,
                     archiveFormat = scan.archiveFormat,
                     importMode = scan.importMode,
-                    sourceArchiveName = modFile.name,
+                    sourceArchiveName = ownerFilename,
                 )
-            upsert(record)
-            return record
+            return StagedExtraction(tempRoot, record)
+        } catch (failure: Throwable) {
+            tempRoot.deleteRecursively()
+            throw failure
         }
+    }
+
+    // Publish the cache with its owner so a failed replacement leaves the previous pack usable
+    fun publish(
+        ownerFilename: String,
+        extraction: StagedExtraction?,
+        archive: Pair<File, File>? = null,
+        modManifest: Pair<File, ByteArray>? = null,
+    ) = synchronized(publicationLock) {
+        val previous = records()
+        val retained = previous.filterNot { it.ownerFilename == ownerFilename }
+        val cacheManifest =
+            when {
+                extraction != null -> manifestFile to encodeRecords(retained + extraction.record).toByteArray()
+                retained.size != previous.size -> manifestFile to encodeRecords(retained).toByteArray()
+                else -> null
+            }
+        AtomicFilePublication.writeBytesBatch(
+            listOfNotNull(cacheManifest, modManifest),
+            stagedFiles = listOfNotNull(archive),
+            stagedDirectory = extraction?.let { it.temporary to it.record.rootDir },
+        )
+        if (extraction == null && cacheManifest != null) extractedRoot(ownerFilename).deleteRecursively()
+    }
 
     /** Full integrity audit, including edits that preserve size and modification time */
     fun freshRecord(
@@ -145,7 +174,7 @@ internal class MissionZipExtractionStore(
             checkedRecord(ownerFilename, modFile, verifyContents = true)
         }
 
-    /** Managed payloads are immutable; imports invalidate their owner before replacement */
+    /** Managed payloads are immutable and imports replace each owner with its cache */
     fun reusableRecord(
         ownerFilename: String,
         modFile: File? = File(ownerDir, ownerFilename),
@@ -388,10 +417,6 @@ internal class MissionZipExtractionStore(
 
     private fun extractedRoot(ownerFilename: String): File = File(rootDir, safeMissionZipDirName(ownerFilename))
 
-    private fun upsert(record: MissionZipExtractionRecord) {
-        saveRecords(records().filterNot { it.ownerFilename == record.ownerFilename } + record)
-    }
-
     private fun records(): List<MissionZipExtractionRecord> {
         if (!manifestFile.isFile) return emptyList()
         return try {
@@ -440,7 +465,7 @@ internal class MissionZipExtractionStore(
                             rootDir = File(obj.optString("root_path").ifBlank { extractedRoot(owner).absolutePath }),
                             files = extractedFiles,
                             archiveFormat = obj.optString("archive_format", "zip"),
-                            importMode = obj.optString("import_mode", "extracted_bundle"),
+                            importMode = obj.optString("import_mode", MissionZip.EXTRACTED_BUNDLE),
                             sourceArchiveName = obj.optString("source_archive_name", owner),
                             extractedSizeBytes =
                                 obj.optLong("extracted_size_bytes", extractedFiles.sumOf { it.sizeBytes }),
@@ -455,7 +480,10 @@ internal class MissionZipExtractionStore(
     }
 
     private fun saveRecords(records: List<MissionZipExtractionRecord>) {
-        rootDir.mkdirs()
+        AtomicFilePublication.writeUtf8(manifestFile, encodeRecords(records))
+    }
+
+    private fun encodeRecords(records: List<MissionZipExtractionRecord>): String {
         val entries = JSONArray()
         records.sortedBy { it.ownerFilename.lowercase(Locale.US) }.forEach { record ->
             entries.put(
@@ -489,10 +517,7 @@ internal class MissionZipExtractionStore(
                     ),
             )
         }
-        AtomicFilePublication.writeUtf8(
-            manifestFile,
-            JSONObject().put("schema", MANIFEST_SCHEMA).put("entries", entries).toString(2),
-        )
+        return JSONObject().put("schema", MANIFEST_SCHEMA).put("entries", entries).toString(2)
     }
 }
 

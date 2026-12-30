@@ -1,5 +1,6 @@
 package com.dxxredux.app
 
+import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -131,6 +132,98 @@ class CueDataTrackExtractionTest {
             assertEquals(2, result.failedTrackNumber)
             assertEquals("original", File(setDir, "existing.hog").readText())
             assertFalse(File(setDir, "new.hog").exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun progressStopsWithTheDialogAndKeepsTheLastVisibleMessage() {
+        val job = Job()
+        val updates = mutableListOf<String>()
+        val progress = DiscExtractionProgress(job) { message, _, _ -> updates += message }
+
+        assertEquals(0, progress.onProgress("data", 0, 0))
+        assertEquals(0, progress.onProgress("data", 3, 4))
+        assertEquals(0, progress.onProgress("data", Long.MAX_VALUE, Long.MAX_VALUE))
+        job.cancel()
+        assertTrue(progress.cancelled)
+        assertTrue(progress.onProgress("next", 1, 1) != 0)
+        assertEquals(listOf("Extracting data (0%)", "Extracting data (75%)", "Extracting data (100%)"), updates)
+    }
+
+    @Test
+    fun cancellationAfterTheLastIsoCallbackDiscardsTheStagingDirectory() {
+        val root = createTempDirectory("iso-cancel").toFile()
+        try {
+            val job = Job()
+            val progress = DiscExtractionProgress(job) { _, _, _ -> }
+            val counts =
+                extractIsoDiscContent(File(root, "set"), "disc.iso", progress) { staging ->
+                    File(staging, "descent.hog").writeText("staged")
+                    progress.onProgress("descent.hog", 6, 6)
+                    job.cancel()
+                    1
+                }
+            assertEquals(DiscImportBridge.EXTRACT_CANCELLED to 0, counts)
+            assertTrue(root.listFiles()!!.isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cancelledMacFallbackNeverPublishesAnEarlierTrack() {
+        val root = createTempDirectory("cue-cancel-mac").toFile()
+        try {
+            val setDir = File(root, "set").apply { mkdirs() }
+            val existing = File(setDir, "primary.hog").apply { writeText("original") }
+            val result =
+                extractCueDataTracks(
+                    setDir = setDir,
+                    tracks = listOf(track(1, 0, 0, 10), track(2, 0, 0, 10)),
+                    imageCount = 1,
+                    extractTrack = { track, outputDir, _, _ ->
+                        if (track.trackNum == 1) {
+                            File(outputDir, existing.name).writeText("replacement")
+                            CueDataTrackAttempt(1, 0)
+                        } else {
+                            CueDataTrackAttempt(0, DiscImportBridge.EXTRACT_CANCELLED)
+                        }
+                    },
+                    postProcess = { _, _, _ -> 0 },
+                )
+
+            assertEquals("original", existing.readText())
+            assertFalse(result.succeeded)
+            assertTrue(result.cancelled)
+            assertEquals(2, result.failedTrackNumber)
+            assertEquals(1, result.processedTracks)
+            assertEquals(listOf(setDir), root.listFiles()!!.toList())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cancelledNestedArchiveReturnsCancellationAndDiscardsAllFiles() {
+        val root = createTempDirectory("cue-cancel-nested").toFile()
+        try {
+            val setDir = File(root, "set")
+            val result =
+                extractCueDataTracks(
+                    setDir = setDir,
+                    tracks = listOf(track(1, 0, 0, 10)),
+                    imageCount = 1,
+                    extractTrack = { _, outputDir, _, _ ->
+                        File(outputDir, "primary.hog").writeText("complete")
+                        CueDataTrackAttempt(1, 0)
+                    },
+                    postProcess = { _, _, _ -> DiscImportBridge.EXTRACT_CANCELLED },
+                )
+            assertTrue(result.cancelled)
+            assertFalse(result.succeeded)
+            assertFalse(setDir.exists())
         } finally {
             root.deleteRecursively()
         }

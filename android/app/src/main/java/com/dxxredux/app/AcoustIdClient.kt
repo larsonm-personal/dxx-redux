@@ -6,19 +6,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.suspendCancellableCoroutine
-import okhttp3.Call
-import okhttp3.Callback
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
 import org.json.JSONObject
 import java.io.FileNotFoundException
-import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 internal sealed interface AcoustIdLookupResult {
     data class Match(
@@ -41,6 +36,24 @@ internal data class AcoustIdHttpResponse(
     val body: String,
 )
 
+internal class AcoustIdRateLimiter(
+    private val nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
+    private val wait: suspend (Long) -> Unit = { delay(it) },
+) {
+    private val mutex = Mutex()
+    private var lastStartMs: Long? = null
+
+    // Keep the delay and reservation together so simultaneous lookups do not wake into the same slot
+    suspend fun awaitTurn() =
+        mutex.withLock {
+            lastStartMs?.let { previous ->
+                val remaining = 350L - (nowMs() - previous)
+                if (remaining > 0L) wait(remaining)
+            }
+            lastStartMs = nowMs()
+        }
+}
+
 /**
  * Optional AcoustID web lookup for tracks not matched by the local
  * fingerprint database.  Off by default -- requires an API key in
@@ -52,12 +65,11 @@ internal data class AcoustIdHttpResponse(
 object AcoustIdClient {
     private const val TAG = "DXX-AcoustID"
     private const val LOOKUP_URL = "https://api.acoustid.org/v2/lookup"
-    private const val MIN_DELAY_MS = 350L
     private const val MAX_RETRIES = 3
     private const val INITIAL_BACKOFF_MS = 1000L
 
     private var apiKey: String? = null
-    private var lastRequestTimeMs: Long = 0L
+    private val rateLimiter = AcoustIdRateLimiter()
 
     private val httpClient by lazy {
         OkHttpClient
@@ -106,13 +118,6 @@ object AcoustIdClient {
     ): AcoustIdLookupResult {
         val key = apiKey ?: return AcoustIdLookupResult.ConfigurationFailure("API key unavailable")
 
-        // Rate limit
-        val now = System.currentTimeMillis()
-        val elapsed = now - lastRequestTimeMs
-        if (elapsed < MIN_DELAY_MS) {
-            delay(MIN_DELAY_MS - elapsed)
-        }
-
         return lookupWithTransport(
             maintainedLabel = maintainedLabel,
             transport = {
@@ -130,7 +135,10 @@ object AcoustIdClient {
                         .url(LOOKUP_URL)
                         .post(body)
                         .build()
-                executeRequest(request)
+                rateLimiter.awaitTurn()
+                httpClient.newCall(request).readCancellableResponse { response ->
+                    AcoustIdHttpResponse(response.code, response.body.string())
+                }
             },
         )
     }
@@ -144,7 +152,6 @@ object AcoustIdClient {
         var backoffMs = INITIAL_BACKOFF_MS
         var lastFailure: AcoustIdLookupResult.RetryableFailure? = null
         for (attempt in 0..MAX_RETRIES) {
-            lastRequestTimeMs = System.currentTimeMillis()
             val outcome =
                 try {
                     classifyResponse(transport(), maintainedLabel)
@@ -158,11 +165,7 @@ object AcoustIdClient {
             lastFailure = outcome
             logWarning("Lookup failed (attempt ${attempt + 1}): ${outcome.reason}")
             if (attempt < MAX_RETRIES) {
-                try {
-                    wait(backoffMs)
-                } catch (e: CancellationException) {
-                    throw e
-                }
+                wait(backoffMs)
                 backoffMs *= 2
             }
         }
@@ -202,34 +205,4 @@ object AcoustIdClient {
         return AcoustIdLabelPolicy.select(json, maintainedLabel)?.let(AcoustIdLookupResult::Match)
             ?: AcoustIdLookupResult.NoMatch
     }
-
-    private suspend fun executeRequest(request: Request): AcoustIdHttpResponse =
-        suspendCancellableCoroutine { continuation ->
-            val call = httpClient.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(
-                object : Callback {
-                    override fun onFailure(
-                        call: Call,
-                        e: IOException,
-                    ) {
-                        if (continuation.isActive) continuation.resumeWithException(e)
-                    }
-
-                    override fun onResponse(
-                        call: Call,
-                        response: Response,
-                    ) {
-                        try {
-                            response.use {
-                                val result = AcoustIdHttpResponse(it.code, it.body.string())
-                                if (continuation.isActive) continuation.resume(result)
-                            }
-                        } catch (e: Exception) {
-                            if (continuation.isActive) continuation.resumeWithException(e)
-                        }
-                    }
-                },
-            )
-        }
 }

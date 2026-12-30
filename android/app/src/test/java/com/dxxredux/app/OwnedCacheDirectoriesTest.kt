@@ -1,7 +1,9 @@
 package com.dxxredux.app
 
+import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -10,6 +12,47 @@ import java.io.File
 
 class OwnedCacheDirectoriesTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
+
+    @Test
+    fun closingOneImportPreservesAnotherAndOnlyReportsAbandonedFiles() {
+        val files = temporaryFolder.newFolder("imports")
+        val root = File(files, "tmp")
+        ImportWorkspace(files).use { selection ->
+            val picked = File(selection.directory, "descent.hog").apply { writeText("pending") }
+            val abandoned = OwnedCacheDirectories.create(root)
+            File(abandoned, "partial").writeText("partial")
+            val legacy = File(root, "installer.exe").apply { writeText("legacy") }
+            val second = ImportWorkspace(files)
+            val copy = File(second.directory, picked.name).apply { writeText("demo") }
+
+            assertEquals(setOf(abandoned.name, legacy.name), ImportWorkspace.cleanStale(files).toSet())
+            assertFalse(abandoned.exists())
+            assertFalse(legacy.exists())
+            assertEquals("demo", copy.readText())
+            second.close()
+            assertFalse(copy.parentFile!!.exists())
+            assertEquals("pending", picked.readText())
+            assertEquals(picked.parentFile, selection.directory)
+        }
+        assertTrue(root.list().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun cancelledAndUnusedImportsLeaveNoScratchFiles() {
+        val files = temporaryFolder.newFolder("cancel")
+        val root = File(files, "tmp")
+        val unused = ImportWorkspace(files)
+        unused.close()
+        assertThrows(CancellationException::class.java) { unused.directory }
+        assertFalse(root.exists())
+        assertThrows(CancellationException::class.java) {
+            ImportWorkspace(files).use {
+                File(it.directory, "partial").writeText("partial")
+                throw CancellationException("cancel")
+            }
+        }
+        assertTrue(root.list().orEmpty().isEmpty())
+    }
 
     @Test
     fun deleteRefusesDirectoriesOutsideTheOwnedRoot() {

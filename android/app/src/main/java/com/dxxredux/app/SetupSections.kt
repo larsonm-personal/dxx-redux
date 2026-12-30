@@ -371,37 +371,29 @@ internal fun ModsSection(
             onDismiss = { showRecommendedMods = false },
             onDownload = { rec ->
                 modDownloadProgress[rec.filename] = 0
-                val modsDir = modManager.importDirectory()
+                val file = File(modManager.importDirectory(), rec.filename)
                 scope.launch {
-                    setupDownloadFile(
-                        url = rec.downloadUrl,
-                        destDir = modsDir,
-                        filename = rec.filename,
-                        onProgress = { pct ->
+                    val success =
+                        setupDownloadFile(rec.downloadUrl, file, filesDir) { pct ->
                             modDownloadProgress[rec.filename] = pct
-                        },
-                        onDone = { success ->
-                            modDownloadProgress[rec.filename] =
-                                if (success) -2 else -1
-                            if (success) {
-                                val file = File(modsDir, rec.filename)
-                                modManager.importCompleted(
-                                    rec.filename,
-                                    rec.displayName,
-                                    file.length(),
-                                    rec.game,
-                                )
-                                mods = modManager.listMods()
-                            } else {
-                                Toast
-                                    .makeText(
-                                        context,
-                                        "Download failed: ${rec.filename}",
-                                        Toast.LENGTH_LONG,
-                                    ).show()
-                            }
-                        },
-                    )
+                        }
+                    modDownloadProgress[rec.filename] = if (success) -2 else -1
+                    if (success) {
+                        modManager.importCompleted(
+                            rec.filename,
+                            rec.displayName,
+                            file.length(),
+                            rec.game,
+                        )
+                        mods = modManager.listMods()
+                    } else {
+                        Toast
+                            .makeText(
+                                context,
+                                "Download failed: ${rec.filename}",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                    }
                 }
             },
         )

@@ -1,16 +1,18 @@
 #!/usr/bin/env pwsh
-param([string]$Serial = "emulator-5554")
+param([string]$Serial, [switch]$NoEmulatorRecovery)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../helpers/test_helpers.ps1')
 $repoRoot = Split-Path (Split-Path $PSScriptRoot)
-Initialize-AndroidTestTarget -Serial $Serial | Out-Null
+$previousSerial = $env:ANDROID_SERIAL
+$Serial = Initialize-AndroidTestTarget -Serial $Serial
 Assert-IsolatedPhysicalTestApp
 $fixtures = Join-Path $repoRoot 'android/temp/enemy-within-fixtures'
 & (Join-Path $PSScriptRoot '../helpers/retain-recent-artifacts.ps1') -Artifacts $fixtures
 New-Item -ItemType Directory -Force $fixtures | Out-Null
 $enemy = Join-Path $fixtures 'ewithin-rebirth.zip'
 if (-not (Test-Path -LiteralPath $enemy)) {
-    $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $repoRoot 'game_data/mission_files/ewithin-versions.zip'))
+    $source = Join-Path (Get-TestGameDataRoot -RepoRoot $repoRoot) 'mission_files/ewithin-versions.zip'
+    $archive = [IO.Compression.ZipFile]::OpenRead($source)
     try {
         $entry = @($archive.Entries | Where-Object { $_.Name -eq 'ewithin-rebirth.zip' })
         if ($entry.Count -ne 1) { throw 'Expected one rebirth campaign in fixture' }
@@ -32,10 +34,12 @@ try {
     # Release the transfer copy before import and extraction allocate their working space
     Adb -AdbArgs @('shell', 'rm', '-f', $remote) | Out-Null
     Adb -AdbArgs @('logcat', '-c') | Out-Null
-    & (Join-Path $PSScriptRoot '../helpers/run_test.ps1') -Serial $Serial -ScriptName test_enemy_within_level2.jsonc -Game d2 -TimeoutSeconds 180
+    & (Join-Path $PSScriptRoot '../helpers/run_test.ps1') -Serial $Serial -ScriptName test_enemy_within_level2.jsonc `
+        -Game d2 -TimeoutSeconds 180 -NoEmulatorRecovery:$NoEmulatorRecovery
     if ($LASTEXITCODE -ne 0) { throw 'Enemy Within Level 2 integration failed' }
 } finally {
     Adb -AdbArgs @('shell', 'am', 'force-stop', $script:PACKAGE) | Out-Null
     Adb -AdbArgs @('shell', 'run-as', $script:PACKAGE, 'rm', '-f', $fixture) | Out-Null
     Adb -AdbArgs @('shell', 'rm', '-f', $remote) | Out-Null
+    if ($previousSerial) { $env:ANDROID_SERIAL = $previousSerial } else { Remove-Item Env:\ANDROID_SERIAL -ErrorAction SilentlyContinue }
 }

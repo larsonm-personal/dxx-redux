@@ -7,6 +7,7 @@ static constexpr int classic_object_capacity = 1000;
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <sstream>
 #include <vector>
 #include <zlib.h>
@@ -13421,8 +13422,9 @@ static void test_long_mission_highest_level_key()
 
 int main(int argc, char **argv)
 {
+	const std::string_view command = argc > 1 ? argv[1] : "";
 #ifndef DXX_MATCEN_CAPTURE_ONLY_MAIN
-	if (argc == 2 && std::strcmp(argv[1], "--capture-build-revision") == 0) {
+	if (argc == 2 && command == "--capture-build-revision") {
 		std::printf("%s\n", DXX_INPUT_DEMO_GIT_VERSION);
 		return 0;
 	}
@@ -13434,7 +13436,7 @@ int main(int argc, char **argv)
 	// Historical reference adapters use only the station fixtures
 	require(PHYSFS_setWriteDir(".") && PHYSFS_mount(".", nullptr, 1), "mount isolated fixture directory");
 #else
-	const bool isolate_generated_fixtures = argc == 1 || (argc == 2 && std::strcmp(argv[1], "--graphics") == 0);
+	const bool isolate_generated_fixtures = argc == 1 || (argc == 2 && command == "--graphics");
 	if (isolate_generated_fixtures) {
 		char original_directory[32768];
 #ifdef _WIN32
@@ -13467,17 +13469,17 @@ int main(int argc, char **argv)
 		require(PHYSFS_setWriteDir(".") != 0 && PHYSFS_mount(".", nullptr, 1) != 0,
 		        "mount caller-selected fixture directory");
 #endif
-	if ((argc == 4 || argc == 5) && !std::strcmp(argv[1], "--public-matcen-stations")) {
+	if ((argc == 4 || argc == 5) && command == "--public-matcen-stations") {
 		require(argc == 4 || !std::strcmp(argv[4], "--without-activation"), "recognized matcen fixture control");
 		test_public_matcen_stations(argv[2], argv[3], argc == 4);
 		return 0;
 	}
-	if ((argc == 7 || argc == 8) && !std::strcmp(argv[1], "--authored-matcen-stations")) {
+	if ((argc == 7 || argc == 8) && command == "--authored-matcen-stations") {
 		require(argc == 7 || !std::strcmp(argv[7], "--no-dispatch"), "recognized authored matcen control");
 		test_authored_matcen(argv[2], argv[3], argv[4], std::atoi(argv[5]), argv[6], argc == 7);
 		return 0;
 	}
-	if ((argc == 8 || argc == 9) && !std::strcmp(argv[1], "--authored-matcen-lifecycle")) {
+	if ((argc == 8 || argc == 9) && command == "--authored-matcen-lifecycle") {
 		require(argc == 8 || !std::strcmp(argv[8], "--no-dispatch"), "recognized authored lifecycle control");
 		require(std::strlen(argv[7]) == 1 && argv[7][0] >= '0' && argv[7][0] <= '4', "authored lifecycle requires difficulty zero through four");
 		test_authored_matcen(argv[2], argv[3], argv[4], std::atoi(argv[5]), argv[6], argc == 8, argv[7][0] - '0');
@@ -13491,44 +13493,59 @@ int main(int argc, char **argv)
 		test_songlist_mount_priority();
 		test_long_mission_highest_level_key();
 	}
-	if (argc == 2 && std::strcmp(argv[1], "--songlist-mount-priority") == 0) {
+	if (argc == 2) {
+		static constexpr struct {
+			const char *option;
+			void (*run)();
+		} standalone[] = {
+			{ "--missile-camera-ownership", test_missile_camera_ownership },
+			{ "--game-window-close", test_game_window_close },
+			{ "--fixed-gameplay-view", test_fixed_gameplay_view },
+#ifdef DXX_BUILD_DESCENT_II
+			{ "--fcd-audio-cache", test_fcd_audio_cache },
+			{ "--classic-trigger-demo", test_classic_trigger_demo },
+#endif
+#ifdef USE_SDLMIXER
+			{ "--sound-mixer-test", test_mixed_rate_sound_conversion },
+#endif
+		};
+		for (const auto &test : standalone) {
+			if (command == test.option) {
+				test.run();
+				return 0;
+			}
+		}
+	}
+	if (argc == 2 && command == "--songlist-mount-priority") {
 		test_songlist_mount_priority();
 		PHYSFS_deinit();
 		return 0;
 	}
-	if (argc == 2 && std::strcmp(argv[1], "--long-mission-highest-level-key") == 0) {
+	if (argc == 2 && command == "--long-mission-highest-level-key") {
 		test_long_mission_highest_level_key();
 		PHYSFS_deinit();
 		return 0;
 	}
-	if (argc == 2 && std::strcmp(argv[1], "--udp-security-validation") == 0) {
+	if (argc == 2 && command == "--udp-security-validation") {
 		test_player_status_updates();
 		test_udp_team_and_observer_slots();
 		test_udp_welcome_sync();
 		test_udp_security_validation();
 		return 0;
 	}
-	if (argc == 2 && std::strcmp(argv[1], "--missile-camera-ownership") == 0) {
-		test_missile_camera_ownership();
-		return 0;
-	}
 #ifdef DXX_BUILD_DESCENT_II
-	if (argc == 2 && std::strcmp(argv[1], "--death-sound-timing") == 0) {
+	if (argc == 2 && command == "--death-sound-timing") {
 		digi_select_system(SDLAUDIO_SYSTEM);
 		test_d2_embedded_sound_reload();
 		test_death_sound_timing();
 		return 0;
 	}
-	if (argc == 2 && std::strcmp(argv[1], "--fcd-audio-cache") == 0) {
-		test_fcd_audio_cache();
-		return 0;
-	}
-	if (argc == 2 && std::strcmp(argv[1], "--fcd-gameplay-cache-sequence") == 0) {
+	if (argc == 2 && command == "--fcd-gameplay-cache-sequence") {
 		std::puts(fcd_gameplay_cache_sequence().dump(2).c_str());
 		return 0;
 	}
 #endif
-	if ((argc == 2 || argc == 3) && std::strcmp(argv[1], "--fx-gameplay-isolation") == 0) {
+	if ((argc == 2 || argc == 3) && command == "--fx-gameplay-isolation") {
 		const int scenario = argc == 3 ? std::atoi(argv[2]) : -1;
 		require(scenario >= -1 && scenario < 6, "known bounded FX isolation scenario");
 		if (scenario < 0) test_fireball_original_geometry();
@@ -13536,160 +13553,137 @@ int main(int argc, char **argv)
 		std::puts("PASS: effects seeds/counters do not change covered gameplay");
 		return 0;
 	}
-	if (argc == 2 && std::strcmp(argv[1], "--fireball-original-behavior") == 0) {
+	if (argc == 2 && command == "--fireball-original-behavior") {
 		test_fireball_original_geometry(false);
 		std::puts("PASS: original fireball geometry and admission are preserved");
 		return 0;
 	}
-	if (argc == 2 && std::strcmp(argv[1], "--fireball-door-isolation") == 0) {
+	if (argc == 2 && command == "--fireball-door-isolation") {
 		test_fireball_door_isolation();
 		std::puts("PASS: original D1/D2 fireball door behavior is preserved");
 		return 0;
 	}
-	if (argc == 2 && std::strcmp(argv[1], "--public-d1-comparison-profile") == 0) {
+	if (argc == 2 && command == "--public-d1-comparison-profile") {
 		write_public_d1_comparison_profile();
 		PHYSFS_deinit();
 		return 0;
 	}
-	if (argc == 2 && std::strcmp(argv[1], "--game-window-close") == 0) {
-		test_game_window_close();
-		return 0;
-	}
-	if (argc == 3 && std::strcmp(argv[1], "--headless-audio-lifecycle") == 0) {
+	if (argc == 3 && command == "--headless-audio-lifecycle") {
 		// This observer runs after the production cleanup and before mem cleanup
 		require(std::atexit(verify_headless_audio_closed) == 0, "register audio teardown observer");
 		require(init_headless_audio(), "initialize the production headless audio runtime");
 		require(SDL_WasInit(SDL_INIT_AUDIO) != 0, "headless audio was actually initialized");
 		return std::atoi(argv[2]);
 	}
-	if (argc == 4 && std::strcmp(argv[1], "--save-epoch-runtime") == 0) {
-		capture_public_level_replay(argv[2], "flight");
-		exercise_save_epoch_runtime(argv[3]);
-		return 0;
+	if (argc == 4) {
+#ifdef DXX_BUILD_DESCENT_II
+		static constexpr auto wiggle_level = "flight";
+#else
+		static constexpr auto wiggle_level = "door";
+#endif
+		static constexpr struct {
+			const char *option;
+			const char *level;
+			void (*exercise)(const char *);
+		} saves[] = {
+			{ "--save-epoch-runtime", "flight", exercise_save_epoch_runtime },
+			{ "--active-save-runtime", "flight", exercise_active_save_runtime },
+			{ "--guided-save-runtime", "flight", exercise_guided_save_runtime },
+			{ "--fusion-save-runtime", "flight", exercise_fusion_save_runtime },
+			{ "--wiggle-save-runtime", wiggle_level, exercise_wiggle_save_runtime },
+		};
+		for (const auto &save : saves) {
+			if (command == save.option) {
+				capture_public_level_replay(argv[2], save.level);
+				save.exercise(argv[3]);
+				return 0;
+			}
+		}
 	}
-	if ((argc == 4 || argc == 5) && std::strcmp(argv[1], "--timer-save-runtime") == 0) {
+	if ((argc == 4 || argc == 5) && command == "--timer-save-runtime") {
 		const bool imported = argc == 5;
 		require(!imported || std::strcmp(argv[4], "--imported-d1") == 0, "known timer fixture content selection");
 		capture_public_level_replay(argv[2], imported ? "effect-phase" : "flight", imported);
 		exercise_timer_save_runtime(argv[3]);
 		return 0;
 	}
-	if (argc == 4 && std::strcmp(argv[1], "--active-save-runtime") == 0) {
-		capture_public_level_replay(argv[2], "flight");
-		exercise_active_save_runtime(argv[3]);
-		return 0;
-	}
-	if (argc == 4 && std::strcmp(argv[1], "--d1-save-translation-runtime") == 0) {
+	if (argc == 4 && command == "--d1-save-translation-runtime") {
 		exercise_d1_save_translation_runtime(argv[2], argv[3]);
 		return 0;
 	}
-	if (argc == 4 && std::strcmp(argv[1], "--guided-save-runtime") == 0) {
-		capture_public_level_replay(argv[2], "flight");
-		exercise_guided_save_runtime(argv[3]);
-		return 0;
-	}
-	if (argc == 4 && std::strcmp(argv[1], "--fusion-save-runtime") == 0) {
-		capture_public_level_replay(argv[2], "flight");
-		exercise_fusion_save_runtime(argv[3]);
-		return 0;
-	}
-	if (argc == 4 && std::strcmp(argv[1], "--wiggle-save-runtime") == 0) {
-#ifdef DXX_BUILD_DESCENT_II
-		capture_public_level_replay(argv[2], "flight");
-#else
-		capture_public_level_replay(argv[2], "door");
-#endif
-		exercise_wiggle_save_runtime(argv[3]);
-		return 0;
-	}
-	if (argc == 8 && std::strcmp(argv[1], "--authored-matcen-save") == 0) {
+	if (argc == 8 && command == "--authored-matcen-save") {
 		capture_public_level_replay(argv[2], "authored-save", false, argv[3], argv[4], std::atoi(argv[5]));
 		exercise_authored_matcen_save(argv[4], std::atoi(argv[5]), std::atoi(argv[6]), argv[7]);
 		return 0;
 	}
-	if (argc == 4 && std::strcmp(argv[1], "--public-save-continuation") == 0) {
+	if (argc == 4 && command == "--public-save-continuation") {
 		capture_public_level_replay(argv[2], argv[3]);
 		exercise_public_save_continuation(argv[3]);
 		return 0;
 	}
-	if ((argc == 3 || argc == 4) && std::strcmp(argv[1], "--gameplay-view-lifecycle") == 0) {
-		require(argc == 3 || std::strcmp(argv[3], "--imported-d1") == 0, "recognized gameplay-view lifecycle profile");
-		capture_public_level_replay(argv[2], "gameplay-view-lifecycle", argc == 4);
-		return 0;
+	if (argc == 3 || argc == 4) {
+		static constexpr struct {
+			const char *option;
+			const char *scenario;
+			const char *profile_check;
+		} replays[] = {
+			{ "--gameplay-view-lifecycle", "gameplay-view-lifecycle", "recognized gameplay-view lifecycle profile" },
+			{ "--public-fan-observe", "fan-observe", "recognized fan observation profile" },
+			{ "--public-effect-phase", "effect-phase", "recognized effect-phase diagnostic profile" },
+			{ "--public-all-weapons", "all-weapons", "recognized all-weapons profile" },
+			{ "--recording-asset-fingerprints", "asset-fingerprints", "recognized recording asset test profile" },
+		};
+		for (const auto &replay : replays) {
+			if (command == replay.option) {
+				require(argc == 3 || std::strcmp(argv[3], "--imported-d1") == 0, replay.profile_check);
+				capture_public_level_replay(argv[2], replay.scenario, argc == 4);
+				return 0;
+			}
+		}
 	}
-	if ((argc == 3 || argc == 4) && std::strcmp(argv[1], "--public-fan-observe") == 0) {
-		require(argc == 3 || std::strcmp(argv[3], "--imported-d1") == 0, "recognized fan observation profile");
-		capture_public_level_replay(argv[2], "fan-observe", argc == 4);
-		return 0;
-	}
-	if ((argc == 3 || argc == 4) && std::strcmp(argv[1], "--public-effect-phase") == 0) {
-		require(argc == 3 || std::strcmp(argv[3], "--imported-d1") == 0, "recognized effect-phase diagnostic profile");
-		capture_public_level_replay(argv[2], "effect-phase", argc == 4);
-		return 0;
-	}
-	if ((argc == 3 || argc == 4) && std::strcmp(argv[1], "--public-all-weapons") == 0) {
-		require(argc == 3 || std::strcmp(argv[3], "--imported-d1") == 0, "recognized all-weapons profile");
-		capture_public_level_replay(argv[2], "all-weapons", argc == 4);
-		return 0;
-	}
-	if ((argc == 3 || argc == 4) && std::strcmp(argv[1], "--recording-asset-fingerprints") == 0) {
-		require(argc == 3 || std::strcmp(argv[3], "--imported-d1") == 0, "recognized recording asset test profile");
-		capture_public_level_replay(argv[2], "asset-fingerprints", argc == 4);
-		return 0;
-	}
-	if (argc == 4 && std::strcmp(argv[1], "--public-level-replay") == 0) {
+	if (argc == 4 && command == "--public-level-replay") {
 		capture_public_level_replay(argv[2], argv[3]);
 		return 0;
 	}
-	if ((argc == 2 || argc == 3) && std::strcmp(argv[1], "--mission-movies") == 0) {
+	if ((argc == 2 || argc == 3) && command == "--mission-movies") {
 		test_mission_movie_scan(argc == 3 ? argv[2] : nullptr);
 		PHYSFS_deinit();
 		return 0;
 	}
+	if (argc == 3) {
+		static constexpr struct {
+			const char *option;
+			void (*run)(const char *);
+		} fixtures[] = {
 #ifndef DXX_BUILD_DESCENT_II
-	if (argc == 3 && std::strcmp(argv[1], "--d1-text-loader") == 0) {
-		test_d1_text_loader(argv[2]);
-		PHYSFS_deinit();
-		return 0;
-	}
+			{ "--d1-text-loader", test_d1_text_loader },
 #endif
-	if (argc == 3 && std::strcmp(argv[1], "--secret-origins") == 0) {
-		test_secret_origins(argv[2]);
-		PHYSFS_deinit();
-		return 0;
+			{ "--secret-origins", test_secret_origins },
+			{ "--coop-pickup-rewards", test_coop_pickup_rewards },
+			{ "--matcen-stations", test_matcen_stations },
+			{ "--keyboard-rebind", keyboard_rebind_fixture::run },
+			{ "--config-policy", test_config_policy },
+		};
+		for (const auto &fixture : fixtures) {
+			if (command == fixture.option) {
+				fixture.run(argv[2]);
+				PHYSFS_deinit();
+				return 0;
+			}
+		}
 	}
-	if (argc == 3 && std::strcmp(argv[1], "--coop-pickup-rewards") == 0) {
-		test_coop_pickup_rewards(argv[2]);
-		PHYSFS_deinit();
-		return 0;
-	}
-	if (argc == 3 && std::strcmp(argv[1], "--matcen-stations") == 0) {
-		test_matcen_stations(argv[2]);
-		PHYSFS_deinit();
-		return 0;
-	}
-	if (argc == 4 && std::strcmp(argv[1], "--config-roundtrip") == 0) {
+	if (argc == 4 && command == "--config-roundtrip") {
 		test_config_roundtrip(argv[2], argv[3]);
 		PHYSFS_deinit();
 		return 0;
 	}
-	if (argc == 3 && std::strcmp(argv[1], "--keyboard-rebind") == 0) {
-		keyboard_rebind_fixture::run(argv[2]);
-		PHYSFS_deinit();
-		return 0;
-	}
-	if (argc == 3 && std::strcmp(argv[1], "--config-policy") == 0) {
-		test_config_policy(argv[2]);
-		PHYSFS_deinit();
-		return 0;
-	}
 #ifdef DXX_BUILD_DESCENT_II
-	if (argc == 4 && std::strcmp(argv[1], "--shareware-sources") == 0) {
+	if (argc == 4 && command == "--shareware-sources") {
 		test_d1_shareware_sources(argv[2], argv[3]);
 		PHYSFS_deinit();
 		return 0;
 	}
-	if (argc == 2 && std::strcmp(argv[1], "--d1-bitmap-replacements") == 0) {
+	if (argc == 2 && command == "--d1-bitmap-replacements") {
 		GameArg.SndNoSound = GameArg.SndNoMusic = 1;
 		digi_select_system(SDLAUDIO_SYSTEM);
 		test_robot_reload();
@@ -13698,27 +13692,23 @@ int main(int argc, char **argv)
 		std::puts("D1 bitmap replacement and exit asset tests passed");
 		return 0;
 	}
-	if (argc == 2 && std::strcmp(argv[1], "--classic-trigger-demo") == 0) {
-		test_classic_trigger_demo();
-		return 0;
-	}
-	if (argc == 4 && std::strcmp(argv[1], "--classic-trigger-missions") == 0) {
+	if (argc == 4 && command == "--classic-trigger-missions") {
 		write_gameplay_rules_trace(argv[2], argv[3], 5);
 		return 0;
 	}
-	if (argc == 4 && std::strcmp(argv[1], "--classic-asset-missions") == 0) {
+	if (argc == 4 && command == "--classic-asset-missions") {
 		write_gameplay_rules_trace(argv[2], argv[3], 6);
 		return 0;
 	}
-	if (argc == 4 && std::strcmp(argv[1], "--network-asset-missions") == 0) {
+	if (argc == 4 && command == "--network-asset-missions") {
 		write_gameplay_rules_trace(argv[2], argv[3], 7);
 		return 0;
 	}
-	if (argc == 4 && std::strcmp(argv[1], "--guidebot-save-assets") == 0) {
+	if (argc == 4 && command == "--guidebot-save-assets") {
 		test_guidebot_save_assets(argv[2], argv[3]);
 		return 0;
 	}
-	if (argc == 4 && std::strcmp(argv[1], "--guidebot-source-assets") == 0) {
+	if (argc == 4 && command == "--guidebot-source-assets") {
 		GameArg.SndNoSound = GameArg.SndNoMusic = 1;
 		GameArg.SysInputDemoNoRender = 1;
 		digi_select_system(SDLAUDIO_SYSTEM);
@@ -13730,96 +13720,88 @@ int main(int argc, char **argv)
 		PHYSFS_deinit();
 		return 0;
 	}
-	if (argc == 5 && std::strcmp(argv[1], "--legacy-guidebot-save-assets") == 0) {
+	if (argc == 5 && command == "--legacy-guidebot-save-assets") {
 		test_guidebot_save_assets(argv[2], argv[3], argv[4]);
 		return 0;
 	}
 #endif
 #ifdef USE_SDLMIXER
-	if (argc == 2 && std::strcmp(argv[1], "--music-pcm") == 0) {
+	if (argc == 2 && command == "--music-pcm") {
 		music_pcm_fixture::run();
 		PHYSFS_deinit();
 		return 0;
 	}
-	if (argc == 2 && std::strcmp(argv[1], "--sound-mixer-test") == 0) {
-		test_mixed_rate_sound_conversion();
-		return 0;
-	}
 #endif
-	if ((argc == 3 || argc == 4) && std::strcmp(argv[1], "--weapon-art-trace") == 0) {
+	if ((argc == 3 || argc == 4) && command == "--weapon-art-trace") {
 		write_weapon_art_trace(argv[2], argc == 4 ? argv[3] : nullptr);
 		return 0;
 	}
-	if (argc == 2 && std::strcmp(argv[1], "--fixed-gameplay-view") == 0) {
-		test_fixed_gameplay_view();
-		return 0;
-	}
-	if ((argc >= 3 && argc <= 5) && std::strcmp(argv[1], "--render-candidates-trace") == 0) {
+	if ((argc >= 3 && argc <= 5) && command == "--render-candidates-trace") {
 		require(argc == 3 || std::strcmp(argv[3], "--public-assets") == 0, "recognized renderer-equivalence resource selection");
 		require(argc < 5 || std::strcmp(argv[4], "--native-d2") == 0, "recognized native D2 renderer profile");
 		write_render_candidates_trace(argv[2], argc >= 4, argc == 5);
 		return 0;
 	}
-	if (argc == 4 && std::strcmp(argv[1], "--public-combat-rules-trace") == 0) {
+	if (argc == 4 && command == "--public-combat-rules-trace") {
 		write_gameplay_rules_trace(argv[2], argv[3], 9, nullptr, true);
 		return 0;
 	}
-	if ((argc == 3 || argc == 4) && std::strcmp(argv[1], "--gameplay-rules-trace") == 0) {
+	if ((argc == 3 || argc == 4) && command == "--gameplay-rules-trace") {
 		write_gameplay_rules_trace(argv[2], argc == 4 ? argv[3] : nullptr);
 		return 0;
 	}
-	if ((argc == 4 || argc == 5) && (std::strcmp(argv[1], "--wall-blast-save-trace") == 0 || std::strcmp(argv[1], "--wall-blast-save-shareware-trace") == 0)) {
-		write_gameplay_rules_trace(argv[2], argv[3], 8, argc == 5 ? argv[4] : nullptr, std::strcmp(argv[1], "--wall-blast-save-shareware-trace") == 0);
+	if ((argc == 4 || argc == 5) && (command == "--wall-blast-save-trace" || command == "--wall-blast-save-shareware-trace")) {
+		write_gameplay_rules_trace(argv[2], argv[3], 8, argc == 5 ? argv[4] : nullptr, command == "--wall-blast-save-shareware-trace");
 		return 0;
 	}
-	if ((argc == 3 || argc == 4) && (std::strcmp(argv[1], "--pickup-autoselect-trace") == 0 || std::strcmp(argv[1], "--pickup-autoselect-shareware-trace") == 0)) {
-		write_gameplay_rules_trace(argv[2], argc == 4 ? argv[3] : nullptr, 1, nullptr, std::strcmp(argv[1], "--pickup-autoselect-shareware-trace") == 0);
+	if ((argc == 3 || argc == 4) && (command == "--pickup-autoselect-trace" || command == "--pickup-autoselect-shareware-trace")) {
+		write_gameplay_rules_trace(argv[2], argc == 4 ? argv[3] : nullptr, 1, nullptr, command == "--pickup-autoselect-shareware-trace");
 		return 0;
 	}
-	if ((argc == 3 || argc == 4) && std::strcmp(argv[1], "--selection-autoselect-trace") == 0) {
+	if ((argc == 3 || argc == 4) && command == "--selection-autoselect-trace") {
 		write_gameplay_rules_trace(argv[2], argc == 4 ? argv[3] : nullptr, 2);
 		return 0;
 	}
-	if (argc == 3 && std::strcmp(argv[1], "--selection-cutoff-autoselect-trace") == 0) {
+	if (argc == 3 && command == "--selection-cutoff-autoselect-trace") {
 		write_gameplay_rules_trace(argv[2], nullptr, 3);
 		return 0;
 	}
-	if ((argc == 4 || argc == 5) && std::strcmp(argv[1], "--profile-autoselect-trace") == 0) {
+	if ((argc == 4 || argc == 5) && command == "--profile-autoselect-trace") {
 		write_gameplay_rules_trace(argv[2], argv[3], 4, argc == 5 ? argv[4] : nullptr);
 		return 0;
 	}
-	if ((argc == 3 || argc == 4) && std::strcmp(argv[1], "--briefing-trace") == 0) {
+	if ((argc == 3 || argc == 4) && command == "--briefing-trace") {
 		write_briefing_trace(argv[2], argc == 4 ? argv[3] : nullptr);
 		return 0;
 	}
-	if ((argc == 4 || argc == 5) && (std::strcmp(argv[1], "--checkpoint-frame-trace") == 0 || std::strcmp(argv[1], "--custom-checkpoint-frame-trace") == 0 || std::strcmp(argv[1], "--runtime-checkpoint-frame-trace") == 0)) {
-		write_checkpoint_frame_trace(argv[2], argv[3], std::strcmp(argv[1], "--custom-checkpoint-frame-trace") == 0, argc == 5 ? std::atoi(argv[4]) : 1, std::strcmp(argv[1], "--runtime-checkpoint-frame-trace") == 0);
+	if ((argc == 4 || argc == 5) && (command == "--checkpoint-frame-trace" || command == "--custom-checkpoint-frame-trace" || command == "--runtime-checkpoint-frame-trace")) {
+		write_checkpoint_frame_trace(argv[2], argv[3], command == "--custom-checkpoint-frame-trace", argc == 5 ? std::atoi(argv[4]) : 1, command == "--runtime-checkpoint-frame-trace");
 		return 0;
 	}
-	if ((argc == 3 || argc == 4) && std::strcmp(argv[1], "--campaign-trace") == 0) {
+	if ((argc == 3 || argc == 4) && command == "--campaign-trace") {
 		write_campaign_trace(argv[2], argc == 4 ? argv[3] : nullptr);
 		return 0;
 	}
-	if (argc == 3 && std::strcmp(argv[1], "--death-trace") == 0) {
+	if (argc == 3 && command == "--death-trace") {
 		write_campaign_trace(argv[2], nullptr, false, true);
 		return 0;
 	}
 #ifdef DXX_BUILD_DESCENT_II
-	if (argc == 5 && std::strcmp(argv[1], "--fan-flyout-trace") == 0) {
+	if (argc == 5 && command == "--fan-flyout-trace") {
 		write_campaign_trace(argv[2], argv[3], true, false, argv[4]);
 		return 0;
 	}
 #endif
-	if (argc == 3 && std::strcmp(argv[1], "--endlevel-trace") == 0) {
+	if (argc == 3 && command == "--endlevel-trace") {
 		write_campaign_trace(argv[2], nullptr, true);
 		return 0;
 	}
-	if (argc == 3 && std::strcmp(argv[1], "--robot-frame-trace") == 0) {
+	if (argc == 3 && command == "--robot-frame-trace") {
 		write_robot_frame_trace(argv[2]);
 		PHYSFS_deinit();
 		return 0;
 	}
-	if (argc == 2 && std::strcmp(argv[1], "--headless-connectivity") == 0) {
+	if (argc == 2 && command == "--headless-connectivity") {
 #if defined(NDEBUG) || defined(COMPACT_SEGS)
 		std::puts("SKIP: connectivity diagnostics are not compiled in this profile");
 		return 77;
@@ -13841,7 +13823,7 @@ int main(int argc, char **argv)
 	std::fprintf(stderr, "Testing indexed PNG replacement decoding\n");
 	test_png_decode();
 #ifdef OGL
-	if (argc > 1 && std::strcmp(argv[1], "--graphics") == 0) {
+	if (argc > 1 && command == "--graphics") {
 		std::fprintf(stderr, "Testing PNG menu rendering and cache reload\n");
 		test_menu_png();
 	}

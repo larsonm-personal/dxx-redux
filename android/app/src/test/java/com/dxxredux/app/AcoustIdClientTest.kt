@@ -1,5 +1,7 @@
 package com.dxxredux.app
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -12,6 +14,53 @@ import org.junit.Test
 import java.io.IOException
 
 class AcoustIdClientTest {
+    @Test
+    fun simultaneousLookupsAreSpacedAndAnIdleLimiterDoesNotDelay() =
+        runBlocking {
+            var time = 0L
+            val starts = mutableListOf<Long>()
+            val limiter =
+                AcoustIdRateLimiter({ time }) { duration ->
+                    yield()
+                    time += duration
+                }
+            val requests =
+                List(3) {
+                    launch {
+                        limiter.awaitTurn()
+                        starts += time
+                    }
+                }
+            requests.forEach { it.join() }
+            assertEquals(listOf(0L, 350L, 700L), starts)
+
+            time = 5000L
+            limiter.awaitTurn()
+            assertEquals(5000L, time)
+        }
+
+    @Test
+    fun cancellationWhileWaitingDoesNotReserveAnotherInterval() =
+        runBlocking {
+            var time = 0L
+            var firstWait = true
+            val limiter =
+                AcoustIdRateLimiter({ time }) { duration ->
+                    if (firstWait) {
+                        firstWait = false
+                        awaitCancellation()
+                    }
+                    time += duration
+                }
+            limiter.awaitTurn()
+            val pending = launch(start = CoroutineStart.UNDISPATCHED) { limiter.awaitTurn() }
+            assertTrue(pending.isActive)
+            time = 120L
+            pending.cancelAndJoin()
+            limiter.awaitTurn()
+            assertEquals(350L, time)
+        }
+
     @Test
     fun classifiesMatchAndAuthoritativeNoMatch() =
         runBlocking {

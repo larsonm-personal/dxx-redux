@@ -78,12 +78,15 @@ import com.dxxredux.app.multiplayer.NetworkConstants
 import com.dxxredux.app.multiplayer.canLoadLevelInParallel
 import com.dxxredux.app.multiplayer.readCoopRestoreSelection
 import com.dxxredux.app.multiplayer.userLabel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -563,7 +566,7 @@ class SetupActivity : ComponentActivity() {
                 val metadataStopped =
                     try {
                         routeMetadataCoordinator.stopForGameLaunch()
-                    } catch (e: kotlinx.coroutines.CancellationException) {
+                    } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         Log.e("DXX-Setup", "Route metadata handoff failed", e)
@@ -708,7 +711,7 @@ class SetupActivity : ComponentActivity() {
             launcherFilePreparation.run(120_000L) { prepareGameLaunchFilesBlocking(launchId) }
         } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
             "Game preparation timed out. Please try again; previous file work is being stopped."
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("DXX-Setup", "Launch preflight failed for $launchId", e)
@@ -2718,7 +2721,7 @@ class SetupActivity : ComponentActivity() {
                     }
                     logPreparationStep("launch_released")
                     continueMultiplayerGameLaunch(info)
-                } catch (e: kotlinx.coroutines.CancellationException) {
+                } catch (e: CancellationException) {
                     failGameLaunch("multiplayer_cancelled", "Game start was cancelled. Please try again.", owner)
                     throw e
                 } catch (e: Exception) {
@@ -3436,7 +3439,7 @@ private fun SetupScreen(
     val ctxLocal = LocalContext.current
     var cleanedTmpFiles by remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(Unit) {
-        cleanedTmpFiles = cleanupTmpDirWithReport(filesDir)
+        cleanedTmpFiles = ImportWorkspace.cleanStale(filesDir)
         val mgr = ImportLocationManager(filesDir)
         mgr.handleStaleInProgressMarkers(ctxLocal)
         if (mgr.isOverrideUnreachable()) {
@@ -3677,8 +3680,8 @@ private fun SetupScreen(
     val selectedEngine = GameLaunchTarget.fromId(selectedGame).engine
 
     var scanResults by remember { mutableStateOf<List<FoundFile>?>(null) }
-    var scanning by remember { mutableStateOf(false) }
-    var importStatus by remember { mutableStateOf("") }
+    var processingFiles by remember { mutableStateOf(false) }
+    var importStatus by remember { mutableStateOf(ImportStatus()) }
 
     // -- Demo download state ---------------------------------
     var demoDownloading by remember { mutableStateOf<String?>(null) } // package name or null
@@ -3686,18 +3689,13 @@ private fun SetupScreen(
     var demoDownloadError by remember { mutableStateOf<String?>(null) }
     var demoDownloadErrorName by remember { mutableStateOf<String?>(null) }
 
-    // -- ZIP extraction state ----------------------------
-    var zipExtracted by remember { mutableStateOf<List<ExtractedFile>?>(null) }
-    var zipPackageName by remember { mutableStateOf<String?>(null) }
-    var zipExtracting by remember { mutableStateOf(false) }
-    var zipProgressFile by remember { mutableStateOf("") }
-    var zipProgressBytes by remember { mutableLongStateOf(0L) }
-    var zipProgressTotal by remember { mutableLongStateOf(0L) }
-    var zipHadAudioFiles by remember { mutableStateOf(false) }
-    var missionArchiveImporting by remember { mutableStateOf(false) }
-    var missionArchiveProgressLabel by remember { mutableStateOf("") }
-    var missionArchiveProgressBytes by remember { mutableLongStateOf(0L) }
-    var missionArchiveProgressTotal by remember { mutableLongStateOf(0L) }
+    var archiveSelection by remember { mutableStateOf<PreparedArchiveImport?>(null) }
+    var zipProgress by remember { mutableStateOf<LauncherCopyProgress?>(null) }
+    var modProgress by remember { mutableStateOf<LauncherCopyProgress?>(null) }
+    DisposableEffect(archiveSelection) {
+        val selection = archiveSelection
+        onDispose { selection?.workspace?.close() }
+    }
 
     // -- BIN/CUE disc import state -----------------------
     var discImportCueName by remember { mutableStateOf<String?>(null) }
@@ -3722,11 +3720,7 @@ private fun SetupScreen(
     var audioImportLabel by remember { mutableStateOf("") }
     var audioImportBytes by remember { mutableLongStateOf(0L) }
     var audioImportTotal by remember { mutableLongStateOf(0L) }
-    var zipArchiveUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     val audioCustomMgr = remember(setDir.absolutePath) { CustomAudioSetManager(filesDir, setDir) }
-
-    // -- DXA mod import state ----------------------------
-    val dxaImportUris = remember { mutableListOf<Pair<String, Uri>>() }
 
     // -- Config JSON import state ------------------------
     var preparedConfigImport by remember { mutableStateOf<PreparedConfigImport?>(null) }
@@ -3737,435 +3731,299 @@ private fun SetupScreen(
     val importChooserConfig = remember(androidTvDevice) { importChooserConfigForDevice(androidTvDevice) }
     var showImportChooser by remember { mutableStateOf(false) }
 
-    suspend fun processPickedUris(
-        uris: List<Uri>,
-        wantedFiles: Set<String>? = null,
-    ) {
-        try {
-            val dxaImportUris = mutableListOf<Pair<String, Uri>>()
-            val missionZipImportUris = mutableListOf<Pair<String, Uri>>()
-            val zipUris = mutableListOf<Pair<String, Uri>>()
-            val gameUris = mutableListOf<FoundFile>()
-            val cueUris = mutableListOf<Pair<String, Uri>>()
-            val binUris = mutableListOf<Pair<String, Uri>>()
-            val isoUris = mutableListOf<Pair<String, Uri>>()
-            var gogUri: Pair<String, Uri>? = null
-            var sowUri: Pair<String, Uri>? = null
-            // Track raw .gog/.inst pairs (GOG CD images picked directly)
-            var gogDiscUri: Pair<String, Uri>? = null // .gog BIN file
-            var instDiscUri: Pair<String, Uri>? = null // .inst CUE sheet
-            val unhandledFiles = mutableListOf<String>()
-            val warnings = mutableListOf<String>()
-            val audioFileUris = mutableListOf<Uri>()
-            var jsonConfig: Pair<String, PreparedConfigImport>? = null
-            for (uri in uris) {
-                val name = getDisplayName(context, uri)
-                if (name != null) {
-                    val resourceMod =
-                        try {
-                            importResourceMod(context, uri, name) { label, done, total ->
-                                withContext(Dispatchers.Main) {
-                                    zipExtracting = true
-                                    importStatus = label
-                                    zipProgressFile = label
-                                    zipProgressBytes = done
-                                    zipProgressTotal = total
-                                }
-                            }
-                        } finally {
-                            withContext(Dispatchers.Main) {
-                                zipExtracting = false
-                                zipProgressFile = ""
-                                zipProgressBytes = 0L
-                                zipProgressTotal = 0L
-                            }
-                        }
-                    if (resourceMod != null) {
-                        withContext(Dispatchers.Main) {
-                            importStatus = "Imported mod: ${resourceMod.displayName}"
-                            onContentImported()
-                            onRefresh()
-                        }
-                        continue
-                    }
-                    val ext = GameFileFormats.extensionOf(name)
-                    val demoPackage = matchDemoInstallerPackage(context, name, uri)
-                    when {
-                        wantedFiles != null && ext in setOf("zip", "7z") -> {
-                            zipUris.add(name to uri)
-                        }
-
-                        wantedFiles != null && portableGameFilenameIdentity(name) in wantedFiles -> {
-                            gameUris.add(FoundFile(name, uri))
-                        }
-
-                        wantedFiles != null -> {
-                            unhandledFiles.add(name)
-                        }
-
-                        demoPackage != null -> {
-                            zipUris.add(demoPackage.filename to uri)
-                        }
-
-                        ext == "zip" -> {
-                            val declaredSize = ImportStorageGuard.queryUriSizeBytes(context.contentResolver, uri)
-                            val probeLimit =
-                                declaredSize
-                                    ?.coerceAtLeast(ExtractionLimits.MAX_ZIP_PREAMBLE_BYTES)
-                                    ?.coerceAtMost(ExtractionLimits.MAX_ZIP_SOURCE_BYTES)
-                                    ?: ExtractionLimits.MAX_ZIP_SOURCE_BYTES
-                            val missionZip =
-                                try {
-                                    ImportStorageGuard.requireFreeSpace(
-                                        context.cacheDir,
-                                        declaredSize ?: 0L,
-                                        "inspect archive $name",
-                                    )
-                                    context.contentResolver.openInputStream(uri)?.use { input ->
-                                        MissionZip.isImportCandidate(input, context.cacheDir, probeLimit)
-                                    }
-                                } catch (e: Exception) {
-                                    Log.w("DXX-Setup", "Mission ZIP probe failed for $name: ${e.message}")
-                                    false
-                                }
-                            if (missionZip == true) {
-                                missionZipImportUris.add(name to uri)
-                            } else {
-                                zipUris.add(name to uri)
-                            }
-                        }
-
-                        ext == "7z" || ext == "rar" -> {
-                            missionZipImportUris.add(name to uri)
-                        }
-
-                        GameFileFormats.isImportArchive(name) -> {
-                            zipUris.add(name to uri)
-                        }
-
-                        ext == "cue" -> {
-                            cueUris.add(name to uri)
-                        }
-
-                        ext == "iso" -> {
-                            isoUris.add(name to uri)
-                        }
-
-                        ext == "inst" -> {
-                            instDiscUri = name to uri
-                        }
-
-                        ext == "gog" -> {
-                            gogDiscUri = name to uri
-                        }
-
-                        ext in setOf("bin", "img") -> {
-                            binUris.add(name to uri)
-                        }
-
-                        ext in setOf("exe", "pkg") -> {
-                            gogUri = name to uri
-                        }
-
-                        ext == "sow" -> {
-                            sowUri = name to uri
-                        }
-
-                        isDirectGameDataImportName(name) -> {
-                            gameUris.add(FoundFile(name, uri))
-                        }
-
-                        GogImportBridge.isAudioFile(name) -> {
-                            audioFileUris.add(uri)
-                        }
-
-                        isLauncherDxaFilename(name) -> {
-                            dxaImportUris.add(name to uri)
-                        }
-
-                        ext == "json" -> {
-                            if (uris.size == 1) {
-                                when (val preparation = ConfigImportExport.prepareFromUri(context, uri)) {
-                                    is ConfigImportPreparation.Ready -> {
-                                        jsonConfig = name to preparation.config
-                                    }
-
-                                    is ConfigImportPreparation.Error -> {
-                                        warnings.add("$name: ${preparation.message}")
-                                    }
-                                }
-                            } else {
-                                unhandledFiles.add(name)
-                            }
-                        }
-
-                        else -> {
-                            unhandledFiles.add(name)
-                        }
-                    }
-                }
-            }
-            if (gogDiscUri != null && instDiscUri != null) {
-                Log.i(
-                    "DXX-Setup",
-                    "Routing .gog+.inst pair to disc import: gog=${gogDiscUri.first}, inst=${instDiscUri.first}",
-                )
-                cueUris.add(instDiscUri)
-                binUris.add(gogDiscUri)
-            } else {
-                gogDiscUri?.let { warnings.add("${it.first} requires a matching .inst file") }
-                instDiscUri?.let { warnings.add("${it.first} requires a matching .gog file") }
-            }
-            if (binUris.isNotEmpty() && cueUris.isEmpty()) {
-                for (b in binUris) warnings.add("${b.first} requires a matching CUE file")
-            }
-            if (cueUris.isNotEmpty() && binUris.isEmpty()) {
-                for (c in cueUris) warnings.add("${c.first} requires matching disc image files (.bin/.img)")
-            }
-            if (isoUris.size > 1) {
-                warnings.add("Only one ISO image can be imported at a time")
-            }
-            if (isoUris.isNotEmpty() && cueUris.isNotEmpty() && binUris.isNotEmpty()) {
-                warnings.add("Select either a standalone ISO or a CUE/image set")
-            }
-            for (f in unhandledFiles) {
-                warnings.add("$f: file type not recognized")
-            }
-            val directGameCollision = ambiguousLogicalImportName(gameUris.map { it.name })
-            if (directGameCollision != null) {
-                warnings.add("Selected files have colliding game-file output $directGameCollision")
-            }
-            withContext(Dispatchers.Main) {
-                for (w in warnings) {
-                    Toast.makeText(context, w, Toast.LENGTH_LONG).show()
-                    Log.w("DXX-Setup", "Import warning: $w")
-                }
-                if (audioFileUris.isNotEmpty()) {
-                    audioImportUris = audioFileUris
-                }
-                if (gameUris.isNotEmpty() && directGameCollision == null) {
-                    scanResults = gameUris
-                }
-                if (cueUris.isNotEmpty() && binUris.isNotEmpty()) {
-                    discImportCueName = cueUris.first().first
-                    discImportCueUri = cueUris.first().second
-                    discImportBins = binUris
-                } else if (isoUris.isNotEmpty()) {
-                    isoImportName = isoUris.first().first
-                    isoImportUri = isoUris.first().second
-                }
-                gogUri?.let {
-                    gogImportName = it.first
-                    gogImportUri = it.second
-                }
-                sowUri?.let {
-                    sowImportName = it.first
-                    sowImportUri = it.second
-                }
-                jsonConfig?.let {
-                    configImportName = it.first
-                    preparedConfigImport = it.second
-                }
-                scanning = false
-            }
-            if (dxaImportUris.isNotEmpty()) {
-                val modMgr = ModManager.forActiveSet(filesDir)
-                val dxaResults = mutableListOf<String>()
-                for ((name, uri) in dxaImportUris) {
-                    try {
-                        val mod = modMgr.importMod(uri, name, context.contentResolver)
-                        if (mod != null) {
-                            dxaResults.add("Imported mod: ${mod.displayName}")
-                            Log.i("DXX-Setup", "DXA import ok: $name (${mod.sizeBytes} bytes)")
-                        } else {
-                            dxaResults.add("Failed to import $name")
-                            Log.e("DXX-Setup", "DXA import returned null: $name")
-                        }
-                    } catch (e: Exception) {
-                        dxaResults.add("Failed to import $name: ${e.message}")
-                        Log.e("DXX-Setup", "DXA import exception: $name", e)
-                    }
-                }
-                val failures = dxaResults.filter { it.startsWith("Failed") }
-                withContext(Dispatchers.Main) {
-                    if (failures.isNotEmpty()) {
-                        for (f in failures) {
-                            Toast.makeText(context, f, Toast.LENGTH_LONG).show()
-                        }
-                        importStatus = failures.joinToString("; ")
+    suspend fun importSelectedMods(files: List<Pair<String, Uri>>) {
+        val manager = ModManager.forActiveSet(filesDir, context)
+        val importContext = currentCoroutineContext()
+        val onProgress: (LauncherCopyProgress) -> Unit = { progress ->
+            importContext.ensureActive()
+            modProgress = progress
+        }
+        val summary =
+            importPickedMods(files) { name, uri ->
+                val dxa = isLauncherDxaFilename(name)
+                val kind = if (dxa) "DXA" else "Mission ZIP"
+                val mod =
+                    if (dxa) {
+                        manager.importMod(uri, name, context.contentResolver, onProgress)
                     } else {
-                        importStatus = dxaResults.joinToString("; ")
+                        modProgress = LauncherCopyProgress("Importing level pack: $name", 0, 0)
+                        manager.importMissionZip(uri, name, context.contentResolver, onProgress)
                     }
-                    if (dxaResults.any { it.startsWith("Imported") }) onContentImported()
-                    onRefresh()
+                if (mod != null) {
+                    Log.i("DXX-Setup", "$kind import ok: $name (${mod.sizeBytes} bytes)")
+                } else {
+                    Log.e("DXX-Setup", "$kind import returned null: $name")
                 }
+                mod
             }
-            if (missionZipImportUris.isNotEmpty()) {
-                val modMgr = ModManager.forActiveSet(filesDir, context)
-                val results = mutableListOf<String>()
-                withContext(Dispatchers.Main) {
-                    missionArchiveImporting = true
-                    missionArchiveProgressLabel = "Importing level pack"
-                    missionArchiveProgressBytes = 0L
-                    missionArchiveProgressTotal = 0L
-                }
-                for ((name, uri) in missionZipImportUris) {
+        withContext(Dispatchers.Main) {
+            modProgress = null
+            for (message in summary.failures) Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            importStatus = summary.status
+            if (summary.contentChanged) onContentImported()
+            onRefresh()
+        }
+    }
+
+    suspend fun processPickedUris(uris: List<Uri>) {
+        val dxaImportUris = mutableListOf<Pair<String, Uri>>()
+        val missionZipImportUris = mutableListOf<Pair<String, Uri>>()
+        val zipUris = mutableListOf<Pair<String, Uri>>()
+        val gameUris = mutableListOf<FoundFile>()
+        val cueUris = mutableListOf<Pair<String, Uri>>()
+        val binUris = mutableListOf<Pair<String, Uri>>()
+        val isoUris = mutableListOf<Pair<String, Uri>>()
+        var gogUri: Pair<String, Uri>? = null
+        var sowUri: Pair<String, Uri>? = null
+        // Track raw .gog/.inst pairs (GOG CD images picked directly)
+        var gogDiscUri: Pair<String, Uri>? = null // .gog BIN file
+        var instDiscUri: Pair<String, Uri>? = null // .inst CUE sheet
+        val unhandledFiles = mutableListOf<String>()
+        val warnings = mutableListOf<String>()
+        val audioFileUris = mutableListOf<Uri>()
+        var jsonConfig: Pair<String, PreparedConfigImport>? = null
+        for (uri in uris) {
+            currentCoroutineContext().ensureActive()
+            val name = getDisplayName(context, uri)
+            if (name != null) {
+                val resourceMod =
                     try {
-                        withContext(Dispatchers.Main) {
-                            missionArchiveProgressLabel = "Importing level pack: $name"
-                            missionArchiveProgressBytes = 0L
-                            missionArchiveProgressTotal = 0L
+                        importResourceMod(context, uri, name) { label, done, total ->
+                            currentCoroutineContext().ensureActive()
+                            zipProgress = LauncherCopyProgress(label, done, total)
                         }
-                        val mod =
-                            modMgr.importMissionZip(uri, name, context.contentResolver) { progress ->
-                                scope.launch(Dispatchers.Main) {
-                                    missionArchiveProgressLabel = progress.label
-                                    missionArchiveProgressBytes = progress.bytesDone
-                                    missionArchiveProgressTotal = progress.bytesTotal
-                                }
-                            }
-                        if (mod != null) {
-                            if (mod.importMode == "extracted_bundle") {
-                                results.add("Extracted level pack: ${mod.displayName} (cached for faster launches)")
-                            } else {
-                                results.add("Imported level pack: ${mod.displayName}")
-                            }
-                            Log.i("DXX-Setup", "Mission ZIP import ok: $name (${mod.sizeBytes} bytes)")
-                        } else {
-                            results.add("Failed to import $name")
-                            Log.e("DXX-Setup", "Mission ZIP import returned null: $name")
-                        }
-                    } catch (e: Exception) {
-                        results.add("Failed to import $name: ${e.message}")
-                        Log.e("DXX-Setup", "Mission ZIP import exception: $name", e)
+                    } finally {
+                        zipProgress = null
                     }
-                }
-                val failures = results.filter { it.startsWith("Failed") }
-                withContext(Dispatchers.Main) {
-                    missionArchiveImporting = false
-                    missionArchiveProgressLabel = ""
-                    missionArchiveProgressBytes = 0L
-                    missionArchiveProgressTotal = 0L
-                    if (failures.isNotEmpty()) {
-                        for (f in failures) {
-                            Toast.makeText(context, f, Toast.LENGTH_LONG).show()
-                        }
-                        importStatus = failures.joinToString("; ")
-                    } else {
-                        importStatus = results.joinToString("; ")
-                    }
-                    if (results.any { it.startsWith("Imported") || it.startsWith("Extracted") }) {
+                if (resourceMod != null) {
+                    withContext(Dispatchers.Main) {
+                        importStatus = ImportStatus("Imported mod: ${resourceMod.displayName}")
                         onContentImported()
+                        onRefresh()
                     }
-                    onRefresh()
+                    continue
                 }
-            }
-            if (zipUris.isNotEmpty()) {
-                withContext(Dispatchers.Main) {
-                    zipExtracting = true
-                    zipProgressFile = ""
-                    zipProgressBytes = 0L
-                    zipProgressTotal = 0L
-                }
-                val tmpDir = OwnedCacheDirectories.create(File(filesDir, "tmp"))
-                val allExtracted = mutableListOf<ExtractedFile>()
-                val zipExtractionBudget = ExtractionBudget()
-                var anyAudio = false
-                val archiveErrors = mutableListOf<String>()
-                for ((arcName, arcUri) in zipUris) {
-                    val archiveDir = OwnedCacheDirectories.create(tmpDir)
-                    val arcLower = portableGameFilenameIdentity(arcName)
-                    val result =
-                        if (arcLower.endsWith(".7z")) {
-                            extract7zContents(
-                                context,
-                                arcUri,
-                                archiveDir,
-                                wantedFiles ?: ALL_GAME_FILENAMES,
-                            ) { name, copied, total ->
-                                zipProgressFile = "$arcName: $name"
-                                zipProgressBytes = copied
-                                zipProgressTotal = total
+                val ext = GameFileFormats.extensionOf(name)
+                val demoPackage = matchDemoInstallerPackage(context, name, uri)
+                when {
+                    demoPackage != null -> {
+                        zipUris.add(demoPackage.filename to uri)
+                    }
+
+                    ext == "zip" -> {
+                        val declaredSize = ImportStorageGuard.queryUriSizeBytes(context.contentResolver, uri)
+                        val probeLimit =
+                            declaredSize
+                                ?.coerceAtLeast(ExtractionLimits.MAX_ZIP_PREAMBLE_BYTES)
+                                ?.coerceAtMost(ExtractionLimits.MAX_ZIP_SOURCE_BYTES)
+                                ?: ExtractionLimits.MAX_ZIP_SOURCE_BYTES
+                        val missionZip =
+                            try {
+                                ImportStorageGuard.requireFreeSpace(
+                                    context.cacheDir,
+                                    declaredSize ?: 0L,
+                                    "inspect archive $name",
+                                )
+                                context.contentResolver.openInputStream(uri)?.use { input ->
+                                    MissionZip.isImportCandidate(input, context.cacheDir, probeLimit)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Log.w("DXX-Setup", "Mission ZIP probe failed for $name: ${e.message}")
+                                false
                             }
-                        } else if (arcLower.endsWith(".rar")) {
-                            extractRarContents(context, arcUri, archiveDir) { name, copied, total ->
-                                zipProgressFile = "$arcName: $name"
-                                zipProgressBytes = copied
-                                zipProgressTotal = total
-                            }
-                        } else if (arcLower.endsWith(".sit") || arcLower.endsWith(".hqx")) {
-                            extractStuffitContents(
-                                context,
-                                arcUri,
-                                archiveDir,
-                                archiveName = arcName,
-                            ) { name, copied, total ->
-                                zipProgressFile = "$arcName: $name"
-                                zipProgressBytes = copied
-                                zipProgressTotal = total
+                        if (missionZip == true) {
+                            missionZipImportUris.add(name to uri)
+                        } else {
+                            zipUris.add(name to uri)
+                        }
+                    }
+
+                    ext == "7z" || ext == "rar" -> {
+                        missionZipImportUris.add(name to uri)
+                    }
+
+                    GameFileFormats.isImportArchive(name) -> {
+                        zipUris.add(name to uri)
+                    }
+
+                    ext == "cue" -> {
+                        cueUris.add(name to uri)
+                    }
+
+                    ext == "iso" -> {
+                        isoUris.add(name to uri)
+                    }
+
+                    ext == "inst" -> {
+                        instDiscUri = name to uri
+                    }
+
+                    ext == "gog" -> {
+                        gogDiscUri = name to uri
+                    }
+
+                    ext in setOf("bin", "img") -> {
+                        binUris.add(name to uri)
+                    }
+
+                    ext in setOf("exe", "pkg") -> {
+                        gogUri = name to uri
+                    }
+
+                    ext == "sow" -> {
+                        sowUri = name to uri
+                    }
+
+                    isDirectGameDataImportName(name) -> {
+                        gameUris.add(FoundFile(name, uri))
+                    }
+
+                    GogImportBridge.isAudioFile(name) -> {
+                        audioFileUris.add(uri)
+                    }
+
+                    isLauncherDxaFilename(name) -> {
+                        dxaImportUris.add(name to uri)
+                    }
+
+                    ext == "json" -> {
+                        if (uris.size == 1) {
+                            when (val preparation = ConfigImportExport.prepareFromUri(context, uri)) {
+                                is ConfigImportPreparation.Ready -> {
+                                    jsonConfig = name to preparation.config
+                                }
+
+                                is ConfigImportPreparation.Error -> {
+                                    warnings.add("$name: ${preparation.message}")
+                                }
                             }
                         } else {
-                            extractZipContents(
-                                context,
-                                arcUri,
-                                archiveDir,
-                                budget = zipExtractionBudget,
-                                archiveName = arcName,
-                                wantedFiles = wantedFiles ?: ALL_GAME_FILENAMES,
-                            ) { name, copied, total ->
-                                zipProgressFile = "$arcName: $name"
-                                zipProgressBytes = copied
-                                zipProgressTotal = total
-                            }
+                            unhandledFiles.add(name)
                         }
-                    allExtracted.addAll(result.files)
-                    if (result.hadAudioFiles) anyAudio = true
-                    if (result.error != null) archiveErrors.add("$arcName: ${result.error}")
-                }
-                ambiguousLogicalImportName(allExtracted.map { it.name })?.let { collision ->
-                    allExtracted.clear()
-                    archiveErrors.add("Selected archives have colliding game-file output $collision")
-                }
-                val fileHashes = allExtracted.associate { it.name to it.sha256 }
-                val pkgName = KnownVersions.identifyPackage(fileHashes)
-                withContext(Dispatchers.Main) {
-                    zipExtracted = allExtracted
-                    zipPackageName = pkgName
-                    zipHadAudioFiles = anyAudio
-                    zipArchiveUris = zipUris.map { it.second }
-                    zipExtracting = false
-                    zipProgressFile = ""
-                    zipProgressBytes = 0L
-                    zipProgressTotal = 0L
-                    if (archiveErrors.isNotEmpty()) {
-                        val msg = archiveErrors.joinToString("\n")
-                        importStatus = msg
-                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }
+
+                    else -> {
+                        unhandledFiles.add(name)
                     }
                 }
             }
-        } catch (e: Exception) {
-            Log.e("DXX-Setup", "File picker processing failed", e)
-            withContext(Dispatchers.Main) {
-                scanning = false
-                zipExtracting = false
-                missionArchiveImporting = false
-                importStatus = "File processing failed: ${e.message}"
+        }
+        if (gogDiscUri != null && instDiscUri != null) {
+            Log.i(
+                "DXX-Setup",
+                "Routing .gog+.inst pair to disc import: gog=${gogDiscUri.first}, inst=${instDiscUri.first}",
+            )
+            cueUris.add(instDiscUri)
+            binUris.add(gogDiscUri)
+        } else {
+            gogDiscUri?.let { warnings.add("${it.first} requires a matching .inst file") }
+            instDiscUri?.let { warnings.add("${it.first} requires a matching .gog file") }
+        }
+        if (binUris.isNotEmpty() && cueUris.isEmpty()) {
+            for (b in binUris) warnings.add("${b.first} requires a matching CUE file")
+        }
+        if (cueUris.isNotEmpty() && binUris.isEmpty()) {
+            for (c in cueUris) warnings.add("${c.first} requires matching disc image files (.bin/.img)")
+        }
+        if (isoUris.size > 1) {
+            warnings.add("Only one ISO image can be imported at a time")
+        }
+        if (isoUris.isNotEmpty() && cueUris.isNotEmpty() && binUris.isNotEmpty()) {
+            warnings.add("Select either a standalone ISO or a CUE/image set")
+        }
+        for (f in unhandledFiles) {
+            warnings.add("$f: file type not recognized")
+        }
+        val directGameCollision = ambiguousLogicalImportName(gameUris.map { it.name })
+        if (directGameCollision != null) {
+            warnings.add("Selected files have colliding game-file output $directGameCollision")
+        }
+        withContext(Dispatchers.Main) {
+            for (w in warnings) {
+                Toast.makeText(context, w, Toast.LENGTH_LONG).show()
+                Log.w("DXX-Setup", "Import warning: $w")
+            }
+            if (audioFileUris.isNotEmpty()) {
+                audioImportUris = audioFileUris
+            }
+            if (gameUris.isNotEmpty() && directGameCollision == null) {
+                scanResults = gameUris
+            }
+            if (cueUris.isNotEmpty() && binUris.isNotEmpty()) {
+                discImportCueName = cueUris.first().first
+                discImportCueUri = cueUris.first().second
+                discImportBins = binUris
+            } else if (isoUris.isNotEmpty()) {
+                isoImportName = isoUris.first().first
+                isoImportUri = isoUris.first().second
+            }
+            gogUri?.let {
+                gogImportName = it.first
+                gogImportUri = it.second
+            }
+            sowUri?.let {
+                sowImportName = it.first
+                sowImportUri = it.second
+            }
+            jsonConfig?.let {
+                configImportName = it.first
+                preparedConfigImport = it.second
+            }
+        }
+        if (dxaImportUris.isNotEmpty() || missionZipImportUris.isNotEmpty()) {
+            importSelectedMods(dxaImportUris + missionZipImportUris)
+        }
+        if (zipUris.isNotEmpty()) {
+            zipProgress = LauncherCopyProgress("", 0, 0)
+            val workspace = ImportWorkspace(filesDir)
+            try {
+                val selection = prepareArchiveImport(context, zipUris, workspace) { zipProgress = it }
+                withContext(Dispatchers.Main) {
+                    archiveSelection = selection
+                    zipProgress = null
+                    if (selection.errors.isNotEmpty()) {
+                        val message = selection.errors.joinToString("\n")
+                        importStatus = ImportStatus(message)
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            } finally {
+                // The results card takes ownership only after the handoff to the main thread
+                if (archiveSelection?.workspace !== workspace) workspace.close()
             }
         }
     }
 
-    fun startPickedUriImport(
-        uris: List<Uri>,
-        wantedFiles: Set<String>? = null,
-    ) {
-        if (uris.isEmpty()) return
-        scanning = true
-        importStatus = ""
-        missionArchiveImporting = false
+    fun launchImport(selectFiles: suspend () -> List<Uri>) {
+        processingFiles = true
+        importStatus = ImportStatus()
         scope.launch(Dispatchers.IO) {
-            processPickedUris(uris, wantedFiles)
+            try {
+                val uris = selectFiles()
+                if (uris.isNotEmpty()) processPickedUris(uris)
+            } catch (e: ImportTreeScanException) {
+                Log.w("DXX-Setup", "Directory scan stopped: ${e.message}")
+                withContext(Dispatchers.Main) {
+                    importStatus = ImportStatus("Folder scan stopped: ${e.message}")
+                    Toast.makeText(context, importStatus.text, Toast.LENGTH_LONG).show()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("DXX-Setup", "File picker processing failed", e)
+                importStatus = ImportStatus("File processing failed: ${e.message}")
+            } finally {
+                zipProgress = null
+                modProgress = null
+                processingFiles = false
+            }
         }
+    }
+
+    fun startPickedUriImport(uris: List<Uri>) {
+        if (uris.isNotEmpty()) launchImport { uris }
     }
 
     LaunchedEffect(pickedImportUris) {
@@ -4176,54 +4034,28 @@ private fun SetupScreen(
     }
 
     fun startDirectoryImport(treeUri: Uri) {
-        scanning = true
-        importStatus = ""
-        missionArchiveImporting = false
-        scope.launch(Dispatchers.IO) {
-            try {
-                // Folder import is a one-shot flow inside this activity, so the
-                // temporary grant from the picker is sufficient.
-                val scanResult = scanTreeForImportUris(context, treeUri)
-                val largeDirectoryWarning =
-                    largeDirectoryImportWarning(
-                        scanResult.scannedFileCount,
-                        scanResult.skippedUnknownFileCount,
-                    )
-                if (largeDirectoryWarning != null) {
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(context, largeDirectoryWarning, Toast.LENGTH_LONG).show()
-                        Log.w("DXX-Setup", "Import warning: $largeDirectoryWarning")
-                    }
-                }
-                if (scanResult.uris.isEmpty()) {
-                    withContext(Dispatchers.Main) {
-                        scanning = false
-                        importStatus = "No importable files found in selected folder"
-                        Toast.makeText(context, importStatus, Toast.LENGTH_LONG).show()
-                    }
-                    return@launch
-                }
-                processPickedUris(scanResult.uris)
-            } catch (e: ImportTreeScanException) {
-                Log.w("DXX-Setup", "Directory scan stopped: ${e.message}")
+        launchImport {
+            // Folder import is a one-shot flow inside this activity, so the
+            // temporary grant from the picker is sufficient
+            val scanResult = scanTreeForImportUris(context, treeUri)
+            val largeDirectoryWarning =
+                largeDirectoryImportWarning(
+                    scanResult.scannedFileCount,
+                    scanResult.skippedUnknownFileCount,
+                )
+            if (largeDirectoryWarning != null) {
                 withContext(Dispatchers.Main) {
-                    scanning = false
-                    zipExtracting = false
-                    missionArchiveImporting = false
-                    importStatus = "Folder scan stopped: ${e.message}"
-                    Toast.makeText(context, importStatus, Toast.LENGTH_LONG).show()
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e("DXX-Setup", "Directory picker processing failed", e)
-                withContext(Dispatchers.Main) {
-                    scanning = false
-                    zipExtracting = false
-                    missionArchiveImporting = false
-                    importStatus = "File processing failed: ${e.message}"
+                    Toast.makeText(context, largeDirectoryWarning, Toast.LENGTH_LONG).show()
+                    Log.w("DXX-Setup", "Import warning: $largeDirectoryWarning")
                 }
             }
+            if (scanResult.uris.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    importStatus = ImportStatus("No importable files found in selected folder")
+                    Toast.makeText(context, importStatus.text, Toast.LENGTH_LONG).show()
+                }
+            }
+            scanResult.uris
         }
     }
 
@@ -4997,7 +4829,7 @@ private fun SetupScreen(
                                             }
                                         }
                                     } catch (e: InsufficientStorageException) {
-                                        importStatus = ImportStorageGuard.messageForFailure(e)
+                                        importStatus = ImportStatus(ImportStorageGuard.messageForFailure(e))
                                         false
                                     } finally {
                                         audioImporting = false
@@ -5180,7 +5012,7 @@ private fun SetupScreen(
                         onClick = {
                             showImportChooser = true
                         },
-                        enabled = !scanning && !isHashing && !zipExtracting && !missionArchiveImporting,
+                        enabled = !processingFiles && !isHashing,
                         modifier =
                             Modifier.fillMaxWidth().heightIn(min = 48.dp).then(
                                 if (!canLaunch &&
@@ -5198,7 +5030,7 @@ private fun SetupScreen(
                     ) {
                         Text(
                             text =
-                                if (scanning || zipExtracting || missionArchiveImporting) {
+                                if (processingFiles) {
                                     "Importing\u2026"
                                 } else {
                                     "Import files"
@@ -5353,43 +5185,39 @@ private fun SetupScreen(
                                                     demoDownloading = demo.name
                                                     demoDownloadProgress = 0
                                                     scope.launch {
-                                                        val tmpDir = File(filesDir, "tmp")
-                                                        tmpDir.mkdirs()
-                                                        val archiveFile = File(tmpDir, demo.downloadFilename)
-                                                        var downloadOk = false
-                                                        setupDownloadFile(
-                                                            url = demo.url,
-                                                            destDir = tmpDir,
-                                                            filename = archiveFile.name,
-                                                            onProgress = { pct -> demoDownloadProgress = pct },
-                                                            onDone = { success -> downloadOk = success },
-                                                        )
-                                                        if (!downloadOk) {
-                                                            demoDownloading = null
-                                                            demoDownloadErrorName = demo.name
-                                                            demoDownloadError = "Download failed"
-                                                            cleanupTmpDir(filesDir)
-                                                            return@launch
-                                                        }
                                                         val imported =
                                                             try {
-                                                                installDemoArchive(
-                                                                    context,
-                                                                    archiveFile,
-                                                                    demo.archiveName,
-                                                                    tmpDir,
-                                                                    setDir,
-                                                                )
+                                                                ImportWorkspace(filesDir).use { workspace ->
+                                                                    val archive =
+                                                                        File(workspace.directory, demo.downloadFilename)
+                                                                    val downloadOk =
+                                                                        setupDownloadFile(
+                                                                            demo.url,
+                                                                            archive,
+                                                                            filesDir,
+                                                                        ) { pct ->
+                                                                            demoDownloadProgress = pct
+                                                                        }
+                                                                    check(downloadOk) { "Download failed" }
+                                                                    installDemoArchive(
+                                                                        context,
+                                                                        archive,
+                                                                        demo.archiveName,
+                                                                        workspace.directory,
+                                                                        setDir,
+                                                                    )
+                                                                }
+                                                            } catch (e: CancellationException) {
+                                                                throw e
                                                             } catch (e: Exception) {
-                                                                demoDownloading = null
                                                                 demoDownloadErrorName = demo.name
                                                                 demoDownloadError =
                                                                     e.message ?: "Demo installation failed"
-                                                                cleanupTmpDir(filesDir)
                                                                 return@launch
+                                                            } finally {
+                                                                demoDownloading = null
                                                             }
                                                         hashingFile = null
-                                                        cleanupTmpDir(filesDir)
                                                         selectedGame = demo.game
                                                         gamePrefs
                                                             .edit()
@@ -5397,8 +5225,8 @@ private fun SetupScreen(
                                                                 "selected_game",
                                                                 demo.game,
                                                             ).apply()
-                                                        demoDownloading = null
-                                                        importStatus = "Installed ${demo.name}: $imported files"
+                                                        importStatus =
+                                                            ImportStatus("Installed ${demo.name}: $imported files")
                                                         onRefresh()
                                                     }
                                                 },
@@ -5600,14 +5428,14 @@ private fun SetupScreen(
                                                         }
                                                         hashingFile = null
                                                         importStatus =
-                                                            "Imported $imported of ${found.size} files."
+                                                            ImportStatus("Imported $imported of ${found.size} files.")
                                                         scanResults = null
                                                         if (imported > 0) onContentImported()
                                                         onRefresh()
                                                     } catch (e: Exception) {
                                                         Log.e("DXX-Setup", "Import failed", e)
                                                         hashingFile = null
-                                                        importStatus = "Import failed: ${e.message}"
+                                                        importStatus = ImportStatus("Import failed: ${e.message}")
                                                         scanResults = null
                                                     }
                                                 }
@@ -5630,42 +5458,34 @@ private fun SetupScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                     }
 
-                    if (missionArchiveImporting) {
+                    val progress = modProgress
+                    if (progress != null) {
                         Column(modifier = Modifier.padding(bottom = 8.dp)) {
-                            val extractingCache =
-                                missionArchiveProgressLabel.contains("faster launches", ignoreCase = true) ||
-                                    missionArchiveProgressLabel.contains("cache", ignoreCase = true)
                             Text(
-                                text = missionArchiveProgressLabel.ifBlank { "Importing level pack" },
+                                text = progress.label.ifBlank { "Importing mod" },
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                            if (extractingCache) {
+                            if (progress.stage == LauncherCopyProgress.Stage.CACHE) {
                                 Text(
                                     text = "Unpacking into app storage so future launches do not reprocess the archive",
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            if (missionArchiveProgressTotal > 0L) {
+                            if (progress.bytesTotal > 0L) {
                                 Text(
-                                    text =
-                                        formatMissionArchiveProgressAmount(
-                                            missionArchiveProgressLabel,
-                                            missionArchiveProgressBytes,
-                                            missionArchiveProgressTotal,
-                                        ),
+                                    text = progress.formattedAmount(),
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             Spacer(modifier = Modifier.height(4.dp))
-                            ArchiveProgress(missionArchiveProgressBytes, missionArchiveProgressTotal)
+                            ArchiveProgress(progress.bytesDone, progress.bytesTotal)
                         }
-                    } else if (importStatus.isNotEmpty()) {
-                        val cachedLevelPack = importStatus.contains("cached for faster launches", ignoreCase = true)
-                        if (cachedLevelPack) {
+                    } else if (importStatus.text.isNotEmpty()) {
+                        if (importStatus.cachedLevelPack) {
                             Surface(
                                 modifier =
                                     Modifier
@@ -5676,7 +5496,7 @@ private fun SetupScreen(
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
                                     Text(
-                                        text = importStatus,
+                                        text = importStatus.text,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -5690,7 +5510,7 @@ private fun SetupScreen(
                             }
                         } else {
                             Text(
-                                text = importStatus,
+                                text = importStatus.text,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFF4CAF50),
@@ -5700,7 +5520,8 @@ private fun SetupScreen(
                     }
 
                     // -- ZIP extraction progress -----------------
-                    if (zipExtracting) {
+                    val archive = zipProgress
+                    if (archive != null) {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors =
@@ -5715,23 +5536,23 @@ private fun SetupScreen(
                                     fontSize = 14.sp,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 )
-                                if (zipProgressFile.isNotEmpty()) {
+                                if (archive.label.isNotEmpty()) {
                                     Text(
-                                        text = zipProgressFile,
+                                        text = archive.label,
                                         fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
-                                ArchiveProgress(zipProgressBytes, zipProgressTotal, showPercentage = true)
+                                ArchiveProgress(archive.bytesDone, archive.bytesTotal, showPercentage = true)
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                     }
 
                     // -- ZIP results card -----------------------
-                    if (zipExtracted != null) {
-                        val extracted = zipExtracted!!
+                    archiveSelection?.let { selection ->
+                        val extracted = selection.files
                         val zipImportFocus = remember(extracted) { FocusRequester() }
                         Card(
                             modifier = Modifier.fillMaxWidth(),
@@ -5751,15 +5572,11 @@ private fun SetupScreen(
                                         .padding(12.dp),
                             ) {
                                 if (extracted.isEmpty()) {
-                                    if (zipHadAudioFiles) {
+                                    if (selection.audioUris.isNotEmpty()) {
                                         // Auto-trigger music import dialog for audio-only archives
-                                        LaunchedEffect(Unit) {
-                                            audioImportUris = zipArchiveUris
-                                            zipExtracted = null
-                                            zipPackageName = null
-                                            zipHadAudioFiles = false
-                                            zipArchiveUris = emptyList()
-                                            cleanupTmpDir(filesDir)
+                                        LaunchedEffect(selection) {
+                                            audioImportUris = selection.audioUris
+                                            archiveSelection = null
                                         }
                                     } else {
                                         Text(
@@ -5770,12 +5587,7 @@ private fun SetupScreen(
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
                                         OutlinedButton(
-                                            onClick = {
-                                                zipExtracted = null
-                                                zipPackageName = null
-                                                zipHadAudioFiles = false
-                                                cleanupTmpDir(filesDir)
-                                            },
+                                            onClick = { archiveSelection = null },
                                         ) {
                                             Text("Dismiss", fontSize = 13.sp)
                                         }
@@ -5784,9 +5596,9 @@ private fun SetupScreen(
                                     LaunchedEffect(extracted) {
                                         zipImportFocus.requestFocus()
                                     }
-                                    if (zipPackageName != null) {
+                                    if (selection.packageName != null) {
                                         Text(
-                                            text = "\u2705 Recognized: $zipPackageName",
+                                            text = "\u2705 Recognized: ${selection.packageName}",
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 14.sp,
                                             color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -5850,10 +5662,10 @@ private fun SetupScreen(
                                                     }
                                                     hashingFile = null
                                                     importStatus =
-                                                        "Imported $imported of ${extracted.size} files from archive."
-                                                    zipExtracted = null
-                                                    zipPackageName = null
-                                                    cleanupTmpDir(filesDir)
+                                                        ImportStatus(
+                                                            "Imported $imported of ${extracted.size} files from archive.",
+                                                        )
+                                                    archiveSelection = null
                                                     if (imported > 0) onContentImported()
                                                     onRefresh()
                                                 }
@@ -5864,11 +5676,7 @@ private fun SetupScreen(
                                             Text("Import to Current Set", fontSize = 13.sp)
                                         }
                                         OutlinedButton(
-                                            onClick = {
-                                                zipExtracted = null
-                                                zipPackageName = null
-                                                cleanupTmpDir(filesDir)
-                                            },
+                                            onClick = { archiveSelection = null },
                                             enabled = !resultImporting,
                                         ) {
                                             Text("Dismiss", fontSize = 13.sp)
@@ -5885,7 +5693,7 @@ private fun SetupScreen(
                         setDir = setDir,
                         refreshTrigger = refreshTrigger,
                         importing =
-                            scanning || isHashing || zipExtracting || missionArchiveImporting || resultImporting,
+                            processingFiles || isHashing || resultImporting,
                         onCleared = onRefresh,
                     )
                     if (filesContent) {
@@ -5921,30 +5729,28 @@ private fun SetupScreen(
                                             },
                                             onDownload = {
                                                 scope.launch {
-                                                    setupDownloadFile(
-                                                        url = status.info.downloadUrl,
-                                                        destDir = setDir,
-                                                        filename = status.info.filename,
-                                                        onProgress = { pct ->
+                                                    val success =
+                                                        setupDownloadFile(
+                                                            status.info.downloadUrl,
+                                                            File(setDir, status.info.filename),
+                                                            filesDir,
+                                                        ) { pct ->
                                                             downloadProgress[status.info.filename] = pct
                                                             onDownloadStateChanged(status.info.filename, pct)
-                                                        },
-                                                        onDone = { success ->
-                                                            val code = if (success) -2 else -1
-                                                            downloadProgress[status.info.filename] = code
-                                                            onDownloadStateChanged(status.info.filename, code)
-                                                            if (success) {
-                                                                onRefresh()
-                                                            } else {
-                                                                Toast
-                                                                    .makeText(
-                                                                        context,
-                                                                        "Download failed: ${status.info.filename}",
-                                                                        Toast.LENGTH_LONG,
-                                                                    ).show()
-                                                            }
-                                                        },
-                                                    )
+                                                        }
+                                                    val code = if (success) -2 else -1
+                                                    downloadProgress[status.info.filename] = code
+                                                    onDownloadStateChanged(status.info.filename, code)
+                                                    if (success) {
+                                                        onRefresh()
+                                                    } else {
+                                                        Toast
+                                                            .makeText(
+                                                                context,
+                                                                "Download failed: ${status.info.filename}",
+                                                                Toast.LENGTH_LONG,
+                                                            ).show()
+                                                    }
                                                 }
                                             },
                                         )
@@ -6007,7 +5813,7 @@ private fun SetupScreen(
                         }
                         SettingsTargetSection(SettingsSections.FILES_CLEANUP, sectionTarget) {
                             Text("Import and cleanup status", style = MaterialTheme.typography.titleMedium)
-                            Text(importStatus.ifBlank { "No import errors" })
+                            Text(importStatus.text.ifBlank { "No import errors" })
                         }
                     }
                 }
@@ -6103,20 +5909,6 @@ private fun ArchiveProgress(
         trackColor = colors.primaryContainer,
     )
 }
-
-internal fun formatMissionArchiveProgressAmount(
-    label: String,
-    done: Long,
-    total: Long,
-): String =
-    if (missionArchiveProgressUsesCounts(label)) {
-        "$done / $total"
-    } else {
-        "${formatBinarySize(done)} / ${formatBinarySize(total)}"
-    }
-
-private fun missionArchiveProgressUsesCounts(label: String): Boolean =
-    label.startsWith("Identifying music tracks:", ignoreCase = true)
 
 @Composable
 private fun ControllerSection(
