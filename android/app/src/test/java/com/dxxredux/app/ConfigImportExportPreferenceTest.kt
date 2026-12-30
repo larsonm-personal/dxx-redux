@@ -9,6 +9,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConfigImportExportPreferenceTest {
+    private fun validationError(json: JSONObject): String? =
+        try {
+            ConfigImportExport.prepareCombinedConfig(json)
+            null
+        } catch (error: IllegalArgumentException) {
+            error.message
+        }
+
     private fun minimalCombinedConfig(): JSONObject =
         JSONObject()
             .put("type", "combined_config")
@@ -159,19 +167,40 @@ class ConfigImportExportPreferenceTest {
 
     @Test
     fun combinedConfigRequiresSupportedVersionAndTypedSections() {
-        assertNull(ConfigImportExport.validateCombinedConfig(minimalCombinedConfig()))
+        assertNull(validationError(minimalCombinedConfig()))
         for (version in listOf(null, 2, 4, "3")) {
             val json = minimalCombinedConfig()
             if (version == null) json.remove("version") else json.put("version", version)
-            assertTrue(ConfigImportExport.validateCombinedConfig(json)?.contains("version") == true)
+            assertTrue(validationError(json)?.contains("version") == true)
         }
         for (json in listOf(
             minimalCombinedConfig().put("touch_layout_slots", JSONObject()),
             minimalCombinedConfig().put("controller_config_slots", JSONObject()),
             minimalCombinedConfig().put("host_defaults", JSONArray()),
         )) {
-            assertTrue(ConfigImportExport.validateCombinedConfig(json) != null)
+            assertTrue(validationError(json) != null)
         }
+    }
+
+    @Test
+    fun controllerSlotErrorsIdentifyTheSlotAndField() {
+        val config = HumanReadableConfig.controllerConfigToHumanJson(ControllerConfigState())
+        val broken = JSONObject().put("bindings", JSONObject()).put("inverts", "RT")
+        val slots =
+            JSONArray()
+                .put(JSONObject().put("config", config))
+                .put(JSONObject().put("config", broken))
+        val json =
+            minimalCombinedConfig()
+                .put("controller_config_slots", slots)
+                .put("active_controller_config_slot", 0)
+
+        val error = validationError(json)
+        assertTrue(error, error != null && "controller_config_slots[1].config" in error && "inverts" in error)
+        slots.remove(1)
+        assertNull(validationError(json))
+        json.put("active_controller_config_slot", "0")
+        assertTrue(validationError(json)?.contains("active_controller_config_slot") == true)
     }
 
     @Test
@@ -179,8 +208,8 @@ class ConfigImportExportPreferenceTest {
         val preference =
             minimalCombinedConfig().put("app_settings", JSONObject().put("touch_overlay_enabled", "true"))
         val host = minimalCombinedConfig().put("host_defaults", JSONObject().put("max_players", "4"))
-        assertTrue(ConfigImportExport.validateCombinedConfig(preference)?.contains("touch_overlay_enabled") == true)
-        assertTrue(ConfigImportExport.validateCombinedConfig(host)?.contains("max_players") == true)
+        assertTrue(validationError(preference)?.contains("touch_overlay_enabled") == true)
+        assertTrue(validationError(host)?.contains("max_players") == true)
     }
 
     @Test

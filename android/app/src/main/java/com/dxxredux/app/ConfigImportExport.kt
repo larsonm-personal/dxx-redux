@@ -180,71 +180,21 @@ object ConfigImportExport {
         key: String,
     ): Int? = json.opt(key) as? Int
 
-    private fun validateSlotArray(
-        json: JSONObject,
-        arrayKey: String,
-        activeKey: String,
-        valueKey: String,
-        validateValue: (JSONObject) -> Boolean,
-    ): String? {
-        val slots = json.opt(arrayKey) as? org.json.JSONArray ?: return "$arrayKey must be an array"
-        if (slots.length() == 0) return "$arrayKey must not be empty"
-        for (index in 0 until slots.length()) {
-            val slot = slots.opt(index) as? JSONObject ?: return "$arrayKey[$index] must be an object"
-            if (slot.has("name") && slot.opt("name") !is String) return "$arrayKey[$index].name must be a string"
-            val value = slot.opt(valueKey) as? JSONObject ?: return "$arrayKey[$index].$valueKey must be an object"
-            if (!validateValue(value)) return "$arrayKey[$index].$valueKey is invalid"
-        }
-        val active = exactInt(json, activeKey) ?: return "$activeKey must be an integer"
-        if (active !in 0 until slots.length()) return "$activeKey is outside $arrayKey"
-        return null
+    internal fun prepareCombinedConfig(json: JSONObject): List<ConfigSlotImport> {
+        val error = validateCombinedSettings(json)
+        require(error == null) { error.orEmpty() }
+        return listOfNotNull(
+            TouchLayoutSlotRepository.prepareCombinedImport(json),
+            ControllerConfigSlotRepository.prepareCombinedImport(json),
+        )
     }
 
-    internal fun validateCombinedConfig(json: JSONObject): String? {
+    private fun validateCombinedSettings(json: JSONObject): String? {
         if (json.opt("type") != "combined_config") return "type must be combined_config"
         if (exactInt(json, "version") != COMBINED_CONFIG_VERSION) {
             return "version must be $COMBINED_CONFIG_VERSION"
         }
         if (COMBINED_SECTIONS.none(json::has)) return "no recognizable sections"
-        if (json.has("touch_layout_slots") && json.has("touch_layout")) {
-            return "touch layout must use either slots or a single layout"
-        }
-        if (json.has("controller_config_slots") && json.has("controller_config")) {
-            return "controller config must use either slots or a single config"
-        }
-        if (json.has("touch_layout_slots")) {
-            validateSlotArray(
-                json,
-                "touch_layout_slots",
-                "active_touch_layout_slot",
-                "layout",
-            ) {
-                HumanReadableConfig.humanJsonToTouchLayout(it).let { result ->
-                    result.value != null &&
-                        result.warnings.isEmpty()
-                }
-            }?.let { return it }
-        } else if (json.has("touch_layout")) {
-            val layout = json.opt("touch_layout") as? JSONObject ?: return "touch_layout must be an object"
-            val parsed = HumanReadableConfig.humanJsonToTouchLayout(layout)
-            if (parsed.value == null || parsed.warnings.isNotEmpty()) return "touch_layout is invalid"
-        }
-        if (json.has("controller_config_slots")) {
-            validateSlotArray(
-                json,
-                "controller_config_slots",
-                "active_controller_config_slot",
-                "config",
-            ) {
-                HumanReadableConfig.humanJsonToControllerConfig(it).let { result ->
-                    result.value != null && result.warnings.isEmpty()
-                }
-            }?.let { return it }
-        } else if (json.has("controller_config")) {
-            val config = json.opt("controller_config") as? JSONObject ?: return "controller_config must be an object"
-            val parsed = HumanReadableConfig.humanJsonToControllerConfig(config)
-            if (parsed.value == null || parsed.warnings.isNotEmpty()) return "controller_config is invalid"
-        }
         for (game in listOf("d1", "d2")) {
             val key = "autoselect_$game"
             if (!json.has(key)) continue
@@ -340,13 +290,8 @@ object ConfigImportExport {
         combined.put("type", "combined_config")
         combined.put("version", COMBINED_CONFIG_VERSION)
 
-        val touchSlots = TouchLayoutSlotRepository.load(context)
-        combined.put("touch_layout_slots", TouchLayoutSlotRepository.toExportJsonArray(touchSlots))
-        combined.put("active_touch_layout_slot", touchSlots.safeActiveIndex)
-
-        val controllerSlots = ControllerConfigSlotRepository.load(context)
-        combined.put("controller_config_slots", ControllerConfigSlotRepository.toExportJsonArray(controllerSlots))
-        combined.put("active_controller_config_slot", controllerSlots.safeActiveIndex)
+        TouchLayoutSlotRepository.exportInto(combined, context)
+        ControllerConfigSlotRepository.exportInto(combined, context)
 
         // Autoselect weapon ordering for both games
         val filesDir = context.filesDir.absolutePath
@@ -420,57 +365,45 @@ object ConfigImportExport {
         prepared: PreparedConfigImport,
     ): String =
         onConfigImportWorker {
-            when (prepared.type) {
-                "touch_layout" -> importTouchLayout(context, prepared.json)
-                "controller_config" -> importControllerConfig(context, prepared.json)
-                "combined_config" -> importCombined(context, prepared.json)
-                else -> "Error: unrecognized config type"
-            }
-        }
+            try {
+                when (prepared.type) {
+                    "touch_layout" -> {
+                        TouchLayoutSlotRepository.prepareActiveImport(prepared.json).apply(context)
+                    }
 
-    private fun importTouchLayout(
-        context: Context,
-        json: JSONObject,
-    ): String {
-        val result = HumanReadableConfig.humanJsonToTouchLayout(json)
-        if (result.value == null) {
-            val msg = result.warnings.joinToString("; ")
-            return "Touch layout import failed: $msg"
-        }
-        TouchLayoutSlotRepository.saveActive(context, result.value)
-        val warnings =
-            if (result.warnings.isNotEmpty()) {
-                "\nWarnings: ${result.warnings.joinToString("; ")}"
-            } else {
-                ""
-            }
-        return "Touch layout imported successfully.$warnings"
-    }
+                    "controller_config" -> {
+                        ControllerConfigSlotRepository
+                            .prepareActiveImport(
+                                prepared.json,
+                            ).apply(context)
+                    }
 
-    private fun importControllerConfig(
-        context: Context,
-        json: JSONObject,
-    ): String {
-        val result = HumanReadableConfig.humanJsonToControllerConfig(json)
-        if (result.value == null) {
-            val msg = result.warnings.joinToString("; ")
-            return "Controller config import failed: $msg"
-        }
-        ControllerConfigSlotRepository.saveActive(context, result.value)
-        val warnings =
-            if (result.warnings.isNotEmpty()) {
-                "\nWarnings: ${result.warnings.joinToString("; ")}"
-            } else {
-                ""
+                    "combined_config" -> {
+                        importCombined(context, prepared.json)
+                    }
+
+                    else -> {
+                        "Error: unrecognized config type"
+                    }
+                }
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                val title = prepared.type.replace('_', ' ').replaceFirstChar(Char::uppercaseChar)
+                val reason = failure.message ?: failure.javaClass.simpleName
+                if (failure.suppressed.isNotEmpty()) {
+                    Log.e(TAG, "Config import rollback was incomplete", failure)
+                    "$title import failed: $reason. Some changes could not be restored."
+                } else {
+                    "$title import failed: $reason"
+                }
             }
-        return "Controller config imported successfully.$warnings"
-    }
+        }
 
     private fun importCombined(
         context: Context,
         json: JSONObject,
     ): String {
-        validateCombinedConfig(json)?.let { return "Combined config import failed: $it" }
+        val controls = prepareCombinedConfig(json)
         val orders = mutableMapOf<String, Pair<IntArray, IntArray>>()
         for (game in listOf("d1", "d2")) {
             val key = "autoselect_$game"
@@ -497,31 +430,7 @@ object ConfigImportExport {
             orders[game] = primaryValues.toIntArray() to secondaryValues.toIntArray()
         }
         return runCombinedImportTransaction(context, json) {
-            val results = mutableListOf<String>()
-            if (json.has("touch_layout_slots")) {
-                val imported =
-                    TouchLayoutSlotRepository.fromExportJsonArray(
-                        json.getJSONArray("touch_layout_slots"),
-                        json.optInt("active_touch_layout_slot", 0),
-                    )
-                checkNotNull(imported) { "Invalid touch layout slots" }
-                val saved = TouchLayoutSlotRepository.replaceSlots(context, imported)
-                results.add("Touch layout slots: imported ${saved.slots.size} slot(s)")
-            } else if (json.has("touch_layout")) {
-                results.add(importTouchLayout(context, json.getJSONObject("touch_layout")))
-            }
-            if (json.has("controller_config_slots")) {
-                val imported =
-                    ControllerConfigSlotRepository.fromExportJsonArray(
-                        json.getJSONArray("controller_config_slots"),
-                        json.optInt("active_controller_config_slot", 0),
-                    )
-                checkNotNull(imported) { "Invalid controller config slots" }
-                val saved = ControllerConfigSlotRepository.replaceSlots(context, imported)
-                results.add("Controller config slots: imported ${saved.slots.size} slot(s)")
-            } else if (json.has("controller_config")) {
-                results.add(importControllerConfig(context, json.getJSONObject("controller_config")))
-            }
+            val results = controls.mapTo(mutableListOf()) { it.apply(context) }
             for ((game, order) in orders) {
                 val (primary, secondary) = order
                 val count =
@@ -556,25 +465,14 @@ object ConfigImportExport {
             val settings = json.optJSONObject("app_settings")
             val writesConfig = settings != null && (settings.has("descent_cfg") || settings.has("render_resolution"))
             // Keep the game process out until the journal and its config files agree again
-            try {
-                val lock = if (writesConfig) GraphicsConfigSerialization.nativeLock?.invoke(context.filesDir) else null
-                lock.use {
-                    val backup = ImportBackup(context, json, writesConfig)
-                    try {
-                        import()
-                    } catch (failure: Throwable) {
-                        backup.restore(failure)
-                        throw failure
-                    }
-                }
-            } catch (failure: Exception) {
-                if (failure is CancellationException) throw failure
-                val reason = failure.message ?: failure.javaClass.simpleName
-                if (failure.suppressed.isNotEmpty()) {
-                    Log.e(TAG, "Config import rollback was incomplete", failure)
-                    "Combined config import failed: $reason. Some changes could not be restored."
-                } else {
-                    "Combined config import failed: $reason"
+            val lock = if (writesConfig) GraphicsConfigSerialization.nativeLock?.invoke(context.filesDir) else null
+            lock.use {
+                val backup = ImportBackup(context, json, writesConfig)
+                try {
+                    import()
+                } catch (failure: Throwable) {
+                    backup.restore(failure)
+                    throw failure
                 }
             }
         }

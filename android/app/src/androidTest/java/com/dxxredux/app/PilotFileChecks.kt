@@ -217,7 +217,7 @@ private fun checkConfigImport(context: Context) {
             .put("render_resolution", "800x600")
             .put("descent_cfg", JSONObject().put("MainViewFov", "120")),
     )
-    check(ConfigImportExport.validateCombinedConfig(json) == null)
+    check(ConfigImportExport.prepareCombinedConfig(json).size == 1)
     val failed = runBlocking { ConfigImportExport.importPrepared(context, prepared) }
     check(failed.contains("Combined config import failed")) { failed }
     check(slots.readBytes().contentEquals(originalSlots) && active.readBytes().contentEquals(originalActive))

@@ -20,11 +20,21 @@ data class ControllerAxisResponse(
         val LINEAR = ControllerAxisResponse(1f, 0f)
         val FINE = ControllerAxisResponse(0.25f, 0.5f)
 
-        fun fromJson(json: JSONObject): ControllerAxisResponse =
-            ControllerAxisResponse(
-                json.optDouble("center", 0.5).toFloat(),
-                json.optDouble("expo", 0.0).toFloat(),
-            ).clamped()
+        fun fromJson(
+            json: JSONObject,
+            path: String = "axis_responses",
+        ): ControllerAxisResponse {
+            fun read(
+                key: String,
+                default: Float,
+            ): Float {
+                if (!json.has(key)) return default
+                val value = json.opt(key)
+                require(value is Number && value.toDouble() in 0.0..1.0) { "$path.$key must be a number from 0 to 1" }
+                return value.toFloat()
+            }
+            return ControllerAxisResponse(read("center", 0.5f), read("expo", 0f))
+        }
     }
 }
 

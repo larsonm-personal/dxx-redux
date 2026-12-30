@@ -470,12 +470,9 @@ class TouchEditorZoneEdgeTest {
 
         val parsed = TouchLayoutSlotRepository.fromExportJsonArray(slots, activeIndex = 0)
         val zone =
-            parsed
-                ?.activeSlot
-                ?.value
-                ?.axisRegions
-                ?.single()
-                ?.zone
+            parsed.activeSlot.value.axisRegions
+                .single()
+                .zone
 
         assertEquals(70f, zone?.leftPct ?: -1f, 0.001f)
         assertEquals(90f, zone?.rightPct ?: -1f, 0.001f)

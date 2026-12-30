@@ -17,6 +17,27 @@ private fun ControllerMapping.settingsBytes(game: String): ByteArray {
 
 class ControllerConfigSerializationTest {
     @Test
+    fun malformedControllerFieldsCannotReplaceExistingControlsWithDefaults() {
+        for ((field, value) in listOf(
+            "bindings" to JSONObject().put("A", 1),
+            "inverts" to JSONObject(),
+            "inverts" to JSONArray().put(false),
+            "thresholds" to JSONArray(),
+            "thresholds" to JSONObject().put("LT", 1.5),
+            "thresholds" to JSONObject().put("RS_Y", "12"),
+            "thresholds" to JSONObject().put("RS_X", 96),
+            "axis_responses" to JSONArray(),
+            "axis_responses" to JSONObject().put("LT", JSONObject().put("expo", "none")),
+            "axis_responses" to JSONObject().put("LS_X", JSONObject().put("center", -0.5)),
+        )) {
+            val json = JSONObject().put("bindings", JSONObject().put("A", "Fire Primary")).put(field, value)
+            val result = HumanReadableConfig.humanJsonToControllerConfig(json)
+            assertFalse("Accepted $field=$value", result.success)
+            assertTrue("$field=$value", result.warnings.any { it.contains(field) })
+        }
+    }
+
+    @Test
     fun independentShouldersAndAxesCompileToDistinctRuntimeInputs() {
         val bindings =
             mapOf(
