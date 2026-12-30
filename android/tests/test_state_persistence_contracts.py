@@ -97,14 +97,17 @@ class StatePersistenceContractsTest(unittest.TestCase):
                 )
 
     def test_coop_inventory_validates_before_mutation(self) -> None:
+        progress = function_body(self.coop, "coop_save_level_progress")
         require_order(
             self,
-            function_body(self.coop, "coop_write_progress_inventory_file"),
-            '"%s.tmp"',
-            "PHYSFS_flush(fp)",
-            "PHYSFS_close(fp) && write_ok",
-            "state_android_publish_single_file(temporary, filename)",
+            progress,
+            "coop_snapshot_playing_players",
+            "coop_progress_inventory_checksum",
+            "rewind_file_close",
+            "coop_publish_progress",
         )
+        writer = (ROOT / "android/app/src/main/cpp/shared/coop/coop_save_history.cpp").read_text(encoding="utf-8")
+        self.assertIn("checkpoint_file_publish_pair", function_body(writer, "coop_publish_progress"))
         loader = self.coop.index("int coop_load_progress_inventory")
         body = self.coop[loader : self.coop.index("void coop_save_level_progress", loader)]
         apply = body.index("coop_apply_record_to_player")

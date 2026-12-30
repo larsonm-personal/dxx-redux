@@ -162,13 +162,29 @@ static void test_coop_progress()
 	host.score = host.energy = host.shields = 0;
 	N_players = 1;
 	Players[1].connected = CONNECT_DISCONNECTED;
-	auto file = PHYSFS_openRead("coop_progress.json");
-	char text[1024]{};
-	require(file && PHYSFS_readBytes(file, text, sizeof(text) - 1) > 0 && PHYSFS_close(file), "read progress timestamp");
-	const auto progress = json::parse(text);
+	auto read_progress = [](const char *path) {
+		auto file = PHYSFS_openRead(path);
+		char text[2048]{};
+		require(file && PHYSFS_readBytes(file, text, sizeof(text) - 1) > 0 && PHYSFS_close(file), "read saved progress");
+		return json::parse(text);
+	};
+	const auto progress = read_progress("coop_progress.json");
 	require(progress.at("last_completed_level") == 2 && progress.at("num_players") == 2 &&
 	            progress.at("players") == json::array({ "Pilot", "Wing" }),
 	        "the level-three roster carries progress from level two");
+
+	// A failed inventory write must leave both the mission and recent copies at level two
+	char scoped[PATH_MAX], inventory[PATH_MAX];
+	require(state_android_build_coop_sidecar_filename(scoped, sizeof(scoped), "coop_progress.json") &&
+	            state_android_build_coop_sidecar_filename(inventory, sizeof(inventory), "coop_progress_inventory.bin"),
+	        "find the mission checkpoint");
+	const auto stage = std::string(inventory) + ".checkpoint.stage";
+	require(PHYSFS_mkdir(stage.c_str()), "block the inventory staging path");
+	Current_level_num = 4;
+	coop_save_level_progress(3);
+	require(PHYSFS_delete(stage.c_str()), "unblock the inventory staging path");
+	require(read_progress(scoped) == progress && read_progress("coop_progress.json") == progress,
+	        "do not advance progress without the inventory");
 	Current_level_num = 2;
 	json choice = { { "kind", "progress" }, { "mission", name }, { "last_completed_level", 2 }, { "timestamp", progress.at("timestamp") } };
 
@@ -185,6 +201,18 @@ static void test_coop_progress()
 	        "rejected progress leaves pending gear alone");
 
 	Current_level_num = 3;
+	const auto hidden = std::string(inventory) + ".hidden";
+	require(!std::rename(inventory, hidden.c_str()), "temporarily hide this mission's inventory");
+	start_coop(choice);
+	require(!host.score, "never pair mission progress with an unrelated root inventory");
+	const auto hidden_progress = std::string(scoped) + ".hidden";
+	require(!std::rename(scoped, hidden_progress.c_str()), "hide the mission progress as well");
+	start_coop(choice);
+	require(host.score == 7200, "a complete recent pair remains usable when the mission copy is missing");
+	coop_clear_absent_players();
+	host.score = host.energy = host.shields = 0;
+	require(!std::rename(hidden_progress.c_str(), scoped) && !std::rename(hidden.c_str(), inventory),
+	        "restore both mission files");
 	start_coop({ { "kind", "fresh" } });
 	require(!host.score, "fresh starts must skip the matching inventory");
 	auto stale = choice;

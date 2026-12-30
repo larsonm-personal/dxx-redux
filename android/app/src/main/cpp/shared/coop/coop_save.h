@@ -240,7 +240,8 @@ enum {
 	COOP_RESTORE_PROGRESS = -3,
 	COOP_RESTORE_INVALID = -4
 };
-int coop_read_restore_choice(const char *mission, int level);
+/* A progress choice returns the matching inventory path as well */
+int coop_read_restore_choice(const char *mission, int level, char *inventory, size_t inventory_size);
 
 /* Consume the host's selection once when a coop game starts */
 void coop_arm_auto_restore(void);

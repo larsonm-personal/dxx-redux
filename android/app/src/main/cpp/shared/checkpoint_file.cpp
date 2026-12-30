@@ -238,6 +238,10 @@ int checkpoint_file_recover_save(const char *path)
 	if (!path) return 0;
 	const auto primary = std::filesystem::u8path(path);
 	const std::string name = primary.filename().u8string();
+	if (name == ANDROID_SAVE_SET_COOP_PROGRESS) {
+		const auto inventory = primary.parent_path() / ANDROID_SAVE_SET_COOP_INVENTORY;
+		return checkpoint_file_recover_pair(path, inventory.u8string().c_str());
+	}
 	if (name.size() < 4 || name.substr(name.size() - 4, 3) != ".sg" || name.back() < '0' || name.back() > '9') return 1;
 	const auto companion = primary.parent_path() / (std::string(1, name.back()) + ANDROID_SAVE_SET_SECRET_SUFFIX);
 	return checkpoint_file_recover_pair(path, companion.u8string().c_str());
