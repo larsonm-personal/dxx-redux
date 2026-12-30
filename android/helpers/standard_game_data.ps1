@@ -1,4 +1,6 @@
 # The external directory contains game_data itself and is read-only for tests
+. (Join-Path $PSScriptRoot 'test_host_platform.ps1')
+
 function Get-TestGameDataRoot {
     param([Parameter(Mandatory)][string]$RepoRoot)
 
@@ -6,6 +8,86 @@ function Get-TestGameDataRoot {
         return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:DXX_TEST_GAME_DATA_ROOT)
     }
     return Join-Path $RepoRoot 'game_data'
+}
+
+function Update-StandardGameDataIndex {
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    if ($env:DXX_TEST_GAME_DATA_ROOT) { return $false }
+    $generator = Join-Path $RepoRoot 'game_data/generate_game_data_index.ps1'
+    if (-not (Test-Path -LiteralPath $generator -PathType Leaf)) { return $false }
+
+    & (Get-RegressionCurrentPwshPath) -NoProfile -ExecutionPolicy Bypass -File $generator | Out-Host
+    return $LASTEXITCODE -eq 0
+}
+
+function Read-StandardGameDataIndex {
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    $external = $env:DXX_TEST_GAME_DATA_ROOT
+    $directory = Get-TestGameDataRoot -RepoRoot $RepoRoot
+    $indexFile = Join-Path $directory 'game_data_index.txt'
+    if (-not (Test-Path -LiteralPath $indexFile -PathType Leaf)) {
+        if ($external -or -not (Update-StandardGameDataIndex -RepoRoot $RepoRoot) -or
+            -not (Test-Path -LiteralPath $indexFile -PathType Leaf)) { return $null }
+    }
+
+    for ($attempt = 0; $attempt -lt 2; $attempt++) {
+        $index = @{}
+        $stale = 0
+        foreach ($line in [IO.File]::ReadLines($indexFile)) {
+            if ($line -match '^\s*(#|$)') { continue }
+            $parts = $line -split '\s{2}', 2
+            if ($parts.Count -ne 2) { continue }
+            if ($external) {
+                # Generated paths are relative to the repository containing game_data
+                if ($parts[1] -notmatch '^game_data[/\\](.+)$') { continue }
+                $path = Join-Path $directory $Matches[1]
+            } else {
+                $path = Join-Path $RepoRoot $parts[1]
+            }
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                $index[$parts[0]] = $path
+            } else {
+                $stale++
+            }
+        }
+        if ($external -or -not $stale -or $attempt) { break }
+        Write-Host "game_data_index.txt has $stale stale path(s) -- regenerating" -ForegroundColor Yellow
+        if (-not (Update-StandardGameDataIndex -RepoRoot $RepoRoot)) { break }
+    }
+    return $index
+}
+
+function Get-LocalGameDataExtractors {
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    if ($env:DXX_TEST_GAME_DATA_ROOT -or $env:DXX_SKIP_AUTO_EXTRACT_GAME_DATA -eq '1') { return }
+    $gameData = Join-Path $RepoRoot 'game_data'
+    $sources = [ordered]@{
+        'gog installers' = 'extract_all_gog.ps1'
+        'CD images' = 'extract_all_cds.ps1'
+    }
+    foreach ($source in $sources.Keys) {
+        $directory = Join-Path $gameData $source
+        $extractor = Join-Path $gameData $sources[$source]
+        if ((Test-Path -LiteralPath $extractor -PathType Leaf) -and
+            (Test-Path -LiteralPath $directory -PathType Container) -and
+            (Get-ChildItem -LiteralPath $directory -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1)) {
+            $extractor
+        }
+    }
+}
+
+function Invoke-LocalGameDataExtractor {
+    param([Parameter(Mandatory)][string]$RepoRoot, [Parameter(Mandatory)][string]$ScriptPath)
+
+    $name = Split-Path -Leaf $ScriptPath
+    Write-Host "Extracting local game data with $name" -ForegroundColor Yellow
+    & (Get-RegressionCurrentPwshPath) -NoProfile -ExecutionPolicy Bypass -File $ScriptPath | Out-Host
+    if ($LASTEXITCODE -ne 0) { Write-Host "WARN: $name did not complete cleanly" -ForegroundColor Yellow }
+    # A partial extraction may still have provided all files requested by this test
+    [void](Update-StandardGameDataIndex -RepoRoot $RepoRoot)
 }
 
 function Get-StandardGameDataDeps {

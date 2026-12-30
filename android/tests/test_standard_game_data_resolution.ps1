@@ -2,7 +2,7 @@
 
 $ErrorActionPreference = "Stop"
 $androidRoot = Split-Path -Parent $PSScriptRoot
-. (Join-Path $androidRoot "helpers\standard_game_data.ps1")
+. (Join-Path $PSScriptRoot 'input_demo_game_data.ps1')
 
 $tempParent = [IO.Path]::GetFullPath((Join-Path $androidRoot "temp"))
 $tempRoot = [IO.Path]::GetFullPath((Join-Path $tempParent "standard_game_data_resolution_$PID"))
@@ -96,7 +96,47 @@ try {
             throw "External $game lookup mixed the checkout and shared game files"
         }
     }
-    $env:DXX_TEST_GAME_DATA_ROOT = $null
+    $hostConfig = Get-InputDemoGameConfig -RepoRoot $tempRoot -Game d1
+    if ($hostConfig.RequiredHashes.Count -ne 2 -or (Get-InputDemoGameConfig -RepoRoot $tempRoot -Game d2).RequiredHashes.Count -ne 3) {
+        throw 'Retail replay requires the two D1 or three D2 base files'
+    }
+    $hostConfig.RequiredHashes = @($splitDependencies | Where-Object file -in $hostConfig.RequiredFiles)
+    $hostConfig.DefaultDataDirs = @($stagePath)
+    $externalD1 = Join-Path $env:DXX_TEST_GAME_DATA_ROOT 'retail-ci/d1'
+    $found = Resolve-InputDemoDataDir -RepoRoot $tempRoot -Config $hostConfig
+    if ($found -cne $externalD1) { throw 'The replay resolver chose the checkout despite an external data root' }
+    $index = Join-Path $env:DXX_TEST_GAME_DATA_ROOT 'game_data_index.txt'
+    $rows = @($hostConfig.RequiredHashes | ForEach-Object { "$($_.sha256)  game_data/retail-ci/d1/$($_.file)" })
+    Set-Content -LiteralPath $index -Value ($rows + 'unused  game_data/missing')
+    $fromIndex = @(Get-InputDemoIndexedDataDirCandidates -RepoRoot $tempRoot -Config $hostConfig)
+    if ($fromIndex.Count -ne 1 -or $fromIndex[0] -cne $externalD1) { throw 'Replay index paths must use the external data root' }
+    & {
+        function Get-InputDemoIndexedDataDirCandidates { throw 'Explicit data must bypass index generation' }
+        $explicit = Resolve-InputDemoDataDir -RepoRoot $tempRoot -Config $hostConfig -RequestedDataDir $stagePath
+        if ($explicit -cne $stagePath) { throw 'Explicit replay data lost priority' }
+        $incomplete = Join-Path $tempRoot 'incomplete'
+        New-Item -ItemType Directory -Path $incomplete | Out-Null
+        Set-Content -LiteralPath (Join-Path $incomplete 'Descent.HOG') -Value 'staged'
+        try {
+            Resolve-InputDemoDataDir -RepoRoot $tempRoot -Config $hostConfig -RequestedDataDir $incomplete | Out-Null
+            throw 'An incomplete staged capture silently used other game files'
+        } catch {
+            if ($_.Exception.Message -notlike '*incomplete missing: DESCENT.PIG*') { throw }
+        }
+    }
+    $cdScript = Join-Path $tempRoot 'game_data/extract_all_cds.ps1'
+    Set-Content -LiteralPath $cdScript -Value "throw 'Read-only fixtures must not run extractors'"
+    $previousSkip = $env:DXX_SKIP_AUTO_EXTRACT_GAME_DATA
+    try {
+        $env:DXX_SKIP_AUTO_EXTRACT_GAME_DATA = $null
+        if (Get-LocalGameDataExtractors -RepoRoot $tempRoot) { throw 'External media enabled local extraction' }
+        $env:DXX_TEST_GAME_DATA_ROOT = $null
+        if ((Get-LocalGameDataExtractors -RepoRoot $tempRoot) -cne $cdScript) { throw 'Local disc sources were not discovered' }
+        $env:DXX_SKIP_AUTO_EXTRACT_GAME_DATA = '1'
+        if (Get-LocalGameDataExtractors -RepoRoot $tempRoot) { throw 'Disabled local extraction was offered' }
+    } finally {
+        $env:DXX_SKIP_AUTO_EXTRACT_GAME_DATA = $previousSkip
+    }
     $combined = New-StandardGameDataStage -Destination (Join-Path $tempRoot 'd1-in-d2') -Candidates $splitCandidates -Dependencies $splitDependencies
     if ($combined.Hashes.Count -ne 11) { throw 'Split retail inputs did not produce the complete D1-in-D2 stage' }
     [IO.File]::WriteAllText((Join-Path $splitRoot 'game_data/retail-ci/d2/descent2.ham'), 'wrong edition')

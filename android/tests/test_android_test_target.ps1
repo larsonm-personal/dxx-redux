@@ -69,7 +69,7 @@ try {
             Set-Content -LiteralPath $externalIndex -Value "$hash  game_data/Test mine.hog"
             $localIndex = Join-Path $local 'game_data_index.txt'
             Set-Content -LiteralPath $localIndex -Value "$hash  game_data/missing.hog"
-            function Update-GameDataIndex { throw 'External media must not regenerate the local index' }
+            function Update-StandardGameDataIndex { throw 'External media must not regenerate the local index' }
             function Try-ExtractLocalGameDataSources { throw 'External media must not run extractors' }
             $index = Read-GameDataIndex
             Assert-Equal $asset $index[$hash] 'External game data lookup'

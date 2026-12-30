@@ -1,72 +1,34 @@
 #!/usr/bin/env pwsh
 # Shared host-side game-data resolver for input-demo tests.
 
-. (Join-Path (Split-Path $PSScriptRoot) 'helpers' 'test_host_platform.ps1')
+. (Join-Path (Split-Path $PSScriptRoot) 'helpers' 'standard_game_data.ps1')
 
-function Get-InputDemoCaseInsensitiveChildFile {
-    param(
-        [Parameter(Mandatory)][string]$Directory,
-        [Parameter(Mandatory)][string]$Name
-    )
-
-    if (-not (Test-Path -LiteralPath $Directory -PathType Container)) {
-        return $null
-    }
-
-    return Get-ChildItem -LiteralPath $Directory -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name.Equals($Name, [System.StringComparison]::OrdinalIgnoreCase) } |
-        Select-Object -First 1
-}
-
-function Update-InputDemoGameDataHashIndex {
-    param([Parameter(Mandatory)][string]$RepoRoot)
-
-    $generator = Join-RegressionPath $RepoRoot 'game_data' 'generate_game_data_index.ps1'
-    if (-not (Test-Path -LiteralPath $generator -PathType Leaf)) {
-        return $false
-    }
-
-    $pwsh = Get-RegressionCurrentPwshPath
-    & $pwsh -NoProfile -ExecutionPolicy Bypass -File $generator | Out-Host
-    return ($LASTEXITCODE -eq 0)
-}
-
-function Read-InputDemoGameDataHashIndex {
+function Get-InputDemoGameConfig {
     param(
         [Parameter(Mandatory)][string]$RepoRoot,
-        [switch]$Regenerate
+        [Parameter(Mandatory)][ValidateSet('d1', 'd2')][string]$Game,
+        [ValidateSet('retail', 'shareware')][string]$DataEdition = 'retail'
     )
 
-    $indexFile = Join-RegressionPath $RepoRoot 'game_data' 'game_data_index.txt'
-    if ($Regenerate -or -not (Test-Path -LiteralPath $indexFile -PathType Leaf)) {
-        [void](Update-InputDemoGameDataHashIndex -RepoRoot $RepoRoot)
+    if ($DataEdition -eq 'shareware') {
+        . (Join-Path (Split-Path $PSScriptRoot) 'helpers/shareware_test_data.ps1')
+        return Get-SharewareTestGameConfig -RepoRoot $RepoRoot -Game $Game
     }
-    if (-not (Test-Path -LiteralPath $indexFile -PathType Leaf)) {
-        return $null
+    # A replay needs only the base archives. Extra palettes and sound banks are optional
+    $required = if ($Game -eq 'd1') { 'DESCENT.HOG', 'DESCENT.PIG' } else { 'DESCENT2.HOG', 'DESCENT2.HAM', 'GROUPA.PIG' }
+    $defaults = if ($Game -eq 'd1') {
+        'game_data/extracted/d1 mac extracted', 'game_data_to_copy_to_emulator/data', 'game_data_to_copy_to_emulator/temp'
+    } else {
+        'game_data_to_copy_to_emulator/data', 'game_data_to_copy_to_emulator/temp', 'game_data/extracted/descent 2 demo 1-0_extracted'
     }
-
-    $index = @{}
-    $staleCount = 0
-    foreach ($line in [System.IO.File]::ReadLines($indexFile)) {
-        if ($line -match '^\s*(#|$)') {
-            continue
-        }
-        $parts = $line -split '\s{2}', 2
-        if ($parts.Count -ne 2) {
-            continue
-        }
-        $path = Join-Path $RepoRoot $parts[1]
-        if (Test-Path -LiteralPath $path -PathType Leaf) {
-            $index[$parts[0].ToLowerInvariant()] = (Resolve-Path -LiteralPath $path).Path
-        } else {
-            $staleCount++
-        }
+    return @{
+        Name = $Game
+        Mission = $Game
+        TitleArg = if ($Game -eq 'd1') { '-notitles' } else { '-nomovies' }
+        RequiredFiles = $required
+        RequiredHashes = @(Get-StandardGameDataDeps | Where-Object file -in $required)
+        DefaultDataDirs = @($defaults | ForEach-Object { Join-Path $RepoRoot $_ })
     }
-
-    if ($staleCount -gt 0 -and -not $Regenerate) {
-        return Read-InputDemoGameDataHashIndex -RepoRoot $RepoRoot -Regenerate
-    }
-    return $index
 }
 
 function Get-InputDemoIndexedDataDirCandidates {
@@ -79,7 +41,7 @@ function Get-InputDemoIndexedDataDirCandidates {
         return @()
     }
 
-    $index = Read-InputDemoGameDataHashIndex -RepoRoot $RepoRoot
+    $index = Read-StandardGameDataIndex -RepoRoot $RepoRoot
     if (-not $index) {
         return @()
     }
@@ -107,97 +69,39 @@ function Get-InputDemoDiscoveredDataDirCandidates {
     )
 
     $firstRequired = $Config.RequiredFiles[0]
-    $roots = @(
-        (Join-RegressionPath $RepoRoot 'game_data_to_copy_to_emulator'),
-        (Join-RegressionPath $RepoRoot 'game_data' 'extracted'),
-        (Join-RegressionPath $RepoRoot 'game_data' 'CD images'),
-        (Join-RegressionPath $RepoRoot 'game_data' 'gog installers')
-    ) | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -Unique
-
-    $dirs = [System.Collections.Generic.List[string]]::new()
-    foreach ($root in $roots) {
-        Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name.Equals($firstRequired, [System.StringComparison]::OrdinalIgnoreCase) } |
-            ForEach-Object {
-                if (-not $dirs.Contains($_.DirectoryName)) {
-                    $dirs.Add($_.DirectoryName)
-                }
-            }
+    $roots = if ($env:DXX_TEST_GAME_DATA_ROOT) {
+        Get-TestGameDataRoot -RepoRoot $RepoRoot
+    } else {
+        Join-Path $RepoRoot 'game_data_to_copy_to_emulator'
+        Join-Path $RepoRoot 'game_data/extracted'
+        Join-Path $RepoRoot 'game_data/CD images'
+        Join-Path $RepoRoot 'game_data/gog installers'
     }
-    return @($dirs | Sort-Object)
+    $roots | Where-Object { Test-Path -LiteralPath $_ -PathType Container } |
+        ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -File -ErrorAction SilentlyContinue } |
+        Where-Object Name -eq $firstRequired | Select-Object -ExpandProperty DirectoryName | Sort-Object -Unique
 }
 
-function Test-InputDemoDataDirMatchesGame {
-    param(
-        [Parameter(Mandatory)][string]$Path,
-        [Parameter(Mandatory)][hashtable]$Config
-    )
+function Get-InputDemoDataDirCandidates {
+    param([string]$RepoRoot, [hashtable]$Config, [string]$RequestedDataDir, [switch]$NoExtraction)
 
-    if (-not (Test-Path -LiteralPath $Path -PathType Container)) {
-        return $false
-    }
-    foreach ($requiredFile in $Config.RequiredFiles) {
-        if (-not (Get-InputDemoCaseInsensitiveChildFile -Directory $Path -Name $requiredFile)) {
-            return $false
-        }
-    }
-    return $true
-}
+    # A staged capture must never consult live data or index generators
+    if ($RequestedDataDir) { return $RequestedDataDir }
 
-function Invoke-InputDemoGameDataExtractionScript {
-    param([Parameter(Mandatory)][string]$ScriptPath)
+    # Stream in priority order so a match skips later scans and extraction
+    Get-InputDemoIndexedDataDirCandidates -RepoRoot $RepoRoot -Config $Config
+    if (-not $env:DXX_TEST_GAME_DATA_ROOT) { $Config.DefaultDataDirs }
+    Get-InputDemoDiscoveredDataDirCandidates -RepoRoot $RepoRoot -Config $Config
+    if ($NoExtraction) { return }
 
-    if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
-        return $false
-    }
-
-    $pwsh = Get-RegressionCurrentPwshPath
-    Write-Host "Game data: running $([System.IO.Path]::GetFileName($ScriptPath)) to materialize extracted files" -ForegroundColor Yellow
-    & $pwsh -NoProfile -ExecutionPolicy Bypass -File $ScriptPath | Out-Host
-    return ($LASTEXITCODE -eq 0)
-}
-
-function Try-InputDemoExtractLocalGameDataSources {
-    param(
-        [Parameter(Mandatory)][string]$RepoRoot,
-        [Parameter(Mandatory)][hashtable]$Config
-    )
-
-    if ($env:DXX_SKIP_AUTO_EXTRACT_GAME_DATA -eq '1') {
-        return $false
-    }
-
-    $gameDataDir = Join-RegressionPath $RepoRoot 'game_data'
-    $extractors = @(
-        @{
-            Script = Join-RegressionPath $gameDataDir 'extract_all_gog.ps1'
-            SourceDir = Join-RegressionPath $gameDataDir 'gog installers'
-        },
-        @{
-            Script = Join-RegressionPath $gameDataDir 'extract_all_cds.ps1'
-            SourceDir = Join-RegressionPath $gameDataDir 'CD images'
-        }
-    )
-
-    $ranAny = $false
+    $extractors = @(Get-LocalGameDataExtractors -RepoRoot $RepoRoot)
     foreach ($extractor in $extractors) {
-        if (-not (Test-Path -LiteralPath $extractor.SourceDir -PathType Container)) {
-            continue
-        }
-        $sourceCount = @(Get-ChildItem -LiteralPath $extractor.SourceDir -File -Recurse -ErrorAction SilentlyContinue).Count
-        if ($sourceCount -eq 0) {
-            continue
-        }
-
-        [void](Invoke-InputDemoGameDataExtractionScript -ScriptPath $extractor.Script)
-        $ranAny = $true
-        [void](Update-InputDemoGameDataHashIndex -RepoRoot $RepoRoot)
-        if ((Get-InputDemoIndexedDataDirCandidates -RepoRoot $RepoRoot -Config $Config).Count -gt 0) {
-            return $true
-        }
+        Invoke-LocalGameDataExtractor -RepoRoot $RepoRoot -ScriptPath $extractor
+        Get-InputDemoIndexedDataDirCandidates -RepoRoot $RepoRoot -Config $Config
     }
-
-    return $ranAny
+    if ($extractors) {
+        Get-InputDemoDiscoveredDataDirCandidates -RepoRoot $RepoRoot -Config $Config
+    }
 }
 
 function Resolve-InputDemoDataDir {
@@ -205,52 +109,26 @@ function Resolve-InputDemoDataDir {
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter(Mandatory)][hashtable]$Config,
         [string]$RequestedDataDir,
-        [string]$Purpose = 'input-demo test'
+        [string]$Purpose = 'input-demo test',
+        [switch]$NoExtraction
     )
 
-    $candidates = @()
-    if ($RequestedDataDir) {
-        $candidates += $RequestedDataDir
-    }
-    $candidates += Get-InputDemoIndexedDataDirCandidates -RepoRoot $RepoRoot -Config $Config
-    $candidates += $Config.DefaultDataDirs
-    $candidates += Get-InputDemoDiscoveredDataDirCandidates -RepoRoot $RepoRoot -Config $Config
-
-    foreach ($candidate in ($candidates | Select-Object -Unique)) {
-        if (Test-InputDemoDataDirMatchesGame -Path $candidate -Config $Config) {
-            return (Resolve-Path -LiteralPath $candidate).Path
-        }
-    }
-
-    if (-not $RequestedDataDir -and (Try-InputDemoExtractLocalGameDataSources -RepoRoot $RepoRoot -Config $Config)) {
-        $candidates += Get-InputDemoIndexedDataDirCandidates -RepoRoot $RepoRoot -Config $Config
-        $candidates += Get-InputDemoDiscoveredDataDirCandidates -RepoRoot $RepoRoot -Config $Config
-        foreach ($candidate in ($candidates | Select-Object -Unique)) {
-            if (Test-InputDemoDataDirMatchesGame -Path $candidate -Config $Config) {
-                return (Resolve-Path -LiteralPath $candidate).Path
+    $problems = [Collections.Generic.List[string]]::new()
+    $found = Get-InputDemoDataDirCandidates -RepoRoot $RepoRoot -Config $Config -RequestedDataDir $RequestedDataDir -NoExtraction:$NoExtraction |
+        Where-Object {
+            $candidate = $_
+            if (-not (Test-Path -LiteralPath $candidate -PathType Container)) {
+                $problems.Add("${candidate} missing: directory not found")
+                return $false
             }
-        }
-    }
-
-    $missingSummary = foreach ($candidate in ($candidates | Select-Object -Unique)) {
-        if ([string]::IsNullOrWhiteSpace($candidate)) {
-            continue
-        }
-        if (Test-Path -LiteralPath $candidate -PathType Container) {
-            $missing = @()
-            foreach ($requiredFile in $Config.RequiredFiles) {
-                if (-not (Get-InputDemoCaseInsensitiveChildFile -Directory $candidate -Name $requiredFile)) {
-                    $missing += $requiredFile
-                }
-            }
-            if ($missing.Count -gt 0) {
-                "${candidate} missing: $($missing -join ', ')"
-            }
-        } else {
-            "${candidate} missing: directory not found"
-        }
-    }
+            $names = @(Get-ChildItem -LiteralPath $candidate -File -Name -ErrorAction SilentlyContinue)
+            $missing = @($Config.RequiredFiles | Where-Object { $_ -notin $names })
+            if ($missing) { $problems.Add("${candidate} missing: $($missing -join ', ')") }
+            return -not $missing
+        } | Select-Object -First 1
+    if ($found) { return (Resolve-Path -LiteralPath $found).Path }
 
     $gameName = if ($Config.ContainsKey('Name')) { $Config.Name } else { 'game' }
-    throw "Could not find a valid data dir for $gameName ($Purpose)`n$($missingSummary -join "`n")"
+    $details = ($problems | Select-Object -Unique) -join "`n"
+    throw "Could not find a valid data dir for $gameName ($Purpose)`n$details"
 }

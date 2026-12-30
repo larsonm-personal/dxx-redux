@@ -1097,37 +1097,10 @@ function Read-GameDataIndex {
         return $script:GameDataIndex.Files
     }
 
-    # Linked worktrees can share a read-only game_data directory, including its index
-    $external = $env:DXX_TEST_GAME_DATA_ROOT
-    $indexFile = Join-Path $directory 'game_data_index.txt'
-    if (-not (Test-Path -LiteralPath $indexFile -PathType Leaf)) {
-        if ($external -or -not (Update-GameDataIndex)) {
-            Write-Status "WARN: No game data index at $indexFile" "Yellow"
-            return $null
-        }
-    }
-
-    for ($attempt = 0; $attempt -lt 2; $attempt++) {
-        $index = @{}
-        $staleCount = 0
-        foreach ($line in (Get-Content -LiteralPath $indexFile)) {
-            if ($line -match '^\s*(#|$)') { continue }
-            $parts = $line -split '\s{2}', 2
-            if ($parts.Count -ne 2) { continue }
-            if ($external) {
-                # Generated paths are relative to the repository containing game_data
-                if ($parts[1] -notmatch '^game_data[/\\](.+)$') { continue }
-                $path = Join-Path $directory $Matches[1]
-            } else {
-                $path = Join-Path $script:REPO_ROOT $parts[1]
-            }
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $staleCount++ }
-            $index[$parts[0]] = $path
-        }
-
-        if ($external -or -not $staleCount -or $attempt) { break }
-        Write-Status "game_data_index.txt has $staleCount stale path(s) -- regenerating it now" "Yellow"
-        if (-not (Update-GameDataIndex)) { break }
+    $index = Read-StandardGameDataIndex -RepoRoot $script:REPO_ROOT
+    if ($null -eq $index) {
+        Write-Status "WARN: No game data index at $directory" "Yellow"
+        return $null
     }
     $script:GameDataIndex = @{ Root = $directory; Files = $index }
     return $index
@@ -1151,74 +1124,21 @@ function Test-GameDataDepsResolvedByIndex {
     return $true
 }
 
-function Invoke-GameDataExtractionScript {
-    param([Parameter(Mandatory = $true)][string]$ScriptPath)
-
-    if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
-        return $false
-    }
-
-    $pwsh = Get-RegressionCurrentPwshPath
-    Write-Status "  Running $([System.IO.Path]::GetFileName($ScriptPath)) to materialize extracted game data..." "Yellow"
-    & $pwsh -NoProfile -ExecutionPolicy Bypass -File $ScriptPath |
-        ForEach-Object { Write-Status "    $_" "DarkGray" }
-    return ($LASTEXITCODE -eq 0)
-}
-
 function Update-GameDataIndex {
-    $generator = Join-RegressionPath $script:REPO_ROOT "game_data" "generate_game_data_index.ps1"
-    if (-not (Test-Path -LiteralPath $generator -PathType Leaf)) {
-        return $false
-    }
-
-    $pwsh = Get-RegressionCurrentPwshPath
-    & $pwsh -NoProfile -ExecutionPolicy Bypass -File $generator |
-        ForEach-Object { Write-Status "  $_" "DarkGray" }
     $script:GameDataIndex = $null
-    return ($LASTEXITCODE -eq 0)
+    return Update-StandardGameDataIndex -RepoRoot $script:REPO_ROOT
 }
 
 function Try-ExtractLocalGameDataSources {
     param([Parameter(Mandatory = $true)][array]$Deps)
 
-    if ($env:DXX_SKIP_AUTO_EXTRACT_GAME_DATA -eq "1") {
-        return $false
-    }
-
-    $repoRoot = $script:REPO_ROOT
-    $gameDataDir = Join-RegressionPath $repoRoot "game_data"
-    $generator = Join-RegressionPath $gameDataDir "generate_game_data_index.ps1"
-    if (-not (Test-Path -LiteralPath $generator -PathType Leaf)) {
-        return $false
-    }
-
-    $extractors = @(
-        @{
-            Script = Join-RegressionPath $gameDataDir "extract_all_gog.ps1"
-            SourceDir = Join-RegressionPath $gameDataDir "gog installers"
-        },
-        @{
-            Script = Join-RegressionPath $gameDataDir "extract_all_cds.ps1"
-            SourceDir = Join-RegressionPath $gameDataDir "CD images"
-        }
-    )
+    $generator = Join-Path $script:REPO_ROOT 'game_data/generate_game_data_index.ps1'
+    if (-not (Test-Path -LiteralPath $generator -PathType Leaf)) { return $false }
 
     $ranAny = $false
-    foreach ($extractor in $extractors) {
-        if (-not (Test-Path -LiteralPath $extractor.SourceDir -PathType Container)) {
-            continue
-        }
-        $sourceCount = @(Get-ChildItem -LiteralPath $extractor.SourceDir -File -Recurse -ErrorAction SilentlyContinue).Count
-        if ($sourceCount -eq 0) {
-            continue
-        }
-
-        if (-not (Invoke-GameDataExtractionScript -ScriptPath $extractor.Script)) {
-            Write-Status "  WARN: $([System.IO.Path]::GetFileName($extractor.Script)) did not complete cleanly" "Yellow"
-        }
+    foreach ($extractor in (Get-LocalGameDataExtractors -RepoRoot $script:REPO_ROOT)) {
+        Invoke-LocalGameDataExtractor -RepoRoot $script:REPO_ROOT -ScriptPath $extractor
         $ranAny = $true
-
-        Update-GameDataIndex | Out-Null
         $script:GameDataIndex = $null
         $idx = Read-GameDataIndex
         if ($idx -and (Test-GameDataDepsResolvedByIndex -Deps $Deps -Index $idx)) {
