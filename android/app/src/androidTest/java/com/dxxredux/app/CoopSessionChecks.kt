@@ -57,12 +57,14 @@ internal class CoopSessionChecks(
             }
             recent.writeText("""[{"mission":"other", "client_ids":["local"], "slot":5, "level":6}]""")
             firstStrike.resolve("coop_progress.json").writeText(
-                """{"mission":"", "client_ids":["local"], "last_completed_level":2}""",
+                """{"mission":"", "client_ids":["local"], "last_completed_level":2, "timestamp":45}""",
             )
-            check(readRestorableCoopSaves(root, "d1", "", "local").single().slot == 5)
+            check(readRestorableCoopSaves(root, "d1", "", "local", 2).single().slot == 5)
             check(readCoopProgressAsEntry(root, "d1", "", "local")?.level == 2)
+            val progress = readRestorableCoopSaves(root, "d1", "", "local", 3).last()
+            check(progress.type == "checkpoint" && progress.hostedLevel == 3)
             check(older.delete())
-            check(readRestorableCoopSaves(root, "d1", "", "local").isEmpty())
+            check(readRestorableCoopSaves(root, "d1", "", "local", 2).isEmpty())
         } finally {
             root.deleteRecursively()
         }

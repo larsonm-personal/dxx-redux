@@ -62,8 +62,9 @@ internal fun MultiplayerResumeOfferCard(
 }
 
 internal fun multiplayerResumeRestoreLabel(record: MultiplayerResumeRecord): String =
-    when {
-        !record.coopRestoreCheckpointId.isNullOrBlank() -> "Level-start checkpoint"
-        record.coopRestoreSlot != null -> "Save slot ${record.coopRestoreSlot}"
-        else -> "Fresh start"
+    when (val selection = record.restoreSelection) {
+        is CoopRestoreSelection.LevelStart -> "Level-start checkpoint"
+        is CoopRestoreSelection.Slot -> "Save slot ${selection.number}"
+        is CoopRestoreSelection.Progress -> "Continue after level ${selection.completedLevel}"
+        CoopRestoreSelection.Fresh, null -> "Fresh start"
     }

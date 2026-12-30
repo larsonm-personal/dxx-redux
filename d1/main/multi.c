@@ -1478,8 +1478,6 @@ void multi_do_frame(void)
 	coop_arm_auto_restore();
 	coop_try_auto_restore();
 	multi_save_transfer_frame();
-	/* android port: restore inventory from progress checkpoint (Track B) */
-	coop_load_progress_inventory();
 	coop_level_restart_maybe_capture_ready();
 	/* android port: dump control state at coop start for debugging */
 	if (Game_mode & GM_MULTI_COOP) {

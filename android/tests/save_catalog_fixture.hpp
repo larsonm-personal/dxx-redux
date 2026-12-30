@@ -88,6 +88,19 @@ static void test_last_save_set()
 	Game_mode = 0;
 }
 
+static void start_coop(const json &choice)
+{
+	coop_disarm_auto_restore();
+	const auto text = choice.dump();
+	const char *path = "coop_restore_slot.txt";
+	auto file = PHYSFS_openWrite(path);
+	require(file && PHYSFS_writeBytes(file, text.data(), text.size()) == static_cast<PHYSFS_sint64>(text.size()) &&
+	            PHYSFS_close(file),
+	        "write the launcher restore choice");
+	coop_arm_auto_restore();
+	require(!PHYSFS_exists(path), "consume each launcher choice once");
+}
+
 static void test_coop_progress()
 {
 	Mission mission{};
@@ -105,6 +118,11 @@ static void test_coop_progress()
 	coop_write_progress_json();
 	require(PHYSFS_exists("coop_progress_inventory.bin"), "save the host's completed level inventory");
 	host.score = 0;
+	auto file = PHYSFS_openRead("coop_progress.json");
+	char text[1024]{};
+	require(file && PHYSFS_readBytes(file, text, sizeof(text) - 1) > 0 && PHYSFS_close(file), "read progress timestamp");
+	const auto progress = json::parse(text);
+	json choice = { { "kind", "progress" }, { "mission", name }, { "last_completed_level", 2 }, { "timestamp", progress.at("timestamp") } };
 
 	// An unrelated pending restore must survive rejection of this level's inventory
 	coop_recovery_item item{};
@@ -113,14 +131,34 @@ static void test_coop_progress()
 	item.state = COOP_RECOVERY_CREDIT;
 	std::strcpy(item.callsign, "Wing");
 	require(coop_recovery_set_pending(&item, 1), "stage another restore's gear");
-	require(!coop_load_progress_inventory() && !host.score, "progress cannot resume on the completed level");
+	start_coop(choice);
+	require(!host.score, "progress cannot resume on the completed level");
 	require(coop_recovery_apply_pending() && coop_recovery_count() == 1 && coop_recovery_data()[0].id == 42,
 	        "rejected progress leaves pending gear alone");
 
 	Current_level_num = 3;
-	require(coop_load_progress_inventory() && host.score == 7200, "apply progress on the following level");
+	start_coop({ { "kind", "fresh" } });
+	require(!host.score, "fresh starts must skip the matching inventory");
+	auto stale = choice;
+	stale["timestamp"] = 1;
+	start_coop(stale);
+	require(!host.score, "a newer checkpoint cannot silently replace the chosen one");
+	auto other = choice;
+	other["mission"] = "Other";
+	start_coop(other);
+	require(!host.score, "only restore the selected mission");
+	std::strcpy(host.callsign, "Other");
+	require(coop_recovery_set_pending(&item, 1), "stage pending items before host validation");
+	start_coop(choice);
+	require(coop_recovery_apply_pending() && coop_recovery_data()[0].id == 42,
+	        "rejected host leaves pending gear alone");
+	require(!host.score && coop_recovery_count() == 1, "only restore the selected host");
+	std::strcpy(host.callsign, "Pilot");
+	start_coop(choice);
+	require(host.score == 7200 && !coop_auto_restore_pending(), "apply progress on the following level");
 	host.score++;
-	require(!coop_load_progress_inventory() && host.score == 7201, "progress cannot replace later gameplay");
+	coop_arm_auto_restore();
+	require(host.score == 7201, "progress cannot replace later gameplay");
 	Game_mode = 0;
 	Current_mission = nullptr;
 }

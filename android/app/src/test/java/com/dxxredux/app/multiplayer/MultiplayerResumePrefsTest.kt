@@ -44,11 +44,9 @@ class MultiplayerResumePrefsTest {
                 lobbyId = "lobby-1",
                 peerCallsigns = listOf("Miner", "Wing"),
                 peerClientIds = listOf("local-id", "peer-id"),
-                coopRestoreSlot = 7,
-                coopRestoreCheckpointId = null,
+                restoreSelection = CoopRestoreSelection.Slot(7),
                 coopRestoreSaveTime = 99L,
                 coopRestoreLevel = 7,
-                restoreWasSelected = true,
                 hostMigrated = true,
                 clientsCanRequestRewind = true,
             )
@@ -62,7 +60,7 @@ class MultiplayerResumePrefsTest {
     fun coopRestoreSlotFreshSelectionIsExplicitButNotASlot() {
         val filesDir = tempFolder.newFolder()
 
-        writeCoopRestoreChoice(filesDir, "d2", CoopRestoreSelection(7))
+        writeCoopRestoreChoice(filesDir, "d2", CoopRestoreSelection.Slot(7))
 
         assertEquals(7, readCoopRestoreSelection(filesDir, "d2")?.slot)
 
@@ -76,26 +74,25 @@ class MultiplayerResumePrefsTest {
     fun retainedLevelStartSelectionRoundTripsAsTypedChoice() {
         val filesDir = tempFolder.newFolder()
 
-        writeCoopRestoreChoice(filesDir, "d2", CoopRestoreSelection(null, "d2"))
+        writeCoopRestoreChoice(filesDir, "d2", CoopRestoreSelection.LevelStart("d2"))
 
         val selection = readCoopRestoreSelection(filesDir, "d2") ?: error("retained selection missing")
         assertNull(selection.slot)
-        assertEquals("d2", selection.checkpointId)
+        assertEquals(CoopRestoreSelection.LevelStart("d2"), selection)
     }
 
     @Test
     fun resumeRecordRoundTripsRetainedCheckpointChoice() {
         val record =
             hostResumeRecord(level = 6).copy(
-                coopRestoreCheckpointId = "d2",
+                restoreSelection = CoopRestoreSelection.LevelStart("d2"),
                 coopRestoreLevel = 6,
-                restoreWasSelected = true,
             )
 
         val decoded = decodeMultiplayerResumeRecord(encodeMultiplayerResumeRecord(record))
 
         assertEquals(record, decoded)
-        assertEquals("d2", decoded?.coopRestoreSelection()?.checkpointId)
+        assertEquals(CoopRestoreSelection.LevelStart("d2"), decoded?.restoreSelection)
         assertEquals("Level-start checkpoint", decoded?.let(::multiplayerResumeRestoreLabel))
     }
 
@@ -113,8 +110,7 @@ class MultiplayerResumePrefsTest {
         val resolved = resolveCoopHostResumeRecord(record, listOf(retained, level7))
 
         assertEquals(7, resolved.levelNum)
-        assertEquals(level7.slot, resolved.coopRestoreSlot)
-        assertNull(resolved.coopRestoreCheckpointId)
+        assertEquals(level7.slot, resolved.restoreSelection?.slot)
         assertEquals("Save slot ${level7.slot}", multiplayerResumeRestoreLabel(resolved))
     }
 
@@ -123,16 +119,15 @@ class MultiplayerResumePrefsTest {
         val level7 = coopSave(level = 7, timestamp = 200L)
         val stale =
             hostResumeRecord(level = 6).copy(
-                coopRestoreSlot = 5,
+                restoreSelection = CoopRestoreSelection.Slot(5),
                 coopRestoreSaveTime = 100L,
                 coopRestoreLevel = 6,
-                restoreWasSelected = true,
             )
 
         val resolved = resolveCoopHostResumeRecord(stale, listOf(level7))
 
         assertEquals(7, resolved.levelNum)
-        assertEquals(level7.slot, resolved.coopRestoreSlot)
+        assertEquals(level7.slot, resolved.restoreSelection?.slot)
     }
 
     @Test
@@ -146,13 +141,12 @@ class MultiplayerResumePrefsTest {
         val level7 = coopSave(level = 7, timestamp = 200L)
         val typed =
             hostResumeRecord(level = 6).copy(
-                coopRestoreCheckpointId = "d2",
-                restoreWasSelected = true,
+                restoreSelection = CoopRestoreSelection.LevelStart("d2"),
             )
-        val fresh = hostResumeRecord(level = 6).copy(restoreWasSelected = true)
+        val fresh = hostResumeRecord(level = 6).copy(restoreSelection = CoopRestoreSelection.Fresh)
 
-        assertEquals(level7.slot, resolveCoopHostResumeRecord(typed, listOf(level7, retained)).coopRestoreSlot)
-        assertEquals(level7.slot, resolveCoopHostResumeRecord(fresh, listOf(level7, retained)).coopRestoreSlot)
+        assertEquals(level7.slot, resolveCoopHostResumeRecord(typed, listOf(level7, retained)).restoreSelection?.slot)
+        assertEquals(level7.slot, resolveCoopHostResumeRecord(fresh, listOf(level7, retained)).restoreSelection?.slot)
     }
 
     @Test
@@ -161,23 +155,25 @@ class MultiplayerResumePrefsTest {
         val latest = coopSave(level = -1, timestamp = 300L).copy(slot = 8)
         val record =
             hostResumeRecord(level = 7).copy(
-                coopRestoreSlot = oldSave.slot,
+                restoreSelection = CoopRestoreSelection.Slot(oldSave.slot),
                 coopRestoreSaveTime = oldSave.timestamp,
                 coopRestoreLevel = oldSave.level,
-                restoreWasSelected = true,
             )
 
         val resolved = resolveCoopHostResumeRecord(record, listOf(oldSave, latest))
 
         assertEquals(-1, resolved.levelNum)
-        assertEquals(latest.slot, resolved.coopRestoreSlot)
+        assertEquals(latest.slot, resolved.restoreSelection?.slot)
         assertEquals(latest.timestamp, resolved.coopRestoreSaveTime)
     }
 
     @Test
     fun freshResumeWithoutSavesKeepsItsLevel() {
         val record = hostResumeRecord(level = 6)
-        assertEquals(record, resolveCoopHostResumeRecord(record.copy(restoreWasSelected = true), emptyList()))
+        assertEquals(
+            record,
+            resolveCoopHostResumeRecord(record.copy(restoreSelection = CoopRestoreSelection.Fresh), emptyList()),
+        )
     }
 
     @Test
@@ -200,13 +196,13 @@ class MultiplayerResumePrefsTest {
                 }
                 """.trimIndent(),
             )
-            return readRestorableCoopSaves(dir, "d1", "", "local")
+            return readRestorableCoopSaves(dir, "d1", "", "local", 7)
         }
 
         val entry = offers("\"default\"").single()
         assertEquals("", entry.mission)
         writeCoopRestoreChoice(dir, "d1", entry.restoreSelection())
-        assertEquals(CoopRestoreSelection(null, "default"), readCoopRestoreSelection(dir, "d1"))
+        assertEquals(CoopRestoreSelection.LevelStart("default"), readCoopRestoreSelection(dir, "d1"))
         assertTrue(offers("null").isEmpty())
         assertTrue(offers("5").isEmpty())
         save.writeBytes(byteArrayOf(7))
@@ -311,13 +307,13 @@ class MultiplayerResumePrefsTest {
         progress.parentFile?.mkdirs()
 
         fun readProgress() = readCoopProgressAsEntry(dir, "d2", "d2", "local")
-        progress.writeText("""{"mission":"D2","last_completed_level":5,"client_ids":["peer"]}""")
+        progress.writeText("""{"mission":"D2","timestamp":123,"last_completed_level":5,"client_ids":["peer"]}""")
         assertNull(readProgress())
-        progress.writeText("""{"mission":"other","last_completed_level":6,"client_ids":["local"]}""")
+        progress.writeText("""{"mission":"other","timestamp":123,"last_completed_level":6,"client_ids":["local"]}""")
         assertNull(readProgress())
-        progress.writeText("""{"mission":"D2","last_completed_level":7,"client_ids":["local"]}""")
+        progress.writeText("""{"mission":"D2","timestamp":123,"last_completed_level":7,"client_ids":["local"]}""")
         assertEquals(7, readProgress()?.level)
-        progress.writeText("""{"mission":"D2","last_completed_level":8}""")
+        progress.writeText("""{"mission":"D2","timestamp":123,"last_completed_level":8}""")
         assertEquals(8, readProgress()?.level)
     }
 
@@ -337,12 +333,43 @@ class MultiplayerResumePrefsTest {
                 isLan = true,
             )
         assertTrue(launch.canLoadLevelInParallel(null))
-        assertTrue(launch.canLoadLevelInParallel(CoopRestoreSelection(null)))
-        assertFalse(launch.canLoadLevelInParallel(CoopRestoreSelection(0)))
-        assertFalse(launch.canLoadLevelInParallel(CoopRestoreSelection(null, "retained")))
+        assertTrue(launch.canLoadLevelInParallel(CoopRestoreSelection.Fresh))
+        assertFalse(launch.canLoadLevelInParallel(CoopRestoreSelection.Progress("", 3, 100)))
+        assertFalse(launch.canLoadLevelInParallel(CoopRestoreSelection.Slot(0)))
+        assertFalse(launch.canLoadLevelInParallel(CoopRestoreSelection.LevelStart("retained")))
         assertFalse(launch.copy(hostObserver = true).canLoadLevelInParallel(null))
         assertFalse(launch.copy(mode = "anarchy").canLoadLevelInParallel(null))
         assertFalse(launch.copy(isLan = false).canLoadLevelInParallel(null))
+    }
+
+    @Test
+    fun progressResumesOnFollowingLevelAndIdentifiesTheSelectedSnapshot() {
+        val dir = tempFolder.newFolder()
+        val root = dir.resolve("d1x-redux").also { it.mkdirs() }
+        val progress = root.resolve("coop_progress.json")
+        val data = """{"mission":"","timestamp":4000000000,"last_completed_level":4,"client_ids":["local"]}"""
+        progress.writeText(data)
+        assertTrue(readRestorableCoopSaves(dir, "d1", "", "local", 4).isEmpty())
+        val entry = readRestorableCoopSaves(dir, "d1", "", "local", 5).single()
+        assertEquals(entry, initialCoopSaveSelection(listOf(entry)))
+        assertEquals(5, entry.hostedLevel)
+        val choice = CoopRestoreSelection.Progress("", 4, 4000000000L)
+        assertEquals(choice, entry.restoreSelection())
+        val record = resolveCoopHostResumeRecord(hostResumeRecord(4).copy(game = "d1", mission = ""), listOf(entry))
+        assertEquals(choice, record.restoreSelection)
+        assertEquals(5, record.levelNum)
+        assertEquals(record, decodeMultiplayerResumeRecord(encodeMultiplayerResumeRecord(record)))
+        writeCoopRestoreChoice(dir, "d1", record.restoreSelection)
+        assertEquals(choice, readCoopRestoreSelection(dir, "d1"))
+
+        fun warning() = CoopSaveCompatibility.hostWarning(dir, "d1", "")
+        assertEquals(CoopSaveCompatibility.WARNING, warning())
+        val revision = CoopSaveCompatibility.hostRevision(dir, "d1", "")
+        root.resolve("coop_progress_inventory.bin").writeText("gear")
+        assertNull(warning())
+        assertFalse(revision == CoopSaveCompatibility.hostRevision(dir, "d1", ""))
+        progress.writeText(data.replace("4000000000", "4000000001"))
+        assertEquals(CoopSaveCompatibility.WARNING, warning())
     }
 
     @Test
@@ -354,14 +381,17 @@ class MultiplayerResumePrefsTest {
         fun selection() = readCoopRestoreSelection(dir, "d1")
         assertNull(selection())
         file.writeText("-1")
-        assertEquals(CoopRestoreSelection(null), selection())
+        assertEquals(CoopRestoreSelection.Fresh, selection())
         file.writeText("9")
-        assertEquals(CoopRestoreSelection(9), selection())
+        assertEquals(CoopRestoreSelection.Slot(9), selection())
         for (bad in listOf(
             "10",
             "-2",
             "{",
             """{"kind":"slot"}""",
+            """{"kind":"progress","mission":"","last_completed_level":0,"timestamp":1}""",
+            """{"kind":"progress","mission":"","last_completed_level":2,"timestamp":"10"}""",
+            """{"kind":"progress","mission":"","last_completed_level":2}""",
             """{"kind":"slot","slot":1.5}""",
             """{"kind":"slot","slot":4294967297}""",
             """{"kind":"level_start_highest","checkpoint_id":42}""",
@@ -369,6 +399,7 @@ class MultiplayerResumePrefsTest {
         )) {
             file.writeText(bad)
             assertNull(selection())
+            assertEquals(CoopSaveCompatibility.WARNING, CoopSaveCompatibility.hostWarning(dir, "d1", ""))
         }
     }
 
@@ -396,7 +427,7 @@ class MultiplayerResumePrefsTest {
     }
 
     @Test
-    fun restoreSaveForHostedLevelRequiresMatchingFullSave() {
+    fun restoreRequiresMatchingHostedLevel() {
         val save =
             CoopSaveEntry(
                 slot = 5,
@@ -410,6 +441,8 @@ class MultiplayerResumePrefsTest {
         assertEquals(save, restoreSaveForHostedLevel(save, 4))
         assertNull(restoreSaveForHostedLevel(save, 5))
         assertNull(restoreSaveForHostedLevel(checkpoint, 4))
+        assertEquals(checkpoint, restoreSaveForHostedLevel(checkpoint, 5))
+        assertEquals("5", coopLevelTextAfterSaveSelection("1", checkpoint))
         assertNull(restoreSaveForHostedLevel(null, 4))
     }
 
@@ -448,8 +481,7 @@ class MultiplayerResumePrefsTest {
         val resumed = resolveCoopHostResumeRecord(hostResumeRecord(level = 8), listOf(save))
         assertEquals(1, resumed.levelNum)
         assertEquals(-2, resumed.coopRestoreLevel)
-        assertEquals(5, resumed.coopRestoreSlot)
-        assertTrue(resumed.restoreWasSelected)
+        assertEquals(5, resumed.restoreSelection?.slot)
         assertEquals(
             1,
             resumed

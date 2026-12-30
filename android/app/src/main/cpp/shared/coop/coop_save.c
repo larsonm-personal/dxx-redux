@@ -2031,9 +2031,8 @@ static void coop_write_progress_inventory_file(const char *filename)
 	              Current_level_num, num);
 }
 
-static int coop_progress_restore_attempted_level = 0;
-
-int coop_load_progress_inventory(void)
+/* Restore the host's own inventory and remember the other players for rejoin */
+static int coop_load_progress_inventory(void)
 {
 	PHYSFS_file *fp;
 	char scoped_inventory[PATH_MAX];
@@ -2053,14 +2052,6 @@ int coop_load_progress_inventory(void)
 	const char *host_callsign;
 	const char *host_client_id;
 	int valid;
-
-	if (coop_progress_restore_attempted_level == Current_level_num)
-		return 0;
-
-	if (!(Game_mode & GM_MULTI_COOP))
-		return 0;
-	if (!multi_i_am_master())
-		return 0;
 
 	fp = NULL;
 	if (state_android_build_coop_sidecar_filename(
@@ -2147,7 +2138,6 @@ int coop_load_progress_inventory(void)
 			continue;
 		coop_remember_absent_record(&records[i], level);
 	}
-	coop_progress_restore_attempted_level = Current_level_num;
 	COOP_SAVE_LOG(CON_NORMAL, "coop_save: loaded progress inventory (L%d, %d records, host_restored=1, %d absent)\n",
 	              level, (int) num, coop_num_absent);
 	return 1;
@@ -2228,58 +2218,13 @@ static fix64 coop_auto_restore_armed_at = 0;
 static int coop_auto_restore_wait_log_second = -1;
 static int coop_auto_restore_attempted = 0;
 
-static int coop_read_restore_slot_file(void)
-{
-	PHYSFS_file *fp;
-	char buf[128];
-	PHYSFS_sint64 len;
-	int slot;
-	char *end;
-	long parsed;
-
-	fp = PHYSFS_openRead("coop_restore_slot.txt");
-	if (!fp)
-		return -1;
-
-	len = PHYSFS_fileLength(fp);
-	if (len <= 0 || len >= (PHYSFS_sint64) sizeof(buf)) {
-		PHYSFS_close(fp);
-		PHYSFS_delete("coop_restore_slot.txt");
-		return -1;
-	}
-
-	PHYSFS_read(fp, buf, len, 1);
-	PHYSFS_close(fp);
-	PHYSFS_delete("coop_restore_slot.txt");
-
-	buf[len] = '\0';
-	if (strstr(buf, "\"kind\":\"level_start_highest\"") ||
-	    strstr(buf, "\"kind\": \"level_start_highest\""))
-		return -2;
-	if (strstr(buf, "\"kind\":\"fresh\"") ||
-	    strstr(buf, "\"kind\": \"fresh\""))
-		return -1;
-	if (strstr(buf, "\"slot\":"))
-		memmove(buf, strstr(buf, "\"slot\":") + 7,
-		        strlen(strstr(buf, "\"slot\":") + 7) + 1);
-	parsed = strtol(buf, &end, 10);
-	while (*end == ' ' || *end == '}' || *end == '\r' || *end == '\n')
-		end++;
-	if (end == buf || *end != '\0')
-		return -1;
-	slot = (int) parsed;
-	if (slot < -2 || slot > 9)
-		return -1;
-	return slot;
-}
-
 void coop_arm_auto_restore(void)
 {
 	char filename[PATH_MAX];
 	uint gid;
 	int slot;
 
-	if (coop_auto_restore_attempted)
+	if (coop_auto_restore_attempted || !Current_mission || !Current_mission_filename || !Current_level_num)
 		return;
 	coop_auto_restore_attempted = 1;
 
@@ -2298,42 +2243,42 @@ void coop_arm_auto_restore(void)
 		return;
 	}
 
-	slot = coop_read_restore_slot_file();
-	if (slot == -1) {
-		coop_auto_restore_log_no_slot();
-		return;
-	}
-	if (slot == -2) {
-		if (!state_android_build_coop_sidecar_filename(
-		        filename, PATH_MAX, "level_start_highest.sav") ||
-		    !PHYSFSX_exists(filename, 0)) {
-			coop_auto_restore_log_slot_not_viable(slot);
+	slot = coop_read_restore_choice(Current_mission_filename, Current_level_num);
+	switch (slot) {
+		case COOP_RESTORE_FRESH:
+			coop_auto_restore_log_no_slot();
 			return;
-		}
-		coop_auto_restore_slot = slot;
-		coop_auto_restore_game_id = COOP_AUTOSAVE_GAME_ID;
-		coop_auto_restore_armed = 1;
-		coop_auto_restore_armed_at = timer_query();
-		coop_restore_status_waiting();
-		coop_auto_restore_log_armed(slot, coop_auto_restore_game_id);
-		return;
-	}
-
-	state_android_build_save_filename(filename, PATH_MAX, slot, 1, 0);
-	if (slot >= COOP_AUTOSAVE_SLOT_FIRST && slot < COOP_AUTOSAVE_SLOT_FIRST + COOP_AUTOSAVE_SLOT_COUNT) {
-		state_android_build_coop_autosave_filename(filename, PATH_MAX, slot);
-		gid = state_get_game_id(filename);
-		coop_auto_restore_trace("try autosave file '%s' game_id=%u", filename, gid);
-	} else
-		gid = 0;
-	if (!gid) {
-		state_android_build_save_filename(filename, PATH_MAX, slot, 1, 0);
-		gid = state_get_game_id(filename);
-		coop_auto_restore_trace("try callsign file '%s' game_id=%u", filename, gid);
-	}
-	if (!gid) {
-		coop_auto_restore_log_slot_not_viable(slot);
-		return;
+		case COOP_RESTORE_INVALID:
+			coop_restore_status_failed();
+			return;
+		case COOP_RESTORE_PROGRESS:
+			if (!coop_load_progress_inventory())
+				coop_restore_status_failed();
+			return;
+		case COOP_RESTORE_LEVEL_START:
+			if (!state_android_build_coop_sidecar_filename(filename, sizeof(filename), "level_start_highest.sav") ||
+			    !PHYSFSX_exists(filename, 0)) {
+				coop_auto_restore_log_slot_not_viable(slot);
+				return;
+			}
+			gid = COOP_AUTOSAVE_GAME_ID;
+			break;
+		default:
+			gid = 0;
+			if (slot >= COOP_AUTOSAVE_SLOT_FIRST && slot < COOP_AUTOSAVE_SLOT_FIRST + COOP_AUTOSAVE_SLOT_COUNT) {
+				state_android_build_coop_autosave_filename(filename, sizeof(filename), slot);
+				gid = state_get_game_id(filename);
+				coop_auto_restore_trace("try autosave file '%s' game_id=%u", filename, gid);
+			}
+			if (!gid) {
+				state_android_build_save_filename(filename, sizeof(filename), slot, 1, 0);
+				gid = state_get_game_id(filename);
+				coop_auto_restore_trace("try callsign file '%s' game_id=%u", filename, gid);
+			}
+			if (!gid) {
+				coop_auto_restore_log_slot_not_viable(slot);
+				return;
+			}
 	}
 
 	coop_auto_restore_slot = slot;
@@ -2395,7 +2340,7 @@ void coop_try_auto_restore(void)
 
 	coop_auto_restore_armed = 0;
 	coop_level_restart_note_restore_begin();
-	if (coop_auto_restore_slot == -2) {
+	if (coop_auto_restore_slot == COOP_RESTORE_LEVEL_START) {
 		if (!coop_level_restart_load_retained_and_request())
 			coop_restore_status_failed();
 		return;
@@ -2428,5 +2373,4 @@ void coop_disarm_auto_restore(void)
 #ifdef __ANDROID__
 	multi_reset_coop_restore_status();
 #endif
-	coop_progress_restore_attempted_level = 0;
 }

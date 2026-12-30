@@ -234,17 +234,18 @@ void coop_apply_record_to_player(int pnum, const coop_player_record *rec,
  * Also writes coop_progress_inventory.bin as a binary sidecar. */
 void coop_write_progress_json(void);
 
-/* Load progress inventory from coop_progress_inventory.bin.
- * Populates the absent list for other players; directly restores the
- * host's own inventory. Returns 1 if inventory was loaded, 0 otherwise.
- * Only loads if the mission matches and level_num == Current_level_num - 1.
- * Called once at coop game start (one-shot gate). */
-int coop_load_progress_inventory(void);
-
 /* --- auto-restore (Phase 4) --- */
 
-/* Check for a viable auto-save for the current mission and arm the
- * auto-restore if found. Called once when a coop game starts. */
+/* The launcher selects a slot (0-9) or one of these alternatives */
+enum {
+	COOP_RESTORE_FRESH = -1,
+	COOP_RESTORE_LEVEL_START = -2,
+	COOP_RESTORE_PROGRESS = -3,
+	COOP_RESTORE_INVALID = -4
+};
+int coop_read_restore_choice(const char *mission, int level);
+
+/* Consume the host's selection once when a coop game starts */
 void coop_arm_auto_restore(void);
 int coop_auto_restore_pending(void);
 

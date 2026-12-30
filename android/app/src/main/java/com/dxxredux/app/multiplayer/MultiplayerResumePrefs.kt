@@ -2,6 +2,8 @@ package com.dxxredux.app.multiplayer
 
 import android.content.Context
 import com.dxxredux.app.lobby.LanLobbyAnnounce
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -37,11 +39,9 @@ internal data class MultiplayerResumeRecord(
     val lobbyId: String? = null,
     val peerCallsigns: List<String> = emptyList(),
     val peerClientIds: List<String> = emptyList(),
-    val coopRestoreSlot: Int? = null,
-    val coopRestoreCheckpointId: String? = null,
+    val restoreSelection: CoopRestoreSelection? = null,
     val coopRestoreSaveTime: Long? = null,
     val coopRestoreLevel: Int? = null,
-    val restoreWasSelected: Boolean = false,
     val hostMigrated: Boolean = false,
     val clientsCanRequestRewind: Boolean = false,
     val restrictNonCoopFovToBase: Boolean = false,
@@ -91,6 +91,19 @@ internal fun MultiplayerResumeRecord.toHostSettings(): HostGameSettings =
         restrictNonCoopFovToBase = restrictNonCoopFovToBase,
     )
 
+internal suspend fun MultiplayerResumeRecord.prepareHostResume(context: Context): HostGameSettings? =
+    withContext(Dispatchers.IO) {
+        try {
+            writeCoopRestoreChoice(context.filesDir, game, restoreSelection)
+            toHostSettings().also { HostGameDefaults.save(context, it) }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            com.dxxredux.app.LauncherDebugLog
+                .log("Could not prepare host resume: ${e.message}")
+            null
+        }
+    }
+
 internal fun MultiplayerResumeRecord.matchesOnlineLobby(lobby: LobbyInfo): Boolean {
     if (!isClientOnlineCoop()) return false
     val savedLobbyId = lobbyId
@@ -131,11 +144,9 @@ internal fun encodeMultiplayerResumeRecord(record: MultiplayerResumeRecord): Str
         .putNullable("lobby_id", record.lobbyId)
         .put("peer_callsigns", record.peerCallsigns.toJsonArray())
         .put("peer_client_ids", record.peerClientIds.toJsonArray())
-        .putNullable("coop_restore_slot", record.coopRestoreSlot)
-        .putNullable("coop_restore_checkpoint_id", record.coopRestoreCheckpointId)
+        .putNullable("restore", record.restoreSelection?.toJson())
         .putNullable("coop_restore_save_time", record.coopRestoreSaveTime)
         .putNullable("coop_restore_level", record.coopRestoreLevel)
-        .put("restore_was_selected", record.restoreWasSelected)
         .put("host_migrated", record.hostMigrated)
         .put("clients_can_request_rewind", record.clientsCanRequestRewind)
         .put("restrict_noncoop_fov_to_base", record.restrictNonCoopFovToBase)
@@ -181,11 +192,9 @@ internal fun decodeMultiplayerResumeRecord(raw: String?): MultiplayerResumeRecor
             lobbyId = json.optNullableString("lobby_id"),
             peerCallsigns = json.optStringList("peer_callsigns"),
             peerClientIds = json.optStringList("peer_client_ids"),
-            coopRestoreSlot = json.optNullableInt("coop_restore_slot"),
-            coopRestoreCheckpointId = json.optNullableString("coop_restore_checkpoint_id"),
+            restoreSelection = json.optJSONObject("restore")?.let { CoopRestoreSelection.fromJson(it) },
             coopRestoreSaveTime = json.optNullableLong("coop_restore_save_time"),
             coopRestoreLevel = json.optNullableInt("coop_restore_level"),
-            restoreWasSelected = json.optBoolean("restore_was_selected", false),
             hostMigrated = json.optBoolean("host_migrated", false),
             clientsCanRequestRewind = json.optBoolean("clients_can_request_rewind", false),
             restrictNonCoopFovToBase = json.optBoolean("restrict_noncoop_fov_to_base", false),
@@ -265,92 +274,37 @@ internal object MultiplayerResumePrefs {
                 lobbyId = lobby?.lobbyId,
                 peerCallsigns = lobby?.players?.map { it.callsign }.orEmpty(),
                 peerClientIds = lobby?.players?.map { it.playerId }.orEmpty(),
-                coopRestoreSlot = restoreSelection?.slot,
-                coopRestoreCheckpointId = restoreSelection?.checkpointId,
+                restoreSelection = restoreSelection,
                 coopRestoreLevel = info.levelNum.takeIf { restoreSelection != null },
-                restoreWasSelected = restoreSelection != null,
-            ),
-        )
-    }
-
-    fun saveRestoreSelection(
-        context: Context,
-        game: String,
-        selectedSave: CoopSaveEntry?,
-        levelNum: Int? = null,
-    ) {
-        val current = load(context) ?: return
-        if (current.game != game || current.mode != "coop") return
-        val restoreSlot = selectedSave?.slot?.takeIf { it >= 0 }
-        val restoreCheckpointId = selectedSave?.checkpointId
-        save(
-            context,
-            current.copy(
-                updatedAtMs = System.currentTimeMillis(),
-                levelNum = levelNum ?: selectedSave?.hostedLevel ?: current.levelNum,
-                coopRestoreSlot = restoreSlot,
-                coopRestoreCheckpointId = restoreCheckpointId,
-                coopRestoreSaveTime =
-                    selectedSave?.timestamp?.takeIf {
-                        restoreSlot != null || restoreCheckpointId != null
-                    },
-                coopRestoreLevel =
-                    selectedSave?.level?.takeIf {
-                        restoreSlot != null || restoreCheckpointId != null
-                    },
-                restoreWasSelected = true,
             ),
         )
     }
 }
-
-internal fun MultiplayerResumeRecord.coopRestoreSelection(): CoopRestoreSelection? =
-    when {
-        !coopRestoreCheckpointId.isNullOrBlank() -> CoopRestoreSelection(null, coopRestoreCheckpointId)
-        coopRestoreSlot != null -> CoopRestoreSelection(coopRestoreSlot)
-        restoreWasSelected -> CoopRestoreSelection(null)
-        else -> null
-    }
 
 internal fun resolveCoopHostResumeRecord(
     record: MultiplayerResumeRecord,
     coopSaves: List<CoopSaveEntry>,
 ): MultiplayerResumeRecord {
     if (record.role != "host" || record.mode != "coop") return record
-    val restorable = coopSaves.filter { it.type == "full_save" || it.type == "level_start_highest" }
     // Quick resume follows the latest progress, independent of the previous lobby selection
-    val selected =
-        restorable.maxByOrNull { it.timestamp }
-            ?: return record.copy(
-                coopRestoreSlot = null,
-                coopRestoreCheckpointId = null,
-                coopRestoreSaveTime = null,
-                coopRestoreLevel = null,
-                restoreWasSelected = false,
-            )
+    val selected = coopSaves.maxByOrNull { it.timestamp }
     return record.copy(
-        levelNum = selected.hostedLevel,
-        coopRestoreSlot = selected.slot.takeIf { it >= 0 },
-        coopRestoreCheckpointId = selected.checkpointId,
-        coopRestoreSaveTime = selected.timestamp,
-        coopRestoreLevel = selected.level,
-        restoreWasSelected = true,
+        levelNum = selected?.hostedLevel ?: record.levelNum,
+        restoreSelection = selected?.restoreSelection(),
+        coopRestoreSaveTime = selected?.timestamp,
+        coopRestoreLevel = selected?.level,
     )
 }
 
-internal fun resolveCoopHostResumeRecord(
+internal suspend fun resolveCoopHostResumeRecord(
     context: Context,
     record: MultiplayerResumeRecord,
 ): MultiplayerResumeRecord {
     if (record.role != "host" || record.mode != "coop") return record
-    val saves =
-        readRestorableCoopSaves(
-            context.filesDir,
-            record.game,
-            record.mission,
-            ClientIdentity.getInstallationId(context),
-        )
-    return resolveCoopHostResumeRecord(record, saves)
+    val catalog = MissionCatalog.load(context, record.game)
+    val options = CoopSaveOptions.load(context, record.game, record.mission, record.mode, catalog)
+    val compatible = options.saves.filter { options.warnings[it] == null }
+    return resolveCoopHostResumeRecord(record, compatible)
 }
 
 private fun JSONObject.putNullable(

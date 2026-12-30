@@ -1,5 +1,6 @@
 package com.dxxredux.app.multiplayer
 
+import com.dxxredux.app.AtomicFilePublication
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -23,11 +24,21 @@ internal data class CoopSaveEntry(
     val secretAreaNumber: Int?
         get() = if (game == "d2" && type == "full_save" && slot in 0..9 && level in -127..-1) -level else null
 
-    fun restoreSelection() = CoopRestoreSelection(slot.takeIf { it >= 0 }, checkpointId)
+    fun restoreSelection(): CoopRestoreSelection =
+        when {
+            type == "checkpoint" -> CoopRestoreSelection.Progress(mission, level, timestamp)
+            checkpointId != null -> CoopRestoreSelection.LevelStart(checkpointId)
+            else -> CoopRestoreSelection.Slot(slot)
+        }
 
-    // Network startup loads a normal mine before applying the selected full save
+    // Progress describes the completed level. A secret save needs a normal mine before restore
     val hostedLevel: Int
-        get() = if (secretAreaNumber != null) 1 else level
+        get() =
+            when {
+                type == "checkpoint" -> level + 1
+                secretAreaNumber != null -> 1
+                else -> level
+            }
 }
 
 internal fun coopGameDirectory(
@@ -50,7 +61,7 @@ private fun JSONObject.strings(
     return List(values.length()) { values.optString(it, fallback) }
 }
 
-private fun coopSidecar(
+internal fun coopSidecar(
     directory: File,
     mission: String?,
     name: String,
@@ -111,43 +122,98 @@ internal fun readRestorableCoopSaves(
     game: String,
     mission: String,
     myClientId: String,
+    lastLevel: Int,
 ): List<CoopSaveEntry> =
     readCoopAutosaveHistory(filesDir, game, myClientId, mission) +
-        readCoopLevelStartCheckpointsForClient(filesDir, game, mission, myClientId)
+        readCoopLevelStartCheckpointsForClient(filesDir, game, mission, myClientId) +
+        listOfNotNull(
+            readCoopProgressAsEntry(filesDir, game, mission, myClientId)?.takeIf { it.hostedLevel in 1..lastLevel },
+        )
 
-internal data class CoopRestoreSelection(
-    val slot: Int?,
-    val checkpointId: String? = null,
-)
+/** One explicit host choice. Keep the JSON in sync with coop_restore_choice.cpp. */
+internal sealed interface CoopRestoreSelection {
+    data object Fresh : CoopRestoreSelection
 
-/** LAN hosts restoring either a save slot or a retained level start require serialized admission. */
+    data class Slot(
+        val number: Int,
+    ) : CoopRestoreSelection
+
+    data class LevelStart(
+        val id: String,
+    ) : CoopRestoreSelection
+
+    data class Progress(
+        val mission: String,
+        val completedLevel: Int,
+        val timestamp: Long,
+    ) : CoopRestoreSelection
+
+    val slot: Int? get() = (this as? Slot)?.number
+
+    fun toJson(): JSONObject =
+        JSONObject().apply {
+            when (val selection = this@CoopRestoreSelection) {
+                Fresh -> {
+                    put("kind", "fresh")
+                }
+
+                is Slot -> {
+                    put("kind", "slot")
+                    put("slot", selection.number)
+                }
+
+                is LevelStart -> {
+                    put("kind", "level_start_highest")
+                    put("checkpoint_id", selection.id)
+                }
+
+                is Progress -> {
+                    put("kind", "progress")
+                    put("mission", selection.mission)
+                    put("last_completed_level", selection.completedLevel)
+                    put("timestamp", selection.timestamp)
+                }
+            }
+        }
+
+    companion object {
+        fun fromJson(json: JSONObject): CoopRestoreSelection? =
+            when (json.optString("kind")) {
+                "fresh" -> Fresh
+                "slot" -> json.saveSlot()?.let(::Slot)
+                "level_start_highest" -> json.checkpointId()?.let(::LevelStart)
+                "progress" -> readProgress(json)
+                else -> null
+            }
+
+        fun readProgress(json: JSONObject): Progress? {
+            val mission = json.opt("mission") as? String ?: return null
+            val level = json.opt("last_completed_level") as? Int ?: return null
+            val savedTime = json.opt("timestamp") as? Number ?: return null
+            if (savedTime !is Int && savedTime !is Long) return null
+            val timestamp = savedTime.toLong()
+            if (level !in 1 until Int.MAX_VALUE || timestamp <= 0) return null
+            return Progress(mission, level, timestamp)
+        }
+    }
+}
+
+/** Only a fresh LAN co-op game can load in parallel with the host. */
 internal fun GameLaunchInfo.canLoadLevelInParallel(restore: CoopRestoreSelection?): Boolean =
-    isLan && mode == "coop" && !hostObserver && restore?.slot == null && restore?.checkpointId == null
+    isLan && mode == "coop" && !hostObserver && (restore == null || restore == CoopRestoreSelection.Fresh)
 
-/** The engine reads one explicit choice per game. No selection means start fresh. */
+internal fun coopRestoreChoiceFile(
+    filesDir: File,
+    game: String,
+): File = File(coopGameDirectory(filesDir, game), "coop_restore_slot.txt")
+
 internal fun writeCoopRestoreChoice(
     filesDir: File,
     game: String,
     selection: CoopRestoreSelection?,
 ) {
-    val choice = JSONObject()
-    when {
-        selection?.checkpointId != null -> {
-            choice.put("kind", "level_start_highest")
-            choice.put("checkpoint_id", selection.checkpointId)
-        }
-
-        selection?.slot != null -> {
-            choice.put("kind", "slot").put("slot", selection.slot)
-        }
-
-        else -> {
-            choice.put("kind", "fresh")
-        }
-    }
-    val dir = coopGameDirectory(filesDir, game)
-    dir.mkdirs()
-    File(dir, "coop_restore_slot.txt").writeText(choice.toString())
+    val file = coopRestoreChoiceFile(filesDir, game)
+    AtomicFilePublication.writeUtf8(file, (selection ?: CoopRestoreSelection.Fresh).toJson().toString())
 }
 
 /** A missing or unreadable choice differs from an explicit fresh start. Also accept legacy numeric slots. */
@@ -155,22 +221,14 @@ internal fun readCoopRestoreSelection(
     filesDir: File,
     game: String,
 ): CoopRestoreSelection? {
-    val file = File(coopGameDirectory(filesDir, game), "coop_restore_slot.txt")
+    val file = coopRestoreChoiceFile(filesDir, game)
     if (!file.isFile) return null
     return try {
         val text = file.readText().trim()
-        if (!text.startsWith("{")) {
-            return when (val slot = text.toIntOrNull() ?: return null) {
-                in 0..9 -> CoopRestoreSelection(slot)
-                -1 -> CoopRestoreSelection(null)
-                else -> null
-            }
-        }
-        val json = JSONObject(text)
-        when (json.optString("kind")) {
-            "slot" -> json.saveSlot()?.let { CoopRestoreSelection(it) }
-            "level_start_highest" -> json.checkpointId()?.let { CoopRestoreSelection(null, it) }
-            "fresh" -> CoopRestoreSelection(null)
+        when (val slot = text.toIntOrNull()) {
+            null -> CoopRestoreSelection.fromJson(JSONObject(text))
+            in 0..9 -> CoopRestoreSelection.Slot(slot)
+            -1 -> CoopRestoreSelection.Fresh
             else -> null
         }
     } catch (_: Exception) {
@@ -186,6 +244,7 @@ internal fun initialCoopSaveSelection(
     if (requestedSave != null) return coopSaves.firstOrNull { it == requestedSave }
     return coopSaves.filter { it.type == "full_save" }.maxByOrNull { it.timestamp }
         ?: coopSaves.filter { it.type == "level_start_highest" }.maxByOrNull { it.timestamp }
+        ?: coopSaves.firstOrNull { it.type == "checkpoint" }
 }
 
 internal fun restoreSaveForHostedLevel(
@@ -193,7 +252,7 @@ internal fun restoreSaveForHostedLevel(
     levelNum: Int,
 ): CoopSaveEntry? =
     selectedSave?.takeIf {
-        (it.slot >= 0 || it.checkpointId != null) && it.hostedLevel == levelNum
+        it.hostedLevel == levelNum && (it.slot in 0..9 || it.checkpointId != null || it.type == "checkpoint")
     }
 
 internal data class CoopLevelStart(
@@ -282,21 +341,19 @@ internal fun readCoopProgressAsEntry(
     if (!file.isFile) return null
     return try {
         val json = JSONObject(file.readText())
-        val savedMission = json.optString("mission", "")
-        if (!savedMission.equals(mission, ignoreCase = true)) return null
-        val level = json.optInt("last_completed_level", 0)
-        if (level <= 0) return null
+        val progress = CoopRestoreSelection.readProgress(json) ?: return null
+        if (!progress.mission.equals(mission, ignoreCase = true)) return null
         val clientIds = json.strings("client_ids")
         if (json.has("client_ids") && myClientId !in clientIds) return null
         CoopSaveEntry(
             slot = -1,
-            level = level,
-            timestamp = json.optLong("timestamp", 0),
+            level = progress.completedLevel,
+            timestamp = progress.timestamp,
             numPlayers = json.optInt("num_players", 0),
             callsigns = json.strings("players", "?"),
             clientIds = clientIds,
             type = "checkpoint",
-            mission = savedMission,
+            mission = progress.mission,
             game = game,
         )
     } catch (_: Exception) {

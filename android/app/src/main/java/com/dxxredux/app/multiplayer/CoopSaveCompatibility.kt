@@ -1,6 +1,7 @@
 package com.dxxredux.app.multiplayer
 
 import com.dxxredux.app.FileSetManager
+import org.json.JSONObject
 import java.io.File
 
 internal object CoopSaveCompatibility {
@@ -17,8 +18,7 @@ internal object CoopSaveCompatibility {
         save: CoopSaveEntry?,
         catalog: MissionCatalog? = null,
     ): String? {
-        if (save == null || save.type == "checkpoint") return null
-        if (save.slot !in 0..9 && save.checkpointId == null) return WARNING
+        if (save == null) return null
         return selectionWarning(
             filesDir,
             game,
@@ -32,7 +32,12 @@ internal object CoopSaveCompatibility {
         filesDir: File,
         game: String,
         mission: String?,
-    ): String? = readCoopRestoreSelection(filesDir, game)?.let { selectionWarning(filesDir, game, mission, it) }
+    ): String? {
+        val selection =
+            readCoopRestoreSelection(filesDir, game)
+                ?: return if (coopRestoreChoiceFile(filesDir, game).exists()) WARNING else null
+        return selectionWarning(filesDir, game, mission, selection)
+    }
 
     // Leave the mission directory and slot naming rules in the engine
     fun slotFile(
@@ -51,15 +56,22 @@ internal object CoopSaveCompatibility {
         selection: CoopRestoreSelection,
     ): File? {
         val root = coopGameDirectory(filesDir, game).canonicalFile
-        if (selection.checkpointId != null) {
-            return coopLevelStarts(root, mission.orEmpty()).firstOrNull { it.id == selection.checkpointId }?.file
+        if (selection is CoopRestoreSelection.Progress) {
+            return coopSidecar(root, mission, "coop_progress.json")
+        }
+        if (selection is CoopRestoreSelection.LevelStart) {
+            return coopLevelStarts(root, mission.orEmpty()).firstOrNull { it.id == selection.id }?.file
         }
         val slot = selection.slot ?: return null
         val path = slotFile(root, mission.orEmpty(), slot)?.canonicalFile ?: return null
         return path.takeIf { it.path.startsWith(root.path + File.separator) }
     }
 
-    // No catalog scan or save parsing: poll only the chosen file and selection
+    private fun File.progressInventory(): File = resolveSibling("coop_progress_inventory.bin")
+
+    private fun File.revision(): String = "$path|${length()}|${lastModified()}"
+
+    // Poll files without re-scanning the mission catalog
     fun hostRevision(
         filesDir: File,
         game: String,
@@ -67,8 +79,10 @@ internal object CoopSaveCompatibility {
     ): String =
         runCatching {
             val selection = readCoopRestoreSelection(filesDir, game)
-            val path = selection?.let { selectedPath(filesDir, game, mission, it) }
-            "$selection|${path?.path}|${path?.length()}|${path?.lastModified()}"
+            if (selection == null) return@runCatching coopRestoreChoiceFile(filesDir, game).revision()
+            val path = selectedPath(filesDir, game, mission, selection)
+            val gear = if (selection is CoopRestoreSelection.Progress) path?.progressInventory() else null
+            "$selection|${path?.revision()}|${gear?.revision()}"
         }.getOrDefault("unreadable")
 
     private fun selectionWarning(
@@ -78,11 +92,18 @@ internal object CoopSaveCompatibility {
         selection: CoopRestoreSelection,
         catalog: MissionCatalog? = null,
     ): String? {
-        if (selection.slot == null && selection.checkpointId == null) return null
-        if (!nativeAvailable) return WARNING
+        if (selection == CoopRestoreSelection.Fresh) return null
+        if (selection is CoopRestoreSelection.Slot && selection.number !in 0..9) return WARNING
         return runCatching {
             val path = selectedPath(filesDir, game, mission, selection)
             if (path == null || !path.isFile) return@runCatching WARNING
+            if (selection is CoopRestoreSelection.Progress) {
+                val progress = CoopRestoreSelection.readProgress(JSONObject(path.readText()))
+                val inventory = path.progressInventory()
+                val matches = selection == progress && selection.mission.equals(mission, ignoreCase = true)
+                return@runCatching if (matches && inventory.isFile && inventory.length() > 0) null else WARNING
+            }
+            if (!nativeAvailable) return@runCatching WARNING
             val contentGame =
                 if (game == "d1") {
                     "d1"

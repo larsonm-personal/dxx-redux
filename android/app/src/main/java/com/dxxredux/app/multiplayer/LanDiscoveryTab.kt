@@ -595,9 +595,11 @@ private fun LanDiscoveryView(
                     resumeStatus = "Last mission not found"
                     return@launch
                 }
-                val settings = record.toHostSettings()
-                HostGameDefaults.save(context, settings)
-                writeCoopRestoreChoice(context.filesDir, record.game, record.coopRestoreSelection())
+                val settings = record.prepareHostResume(context)
+                if (settings == null) {
+                    resumeStatus = "Could not prepare the saved game"
+                    return@launch
+                }
                 val requirement = MissionScanner.requirement(record.game, mission, offerDownload = true)
                 hostGame(resumeCallsign, settings, requirement)
             }

@@ -136,7 +136,6 @@ internal fun CreateGameDialog(
         }
     val coopSaves = saveState.value?.saves.orEmpty()
     val saveWarnings = saveState.value?.warnings.orEmpty()
-    val coopResumeLevel = saveState.value?.resumeLevel
     val loading =
         catalogState.loading || saveState.loading ||
             (catalog != null && saveState.value == null && saveState.error == null)
@@ -156,12 +155,6 @@ internal fun CreateGameDialog(
     // When a save is selected, auto-set the level to match
     LaunchedEffect(selectedSave) {
         levelNumText = coopLevelTextAfterSaveSelection(levelNumText, selectedSave)
-    }
-
-    LaunchedEffect(coopResumeLevel) {
-        if (coopResumeLevel != null && coopResumeLevel > 0) {
-            levelNumText = (coopResumeLevel + 1).toString()
-        }
     }
 
     val difficultyNames = listOf("Trainee", "Rookie", "Hotshot", "Ace", "Insane")
@@ -282,7 +275,10 @@ internal fun CreateGameDialog(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = selectedSave?.secretAreaNumber?.toString() ?: levelNumText,
-                            onValueChange = { levelNumText = it.filter { c -> c.isDigit() } },
+                            onValueChange = { text ->
+                                levelNumText = text.filter { it.isDigit() }
+                                if (levelNumText.toIntOrNull() != selectedSave?.hostedLevel) selectedSave = null
+                            },
                             label = { Text(if (selectedSave?.secretAreaNumber != null) "Secret area" else "Level") },
                             readOnly = selectedSave?.secretAreaNumber != null,
                             singleLine = true,
@@ -336,40 +332,24 @@ internal fun CreateGameDialog(
                     if (coopSaves.isNotEmpty()) {
                         Text("Restore from save:", style = MaterialTheme.typography.labelMedium)
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            val noSaveSelected = selectedSave == null
-                            if (noSaveSelected) {
-                                Button(
-                                    onClick = { selectedSave = null },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text("Start fresh (no restore)") }
-                            } else {
-                                OutlinedButton(
-                                    onClick = { selectedSave = null },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text("Start fresh (no restore)") }
+                            CoopSaveButton(selectedSave == null, { selectedSave = null }) {
+                                Text("Start fresh (no restore)")
                             }
                             coopSaves.forEach { save ->
                                 val typeTag =
                                     when (save.type) {
-                                        "checkpoint" -> "[Chk]"
+                                        "checkpoint" -> "[Progress]"
                                         "level_start_highest" -> "[Start]"
                                         else -> "[Save]"
                                     }
+                                val level = if (save.type == "checkpoint") save.hostedLevel else save.level
                                 val scoreStr = if (save.totalScore > 0) " ${save.totalScore}pts" else ""
                                 val label =
-                                    "$typeTag L${save.level} - ${save.numPlayers}p" +
+                                    "$typeTag L$level - ${save.numPlayers}p" +
                                         " - ${save.callsigns.joinToString()}" +
                                         "$scoreStr - ${formatTimeAgo(save.timestamp)}"
-                                if (selectedSave == save) {
-                                    Button(
-                                        onClick = {},
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) { Text(label, fontSize = 11.sp, maxLines = 2) }
-                                } else {
-                                    OutlinedButton(
-                                        onClick = { selectedSave = save },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) { Text(label, fontSize = 11.sp, maxLines = 2) }
+                                CoopSaveButton(selectedSave == save, { selectedSave = save }) {
+                                    Text(label, fontSize = 11.sp, maxLines = 2)
                                 }
                                 saveWarnings[save]?.let {
                                     Text(
@@ -380,12 +360,6 @@ internal fun CreateGameDialog(
                                 }
                             }
                         }
-                    } else if (coopResumeLevel != null) {
-                        Text(
-                            "Last completed: Level $coopResumeLevel",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
                     }
                     if (mode == "coop") {
                         Row(
@@ -597,7 +571,7 @@ internal fun CreateGameDialog(
         },
         confirmButton = {
             val maxPlayers = maxPlayersText.toIntOrNull() ?: 0
-            val levelNum = levelNumText.toIntOrNull() ?: 1
+            val levelNum = selectedSave?.hostedLevel ?: levelNumText.toIntOrNull() ?: 1
             Button(
                 onClick = {
                     if (validating) return@Button
@@ -619,39 +593,39 @@ internal fun CreateGameDialog(
                             restrictNonCoopFovToBase = restrictNonCoopFovToBase,
                             offerMissionDownload = offerMissionDownload,
                         )
-                    val save = selectedSave
+                    val save = restoreSaveForHostedLevel(selectedSave, levelNum)
                     validating = true
                     createScope.launch {
                         try {
                             launchWarning =
                                 withContext(Dispatchers.IO) {
-                                    CoopSaveCompatibility.warning(
-                                        context.filesDir,
-                                        settings.game,
-                                        settings.mission,
-                                        save,
-                                        catalog,
-                                    )
+                                    val warning =
+                                        CoopSaveCompatibility.warning(
+                                            context.filesDir,
+                                            settings.game,
+                                            settings.mission,
+                                            save,
+                                            catalog,
+                                        )
+                                    if (warning == null && settings.mode == "coop") {
+                                        writeCoopRestoreChoice(
+                                            context.filesDir,
+                                            settings.game,
+                                            save?.restoreSelection(),
+                                        )
+                                    }
+                                    warning
                                 }
                             if (launchWarning != null) return@launch
                             HostGameDefaults.save(context, settings)
-                            val restoreSave = restoreSaveForHostedLevel(save, levelNum)
-                            val restoreSlot = restoreSave?.slot
-                            writeCoopRestoreChoice(context.filesDir, settings.game, restoreSave?.restoreSelection())
                             if (settings.mode == "coop") {
-                                val selectedSlot = save?.slot ?: -1
-                                val selectedLevel = save?.level ?: -1
-                                val restoredSlot = restoreSlot ?: -1
-                                val restoredLevel = restoreSave?.level ?: -1
                                 CoopDesyncLog.log(
                                     "create host restore selection: game=${settings.game} " +
                                         "mission=${settings.mission} level=$levelNum " +
-                                        "selected_slot=$selectedSlot selected_level=$selectedLevel " +
-                                        "restore_slot=$restoredSlot restore_level=$restoredLevel " +
+                                        "restore_slot=${save?.slot ?: -1} restore_level=${save?.level ?: -1} " +
                                         "save_count=${coopSaves.size}",
                                 )
                             }
-                            MultiplayerResumePrefs.saveRestoreSelection(context, settings.game, restoreSave, levelNum)
                             onCreate(
                                 settings,
                                 MissionScanner.requirement(
@@ -681,6 +655,19 @@ internal fun CreateGameDialog(
             }
         },
     )
+}
+
+@Composable
+private fun CoopSaveButton(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: @Composable () -> Unit,
+) {
+    if (selected) {
+        Button(onClick = onClick, modifier = Modifier.fillMaxWidth()) { label() }
+    } else {
+        OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) { label() }
+    }
 }
 
 internal fun coopLevelTextAfterSaveSelection(

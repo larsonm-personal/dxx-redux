@@ -250,13 +250,15 @@ private fun ServerBrowserContent(
         MatchmakingStateHolder.update { it.copy(nav = MultiplayerNav.LAN) }
     }
 
-    fun createOnlineResumeLobby(record: MultiplayerResumeRecord) {
-        val settings = record.toHostSettings()
-        HostGameDefaults.save(context, settings)
-        writeCoopRestoreChoice(context.filesDir, record.game, record.coopRestoreSelection())
+    suspend fun createOnlineResumeLobby(record: MultiplayerResumeRecord) {
+        val settings = record.prepareHostResume(context)
+        if (settings == null) {
+            resumeStatus = "Could not prepare the saved game"
+            return
+        }
         CoopDesyncLog.log(
             "online resume lobby create: game=${record.game} mission=${record.mission} level=${record.levelNum} " +
-                "restore_slot=${record.coopRestoreSlot ?: -1} restore_level=${record.coopRestoreLevel ?: -1}",
+                "restore_slot=${record.restoreSelection?.slot ?: -1} restore_level=${record.coopRestoreLevel ?: -1}",
         )
         MatchmakingService.createLobby(settings.game, settings.maxPlayers, settings.toGameInfoJson())
     }
@@ -281,7 +283,7 @@ private fun ServerBrowserContent(
         if (record.isHostOnlineCoop()) {
             pendingOnlineResume = null
             resumeStatus = null
-            createOnlineResumeLobby(record)
+            scope.launch { createOnlineResumeLobby(record) }
             return@LaunchedEffect
         }
         if (record.isClientOnlineCoop()) {
@@ -335,19 +337,6 @@ private fun ServerBrowserContent(
                     },
                 onPrimary = {
                     if (offerRecord.transport == "lan") {
-                        if (offerRecord.isHostLanCoop()) {
-                            HostGameDefaults.save(context, offerRecord.toHostSettings())
-                            writeCoopRestoreChoice(
-                                context.filesDir,
-                                offerRecord.game,
-                                offerRecord.coopRestoreSelection(),
-                            )
-                            CoopDesyncLog.log(
-                                "lan resume offer accepted: game=${offerRecord.game} mission=${offerRecord.mission} " +
-                                    "level=${offerRecord.levelNum} restore_slot=${offerRecord.coopRestoreSlot ?: -1} " +
-                                    "restore_level=${offerRecord.coopRestoreLevel ?: -1}",
-                            )
-                        }
                         callsignSelection.persistCallsign(offerRecord.localCallsign)
                         MatchmakingStateHolder.update {
                             it.copy(callsign = offerRecord.localCallsign, nav = MultiplayerNav.LAN)
@@ -845,10 +834,11 @@ internal fun CoopRestoreSelectionSummary(
     val context = LocalContext.current
     val selection = remember(game, levelNum) { readCoopRestoreSelection(context.filesDir, game) } ?: return
     val label =
-        when {
-            selection.slot != null -> "Restore selected: save slot ${selection.slot}"
-            selection.checkpointId != null -> "Restore selected: level-start checkpoint, level $levelNum"
-            else -> "Start fresh at level $levelNum"
+        when (selection) {
+            is CoopRestoreSelection.Slot -> "Restore selected: save slot ${selection.number}"
+            is CoopRestoreSelection.LevelStart -> "Restore selected: level-start checkpoint, level $levelNum"
+            is CoopRestoreSelection.Progress -> "Continue with saved gear at level $levelNum"
+            CoopRestoreSelection.Fresh -> "Start fresh at level $levelNum"
         }
     Card(modifier = Modifier.fillMaxWidth()) {
         Text(
