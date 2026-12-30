@@ -88,7 +88,7 @@ object GogImportBridge {
      * @param outputDir    Directory to extract game files into (must exist)
      * @param progress     Optional progress callback
      * @param includeAudio Whether to extract .gog/.inst CD audio files
-     * @return Number of files extracted, or -1 on error
+     * @return Number of files extracted, [EXTRACT_CANCELLED] on cancellation, or -1 on error
      */
     fun extractFiles(
         path: String,

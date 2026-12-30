@@ -688,6 +688,7 @@ function Get-RunAllJsoncTimeoutSeconds {
 $extractTests = @(
     "test_all_extracts",
     "test_mac_extract_saf",
+    "test_gog_import_cancellation",
     "test_gog_installer_d1_unified",
     "test_gog_installer_redbook_unified"
 )  # single emulator + game data, run before the dual-emulator tier
