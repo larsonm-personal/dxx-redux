@@ -302,7 +302,7 @@ foreach ($requiredArtifact in @(
 
 # Exercise the suite's actual selection and cleanup functions with unrelated devices present
 $ast = [System.Management.Automation.Language.Parser]::ParseInput($runnerSource, [ref]$null, [ref]$null)
-foreach ($name in @('Test-SingleEmulator', 'Test-TwoEmulators', 'Stop-TestSuiteEmulators')) {
+foreach ($name in @('Test-SingleEmulator', 'Test-TwoEmulators', 'Stop-TestSuiteInfrastructure')) {
     $node = $ast.Find({ param($item)
             $item -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $item.Name -eq $name
         }, $true)
@@ -318,12 +318,28 @@ $script:onlineDevices += $script:SECONDARY_EMULATOR_SERIAL
 if (-not (Test-TwoEmulators)) { throw 'The configured emulator pair was rejected' }
 $script:stoppedDevices = @()
 function Stop-ManagedEmulator { param([string]$Serial); $script:stoppedDevices += $Serial; return $true }
+$script:onlineDevices = @('emulator-5580')
+$script:stoppedServers = @()
+function Stop-MatchmakingServer { param($Process); $script:stoppedServers += $Process }
+
+# Exercise a failure after setup with the runner's own error handling
+$handler = $ast.EndBlock.Traps.Extent.Text
+$probe = [scriptblock]::Create("$handler`nthrow 'fixture install failed'")
 $script:startedEmu1 = $true
 $script:startedEmu2 = $false
-$script:onlineDevices = @('emulator-5580')
-Stop-TestSuiteEmulators
-if ($script:stoppedDevices.Count -ne 1 -or $script:stoppedDevices[0] -ne $script:PRIMARY_EMULATOR_SERIAL) {
-    throw 'Suite cleanup did not limit shutdown to its owned offline emulator'
+$script:autoServerProc = 'owned'
+try {
+    & $probe
+    throw 'Suite handler swallowed an installation failure'
+} catch {
+    if ($_.Exception.Message -ne 'fixture install failed') { throw }
+}
+if (($script:stoppedDevices -join ',') -ne $script:PRIMARY_EMULATOR_SERIAL -or ($script:stoppedServers -join ',') -ne 'owned') {
+    throw 'Suite failure did not release just its own offline emulator and server'
+}
+Stop-TestSuiteInfrastructure
+if ($script:stoppedDevices.Count -ne 1 -or $script:stoppedServers.Count -ne 1) {
+    throw 'Suite cleanup attempted to stop the same process twice'
 }
 
 Write-Host 'PASS'
