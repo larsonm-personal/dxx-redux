@@ -200,11 +200,6 @@ data class HostGameSettings(
     val offerMissionDownload: Boolean = true,
 )
 
-internal fun HostGameSettings.missionRequirement(
-    missionInfo: MissionScanner.MissionInfo,
-    missionDownloadSupported: Boolean,
-): MissionRequirement = MissionScanner.requirement(game, missionInfo, offerMissionDownload && missionDownloadSupported)
-
 internal fun HostGameSettings.toGameInfoJson(requirement: MissionRequirement): JsonObject =
     JsonObject(
         mapOf(
