@@ -54,6 +54,8 @@ static int check_projected_hit(void)
 	const float flat[] = { 4, 4, 4, 4 };
 	const float small_x[] = { 0, 0.5f, 0 };
 	const float small_y[] = { 0, 0, 0.5f };
+	const float tiny_x[] = { 0, 0.01f, 0 };
+	const float tiny_y[] = { 0, 0, 0.01f };
 
 	if (!merged_wall_projected_polygon_contains_point(4, projected, x, y, 4, 4) ||
 	    !merged_wall_projected_polygon_contains_point(4, projected, y, x, 0, 8) ||
@@ -61,6 +63,11 @@ static int check_projected_hit(void)
 	    merged_wall_projected_polygon_contains_point(4, clipped, x, y, 4, 4) ||
 	    merged_wall_projected_polygon_contains_point(4, projected, x, y, 12, 4)) {
 		fprintf(stderr, "FAIL: projected wall bounds, winding, clipping or edge tolerance\n");
+		return 0;
+	}
+	if (merged_wall_projected_polygon_contains_point(3, projected, tiny_x, tiny_y, 8, 8) ||
+	    merged_wall_projected_polygon_contains_point(3, projected, small_y, small_x, 1, 1)) {
+		fprintf(stderr, "FAIL: a subpixel face must not cover distant pixels\n");
 		return 0;
 	}
 	if (merged_wall_projected_polygon_contains_point(4, projected, flat, flat, 100, 100) ||
