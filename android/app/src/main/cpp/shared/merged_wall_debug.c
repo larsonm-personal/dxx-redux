@@ -2542,6 +2542,18 @@ static int merged_wall_projected_polygon_valid(int nv, int projected_count)
 	return nv >= 3 && projected_count == nv;
 }
 
+static int merged_wall_face_polygon_contains(const struct merged_wall_tracked_face *face, float x, float y)
+{
+	return merged_wall_projected_polygon_contains_point(face->nv, face->pt_projected,
+	                                                    face->pt_sx, face->pt_sy, x, y);
+}
+
+static int merged_wall_cover_polygon_contains(const struct merged_wall_snapshot_cover_event *cover, float x, float y)
+{
+	return merged_wall_projected_polygon_contains_point(cover->cover_nv, cover->cover_pt_projected,
+	                                                    cover->cover_pt_sx, cover->cover_pt_sy, x, y);
+}
+
 static float merged_wall_projected_triangle_area(const struct g3s_point *a,
                                                  const struct g3s_point *b, const struct g3s_point *c)
 {
@@ -2601,20 +2613,19 @@ static float merged_wall_bbox_distance_sq(float px, float py,
 	return dx * dx + dy * dy;
 }
 
-static float merged_wall_bbox_overlap_area(float min0_sx, float max0_sx,
-                                           float min0_sy, float max0_sy, float min1_sx, float max1_sx,
-                                           float min1_sy, float max1_sy)
+static int merged_wall_cover_box_contains(const struct merged_wall_snapshot_cover_event *cover, float x, float y)
 {
-	float overlap_min_sx = min0_sx > min1_sx ? min0_sx : min1_sx;
-	float overlap_max_sx = max0_sx < max1_sx ? max0_sx : max1_sx;
-	float overlap_min_sy = min0_sy > min1_sy ? min0_sy : min1_sy;
-	float overlap_max_sy = max0_sy < max1_sy ? max0_sy : max1_sy;
-	float overlap_w = overlap_max_sx - overlap_min_sx;
-	float overlap_h = overlap_max_sy - overlap_min_sy;
+	return cover->cover_bbox_valid &&
+	       merged_wall_bbox_contains_point(x, y, cover->cover_min_sx, cover->cover_max_sx,
+	                                       cover->cover_min_sy, cover->cover_max_sy);
+}
 
-	if (overlap_w <= 0.0f || overlap_h <= 0.0f)
-		return 0.0f;
-	return overlap_w * overlap_h;
+static float merged_wall_cover_overlap_area(const struct merged_wall_snapshot_cover_event *cover,
+                                            float min_x, float max_x, float min_y, float max_y)
+{
+	const float width = fminf(max_x, cover->cover_max_sx) - fmaxf(min_x, cover->cover_min_sx);
+	const float height = fminf(max_y, cover->cover_max_sy) - fmaxf(min_y, cover->cover_min_sy);
+	return width > 0 && height > 0 ? width * height : 0;
 }
 
 static int merged_wall_get_track_overlap_box(const struct merged_wall_tracked_face *track,
@@ -3138,17 +3149,13 @@ static int merged_wall_cover_matches_crosshair_target(
 	for (int i = 0; i < 2; ++i) {
 		if (have_track_box && merged_wall_bbox_contains_point(x[i], y[i], min_x, max_x, min_y, max_y))
 			return 1;
-		if (cover->cover_bbox_valid &&
-		    merged_wall_bbox_contains_point(x[i], y[i], cover->cover_min_sx, cover->cover_max_sx,
-		                                    cover->cover_min_sy, cover->cover_max_sy))
+		if (merged_wall_cover_box_contains(cover, x[i], y[i]))
 			return 1;
 		if (merged_wall_projected_polygon_valid(track->nv, track->projected_count) &&
-		    merged_wall_projected_polygon_contains_point(track->nv, track->pt_projected,
-		                                                 track->pt_sx, track->pt_sy, x[i], y[i]))
+		    merged_wall_face_polygon_contains(track, x[i], y[i]))
 			return 1;
 		if (merged_wall_projected_polygon_valid(cover->cover_nv, cover->cover_projected_count) &&
-		    merged_wall_projected_polygon_contains_point(cover->cover_nv, cover->cover_pt_projected,
-		                                                 cover->cover_pt_sx, cover->cover_pt_sy, x[i], y[i]))
+		    merged_wall_cover_polygon_contains(cover, x[i], y[i]))
 			return 1;
 	}
 	return 0;
@@ -3282,12 +3289,7 @@ static void merged_wall_probe_capture_render_sample(const struct merged_wall_tra
 
 			row_buf[col] = '.';
 			if (polygon_valid &&
-			    !merged_wall_projected_polygon_contains_point(track->nv,
-			                                                  track->pt_projected,
-			                                                  track->pt_sx,
-			                                                  track->pt_sy,
-			                                                  sx,
-			                                                  sy)) {
+			    !merged_wall_face_polygon_contains(track, sx, sy)) {
 				hash = merged_wall_fnv1a_append(hash, &sample_byte, 1);
 				continue;
 			}
@@ -4921,9 +4923,8 @@ static int merged_wall_match_cover(struct merged_wall_snapshot_cover_event *cove
 		cover->kind = MERGED_WALL_SNAPSHOT_COVER_EXACT;
 		cover->ordered = ordered;
 		if (cover->cover_bbox_valid && track->bbox_valid)
-			cover->overlap_area = merged_wall_bbox_overlap_area(
-			    track->min_sx, track->max_sx, track->min_sy, track->max_sy,
-			    cover->cover_min_sx, cover->cover_max_sx, cover->cover_min_sy, cover->cover_max_sy);
+			cover->overlap_area = merged_wall_cover_overlap_area(
+			    cover, track->min_sx, track->max_sx, track->min_sy, track->max_sy);
 		*box_kind = "exact";
 		return i;
 	}
@@ -4941,9 +4942,7 @@ static int merged_wall_match_cover(struct merged_wall_snapshot_cover_event *cove
 			continue;
 		if (!merged_wall_get_track_overlap_box(track, &min_x, &max_x, &min_y, &max_y, &track_area, box_kind))
 			continue;
-		const float overlap = merged_wall_bbox_overlap_area(
-		    min_x, max_x, min_y, max_y,
-		    cover->cover_min_sx, cover->cover_max_sx, cover->cover_min_sy, cover->cover_max_sy);
+		const float overlap = merged_wall_cover_overlap_area(cover, min_x, max_x, min_y, max_y);
 		if (overlap < 64.0f || (overlap < track_area * 0.20f && overlap < area * 0.20f))
 			continue;
 		track->coverbox_logged = 1;
@@ -5030,26 +5029,13 @@ void android_merged_wall_log_cover(const char *shader_kind, const char *botname,
 	merged_wall_log_portal("cover", &cover.cover_ctx);
 }
 
-static int merged_wall_face_is_selected(const int *selected, int selected_count,
-                                        int track_index)
+/* Snapshot ranks start at one. Zero means the face was not selected */
+static int merged_wall_selected_rank(const int *selected, int selected_count, int track_index)
 {
-	int i;
-
-	for (i = 0; i < selected_count; i++)
+	for (int i = 0; i < selected_count; i++)
 		if (selected[i] == track_index)
-			return 1;
+			return i + 1;
 	return 0;
-}
-
-static int merged_wall_selected_rank(const int *selected, int selected_count,
-                                     int track_index)
-{
-	int i;
-
-	for (i = 0; i < selected_count; i++)
-		if (selected[i] == track_index)
-			return i;
-	return -1;
 }
 
 static void merged_wall_log_snapshot_post_focus_overdraw(int focus_rank,
@@ -5101,18 +5087,8 @@ static void merged_wall_log_snapshot_post_focus_overdraw(int focus_rank,
 		}
 		face_poly_valid = merged_wall_projected_polygon_valid(track->nv, track->projected_count);
 		if (face_poly_valid) {
-			face_poly_hit = merged_wall_projected_polygon_contains_point(track->nv,
-			                                                             track->pt_projected,
-			                                                             track->pt_sx,
-			                                                             track->pt_sy,
-			                                                             center_x,
-			                                                             center_y);
-			canvas_face_poly_hit = merged_wall_projected_polygon_contains_point(track->nv,
-			                                                                    track->pt_projected,
-			                                                                    track->pt_sx,
-			                                                                    track->pt_sy,
-			                                                                    canvas_center_x,
-			                                                                    canvas_center_y);
+			face_poly_hit = merged_wall_face_polygon_contains(track, center_x, center_y);
+			canvas_face_poly_hit = merged_wall_face_polygon_contains(track, canvas_center_x, canvas_center_y);
 		}
 		if (!center_face && !canvas_face && !face_poly_hit && !canvas_face_poly_hit)
 			continue;
@@ -5171,57 +5147,28 @@ static void merged_wall_log_snapshot_post_focus_overdraw(int focus_rank,
 		if (event->face_index < 0 || event->face_index >= merged_wall_tracked_face_count)
 			continue;
 		track = &merged_wall_tracked_faces[event->face_index];
-		if (event->cover_bbox_valid) {
-			center_cover = merged_wall_bbox_contains_point(center_x, center_y,
-			                                               event->cover_min_sx, event->cover_max_sx,
-			                                               event->cover_min_sy, event->cover_max_sy);
-			canvas_cover = merged_wall_bbox_contains_point(canvas_center_x, canvas_center_y,
-			                                               event->cover_min_sx, event->cover_max_sx,
-			                                               event->cover_min_sy, event->cover_max_sy);
-		}
+		center_cover = merged_wall_cover_box_contains(event, center_x, center_y);
+		canvas_cover = merged_wall_cover_box_contains(event, canvas_center_x, canvas_center_y);
 		have_track_box = merged_wall_get_track_overlap_box(track,
 		                                                   &track_min_sx, &track_max_sx,
 		                                                   &track_min_sy, &track_max_sy,
 		                                                   &track_bbox_area, &track_box_kind);
 		if (have_track_box && event->cover_bbox_valid) {
-			float overlap_min_sx = track_min_sx > event->cover_min_sx ? track_min_sx : event->cover_min_sx;
-			float overlap_max_sx = track_max_sx < event->cover_max_sx ? track_max_sx : event->cover_max_sx;
-			float overlap_min_sy = track_min_sy > event->cover_min_sy ? track_min_sy : event->cover_min_sy;
-			float overlap_max_sy = track_max_sy < event->cover_max_sy ? track_max_sy : event->cover_max_sy;
-
-			overlap_area = merged_wall_bbox_overlap_area(track_min_sx, track_max_sx,
-			                                             track_min_sy, track_max_sy,
-			                                             event->cover_min_sx, event->cover_max_sx,
-			                                             event->cover_min_sy, event->cover_max_sy);
-			if (overlap_area > 0.0f && merged_wall_bbox_contains_point(center_x, center_y,
-			                                                           overlap_min_sx, overlap_max_sx,
-			                                                           overlap_min_sy, overlap_max_sy))
-				center_overlap = 1;
-			if (overlap_area > 0.0f && merged_wall_bbox_contains_point(canvas_center_x, canvas_center_y,
-			                                                           overlap_min_sx, overlap_max_sx,
-			                                                           overlap_min_sy, overlap_max_sy))
-				canvas_overlap = 1;
+			overlap_area = merged_wall_cover_overlap_area(event, track_min_sx, track_max_sx, track_min_sy, track_max_sy);
+			center_overlap = overlap_area > 0 && center_cover &&
+			                 merged_wall_bbox_contains_point(center_x, center_y, track_min_sx, track_max_sx, track_min_sy, track_max_sy);
+			canvas_overlap = overlap_area > 0 && canvas_cover &&
+			                 merged_wall_bbox_contains_point(canvas_center_x, canvas_center_y, track_min_sx, track_max_sx, track_min_sy, track_max_sy);
 		}
 		if (event->overlap_area > overlap_area)
 			overlap_area = event->overlap_area;
 		cover_poly_valid = merged_wall_projected_polygon_valid(event->cover_nv,
 		                                                       event->cover_projected_count);
 		if (cover_poly_valid) {
-			cover_poly_hit = merged_wall_projected_polygon_contains_point(event->cover_nv,
-			                                                              event->cover_pt_projected,
-			                                                              event->cover_pt_sx,
-			                                                              event->cover_pt_sy,
-			                                                              center_x,
-			                                                              center_y);
-			canvas_cover_poly_hit = merged_wall_projected_polygon_contains_point(event->cover_nv,
-			                                                                     event->cover_pt_projected,
-			                                                                     event->cover_pt_sx,
-			                                                                     event->cover_pt_sy,
-			                                                                     canvas_center_x,
-			                                                                     canvas_center_y);
+			cover_poly_hit = merged_wall_cover_polygon_contains(event, center_x, center_y);
+			canvas_cover_poly_hit = merged_wall_cover_polygon_contains(event, canvas_center_x, canvas_center_y);
 		}
-		if (!center_cover && !canvas_cover && !center_overlap && !canvas_overlap &&
-		    !cover_poly_hit && !canvas_cover_poly_hit)
+		if (!center_cover && !canvas_cover && !cover_poly_hit && !canvas_cover_poly_hit)
 			continue;
 
 		cover_hits++;
@@ -5286,7 +5233,6 @@ static void merged_wall_log_snapshot_focus_covers(float center_x, float center_y
 	struct merged_wall_snapshot_focus_cover focus[MERGED_WALL_COVER_EVENT_MAX];
 	int candidate_count = 0;
 	int logged_count = 0;
-	int omitted_count = 0;
 	int i;
 
 	memset(focus, 0, sizeof(focus));
@@ -5331,15 +5277,11 @@ static void merged_wall_log_snapshot_focus_covers(float center_x, float center_y
 			                                                            track_min_sy, track_max_sy);
 		}
 		if (event->cover_bbox_valid) {
-			candidate->center_cover = merged_wall_bbox_contains_point(center_x, center_y,
-			                                                          event->cover_min_sx, event->cover_max_sx,
-			                                                          event->cover_min_sy, event->cover_max_sy);
+			candidate->center_cover = merged_wall_cover_box_contains(event, center_x, center_y);
 			candidate->cover_dist2 = merged_wall_bbox_distance_sq(center_x, center_y,
 			                                                      event->cover_min_sx, event->cover_max_sx,
 			                                                      event->cover_min_sy, event->cover_max_sy);
-			candidate->canvas_cover = merged_wall_bbox_contains_point(canvas_center_x, canvas_center_y,
-			                                                          event->cover_min_sx, event->cover_max_sx,
-			                                                          event->cover_min_sy, event->cover_max_sy);
+			candidate->canvas_cover = merged_wall_cover_box_contains(event, canvas_center_x, canvas_center_y);
 			candidate->canvas_cover_dist2 = merged_wall_bbox_distance_sq(canvas_center_x, canvas_center_y,
 			                                                             event->cover_min_sx, event->cover_max_sx,
 			                                                             event->cover_min_sy, event->cover_max_sy);
@@ -5348,82 +5290,37 @@ static void merged_wall_log_snapshot_focus_covers(float center_x, float center_y
 			candidate->canvas_cover_dist2 = candidate->canvas_face_dist2;
 		}
 		if (have_track_box && event->cover_bbox_valid) {
-			float overlap_min_sx = track_min_sx > event->cover_min_sx ? track_min_sx : event->cover_min_sx;
-			float overlap_max_sx = track_max_sx < event->cover_max_sx ? track_max_sx : event->cover_max_sx;
-			float overlap_min_sy = track_min_sy > event->cover_min_sy ? track_min_sy : event->cover_min_sy;
-			float overlap_max_sy = track_max_sy < event->cover_max_sy ? track_max_sy : event->cover_max_sy;
-
-			overlap_area = merged_wall_bbox_overlap_area(track_min_sx, track_max_sx,
-			                                             track_min_sy, track_max_sy,
-			                                             event->cover_min_sx, event->cover_max_sx,
-			                                             event->cover_min_sy, event->cover_max_sy);
-			if (overlap_area > 0.0f && merged_wall_bbox_contains_point(center_x, center_y,
-			                                                           overlap_min_sx, overlap_max_sx,
-			                                                           overlap_min_sy, overlap_max_sy))
-				candidate->center_overlap = 1;
-			if (overlap_area > 0.0f && merged_wall_bbox_contains_point(canvas_center_x, canvas_center_y,
-			                                                           overlap_min_sx, overlap_max_sx,
-			                                                           overlap_min_sy, overlap_max_sy))
-				candidate->canvas_overlap = 1;
+			overlap_area = merged_wall_cover_overlap_area(event, track_min_sx, track_max_sx, track_min_sy, track_max_sy);
+			candidate->center_overlap = overlap_area > 0 && candidate->center_face && candidate->center_cover;
+			candidate->canvas_overlap = overlap_area > 0 && candidate->canvas_face && candidate->canvas_cover;
 		}
 		if (event->overlap_area > overlap_area)
 			overlap_area = event->overlap_area;
 		candidate->overlap_area = overlap_area;
 		candidate->face_poly_valid = merged_wall_projected_polygon_valid(track->nv, track->projected_count);
 		if (candidate->face_poly_valid) {
-			candidate->face_poly_hit = merged_wall_projected_polygon_contains_point(track->nv,
-			                                                                        track->pt_projected,
-			                                                                        track->pt_sx,
-			                                                                        track->pt_sy,
-			                                                                        center_x,
-			                                                                        center_y);
-			candidate->canvas_face_poly_hit = merged_wall_projected_polygon_contains_point(track->nv,
-			                                                                               track->pt_projected,
-			                                                                               track->pt_sx,
-			                                                                               track->pt_sy,
-			                                                                               canvas_center_x,
-			                                                                               canvas_center_y);
+			candidate->face_poly_hit = merged_wall_face_polygon_contains(track, center_x, center_y);
+			candidate->canvas_face_poly_hit = merged_wall_face_polygon_contains(track, canvas_center_x, canvas_center_y);
 		}
 		candidate->cover_poly_valid = merged_wall_projected_polygon_valid(event->cover_nv,
 		                                                                  event->cover_projected_count);
 		if (candidate->cover_poly_valid) {
-			candidate->cover_poly_hit = merged_wall_projected_polygon_contains_point(event->cover_nv,
-			                                                                         event->cover_pt_projected,
-			                                                                         event->cover_pt_sx,
-			                                                                         event->cover_pt_sy,
-			                                                                         center_x,
-			                                                                         center_y);
-			candidate->canvas_cover_poly_hit = merged_wall_projected_polygon_contains_point(event->cover_nv,
-			                                                                                event->cover_pt_projected,
-			                                                                                event->cover_pt_sx,
-			                                                                                event->cover_pt_sy,
-			                                                                                canvas_center_x,
-			                                                                                canvas_center_y);
+			candidate->cover_poly_hit = merged_wall_cover_polygon_contains(event, center_x, center_y);
+			candidate->canvas_cover_poly_hit = merged_wall_cover_polygon_contains(event, canvas_center_x, canvas_center_y);
 		}
 		candidate->face_rank = merged_wall_selected_rank(selected, selected_count, event->face_index);
-		if (candidate->face_rank >= 0)
-			candidate->face_rank++;
+		if (!candidate->face_rank)
+			candidate->partial_rank = merged_wall_selected_rank(partial_selected, partial_selected_count, event->face_index);
+		if (candidate->center_overlap)
+			candidate->focus_bucket = 0;
+		else if (candidate->center_cover)
+			candidate->focus_bucket = 1;
+		else if (candidate->center_face)
+			candidate->focus_bucket = 2;
 		else
-			candidate->face_rank = 0;
-		candidate->partial_rank = 0;
-		if (candidate->face_rank <= 0) {
-			candidate->partial_rank = merged_wall_selected_rank(partial_selected, partial_selected_count,
-			                                                    event->face_index);
-			if (candidate->partial_rank >= 0)
-				candidate->partial_rank++;
-			else
-				candidate->partial_rank = 0;
-		}
-		candidate->focus_bucket = candidate->center_overlap ? 0 : candidate->center_cover ? 1
-		                                                      : candidate->center_face    ? 2
-		                                                                                  : 3;
-		candidate->focus_dist2 = candidate->center_overlap || candidate->center_cover || candidate->center_face
-		                             ? 0.0f
-		                             : (event->cover_bbox_valid ? candidate->cover_dist2 : candidate->face_dist2);
-		candidate->canvas_focus_dist2 = candidate->canvas_overlap || candidate->canvas_cover || candidate->canvas_face
-		                                    ? 0.0f
-		                                    : (event->cover_bbox_valid ? candidate->canvas_cover_dist2
-		                                                               : candidate->canvas_face_dist2);
+			candidate->focus_bucket = 3;
+		candidate->focus_dist2 = candidate->center_face ? 0.0f : candidate->cover_dist2;
+		candidate->canvas_focus_dist2 = candidate->canvas_face ? 0.0f : candidate->canvas_cover_dist2;
 		candidate_count++;
 	}
 
@@ -5435,7 +5332,7 @@ static void merged_wall_log_snapshot_focus_covers(float center_x, float center_y
 		return;
 	}
 
-	for (;;) {
+	while (logged_count < MERGED_WALL_SNAPSHOT_COVER_MAX && logged_count < candidate_count) {
 		int best_index = -1;
 
 		for (i = 0; i < candidate_count; i++) {
@@ -5446,11 +5343,6 @@ static void merged_wall_log_snapshot_focus_covers(float center_x, float center_y
 		}
 		if (best_index < 0)
 			break;
-		if (logged_count >= MERGED_WALL_SNAPSHOT_COVER_MAX) {
-			omitted_count++;
-			focus[best_index].valid = 0;
-			continue;
-		}
 		logged_count++;
 		focus[best_index].valid = 0;
 		{
@@ -5562,7 +5454,7 @@ static void merged_wall_log_snapshot_focus_covers(float center_x, float center_y
 	          "[mwall_snapshot] focus_cover_candidates=%d focus_cover_logged=%d focus_cover_omitted=%d frame=%d request_frame=%d",
 	          candidate_count,
 	          logged_count,
-	          omitted_count,
+	          candidate_count - logged_count,
 	          g_merged_wall_frame_id,
 	          g_merged_wall_snapshot_request_frame);
 }
@@ -6864,12 +6756,7 @@ static void merged_wall_log_tap_probe(float canvas_center_x, float canvas_center
 		const struct merged_wall_tracked_face *track = &merged_wall_tracked_faces[i];
 		struct merged_wall_probe_candidate candidate = { 0 };
 		int polygon_hit = merged_wall_projected_polygon_valid(track->nv, track->projected_count) &&
-		                  merged_wall_projected_polygon_contains_point(track->nv,
-		                                                               track->pt_projected,
-		                                                               track->pt_sx,
-		                                                               track->pt_sy,
-		                                                               canvas_center_x,
-		                                                               canvas_center_y);
+		                  merged_wall_face_polygon_contains(track, canvas_center_x, canvas_center_y);
 		int bbox_hit = track->bbox_valid &&
 		               merged_wall_bbox_contains_point(canvas_center_x, canvas_center_y,
 		                                               track->min_sx, track->max_sx,
@@ -7031,7 +6918,7 @@ static void merged_wall_log_tap_probe(float canvas_center_x, float canvas_center
 			                "[mwall_tap_probe] kind=face_candidate status=%s source=%s rank=%d center_hit=%d dist2=%.1f frame=%d request_frame=%d level=%d name=%s box_kind=%s box=%.1f..%.1f/%.1f..%.1f area=%.1f pass=%d seq=%d order=%d seg=%d side=%d face=%d child=%d side_type=%d wid=%d tmap1=%d tmap2=0x%x overlay=%d orient=%d route=%s merge_impl=%s reason=%s",
 			                face_status,
 			                fallback_source,
-			                rank >= 0 ? rank + 1 : 0,
+			                rank,
 			                center_hit,
 			                fallback_dist2,
 			                g_merged_wall_frame_id,
@@ -7184,7 +7071,7 @@ static void merged_wall_log_tap_probe(float canvas_center_x, float canvas_center
 		debug_log_force(DLOG_TEXTURE,
 		                "[mwall_tap_probe] kind=face status=ok request=crosshair hit=%s rank=%d frame=%d request_frame=%d level=%d name=%s canvas=%d,%d,%d,%d canvas_center=%.1f/%.1f polygon_hit=%d bbox_hit=%d seg=%d side=%d face=%d child=%d wid=%d tmap1=%d tmap2=0x%x orient=%d route=%s merge_impl=%s ovl_sample_path=%s ovl_flip_axis=%s flip_screen_axis=%s",
 		                merged_wall_probe_hit_kind_name_local(best.hit_kind),
-		                rank >= 0 ? rank + 1 : 0,
+		                rank,
 		                g_merged_wall_frame_id,
 		                g_merged_wall_snapshot_request_frame,
 		                Current_level_num,
@@ -7495,7 +7382,7 @@ void android_merged_wall_finish_snapshot(int screen_w, int screen_h,
 				int contains_center;
 				float dist2;
 
-				if (!track->bbox_valid || merged_wall_face_is_selected(selected, selected_count, i))
+				if (!track->bbox_valid || merged_wall_selected_rank(selected, selected_count, i))
 					continue;
 				contains_center = merged_wall_bbox_contains_point(center_x, center_y,
 				                                                  track->min_sx, track->max_sx, track->min_sy, track->max_sy);
@@ -7537,7 +7424,7 @@ void android_merged_wall_finish_snapshot(int screen_w, int screen_h,
 					float dist2;
 
 					if (track->bbox_valid || !track->projected_bbox_valid || track->projected_count <= 0 ||
-					    merged_wall_face_is_selected(partial_selected, partial_selected_count, i))
+					    merged_wall_selected_rank(partial_selected, partial_selected_count, i))
 						continue;
 					contains_center = merged_wall_bbox_contains_point(center_x, center_y,
 					                                                  track->projected_min_sx,
@@ -7668,7 +7555,7 @@ void android_merged_wall_finish_snapshot(int screen_w, int screen_h,
 			if (track->bbox_valid || !track->projected_bbox_valid)
 				continue;
 			rank = merged_wall_selected_rank(partial_selected, partial_selected_count, event->face_index);
-			if (rank < 0)
+			if (!rank)
 				continue;
 			center_face = merged_wall_bbox_contains_point(center_x, center_y,
 			                                              track->projected_min_sx,
@@ -7676,29 +7563,17 @@ void android_merged_wall_finish_snapshot(int screen_w, int screen_h,
 			                                              track->projected_min_sy,
 			                                              track->projected_max_sy);
 			if (event->cover_bbox_valid) {
-				float overlap_min_sx = track->projected_min_sx > event->cover_min_sx ? track->projected_min_sx : event->cover_min_sx;
-				float overlap_max_sx = track->projected_max_sx < event->cover_max_sx ? track->projected_max_sx : event->cover_max_sx;
-				float overlap_min_sy = track->projected_min_sy > event->cover_min_sy ? track->projected_min_sy : event->cover_min_sy;
-				float overlap_max_sy = track->projected_max_sy < event->cover_max_sy ? track->projected_max_sy : event->cover_max_sy;
-
-				center_cover = merged_wall_bbox_contains_point(center_x, center_y,
-				                                               event->cover_min_sx, event->cover_max_sx,
-				                                               event->cover_min_sy, event->cover_max_sy);
-				overlap_area = merged_wall_bbox_overlap_area(track->projected_min_sx, track->projected_max_sx,
-				                                             track->projected_min_sy, track->projected_max_sy,
-				                                             event->cover_min_sx, event->cover_max_sx,
-				                                             event->cover_min_sy, event->cover_max_sy);
-				if (overlap_area > 0.0f && merged_wall_bbox_contains_point(center_x, center_y,
-				                                                           overlap_min_sx, overlap_max_sx,
-				                                                           overlap_min_sy, overlap_max_sy))
-					center_overlap = 1;
+				center_cover = merged_wall_cover_box_contains(event, center_x, center_y);
+				overlap_area = merged_wall_cover_overlap_area(
+				    event, track->projected_min_sx, track->projected_max_sx, track->projected_min_sy, track->projected_max_sy);
+				center_overlap = overlap_area > 0 && center_face && center_cover;
 			}
 			if (event->overlap_area > overlap_area)
 				overlap_area = event->overlap_area;
 			debug_log(DLOG_TEXTURE,
 			          "[mwall_snapshot_partial_cover] kind=%s rank=%d center_face=%d center_cover=%d center_overlap=%d overlap=%.1f ordered=%d frame=%d pass=%d seq=%d draw_order=%d cover_order=%d cover_shader=%s cover_bot=%s cover_ovl=%s seg=%d side=%d face=%d child=%d wid=%d cover_seg=%d cover_side=%d cover_face=%d cover_child=%d cover_wid=%d",
 			          event->kind == MERGED_WALL_SNAPSHOT_COVER_EXACT ? "exact" : "bbox",
-			          rank + 1,
+			          rank,
 			          center_face,
 			          center_cover,
 			          center_overlap,
@@ -7724,7 +7599,7 @@ void android_merged_wall_finish_snapshot(int screen_w, int screen_h,
 			          event->cover_ctx.valid ? event->cover_ctx.wid_flags : 0);
 			merged_wall_log_portal("snapshot_partial", &track->draw_ctx);
 			merged_wall_log_portal("snapshot_partial_cover", &event->cover_ctx);
-			merged_wall_log_face_textures("snapshot_cover", rank + 1, &event->cover_ctx);
+			merged_wall_log_face_textures("snapshot_cover", rank, &event->cover_ctx);
 		}
 		g_merged_wall_snapshot_request_mode = 0;
 		return;
@@ -7838,26 +7713,14 @@ void android_merged_wall_finish_snapshot(int screen_w, int screen_h,
 		center_face = merged_wall_bbox_contains_point(center_x, center_y,
 		                                              track->min_sx, track->max_sx, track->min_sy, track->max_sy);
 		if (event->cover_bbox_valid) {
-			float overlap_min_sx = track->min_sx > event->cover_min_sx ? track->min_sx : event->cover_min_sx;
-			float overlap_max_sx = track->max_sx < event->cover_max_sx ? track->max_sx : event->cover_max_sx;
-			float overlap_min_sy = track->min_sy > event->cover_min_sy ? track->min_sy : event->cover_min_sy;
-			float overlap_max_sy = track->max_sy < event->cover_max_sy ? track->max_sy : event->cover_max_sy;
-
-			center_cover = merged_wall_bbox_contains_point(center_x, center_y,
-			                                               event->cover_min_sx, event->cover_max_sx,
-			                                               event->cover_min_sy, event->cover_max_sy);
-			overlap_area = merged_wall_bbox_overlap_area(track->min_sx, track->max_sx,
-			                                             track->min_sy, track->max_sy,
-			                                             event->cover_min_sx, event->cover_max_sx,
-			                                             event->cover_min_sy, event->cover_max_sy);
-			if (overlap_area > 0.0f && merged_wall_bbox_contains_point(center_x, center_y,
-			                                                           overlap_min_sx, overlap_max_sx, overlap_min_sy, overlap_max_sy))
-				center_overlap = 1;
+			center_cover = merged_wall_cover_box_contains(event, center_x, center_y);
+			overlap_area = merged_wall_cover_overlap_area(event, track->min_sx, track->max_sx, track->min_sy, track->max_sy);
+			center_overlap = overlap_area > 0 && center_face && center_cover;
 		}
 		if (event->overlap_area > overlap_area)
 			overlap_area = event->overlap_area;
 
-		if (rank < 0 && !center_cover && !center_overlap)
+		if (!rank && !center_cover)
 			continue;
 		if (relevant_cover_logs >= MERGED_WALL_SNAPSHOT_COVER_MAX) {
 			omitted_cover_logs++;
@@ -7868,7 +7731,7 @@ void android_merged_wall_finish_snapshot(int screen_w, int screen_h,
 		memset(out, 0, sizeof(*out));
 		out->valid = 1;
 		out->kind = event->kind;
-		out->rank = rank >= 0 ? rank + 1 : 0;
+		out->rank = rank;
 		out->center_face = center_face;
 		out->center_cover = center_cover;
 		out->center_overlap = center_overlap;
@@ -7920,7 +7783,7 @@ void android_merged_wall_finish_snapshot(int screen_w, int screen_h,
 		          out->cover_wid_flags);
 		merged_wall_log_portal("snapshot_face", &track->draw_ctx);
 		merged_wall_log_portal("snapshot_cover", &event->cover_ctx);
-		merged_wall_log_face_textures("snapshot_cover", out->rank > 0 ? out->rank : 0, &event->cover_ctx);
+		merged_wall_log_face_textures("snapshot_cover", out->rank, &event->cover_ctx);
 	}
 
 	g_merged_wall_snapshot_result.relevant_cover_count = relevant_cover_logs;
