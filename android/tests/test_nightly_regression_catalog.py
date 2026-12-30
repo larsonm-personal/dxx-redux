@@ -196,6 +196,39 @@ class CorpusCatalogTests(unittest.TestCase):
             with patch.object(corpus.subprocess, "check_output", return_value="a" * 40), self.assertRaises(ValueError):
                 corpus.stage_archives(source, repo, corpus.CORPUS_COMMIT)
 
+    def test_failed_stage_rolls_back_only_new_archives_and_allows_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, repo = Path(directory) / "assets", Path(directory) / "repo"
+            (source / "missions").mkdir(parents=True)
+            tree = []
+            for name in ("one", "two"):
+                self.baseline(repo, name + ".json")
+                (source / "missions" / (name + ".zip")).write_bytes(name.encode())
+                tree.append("100644 blob " + "c" * 40 + f"\tmissions/{name}.zip\0")
+            output = repo / "game_data/mission_files"
+            existing = output / "two.zip"
+            existing.write_bytes(b"local")
+
+            def stage(*hashes):
+                replies = [corpus.CORPUS_COMMIT, "".join(tree).encode(), *hashes]
+                with patch.object(corpus.subprocess, "check_output", side_effect=replies):
+                    return corpus.stage_archives(source, repo, corpus.CORPUS_COMMIT)
+
+            correct = "c" * 40
+            with self.assertRaisesRegex(ValueError, "overwrite"):
+                stage(correct)
+            self.assertEqual(existing.read_bytes(), b"local")
+            self.assertFalse((output / "one.zip").exists())
+            existing.unlink()
+            with self.assertRaisesRegex(ValueError, "bytes differ"):
+                stage(correct, "d" * 40)
+            self.assertEqual(list(output.glob("*.zip")), [])
+            with self.assertRaises(OSError):
+                stage(correct, OSError("git failed"))
+            self.assertEqual(list(output.glob("*.zip")), [])
+            self.assertEqual(stage(correct, correct), 2)
+            self.assertEqual(existing.read_bytes(), b"two")
+
     def test_standalone_helper_import_and_dirty_blob_rejection(self):
         subprocess.run(
             [
