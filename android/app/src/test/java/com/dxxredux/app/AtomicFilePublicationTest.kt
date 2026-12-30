@@ -2,6 +2,7 @@ package com.dxxredux.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -32,6 +33,44 @@ class AtomicFilePublicationTest {
         assertEquals("root-old", root.readText())
         assertEquals("d1-old", d1.readText())
         assertEquals("d2-old", d2.readText())
+    }
+
+    @Test
+    fun overlappingDestinationsLeaveStagedFilesAndCatalogUntouched() {
+        val catalog = tmp.newFile("catalog.json").apply { writeText("original") }
+        val first = tmp.newFile("first.tmp").apply { writeText("first") }
+        val second = tmp.newFile("second.tmp").apply { writeText("second") }
+
+        assertThrows(IllegalArgumentException::class.java) {
+            AtomicFilePublication.publishFiles(listOf(first to catalog, second to catalog))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AtomicFilePublication.writeUtf8Batch(listOf(catalog to "a", catalog to "b"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AtomicFilePublication.writeBytesBatch(
+                listOf(catalog to "updated".toByteArray()),
+                stagedFiles = listOf(first to File(tmp.root, "./catalog.json")),
+            )
+        }
+        assertEquals("first", first.readText())
+        assertEquals("second", second.readText())
+        assertEquals("original", catalog.readText())
+        assertEquals(3, tmp.root.listFiles()?.size)
+    }
+
+    @Test
+    fun aPublishedFileCannotBeTheSourceOfTheNextRename() {
+        val incoming = tmp.newFile("incoming").apply { writeText("new") }
+        val target = tmp.newFile("target").apply { writeText("old") }
+        val other = File(tmp.root, "other")
+
+        assertThrows(IllegalArgumentException::class.java) {
+            AtomicFilePublication.publishFiles(listOf(incoming to target, target to other))
+        }
+        assertEquals("new", incoming.readText())
+        assertEquals("old", target.readText())
+        assertFalse(other.exists())
     }
 
     @Test

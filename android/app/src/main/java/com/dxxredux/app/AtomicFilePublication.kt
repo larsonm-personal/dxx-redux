@@ -32,7 +32,7 @@ internal object AtomicFilePublication {
     ) = transaction {
         val staged = mutableListOf<BatchEntry>()
         try {
-            for ((target, data) in updates.distinctBy { it.first.absolutePath }) {
+            for ((target, data) in updates) {
                 target.parentFile?.mkdirs()
                 val temporary = uniqueSibling(target, "tmp")
                 staged.add(BatchEntry(temporary, target))
@@ -69,11 +69,7 @@ internal object AtomicFilePublication {
 
     fun publishFiles(files: List<Pair<File, File>>) =
         transaction {
-            publishLocked(
-                files.distinctBy { it.second.absolutePath }.map { (source, target) ->
-                    BatchEntry(source, target)
-                },
-            )
+            publishLocked(files.map { (source, target) -> BatchEntry(source, target) })
         }
 
     fun uniqueSibling(
@@ -94,6 +90,12 @@ internal object AtomicFilePublication {
         directory: Boolean = false,
         beforePublish: (Int, File, File) -> Unit = { _, _, _ -> },
     ) {
+        // Each rename needs its own source and destination, including during rollback
+        val paths = mutableSetOf<File>()
+        for (entry in entries) {
+            require(paths.add(entry.temporary.absoluteFile.normalize())) { "Repeated path ${entry.temporary}" }
+            require(paths.add(entry.target.absoluteFile.normalize())) { "Repeated path ${entry.target}" }
+        }
         try {
             for ((index, entry) in entries.withIndex()) {
                 val target = entry.target
