@@ -5,7 +5,12 @@
 #include <sys/stat.h>
 #include "cue_image.h"
 
-#define PRIMARY_CUE_PATH "../../../../../../game_data/CD images/Descent - Mac macplay/Descent - Mac macplay.cue"
+/* The dependency-light build has no external media directory */
+#ifndef DXX_TEST_CD_IMAGES
+#define DXX_TEST_CD_IMAGES "CD images"
+#endif
+#define MACPLAY_DIR      DXX_TEST_CD_IMAGES "/Descent - Mac macplay"
+#define PRIMARY_CUE_PATH MACPLAY_DIR "/Descent - Mac macplay.cue"
 
 static int tests_run;
 static int tests_passed;

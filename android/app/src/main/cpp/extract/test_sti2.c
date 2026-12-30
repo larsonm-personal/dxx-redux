@@ -23,8 +23,8 @@
 #include "sti2_extract.h"
 #include "../shared/mac_d1_sound_resource.h"
 
-#define PRIMARY_OUTPUT_DIR "../../../../../../game_data/CD images/Descent - Mac macplay/data_tracks"
-#define D2_CUE_PATH        "../../../../../../game_data/CD images/d2 mac/Descent_II.cue"
+#define PRIMARY_OUTPUT_DIR MACPLAY_DIR "/data_tracks"
+#define D2_CUE_PATH        DXX_TEST_CD_IMAGES "/d2 mac/Descent_II.cue"
 
 static void path_join(char *out, int out_len, const char *a, const char *b)
 {
