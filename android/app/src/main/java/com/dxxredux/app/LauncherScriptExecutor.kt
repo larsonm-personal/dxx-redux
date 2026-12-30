@@ -84,6 +84,14 @@ internal fun launcherScriptSteps(text: String): JSONArray {
     return flat
 }
 
+// Both stages read every step, including the steps executed by the other process
+internal fun launcherStepExpectations(step: JSONObject): JSONObject? {
+    if (step.has("expect")) return step.optJSONObject("expect")?.takeIf { it.length() > 0 }
+    if (step.optString("action") != "wait_for") return null
+    val field = step.optString("field").takeIf { it.isNotBlank() } ?: return null
+    return JSONObject().put(field, step.opt("value") ?: "")
+}
+
 /**
  * Executes JSONC automation scripts in the launcher (SetupActivity) process.
  *
@@ -216,36 +224,27 @@ class LauncherScriptExecutor(
                     currentStep++
                 }
 
-                "wait_for" -> {
-                    val field = step.optString("field", "")
-                    val value = step.opt("value") ?: ""
-                    val expect = JSONObject().put(field, value)
+                "wait_for", "assert" -> {
+                    val expect = launcherStepExpectations(step)
+                    if (expect == null) {
+                        fail("$action step missing expectations")
+                        return
+                    }
                     val timeoutMs = step.optLong("timeout_ms", 0)
                     val started = SystemClock.elapsedRealtime()
-                    Log.i(TAG, "Waiting for $field = $value (timeout=${timeoutMs}ms)")
-
+                    if (action == "wait_for") Log.i(TAG, "Waiting for $expect (timeout=${timeoutMs}ms)")
                     while (true) {
                         val mismatch = runSetupAssertions(expect) ?: break
+                        if (action == "assert") {
+                            fail("assert: $mismatch")
+                            return
+                        }
                         val elapsed = SystemClock.elapsedRealtime() - started
                         if (timeoutMs > 0 && elapsed >= timeoutMs) {
-                            fail("TIMEOUT waiting for $field = $value (after ${timeoutMs}ms): $mismatch")
+                            fail("TIMEOUT waiting for $expect (after ${timeoutMs}ms): $mismatch")
                             return
                         }
                         delay(if (timeoutMs > 0) minOf(1000L, timeoutMs - elapsed) else 1000L)
-                    }
-                    currentStep++
-                }
-
-                "assert" -> {
-                    val expect = step.optJSONObject("expect")
-                    if (expect == null) {
-                        fail("assert step missing 'expect' object")
-                        return
-                    }
-                    val failMsg = runSetupAssertions(expect)
-                    if (failMsg != null) {
-                        fail("assert: $failMsg")
-                        return
                     }
                     currentStep++
                 }
