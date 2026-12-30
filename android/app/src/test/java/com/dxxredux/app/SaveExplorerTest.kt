@@ -7,9 +7,10 @@ import org.junit.Test
 
 class SaveExplorerTest {
     @Test
-    fun modeLabelsPutMostRecentFirstAndDefault() {
+    fun openAllSlotsIfThereAreNoResumeCandidates() {
         assertEquals(listOf("Choose Save", "Most Recent", "Save Set", "All Slots"), saveExplorerModeLabels())
-        assertEquals("Choose Save", saveExplorerDefaultModeLabel())
+        assertEquals("Choose Save", saveExplorerModeLabels()[saveExplorerInitialPage(hasResumeCandidate = true)])
+        assertEquals("All Slots", saveExplorerModeLabels()[saveExplorerInitialPage(hasResumeCandidate = false)])
     }
 
     @Test
@@ -119,6 +120,15 @@ class SaveExplorerTest {
         assertEquals(preferred.copy(mission = "mine"), afterDelete.selection)
         assertEquals(second, afterDelete.rows.first().slot)
         assertEquals(SaveSetSelection(), SaveExplorerSets(emptyList(), afterDelete.selection).selection)
+    }
+
+    @Test
+    fun unavailableGameDataAndUnsupportedSavesHaveDifferentMessages() {
+        val missing = slot("a", "a", "manual", 30, slot = 1, loadable = false)
+        val old = missing.copy(orphan = true, orphanReason = "incompatible_save_version")
+        assertNull(missing.toResumeCandidate())
+        assertEquals("Game data unavailable in this file set", saveExplorerStatusMessage(missing))
+        assertEquals("This save uses an incompatible format", saveExplorerStatusMessage(old))
     }
 
     @Test

@@ -75,7 +75,7 @@ static void test_choices()
 	const auto coop = write_save(root, d2, "Coop", 0, ANDROID_SAVE_META_KIND_MANUAL, 501, 1, true);
 	write_save(root, d2, "Sentinel", 0, ANDROID_SAVE_META_KIND_MANUAL, 500, 1, false, ANDROID_SAVE_SET_COOP_CALLSIGN);
 	const auto mismatch = write_save(root, d1, "Other", 1, ANDROID_SAVE_META_KIND_AUTO_EXIT, 499);
-	require(save_catalog::resume_options(root).is_null(), "coop, sentinel and mismatched metadata cannot resume");
+	require(save_catalog::resume_options(root).empty(), "coop, sentinel and mismatched metadata cannot resume");
 	// A mission directory can itself end in a slot extension
 	const auto high = write_save(root, d2, "Map.sg2", 7, ANDROID_SAVE_META_KIND_AUTO_PROGRESS, 10, 5);
 	write_save(root, d1, "Recent", 7, ANDROID_SAVE_META_KIND_AUTO_PROGRESS, 50, 2);
@@ -103,12 +103,39 @@ static void test_choices()
 	        "metadata without a thumbnail remains loadable");
 }
 
+static void test_game_data()
+{
+	const char *root = "available";
+	const auto d1 = write_save(root, ANDROID_SAVE_META_GAME_D1, "", 8, ANDROID_SAVE_META_KIND_AUTO_EXIT, 10);
+	const auto d2 = write_save(root, ANDROID_SAVE_META_GAME_D2, "d2", 8, ANDROID_SAVE_META_KIND_AUTO_EXIT, 20);
+	const auto imported = write_save(root, ANDROID_SAVE_META_GAME_D2, "descent", 8, ANDROID_SAVE_META_KIND_AUTO_EXIT,
+	                                 30, 1, false, "Pilot", ANDROID_D1_IN_D2_SAVE_VERSION);
+	const auto check = [&](save_catalog::GameData games, const std::string &expected) {
+		const auto options = save_catalog::resume_options(root, games);
+		require(options.is_object(), "even an unavailable save can be managed in Save Explorer");
+		if (expected.empty())
+			require(options.empty(), "no launch choices without matching game data");
+		else
+			require(options.at("latest_overall").at("path") == expected && options.at("last_exit").at("path") == expected,
+			        "pick the newest available save in each category");
+		const auto slots = save_catalog::list_slots(root, games).at("slots");
+		require(slots.size() == 3, "show all saves regardless of the active file set");
+		for (const auto &slot : slots)
+			require(!slot.at("orphan").get<bool>() && slot.at("loadable") == (slot.at("path") == expected),
+			        "an unavailable game disables loading without orphaning its saves");
+	};
+	check({ true, false, false }, d1);
+	check({ false, true, false }, d2);
+	check({ false, false, true }, imported);
+	check({ false, false, false }, "");
+}
+
 static void test_headers()
 {
 	const char *root = "headers";
 	const auto old = write_save(root, ANDROID_SAVE_META_GAME_D1, "Old", 0, ANDROID_SAVE_META_KIND_MANUAL, 900,
 	                            1, false, "Pilot", ANDROID_D1_SAVE_VERSION - 1);
-	require(save_catalog::resume_options(root).is_null(), "an obsolete save cannot resume even with current metadata");
+	require(save_catalog::resume_options(root).empty(), "an obsolete save cannot resume even with current metadata");
 	const auto slot = save_catalog::list_slots(root).at("slots").at(0);
 	require(slot.at("path") == old && slot.at("metadata_backed") && !slot.at("loadable").get<bool>() &&
 	            slot.at("orphan_reason") == "incompatible_save_version",
@@ -122,7 +149,7 @@ static void test_headers()
 		write_header(file, version, mission, layout);
 		require(PHYSFS_close(file), "close test save");
 		const auto slots = save_catalog::list_slots(root).at("slots");
-		require(slots.size() == 1 && save_catalog::resume_options(root).is_null(), "saves without metadata are explorer-only");
+		require(slots.size() == 1 && save_catalog::resume_options(root).empty(), "saves without metadata are explorer-only");
 		const auto &slot = slots.at(0);
 		require(slot.at("loadable") == expected && !slot.at("metadata_backed").get<bool>(), path);
 		if (expected)
@@ -181,6 +208,7 @@ static void test_save_catalog()
 {
 	catalog_fixture::test_choices();
 	catalog_fixture::test_headers();
+	catalog_fixture::test_game_data();
 	catalog_fixture::test_repair(false);
 	catalog_fixture::test_repair(true);
 }

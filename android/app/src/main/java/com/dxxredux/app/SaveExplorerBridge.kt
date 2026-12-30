@@ -47,10 +47,13 @@ object SaveExplorerBridge {
         val reason: String,
     )
 
-    fun listSlots(filesDir: File): List<SaveExplorerSlot> {
+    internal fun listSlots(
+        filesDir: File,
+        games: SaveGameData,
+    ): List<SaveExplorerSlot> {
         val raw =
             try {
-                nativeListSaveSlots(filesDir.absolutePath)
+                nativeListSaveSlots(filesDir.absolutePath, games.d1, games.d2, games.d1InD2)
             } catch (e: UnsatisfiedLinkError) {
                 Log.w(TAG, "Save-explorer bridge unavailable", e)
                 null
@@ -94,7 +97,12 @@ object SaveExplorerBridge {
         }
     }
 
-    private external fun nativeListSaveSlots(filesDir: String): String?
+    private external fun nativeListSaveSlots(
+        filesDir: String,
+        d1: Boolean,
+        d2: Boolean,
+        d1InD2: Boolean,
+    ): String?
 
     private external fun nativeDeleteSaveSlot(
         filesDir: String,

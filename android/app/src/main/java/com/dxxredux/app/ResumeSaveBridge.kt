@@ -4,6 +4,13 @@ import android.util.Log
 import org.json.JSONObject
 import java.io.File
 
+// Matches save_catalog::GameData. A D1 mission played in D2 needs D1 assets
+internal data class SaveGameData(
+    val d1: Boolean,
+    val d2: Boolean,
+    val d1InD2: Boolean,
+)
+
 data class ResumeSaveOptions(
     val latestOverall: SaveSummary?,
     val highestProgress: SaveSummary?,
@@ -32,10 +39,14 @@ object ResumeSaveBridge {
         System.loadLibrary("dxx-redux-d2")
     }
 
-    fun findOptions(filesDir: File): ResumeSaveOptions? {
+    // Null means there are no saves. An empty set of choices still opens Save Explorer
+    internal fun findOptions(
+        filesDir: File,
+        games: SaveGameData = SaveGameData(d1 = true, d2 = true, d1InD2 = true),
+    ): ResumeSaveOptions? {
         val raw =
             try {
-                nativeFindSaveOptions(filesDir.absolutePath)
+                nativeFindSaveOptions(filesDir.absolutePath, games.d1, games.d2, games.d1InD2)
             } catch (e: UnsatisfiedLinkError) {
                 Log.w(TAG, "Resume-save bridge unavailable", e)
                 null
@@ -60,7 +71,12 @@ object ResumeSaveBridge {
             null
         }
 
-    private external fun nativeFindSaveOptions(filesDir: String): String?
+    private external fun nativeFindSaveOptions(
+        filesDir: String,
+        d1: Boolean,
+        d2: Boolean,
+        d1InD2: Boolean,
+    ): String?
 
     private external fun nativeReadThumbnailRgb6(savePath: String): ByteArray?
 }

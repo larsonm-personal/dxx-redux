@@ -3467,55 +3467,47 @@ private fun SetupScreen(
         remember(refreshTrigger, activeSetName) {
             launchDataReadyForGame("d2", setDir, manifest, safManifest)
         }
-    val d2RequiredOk =
-        remember(refreshTrigger, activeSetName) {
-            launchDataBlockers("d2", setDir, manifest, safManifest) == null
-        }
     val d1RequiredOk =
         remember(refreshTrigger, activeSetName) {
             launchDataReadyForGame("d1", setDir, manifest, safManifest)
         }
+    val saveGameData =
+        remember(refreshTrigger, activeSetName) {
+            SaveGameData(
+                d1 = d1RequiredOk,
+                d2 = d2DataRequiredOk,
+                d1InD2 = d1RequiredOk && d1InD2EditionError(setDir, safManifest) == null,
+            )
+        }
+    val d2RequiredOk = d2DataRequiredOk || saveGameData.d1InD2
     val canLaunch = d2RequiredOk || d1RequiredOk
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val gamePrefs = remember { context.getSharedPreferences("dxx_prefs", Context.MODE_PRIVATE) }
     val resumeOfferPrefEnabled = gamePrefs.getBoolean(PREF_SHOW_RESUME_OFFER, true)
-    val resumeSaveOptions by produceState<ResumeSaveOptions?>(
+    val availableResumeOptions by produceState<ResumeSaveOptions?>(
         initialValue = null,
         refreshTrigger,
         focusResumeTrigger,
         gameRunning,
-        resumeOfferPrefEnabled,
+        saveGameData,
     ) {
         value = null
         if (!gameRunning) {
             // A returning game may still be publishing its exit save
             for (attempt in 0..20) {
                 if (attempt > 0) delay(500L)
-                value = withContext(Dispatchers.IO) { ResumeSaveBridge.findOptions(filesDir) }
-                if (value != null) break
+                value = withContext(Dispatchers.IO) { ResumeSaveBridge.findOptions(filesDir, saveGameData) }
+                if (value?.latestOverall != null) break
             }
         }
     }
 
-    fun resumeCandidateReady(candidate: SaveSummary?): Boolean =
-        candidate != null && ((candidate.game == "d1" && d1RequiredOk) || (candidate.game != "d1" && d2RequiredOk))
-    val availableResumeOptions =
-        resumeSaveOptions?.let { options ->
-            ResumeSaveOptions(
-                latestOverall = options.latestOverall?.takeIf { resumeCandidateReady(it) },
-                highestProgress = options.highestProgress?.takeIf { resumeCandidateReady(it) },
-                lastExit = options.lastExit?.takeIf { resumeCandidateReady(it) },
-                lastAbort = options.lastAbort?.takeIf { resumeCandidateReady(it) },
-                lastMinimize = options.lastMinimize?.takeIf { resumeCandidateReady(it) },
-            )
-        }
-    val resumeCandidate = availableResumeOptions?.latestOverall
     var saveExplorerPanelExpanded by remember(refreshTrigger) {
         mutableStateOf(gamePrefs.getBoolean(PREF_SAVE_EXPLORER_PANEL_EXPANDED, resumeOfferPrefEnabled))
     }
-    val showResumeArea = !gameRunning && !isHashing && resumeCandidate != null
-    val showResumePanel = showResumeArea && saveExplorerPanelExpanded
+    val showResumeArea = !gameRunning && !isHashing && availableResumeOptions != null
+    val showResumePanel = showResumeArea && saveExplorerPanelExpanded && availableResumeOptions?.latestOverall != null
 
     fun setSaveExplorerPanelExpanded(expanded: Boolean) {
         saveExplorerPanelExpanded = expanded
@@ -4706,8 +4698,9 @@ private fun SetupScreen(
                 }
 
                 val resumePanel: (@Composable () -> Unit)? =
-                    resumeCandidate?.let { candidate ->
+                    availableResumeOptions?.let { options ->
                         {
+                            val candidate = options.latestOverall
                             AnimatedVisibility(
                                 visible = showResumePanel,
                                 enter =
@@ -4719,19 +4712,21 @@ private fun SetupScreen(
                                         shrinkVertically(shrinkTowards = Alignment.Top) +
                                         fadeOut(),
                             ) {
-                                ResumeSavePanel(
-                                    candidate = candidate,
-                                    onLoad = {
-                                        selectedGame = candidate.game
-                                        gamePrefs.edit().putString("selected_game", candidate.game).apply()
-                                        onLaunchGame(candidate.game, candidate)
-                                    },
-                                    onOpenSaveExplorer = { showSaveExplorer = true },
-                                    onHide = { setSaveExplorerPanelExpanded(false) },
-                                )
+                                if (candidate != null) {
+                                    ResumeSavePanel(
+                                        candidate = candidate,
+                                        onLoad = {
+                                            selectedGame = candidate.game
+                                            gamePrefs.edit().putString("selected_game", candidate.game).apply()
+                                            onLaunchGame(candidate.game, candidate)
+                                        },
+                                        onOpenSaveExplorer = { showSaveExplorer = true },
+                                        onHide = { setSaveExplorerPanelExpanded(false) },
+                                    )
+                                }
                             }
                             AnimatedVisibility(
-                                visible = showResumeArea && !saveExplorerPanelExpanded,
+                                visible = showResumeArea && !showResumePanel,
                                 enter =
                                     expandVertically(expandFrom = Alignment.Top) +
                                         fadeIn(),
@@ -4740,7 +4735,13 @@ private fun SetupScreen(
                                         fadeOut(),
                             ) {
                                 ResumeSavePanelCollapsed(
-                                    onOpen = { setSaveExplorerPanelExpanded(true) },
+                                    onOpen = {
+                                        if (candidate == null) {
+                                            showSaveExplorer = true
+                                        } else {
+                                            setSaveExplorerPanelExpanded(true)
+                                        }
+                                    },
                                 )
                             }
                             if (showResumeArea) {
@@ -4754,7 +4755,7 @@ private fun SetupScreen(
                         filesDir = filesDir,
                         resumeOptions = availableResumeOptions,
                         refreshTrigger = refreshTrigger,
-                        canLaunchGame = { game -> (game == "d1" && d1RequiredOk) || (game != "d1" && d2RequiredOk) },
+                        games = saveGameData,
                         onLoadCandidate = { selectedCandidate ->
                             selectedGame = selectedCandidate.game
                             gamePrefs.edit().putString("selected_game", selectedCandidate.game).apply()

@@ -93,15 +93,21 @@ Java_com_dxxredux_app_multiplayer_CoopSaveCompatibility_nativeCompatibilityStatu
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_dxxredux_app_ResumeSaveBridge_nativeFindSaveOptions(JNIEnv *env, jobject, jstring root)
+Java_com_dxxredux_app_ResumeSaveBridge_nativeFindSaveOptions(
+    JNIEnv *env, jobject, jstring root, jboolean d1, jboolean d2, jboolean d1_in_d2)
 {
-	return query_catalog(env, root, save_catalog::resume_options);
+	return query_catalog(env, root, [&](const char *files_dir) {
+		return save_catalog::resume_options(files_dir, { d1 != 0, d2 != 0, d1_in_d2 != 0 });
+	});
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_dxxredux_app_SaveExplorerBridge_nativeListSaveSlots(JNIEnv *env, jobject, jstring root)
+Java_com_dxxredux_app_SaveExplorerBridge_nativeListSaveSlots(
+    JNIEnv *env, jobject, jstring root, jboolean d1, jboolean d2, jboolean d1_in_d2)
 {
-	return query_catalog(env, root, save_catalog::list_slots);
+	return query_catalog(env, root, [&](const char *files_dir) {
+		return save_catalog::list_slots(files_dir, { d1 != 0, d2 != 0, d1_in_d2 != 0 });
+	});
 }
 
 extern "C" JNIEXPORT jstring JNICALL

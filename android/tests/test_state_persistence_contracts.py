@@ -162,7 +162,7 @@ class StatePersistenceContractsTest(unittest.TestCase):
             self,
             function_body(source, "read_candidate"),
             "file.coop != coop",
-            "read_save(file, meta)",
+            "read_save(file, meta, games)",
             "status.metadata_error || status.header_error",
             "load_error(file, meta, coop)",
             "return {};",
@@ -179,7 +179,7 @@ class StatePersistenceContractsTest(unittest.TestCase):
         require_order(
             self,
             function_body(source, "save_explorer_slot_json"),
-            "read_save(file, meta, &preview)",
+            "read_save(file, meta, games, &preview)",
             "status.header_error",
             "load_error(file, meta, false)",
             "const bool loadable = meta_valid ? !error : legacy_loadable",

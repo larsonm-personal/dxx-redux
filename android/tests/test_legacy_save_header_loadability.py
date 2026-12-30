@@ -22,7 +22,7 @@ class SaveHeaderTests(unittest.TestCase):
         )
         slot = function_body(source, "save_explorer_slot_json")
         for guard in (
-            "read_save(file, meta, &preview)",
+            "read_save(file, meta, games, &preview)",
             "!is_sentinel_callsign(file.pilot)",
             "const bool loadable = meta_valid ? !error : legacy_loadable",
             'legacy_loadable = !meta_valid && !error && file.scope == "single" && !file.coop',

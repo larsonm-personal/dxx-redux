@@ -103,7 +103,8 @@ private val saveExplorerModes = SaveExplorerMode.values().toList()
 
 internal fun saveExplorerModeLabels(): List<String> = saveExplorerModes.map { it.label }
 
-internal fun saveExplorerDefaultModeLabel(): String = SaveExplorerMode.Choose.label
+internal fun saveExplorerInitialPage(hasResumeCandidate: Boolean): Int =
+    if (hasResumeCandidate) SaveExplorerMode.Choose.ordinal else SaveExplorerMode.All.ordinal
 
 private fun saveExplorerModeAfter(
     mode: SaveExplorerMode,
@@ -152,7 +153,7 @@ internal fun SaveExplorerDialog(
     filesDir: File,
     resumeOptions: ResumeSaveOptions? = null,
     refreshTrigger: Int = 0,
-    canLaunchGame: (String) -> Boolean,
+    games: SaveGameData,
     onLoadCandidate: (SaveSummary) -> Unit,
     onChanged: () -> Unit,
     onDismiss: () -> Unit,
@@ -162,16 +163,19 @@ internal fun SaveExplorerDialog(
     var sharing by remember { mutableStateOf(false) }
     var operationMessage by remember { mutableStateOf<String?>(null) }
     var refreshKey by remember { mutableIntStateOf(0) }
-    val pagerState = rememberPagerState(pageCount = { saveExplorerModes.size })
+    val pagerState =
+        rememberPagerState(initialPage = saveExplorerInitialPage(resumeOptions?.latestOverall != null)) {
+            saveExplorerModes.size
+        }
     var sets by remember(filesDir) { mutableStateOf(SaveExplorerSets(emptyList())) }
-    var loading by remember(filesDir, refreshKey, refreshTrigger) { mutableStateOf(true) }
+    var loading by remember(filesDir, games, refreshKey, refreshTrigger) { mutableStateOf(true) }
     var orphanOnly by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<SaveExplorerSlot?>(null) }
     var pendingDetails by remember { mutableStateOf<SaveExplorerSlot?>(null) }
     var deleting by remember { mutableStateOf(false) }
 
-    LaunchedEffect(filesDir, refreshKey, refreshTrigger) {
-        val slots = withContext(Dispatchers.IO) { SaveExplorerBridge.listSlots(filesDir) }
+    LaunchedEffect(filesDir, games, refreshKey, refreshTrigger) {
+        val slots = withContext(Dispatchers.IO) { SaveExplorerBridge.listSlots(filesDir, games) }
         sets = SaveExplorerSets(slots, sets.selection)
         loading = false
     }
@@ -255,7 +259,6 @@ internal fun SaveExplorerDialog(
                         onSelect = { sets = SaveExplorerSets(sets.slots, it) },
                         orphanOnly = orphanOnly,
                         onOrphanOnlyChanged = { orphanOnly = it },
-                        canLaunchGame = canLaunchGame,
                         onOpenDetails = { pendingDetails = it },
                         onLoadCandidate = onLoadCandidate,
                         onDelete = { pendingDelete = it },
@@ -464,7 +467,6 @@ private fun SaveExplorerPage(
     onSelect: (SaveSetSelection) -> Unit,
     orphanOnly: Boolean,
     onOrphanOnlyChanged: (Boolean) -> Unit,
-    canLaunchGame: (String) -> Boolean,
     onOpenDetails: (SaveExplorerSlot) -> Unit,
     onLoadCandidate: (SaveSummary) -> Unit,
     onDelete: (SaveExplorerSlot) -> Unit,
@@ -517,7 +519,6 @@ private fun SaveExplorerPage(
                 items(rows, key = { row -> "${row.slotIndex}:${row.slot?.save?.path.orEmpty()}" }) { row ->
                     SaveExplorerSlotRow(
                         row = row,
-                        canLaunchGame = canLaunchGame,
                         onOpenDetails = onOpenDetails,
                         onLoadCandidate = onLoadCandidate,
                         onDelete = onDelete,
@@ -705,7 +706,6 @@ private fun saveExplorerRecentDedupKey(slot: SaveExplorerSlot): String {
 @Composable
 private fun SaveExplorerSlotRow(
     row: SaveExplorerRow,
-    canLaunchGame: (String) -> Boolean,
     onOpenDetails: (SaveExplorerSlot) -> Unit,
     onLoadCandidate: (SaveSummary) -> Unit,
     onDelete: (SaveExplorerSlot) -> Unit,
@@ -713,7 +713,7 @@ private fun SaveExplorerSlotRow(
 ) {
     val slot = row.slot
     val candidate = slot?.toResumeCandidate()
-    val thumbnail = rememberSaveThumbnail(candidate)
+    val thumbnail = rememberSaveThumbnail(slot?.save)
 
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -759,7 +759,7 @@ private fun SaveExplorerSlotRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (slot?.orphan == true) {
+                    if (slot != null && (slot.orphan || !slot.loadable)) {
                         Text(
                             text = saveExplorerStatusMessage(slot),
                             fontSize = 8.sp,
@@ -772,7 +772,7 @@ private fun SaveExplorerSlotRow(
             }
             Button(
                 onClick = { candidate?.let(onLoadCandidate) },
-                enabled = candidate != null && canLaunchGame(candidate.game),
+                enabled = candidate != null,
                 modifier = Modifier.height(32.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
             ) {
@@ -818,7 +818,7 @@ private fun SaveExplorerDetailsDialog(
     slot: SaveExplorerSlot,
     onDismiss: () -> Unit,
 ) {
-    val thumbnail = rememberSaveThumbnail(slot.toResumeCandidate())
+    val thumbnail = rememberSaveThumbnail(slot.save)
     val detailRows = remember(slot) { saveExplorerDetailRows(slot) }
 
     Dialog(
@@ -1036,13 +1036,14 @@ internal fun saveExplorerDetailRows(slot: SaveExplorerSlot): List<SaveExplorerDe
         add(SaveExplorerDetailRow("Slot", save.slot.takeIf { it >= 0 }?.toString() ?: "Unknown"))
         add(SaveExplorerDetailRow("Size", saveExplorerSize(slot.sizeBytes)))
         add(SaveExplorerDetailRow("Metadata", if (save.metadataBacked) "Present" else "Missing or incompatible"))
-        if (slot.orphan) {
+        if (slot.orphan || !slot.loadable) {
             add(SaveExplorerDetailRow("Status", saveExplorerStatusMessage(slot)))
         }
         add(SaveExplorerDetailRow("Path", save.relativePath.ifBlank { save.path }))
     }
 
 internal fun saveExplorerStatusMessage(slot: SaveExplorerSlot): String {
+    if (!slot.loadable && !slot.orphan) return "Game data unavailable in this file set"
     val reason = slot.orphanReason.ifBlank { "orphaned" }
     return when (reason) {
         "not_loadable_from_launcher" -> {
@@ -1051,6 +1052,10 @@ internal fun saveExplorerStatusMessage(slot: SaveExplorerSlot): String {
             } else {
                 "Not loadable directly from Save Explorer"
             }
+        }
+
+        "incompatible_save_version" -> {
+            "This save uses an incompatible format"
         }
 
         "metadata_footer_missing" -> {

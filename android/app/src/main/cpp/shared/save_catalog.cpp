@@ -218,9 +218,11 @@ static SavePath describe_path(const char *files_dir, const std::string &path)
 struct SaveStatus {
 	const char *metadata_error;
 	const char *header_error;
+	bool game_available = false;
 };
 
-static SaveStatus read_save(const SavePath &file, android_save_meta_disk &meta, HeaderPreview *preview = nullptr)
+static SaveStatus read_save(const SavePath &file, android_save_meta_disk &meta,
+                            GameData games, HeaderPreview *preview = nullptr)
 {
 	std::unique_ptr<FILE, decltype(&fclose)> stream(fopen(file.path.c_str(), "rb"), fclose);
 	if (!stream)
@@ -237,7 +239,9 @@ static SaveStatus read_save(const SavePath &file, android_save_meta_disk &meta, 
 		return { meta_error, "incompatible_save_version" };
 	if (meta_error && preview && !read_save_header_preview(stream.get(), d1, swap, *preview))
 		return { meta_error, "legacy_save_header_invalid" };
-	return { meta_error, nullptr };
+	if (d1)
+		return { meta_error, nullptr, games.d1 };
+	return { meta_error, nullptr, version == ANDROID_D1_IN_D2_SAVE_VERSION ? games.d1_in_d2 : games.d2 };
 }
 
 static struct stat file_status(const char *path)
@@ -323,14 +327,14 @@ struct Candidate {
 // A single save can win more than one category. Retain one copy of its thumbnail
 using Choice = std::shared_ptr<const Candidate>;
 
-static Choice read_candidate(SavePath file, bool coop)
+static Choice read_candidate(SavePath file, bool coop, GameData games)
 {
 	if (file.coop != coop)
 		return {};
 	auto candidate = std::make_shared<Candidate>();
 	auto &meta = candidate->meta;
-	const auto status = read_save(file, meta);
-	if (status.metadata_error || status.header_error || load_error(file, meta, coop))
+	const auto status = read_save(file, meta, games);
+	if (status.metadata_error || status.header_error || !status.game_available || load_error(file, meta, coop))
 		return {};
 	if (!meta.wall_clock_unix_seconds)
 		meta.wall_clock_unix_seconds = file_status(file.path.c_str()).st_mtime;
@@ -395,11 +399,14 @@ static json save_summary(const SavePath &file, const android_save_meta_disk *met
 	return out;
 }
 
-json resume_options(const char *files_dir)
+json resume_options(const char *files_dir, GameData games)
 {
 	Choice latest, progress, last_exit, last_abort, minimize;
-	for (const auto &path : all_save_paths(files_dir)) {
-		const auto save = read_candidate(describe_path(files_dir, path), false);
+	const auto paths = all_save_paths(files_dir);
+	if (paths.empty())
+		return nullptr;
+	for (const auto &path : paths) {
+		const auto save = read_candidate(describe_path(files_dir, path), false, games);
 		if (!save)
 			continue;
 		keep_newest(latest, save);
@@ -420,7 +427,7 @@ json resume_options(const char *files_dir)
 		}
 	}
 
-	json result;
+	json result = json::object();
 	auto add = [&](const char *name, const Choice &save) {
 		if (save)
 			result[name] = save_summary(save->file, &save->meta);
@@ -433,13 +440,13 @@ json resume_options(const char *files_dir)
 	return result;
 }
 
-static json save_explorer_slot_json(SavePath file)
+static json save_explorer_slot_json(SavePath file, GameData games)
 {
 	const auto path = file.path.c_str();
 	const auto info = file_status(path);
 	android_save_meta_disk meta;
 	HeaderPreview preview;
-	const auto status = read_save(file, meta, &preview);
+	const auto status = read_save(file, meta, games, &preview);
 	const bool meta_valid = !status.metadata_error;
 	const char *error = status.header_error;
 	if (!error && meta_valid)
@@ -459,7 +466,7 @@ static json save_explorer_slot_json(SavePath file)
 	out["pilot"] = file.pilot;
 	out["mission_key"] = file.mission;
 	out["save_kind_priority"] = meta_valid ? android_save_meta_kind_priority(meta.save_kind) : 0;
-	out["loadable"] = loadable;
+	out["loadable"] = loadable && status.game_available;
 	out["orphan"] = !meta_valid || !loadable;
 	out["orphan_reason"] = error ? error : (meta_valid ? "" : status.metadata_error);
 	out["size_bytes"] = info.st_size;
@@ -467,13 +474,13 @@ static json save_explorer_slot_json(SavePath file)
 	return out;
 }
 
-json list_slots(const char *files_dir)
+json list_slots(const char *files_dir, GameData games)
 {
 	json result;
 	result["slots"] = json::array();
 	auto &slots = result["slots"];
 	for (const auto &path : all_save_paths(files_dir))
-		slots.push_back(save_explorer_slot_json(describe_path(files_dir, path)));
+		slots.push_back(save_explorer_slot_json(describe_path(files_dir, path), games));
 	std::sort(slots.begin(), slots.end(), [](const json &a, const json &b) {
 		const auto &a_time = a.at("save_time_unix_seconds");
 		const auto &b_time = b.at("save_time_unix_seconds");
@@ -558,7 +565,8 @@ static bool repair_deleted_save_set(const char *files_dir, const SavePath &delet
 		auto file = describe_path(files_dir, path);
 		if (file.scope != deleted.scope)
 			continue;
-		if (const auto save = read_candidate(std::move(file), deleted.scope == "coop"))
+		// Pointer repair is independent of the active file set
+		if (const auto save = read_candidate(std::move(file), deleted.scope == "coop", {}))
 			keep_newest(fallback, save);
 	}
 	return publish_last_save_set(last, fallback);

@@ -21,6 +21,7 @@ internal fun checkPilotFiles(context: Context) {
                     mode: Int,
                 ) = super.getSharedPreferences(root.name, mode)
             }
+        checkSaveCatalog(File(root, "catalog"))
         checkControllerSlots(privateContext)
         checkConfigImport(privateContext)
         for (game in listOf("d1", "d2")) {
@@ -81,6 +82,22 @@ internal fun checkPilotFiles(context: Context) {
         context.deleteSharedPreferences(root.name)
         root.deleteRecursively()
     }
+}
+
+private fun checkSaveCatalog(root: File) {
+    val games = SaveGameData(d1 = true, d2 = true, d1InD2 = true)
+    val file = File(root, "d1x-redux/Players/pilot.sg0")
+    check(file.parentFile!!.mkdirs())
+    check(ResumeSaveBridge.findOptions(root, games) == null)
+
+    // Even if the only slot is unreadable, the launcher must still offer Save Explorer
+    check(file.createNewFile())
+    val choices = checkNotNull(ResumeSaveBridge.findOptions(root, games))
+    check(choices.latestOverall == null)
+    val slot = SaveExplorerBridge.listSlots(root, games).single()
+    check(slot.orphan && !slot.loadable && slot.save.path == file.absolutePath)
+    check(SaveExplorerBridge.deleteSlot(root, slot).deleted)
+    check(!file.exists() && ResumeSaveBridge.findOptions(root, games) == null)
 }
 
 private fun checkControllerSlots(context: Context) {
