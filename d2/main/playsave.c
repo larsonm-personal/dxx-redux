@@ -1378,13 +1378,13 @@ int write_player_file()
 
 #ifdef ANDROID
 /*
- * Patch the KeySettings and control_type in a single .plr file using stdio.
+ * Locate KeySettings, control_type and weapon order in a .plr file using stdio.
  * This can be called before PhysFS is initialised (e.g. from the launcher JNI).
  * The binary layout mirrors write_player_file() / read_player_file() above
  *
  * Returns 1 on success, 0 on failure.
  */
-static int playsave_android_get_layout(FILE *f,
+int playsave_android_get_layout(FILE *f,
 	struct playsave_binary_layout *layout)
 {
 	return playsave_d2_get_layout(f, (unsigned)SAVE_FILE_ID,
@@ -1392,68 +1392,24 @@ static int playsave_android_get_layout(FILE *f,
 		MAX_CONTROLS, MAX_MESSAGE_LEN, layout);
 }
 
-int plr_patch_keysettings(const char *path,
-			 const ubyte *kb, int kb_len,
-			 const ubyte *joy, int joy_len,
-			 const ubyte *mouse, int mouse_len,
-			 int control_type)
-{
-	struct playsave_binary_layout layout;
-	FILE *f;
-	int result;
-
-	f = fopen(path, "rb");
-	if (!f)
-		return 0;
-
-	result = playsave_android_get_layout(f, &layout);
-	fclose(f);
-	if (result)
-		result = playsave_android_patch_keysettings_common(path,
-			layout.keysettings, layout.control_dos, kb, kb_len, joy, joy_len,
-			mouse, mouse_len, control_type);
-	return result;
-}
-
 /*
  * Read cockpit mode and AutoLeveling from a D2 .plr file.
  * Returns 1 on success, 0 on failure.
  */
 int plr_read_cockpit_autolevel(const char *path,
-				   int *cockpit_mode,
-				   int *auto_leveling,
-				   int *headlight_active_default)
+                               int *cockpit_mode, int *auto_leveling, int *headlight_active_default)
 {
-	unsigned char buf[4];
-	unsigned int id;
-	int ver;
-	FILE *f;
-
-	f = fopen(path, "rb");
+	/* AutoLeveling through HeadlightActiveDefault in the fixed header */
+	unsigned char prefs[6];
+	FILE *f = playsave_android_open_pilot(path, NULL);
 	if (!f) return 0;
-
-	if (fread(buf, 1, 4, f) != 4) { fclose(f); return 0; }
-	id = (unsigned)buf[0] | ((unsigned)buf[1] << 8) |
-	     ((unsigned)buf[2] << 16) | ((unsigned)buf[3] << 24);
-	if (id != (unsigned)SAVE_FILE_ID) { fclose(f); return 0; }
-
-	if (fread(buf, 1, 2, f) != 2) { fclose(f); return 0; }
-	ver = buf[0] | (buf[1] << 8);
-	if (ver < COMPATIBLE_PLAYER_FILE_VERSION) { fclose(f); return 0; }
-
-	if (fseek(f, 11, SEEK_SET) != 0) { fclose(f); return 0; }
-	*auto_leveling = fgetc(f);
-	if (*auto_leveling == EOF) { fclose(f); return 0; }
-
-	if (fseek(f, 13, SEEK_SET) != 0) { fclose(f); return 0; }
-	*cockpit_mode = fgetc(f);
-	if (*cockpit_mode == EOF || !cockpit_mode_is_persistable(*cockpit_mode)) { fclose(f); return 0; }
-
-	if (fseek(f, 16, SEEK_SET) != 0) { fclose(f); return 0; }
-	*headlight_active_default = fgetc(f);
-	if (*headlight_active_default == EOF) { fclose(f); return 0; }
-
+	int ok = !fseek(f, 11, SEEK_SET) && fread(prefs, sizeof(prefs), 1, f) == 1;
 	fclose(f);
+	if (!ok) return 0;
+
+	*auto_leveling = prefs[0];
+	*cockpit_mode = cockpit_mode_is_persistable(prefs[2]) ? prefs[2] : CM_FULL_COCKPIT;
+	*headlight_active_default = prefs[5];
 	return 1;
 }
 
@@ -1462,46 +1418,20 @@ int plr_read_cockpit_autolevel(const char *path,
  * Returns 1 on success, 0 on failure.
  */
 int plr_patch_cockpit_autolevel(const char *path,
-				    int cockpit_mode,
-				    int auto_leveling,
-				    int headlight_active_default)
+                                int cockpit_mode, int auto_leveling, int headlight_active_default)
 {
-	unsigned char buf[4];
 	const long offsets[] = {11, 13, 16};
-	unsigned char values[3];
-	unsigned int id;
-	int ver;
-	FILE *f;
-
+	const unsigned char values[] = {
+		(unsigned char)!!auto_leveling,
+		(unsigned char)cockpit_mode,
+		(unsigned char)!!headlight_active_default
+	};
 	if (!cockpit_mode_is_persistable(cockpit_mode))
 		return 0;
-	f = fopen(path, "rb");
+	FILE *f = playsave_android_open_pilot(path, NULL);
 	if (!f) return 0;
-
-	if (fread(buf, 1, 4, f) != 4) { fclose(f); return 0; }
-	id = (unsigned)buf[0] | ((unsigned)buf[1] << 8) |
-	     ((unsigned)buf[2] << 16) | ((unsigned)buf[3] << 24);
-	if (id != (unsigned)SAVE_FILE_ID) { fclose(f); return 0; }
-
-	if (fread(buf, 1, 2, f) != 2) { fclose(f); return 0; }
-	ver = buf[0] | (buf[1] << 8);
-	if (ver < COMPATIBLE_PLAYER_FILE_VERSION) { fclose(f); return 0; }
-
 	fclose(f);
-	values[0] = auto_leveling ? 1 : 0;
-	values[1] = (unsigned char)cockpit_mode;
-	values[2] = headlight_active_default ? 1 : 0;
 	return playsave_android_patch_u8_values(path, offsets, values, 3);
-}
-/*
- * Compute the file offset past key settings to where weapon ordering starts.
- * Returns offset on success, -1 on failure.  Leaves file position undefined.
- */
-static long plr_weapon_order_offset(FILE *f)
-{
-	struct playsave_binary_layout layout;
-
-	return playsave_android_get_layout(f, &layout) ? layout.weapon_order : -1;
 }
 
 /*
@@ -1516,13 +1446,10 @@ int plr_read_weapon_order(const char *path,
 	if (!primary || prim_len != MAX_PRIMARY_WEAPONS + 1 ||
 	    !secondary || sec_len != MAX_SECONDARY_WEAPONS + 1)
 		return 0;
-	FILE *f = fopen(path, "rb");
+	struct playsave_binary_layout layout;
+	FILE *f = playsave_android_open_pilot(path, &layout);
 	if (!f) return 0;
-
-	long offset = plr_weapon_order_offset(f);
-	if (offset < 0) { fclose(f); return 0; }
-
-	fseek(f, offset, SEEK_SET);
+	if (fseek(f, layout.weapon_order, SEEK_SET)) { fclose(f); return 0; }
 	int n = prim_len > sec_len ? prim_len : sec_len;
 	for (int i = 0; i < n; i++) {
 		int p = fgetc(f);
@@ -1549,14 +1476,11 @@ int plr_patch_weapon_order(const char *path,
 	if (!weapon_order_is_valid(primary, prim_len, 0) ||
 	    !weapon_order_is_valid(secondary, sec_len, 1))
 		return 0;
-	FILE *f = fopen(path, "rb");
+	struct playsave_binary_layout layout;
+	FILE *f = playsave_android_open_pilot(path, &layout);
 	if (!f) return 0;
-
-	long offset = plr_weapon_order_offset(f);
-	if (offset < 0) { fclose(f); return 0; }
-
 	fclose(f);
-	return playsave_android_patch_weapon_order(path, offset, primary,
+	return playsave_android_patch_weapon_order(path, layout.weapon_order, primary,
 		prim_len, secondary, sec_len);
 }
 #endif /* ANDROID */

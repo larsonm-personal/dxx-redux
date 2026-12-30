@@ -162,6 +162,31 @@ static void test_config_policy(const char *output)
 		std::strcpy(Players[0].callsign, "longname");
 		new_player_config();
 		require(write_player_file() == 0 && plr_is_selectable(plr.c_str()), "create selectable pilot");
+		// Use the game writer's actual header, including the native player version
+		const auto original = read(plr.c_str());
+		const auto header = original.substr(0, 20);
+		int leveling = -1;
+#ifdef DXX_BUILD_DESCENT_II
+		int cockpit = -1, headlight = -1;
+		const auto load = [&] { return plr_read_cockpit_autolevel(plr.c_str(), &cockpit, &leveling, &headlight); };
+		const auto patch = [&] { return plr_patch_cockpit_autolevel(plr.c_str(), CM_STATUS_BAR, 0, 1); };
+#else
+		const auto load = [&] { return plr_read_autoleveling(plr.c_str(), &leveling); };
+		const auto patch = [&] { return plr_patch_autoleveling(plr.c_str(), 0); };
+#endif
+		write(plr.c_str(), header);
+		require(!patch() && read(plr.c_str()) == header, "refuse preference edits on a header-only pilot");
+		require(!load() && leveling == -1, "a short pilot cannot override launcher defaults");
+		write(plr.c_str(), original);
+		require(patch() && load() && !leveling, "pilot auto-leveling round trip");
+#ifdef DXX_BUILD_DESCENT_II
+		require(cockpit == CM_STATUS_BAR && headlight, "D2 cockpit and headlight round trip");
+#endif
+		const ubyte keyboard = 11, joystick = 8, mouse = 1;
+		require(plr_patch_keysettings(plr.c_str(), &keyboard, 1, &joystick, 1, &mouse, 1, CONTROL_USING_JOYSTICK) &&
+		            read_player_file() == 0 && PlayerCfg.KeySettings[0][0] == keyboard && PlayerCfg.KeySettings[1][0] == joystick &&
+		            PlayerCfg.KeySettings[2][0] == mouse && PlayerCfg.ControlType == CONTROL_USING_JOYSTICK && !PlayerCfg.AutoLeveling,
+		        "game reads patched controls without changing pilot preferences");
 		for (const char *name : { "COOPSAVE.plr", "a.b.plr", "toolonggg.plr", ".plr" }) {
 			const auto invalid = dir + name;
 			require(!std::rename(plr.c_str(), invalid.c_str()) && !plr_is_selectable(invalid.c_str()), "reject invalid pilot filename");

@@ -182,11 +182,6 @@ int plr_patch_cockpit_autolevel(const char *path,
 								int cockpit_mode,
 								int auto_leveling,
 								int headlight_active_default);
-int plr_patch_keysettings(const char *path,
-                         const ubyte *kb, int kb_len,
-                         const ubyte *joy, int joy_len,
-                         const ubyte *mouse, int mouse_len,
-                         int control_type);
 int plr_read_weapon_order(const char *path,
                           ubyte *primary, int prim_len,
                           ubyte *secondary, int sec_len);
